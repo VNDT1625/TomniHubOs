@@ -18,7 +18,7 @@ import os
 import subprocess
 import sys
 
-SIZES = ("tiny", "base", "small", "medium")
+SIZES = ("tiny", "base", "small", "medium", "pho-medium")
 
 
 def default_dir(size):
@@ -28,7 +28,7 @@ def default_dir(size):
 
 def main():
     parser = argparse.ArgumentParser(description="Install local Whisper (INT8) for Tomny")
-    parser.add_argument("--size", choices=SIZES, default="base")
+    parser.add_argument("--size", choices=SIZES, default="pho-medium")
     parser.add_argument("--dir", default=None, help="where to put the model (default: user data folder)")
     parser.add_argument("--skip-pip", action="store_true", help="do not install faster-whisper")
     args = parser.parse_args()
@@ -40,9 +40,23 @@ def main():
 
     from huggingface_hub import snapshot_download
 
-    print(f"Downloading Systran/faster-whisper-{args.size} to {target} ...", flush=True)
+    print(f"Preparing {'vinai/PhoWhisper-medium' if args.size == 'pho-medium' else 'Systran/faster-whisper-' + args.size} in {target} ...", flush=True)
     os.makedirs(target, exist_ok=True)
-    snapshot_download(repo_id=f"Systran/faster-whisper-{args.size}", local_dir=target)
+    if args.size == "pho-medium":
+        # PhoWhisper is a Hugging Face Transformers checkpoint, not an already-converted CT2 model.
+        # Conversion is an explicit one-time setup, never an implicit action during voice processing.
+        import shutil
+        if not args.skip_pip:
+            subprocess.check_call([sys.executable, "-m", "pip", "install", "transformers<5", "torch", "ctranslate2"])
+        converter = shutil.which("ct2-transformers-converter")
+        if not converter:
+            raise SystemExit("Install ctranslate2/transformers and ensure ct2-transformers-converter is on PATH.")
+        subprocess.check_call([
+            converter, "--model", "vinai/PhoWhisper-medium", "--output_dir", target,
+            "--quantization", "int8",
+        ])
+    else:
+        snapshot_download(repo_id=f"Systran/faster-whisper-{args.size}", local_dir=target)
 
     if not os.path.isfile(os.path.join(target, "model.bin")):
         print("The download finished but model.bin is missing.", file=sys.stderr)

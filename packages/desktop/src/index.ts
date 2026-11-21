@@ -32,6 +32,7 @@ import { getTomniGatewayPort } from './process/tomnigateway';
 import { isDevelopmentCompatibilityOptIn, resolveCoreBootPolicy } from './process/startup/coreBootPolicy';
 import { classifyBackendStartupFailure } from './process/startup/backendStartupFailure';
 import { installQuitCleanup } from './process/startup/quitCleanup';
+import { stopSharedLayaSidecar } from './process/services/security/layaSidecarClient';
 
 import { completeAppTermination, requestAppExit } from './process/startup/appTermination';
 import { stopTelegramRemoteTunnel, syncTelegramRemoteLanguage } from './process/startup/telegramRemoteStartup';
@@ -45,6 +46,8 @@ import { registerWindowMaximizeListeners } from '@process/bridge';
 import { BackendLifecycleManager } from '@tomny/web-host';
 import { resolveBinaryPath } from '@process/backend';
 import './process/bridge/feedbackBridge';
+import { registerClipboardImageBridge } from './process/resources/nativePlatform/clipboardImageBridge';
+import { startQuickViewMediaServer, stopQuickViewMediaServer } from './process/resources/quickViewMediaServer';
 import { wasLaunchedAtLogin } from '@process/bridge/applicationBridge';
 import { onLanguageChanged } from './process/bridge/systemSettingsBridge';
 import { setInitialLanguage } from '@process/services/i18n';
@@ -260,6 +263,8 @@ function writeCleanMachineReadyReceipt(): void {
   }
 }
 
+registerClipboardImageBridge();
+
 registerTrustedBootstrapIpc({
   ipcMain,
   isTrustedSender: isTrustedDesktopRendererSender,
@@ -438,8 +443,14 @@ const createWindow = ({ showOnReady = true }: { showOnReady?: boolean } = {}): v
     });
     // Fallback: show window after 5s even if events don't fire (e.g. loadURL failure)
     setTimeout(showWindow, 5000);
-  } else if (process.platform === 'darwin' && app.dock) {
-    void app.dock.hide();
+  } else {
+    // Headless-to-tray startup still requires backend migrations and a ready
+    // receipt; only window visibility is different from the interactive path.
+    mainWindow.webContents.once('did-finish-load', () => {
+      scheduleBackendMigrations();
+      writeCleanMachineReadyReceipt();
+    });
+    if (process.platform === 'darwin' && app.dock) void app.dock.hide();
   }
 
   initMainAdapterWithWindow(mainWindow);
@@ -564,6 +575,10 @@ const createWindow = ({ showOnReady = true }: { showOnReady?: boolean } = {}): v
 };
 
 const handleAppReady = async (): Promise<void> => {
+    await startQuickViewMediaServer().catch((error: unknown) => {
+    console.error('[QuickView] Unable to start internal video streaming:', error);
+  });
+  app.once('before-quit', () => { void stopQuickViewMediaServer(); });
   const t0 = performance.now();
   const mark = (label: string) => console.log(`[Tomny:ready] ${label} +${Math.round(performance.now() - t0)}ms`);
   mark('start');
@@ -797,6 +812,8 @@ const handleAppReady = async (): Promise<void> => {
       }
     });
   } else {
+    // Shadow launches reuse the desktop process and all existing services, hidden in the tray.
+    const shadowLaunch = process.env.TOMNY_START_IN_TRAY === '1';
     // 初始化关闭到托盘设置 / Initialize close-to-tray setting
     if (isE2ETestMode) {
       setCloseToTrayEnabled(false);
@@ -804,7 +821,7 @@ const handleAppReady = async (): Promise<void> => {
     } else {
       try {
         const savedCloseToTray = await ProcessConfig.get('system.closeToTray');
-        setCloseToTrayEnabled(savedCloseToTray ?? false);
+        setCloseToTrayEnabled(shadowLaunch || (savedCloseToTray ?? false));
         if (getCloseToTrayEnabled()) {
           createOrUpdateTray();
         }
@@ -813,7 +830,9 @@ const handleAppReady = async (): Promise<void> => {
       }
     }
 
-    const showMainWindowOnReady = !(wasLaunchedAtLogin() && getCloseToTrayEnabled());
+    // If the tray could not be created, show the UI rather than hiding Tomny irretrievably.
+    const showMainWindowOnReady = !(shadowLaunch && getCloseToTrayEnabled()) &&
+      !(wasLaunchedAtLogin() && getCloseToTrayEnabled());
 
     createWindow({ showOnReady: showMainWindowOnReady });
     appReadyDone = true;
@@ -945,6 +964,8 @@ installQuitCleanup({
     const { disposeConnectionPlatform } = await import('./process/extensions/package-manager/packageBridge');
     await disposeConnectionPlatform();
   },
+
+  stopLayaSidecar: stopSharedLayaSidecar,
 
   shutdownModelGateway: async () => undefined,
 

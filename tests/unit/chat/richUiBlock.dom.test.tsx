@@ -37,6 +37,58 @@ describe('assistant rich UI renderer', () => {
     expect(screen.getByText('AI -> Gateway -> Read + Search')).toBeInTheDocument();
   });
 
+    it('renders a responsive editorial list with icons, one meaningful badge, dividers and a safe text fallback', () => {
+    const { container } = render(<RichUiBlock source={JSON.stringify({
+      version: 1,
+      title: '4 cải tiến nên làm tiếp theo',
+      fallbackText: '1. Mermaid\n2. Thụt lề\n3. QuickView\n4. Kiểm thử',
+      blocks: [{ type: 'feature-list', items: [
+        { title: 'Hiển thị Mermaid và công thức toán học', description: 'Render `sequenceDiagram` và công thức.', icon: 'workflow', badge: 'Ưu tiên 1', tone: 'success' },
+        { title: 'Phân cấp và thụt lề nội dung', description: 'Căn lề toàn bộ section.', icon: 'list-tree' },
+        { title: 'Nâng cấp QuickView', description: 'Thêm mục lục và tìm kiếm.', icon: 'book' },
+        { title: 'Kiểm thử giao diện', description: 'Đảm bảo responsive.', icon: 'monitor' },
+      ] }],
+    })} />);
+    const list = screen.getByTestId('rich-ui-feature-list');
+    expect(list.tagName).toBe('OL');
+    expect(list.querySelectorAll(':scope > li')).toHaveLength(4);
+    expect(list.querySelectorAll('.tomni-rich-ui-feature-symbol svg')).toHaveLength(4);
+    expect(list.querySelector('li .tomni-rich-ui-feature-heading strong')?.textContent).toBe('1. Hiển thị Mermaid và công thức toán học');
+    expect(screen.getByText('Ưu tiên 1').className).toContain('tomni-rich-ui-feature-badge--success');
+    expect(list.querySelectorAll('.tomni-rich-ui-feature-badge')).toHaveLength(1);
+    expect(list.querySelector('code')?.textContent).toBe('sequenceDiagram');
+        const editorial = container.querySelector('.tomni-rich-ui--feature-list');
+    expect(editorial).not.toBeNull();
+    expect(editorial?.querySelector(':scope > .tomni-rich-ui-header > strong')?.textContent).toBe('4 cải tiến nên làm tiếp theo');
+    expect(editorial?.querySelector(':scope > .tomni-rich-ui-body > .tomni-adaptive > .tomni-rich-ui-features')).not.toBeNull();
+    expect(container.querySelector('.tomni-rich-ui--feature-list a, .tomni-rich-ui--feature-list img')).toBeNull();
+    fireEvent.click(screen.getByText('Xem bản văn bản'));
+    expect(screen.getByText(/1. Mermaid/)).toBeInTheDocument();
+  });
+
+    it('shows callouts, timeline, accordion and keyboard-accessible tabs from the same schema', () => {
+    render(<RichUiBlock source={JSON.stringify({
+      version: 1, title: 'Visual Gallery', fallbackText: 'All blocks',
+      blocks: [
+        { type: 'callouts', items: [{ title: 'Chú ý', body: 'Cảnh báo an toàn', tone: 'warning' }] },
+        { type: 'timeline', items: [{ title: 'Design', description: 'Draft', when: 'Q1' }, { title: 'Test', description: 'Validated' }] },
+        { type: 'accordion', items: [{ title: 'Xem chi tiết', body: 'Nội dung chi tiết' }] },
+        { type: 'tabs', tabs: [{ label: 'Tổng quan', body: 'Nội dung tab A' }, { label: 'Kỹ thuật', body: 'Nội dung tab B' }] },
+      ],
+    })} />);
+    expect(screen.getByTestId('rich-ui-callouts')).toBeInTheDocument();
+    expect(screen.getByTestId('rich-ui-timeline').querySelectorAll('li')).toHaveLength(2);
+    expect(screen.getByTestId('rich-ui-accordion').querySelector('details')).not.toBeNull();
+    const tabs = screen.getByRole('tablist');
+    expect(tabs.querySelectorAll('[role="tab"]')).toHaveLength(2);
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('Nội dung tab A');
+    fireEvent.click(screen.getByRole('tab', { name: 'Kỹ thuật' }));
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('Nội dung tab B');
+    expect(screen.getByRole('tab', { name: 'Kỹ thuật' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Kỹ thuật' }), { key: 'Home' });
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('Nội dung tab A');
+  });
+
   it('renders a bounded, accessible interactive lesson with reveal and navigation', () => {
     render(
       <RichUiBlock
@@ -65,6 +117,35 @@ describe('assistant rich UI renderer', () => {
     expect(screen.queryByText('Điều phối và kiểm tra quyền.')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Quay lại' }));
     expect(screen.getByText('Câu 1')).toBeInTheDocument();
+  });
+
+    it('keeps parent and child list labels semantic while normal bold stays separate in lessons', () => {
+    render(
+      <RichUiBlock
+        source={JSON.stringify({
+          version: 1,
+          title: 'Dữ liệu AI',
+          fallbackText: 'Dữ liệu thô và làm sạch',
+          blocks: [{
+            type: 'lesson',
+            slides: [
+              {
+                title: 'Bước 1: Chuẩn bị dữ liệu',
+                body: 'Dữ liệu là **nền tảng**.\n\n- **Dữ liệu thô**: văn bản, hình ảnh\n  - **Văn bản**: tập tin\n    - **Văn bản có nhãn**: CSV\n- **Làm sạch**: loại bỏ nhiễu',
+              },
+              { title: 'Bước 2', body: 'Huấn luyện' },
+            ],
+          }],
+        })}
+      />
+    );
+    const lesson = screen.getByTestId('rich-ui-lesson');
+    expect(lesson.querySelector('.tomni-rich-ui-lesson-slide > strong')?.textContent).toBe('Bước 1: Chuẩn bị dữ liệu');
+    const list = lesson.querySelector('.tomni-rich-ui-lesson-copy > ul');
+        expect(list?.querySelector('li strong')?.textContent).toBe('Dữ liệu thô');
+    expect(list?.querySelector('li ul li strong')?.textContent).toBe('Văn bản');
+    expect(list?.querySelector('li ul li ul li strong')?.textContent).toBe('Văn bản có nhãn');
+    expect(lesson.querySelector('.tomni-rich-ui-lesson-copy > p > strong')?.textContent).toBe('nền tảng');
   });
 
   it('renders long Markdown safely and lets the learner choose, check and revisit a multiple-choice answer', () => {

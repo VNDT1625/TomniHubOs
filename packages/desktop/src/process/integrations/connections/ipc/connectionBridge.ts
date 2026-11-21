@@ -16,7 +16,11 @@ import {
 } from '@/common/types/platform/packageConnections';
 import type { ConnectionRegistry, ConnectionView } from '@process/integrations/connections/core/registry';
 import type { RulesService } from '@process/integrations/packageContext/rulesService';
-import type { PackageServiceControl, PackageServiceStatus } from '@process/integrations/runtime/packageServices';
+import type {
+  PackageServiceControl,
+  PackageServiceRef,
+  PackageServiceStatus,
+} from '@process/integrations/runtime/packageServices';
 import { ConnectionError, type ApprovalSubject } from '@process/integrations/connections/core/types';
 
 const PACKAGE_ID = z
@@ -54,7 +58,19 @@ const CONNECTION_ID = z
   .max(300)
   // oxlint-disable-next-line no-control-regex -- control characters are refused, as for connection keys.
   .regex(/^[^\u0000-\u001f\u007f]+$/u);
-const SERVICE_REQUEST = z.object({ packageId: PACKAGE_ID, connectionId: CONNECTION_ID }).strict();
+const SERVICE_KIND = z.enum(['service', 'launcher']).optional();
+const SERVICE_REQUEST = z.object({ packageId: PACKAGE_ID, connectionId: CONNECTION_ID, kind: SERVICE_KIND }).strict();
+const serviceRef = (request: z.infer<typeof SERVICE_REQUEST>): PackageServiceRef => ({
+  packageId: request.packageId,
+  connectionId: request.connectionId,
+  ...(request.kind === undefined ? {} : { kind: request.kind }),
+});
+const PROGRAM_ID = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u);
+const SERVICE_LOG_REQUEST = z
+  .object({ packageId: PACKAGE_ID, connectionId: CONNECTION_ID, kind: SERVICE_KIND, serviceId: PROGRAM_ID })
+  .strict();
+/** The newest lines only; the renderer is never sent the whole ring buffer. */
+const MAX_LOG_LINES = 200;
 const RULES_REQUEST = z
   .object({
     packageId: PACKAGE_ID,
@@ -93,7 +109,7 @@ export type PackageConnectionsBridgeOptions = Readonly<{
   /** Rules attachments (S11). Optional so a host without the Library surface registers no rules channels. */
   rules?: Pick<RulesService, 'list' | 'attach' | 'detach'>;
   /** Explicit start and stop of service connections (S17). Optional for the same reason. */
-  services?: Pick<PackageServiceControl, 'list' | 'start' | 'stop'>;
+  services?: Pick<PackageServiceControl, 'list' | 'start' | 'stop' | 'logs'>;
 }>;
 
 const fail = (error: PackageConnectionErrorCode): { ok: false; error: PackageConnectionErrorCode } => ({
@@ -122,6 +138,7 @@ const toView = (view: ConnectionView): PackageConnectionView => {
     ...(description ? { description: clip(description) } : {}),
     ...(plugin ? { plugin: clip(plugin) } : {}),
     ...(format ? { format: clip(format) } : {}),
+    ...(connection.kind === 'launcher' ? { launch: connection.target.kind } : {}),
     ...(group ? { group: clip(group) } : {}),
     runsCode: !DATA_KINDS.has(connection.kind),
     enabled: state.enabled,
@@ -140,7 +157,9 @@ const errorCodeOf = (error: unknown): PackageConnectionErrorCode => {
     const code = (error as { code?: unknown }).code;
     return code === 'NOT_ENABLED' ? 'NOT_ENABLED' : code === 'INVALID_WORKSPACE' ? 'INVALID_WORKSPACE' : 'IO_ERROR';
   }
-  if (error instanceof Error && error.name === 'PackageServiceError') return 'SERVICE_FAILED';
+  if (error instanceof Error && error.name === 'PackageServiceError') {
+    return (error as { code?: unknown }).code === 'UNSUPPORTED' ? 'UNSUPPORTED' : 'SERVICE_FAILED';
+  }
   if (!(error instanceof ConnectionError)) return 'IO_ERROR';
   switch (error.code) {
     case 'APPROVAL_REQUIRED':
@@ -321,8 +340,10 @@ export const registerPackageConnectionsBridge = (options: PackageConnectionsBrid
     const toService = (status: PackageServiceStatus): PackageServiceEntry => ({
       packageId: status.packageId,
       connectionId: status.connectionId,
+      kind: status.kind,
       title: clip(status.title),
       state: status.state,
+      programs: status.services.slice(0, 8).map((program) => ({ id: clip(program.id), state: program.state })),
       ...(status.error ? { error: clip(status.error.message) } : {}),
     });
     handle(PACKAGE_CONNECTIONS_CHANNELS.servicesList, EMPTY, async () => ({
@@ -330,9 +351,9 @@ export const registerPackageConnectionsBridge = (options: PackageConnectionsBrid
       data: serviceControl.list().map(toService),
     }));
     handle(PACKAGE_CONNECTIONS_CHANNELS.servicesStart, SERVICE_REQUEST, async (_event, request) => {
-      const { packageId, connectionId } = request;
+      const { packageId } = request;
       try {
-        await serviceControl.start({ packageId, connectionId });
+        await serviceControl.start(serviceRef(request));
         await done(packageId, 'service-start', true);
       } catch (error) {
         await done(packageId, 'service-start', false);
@@ -341,10 +362,13 @@ export const registerPackageConnectionsBridge = (options: PackageConnectionsBrid
       return { ok: true, data: serviceControl.list().map(toService) };
     });
     handle(PACKAGE_CONNECTIONS_CHANNELS.servicesStop, SERVICE_REQUEST, async (_event, request) => {
-      const { packageId, connectionId } = request;
-      await serviceControl.stop({ packageId, connectionId });
-      await done(packageId, 'service-stop', true);
+      await serviceControl.stop(serviceRef(request));
+      await done(request.packageId, 'service-stop', true);
       return { ok: true, data: serviceControl.list().map(toService) };
+    });
+    handle(PACKAGE_CONNECTIONS_CHANNELS.servicesLogs, SERVICE_LOG_REQUEST, async (_event, request) => {
+      const lines = serviceControl.logs(serviceRef(request), request.serviceId).slice(-MAX_LOG_LINES);
+      return { ok: true, data: lines.map((line) => ({ stream: line.stream, text: clip(line.text), at: line.at })) };
     });
   }
 

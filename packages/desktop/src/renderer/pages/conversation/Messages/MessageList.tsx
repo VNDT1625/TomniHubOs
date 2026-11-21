@@ -5,6 +5,9 @@
  */
 
 import type { IConversationArtifact } from '@/common/adapter/ipcBridge';
+import { ipcBridge } from '@/common';
+import { detectMediaGenerationKind, extractGeneratedMediaReferences } from '@/common/chat/mediaGeneration';
+import { MediaGenerationPending } from './components/mediaGeneration/MediaGenerationCard';
 import type { IMessageAcpToolCall, IMessageToolCall, IMessageToolGroup, TMessage } from '@/common/chat/chatLib';
 import { useConversationContextSafe } from '@/renderer/hooks/context/ConversationContext';
 import { iconColors } from '@/renderer/styles/colors';
@@ -251,7 +254,28 @@ const MessageList: React.FC<{ className?: string; emptySlot?: React.ReactNode }>
   const locationState = (location.state || {}) as ConversationLocationState;
   const targetMessageId = locationState.targetMessageId;
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | undefined>();
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
+      const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [mediaRunActive, setMediaRunActive] = useState(false);
+  useEffect(() => {
+    setMediaRunActive(false);
+    const conversationId = conversationContext?.conversation_id;
+    if (!conversationId) return;
+    const onMediaTurn = (event: Event): void => {
+      const detail = (event as CustomEvent<{ conversationId?: string; active?: boolean }>).detail;
+      if (detail?.conversationId === conversationId) setMediaRunActive(detail.active === true);
+    };
+    window.addEventListener('tomni:media-turn', onMediaTurn);
+    const unsubscribe = ipcBridge.conversation.responseStream.on((response) => {
+      if (response.conversation_id !== conversationId) return;
+      if (response.type === 'finish' || response.type === 'error') setMediaRunActive(false);
+      else if (['start', 'thought', 'thinking', 'tool_group', 'content', 'text'].includes(response.type))
+        setMediaRunActive(true);
+    });
+    return () => {
+      window.removeEventListener('tomni:media-turn', onMediaTurn);
+      unsubscribe();
+    };
+  }, [conversationContext?.conversation_id]);
   const handledTargetKeyRef = useRef<string>('');
   const handledInitialAnchorRef = useRef<string>('');
 
@@ -271,6 +295,18 @@ const MessageList: React.FC<{ className?: string; emptySlot?: React.ReactNode }>
   const isStreaming = useMemo(() => {
     return list.some((m) => m.status === 'work' || m.status === 'pending');
   }, [list]);
+
+      const latestUserMessage = list.toReversed().find((message) => message.type === 'text' && message.position === 'right');
+  const mediaKind = latestUserMessage?.type === 'text'
+    ? detectMediaGenerationKind(latestUserMessage.content.content)
+    : null;
+  const outputAlreadyVisible = Boolean(mediaKind && latestUserMessage && list.some((message) =>
+    message.type === 'text' &&
+    message.position === 'left' &&
+    (message.created_at ?? 0) >= (latestUserMessage.created_at ?? 0) &&
+    extractGeneratedMediaReferences(message.content.content).some((reference) => reference.kind === mediaKind)
+  ));
+  const showMediaPending = Boolean(mediaKind && (mediaRunActive || isStreaming) && !outputAlreadyVisible);
 
   // Pre-process message list to group tool outputs into summary cards
   const processedList = useMemo(() => {
@@ -599,6 +635,11 @@ const MessageList: React.FC<{ className?: string; emptySlot?: React.ReactNode }>
               {processedList.map((item, index) => (
                 <React.Fragment key={getProcessedItemAnchorId(item) || index}>{renderItem(index, item)}</React.Fragment>
               ))}
+                                           {showMediaPending && mediaKind && (
+                                 <div className='message-item px-8px m-t-10px max-w-full md:max-w-780px mx-auto' data-testid='media-generation-pending-row'>
+                                     <MediaGenerationPending kind={mediaKind} />
+                                 </div>
+              )}
               <div className='h-20px' />
             </div>
           </div>

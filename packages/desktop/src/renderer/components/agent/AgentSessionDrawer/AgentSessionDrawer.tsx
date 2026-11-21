@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import AgentContextPanel from './AgentContextPanel';
 import AgentMemoryPanel from './AgentMemoryPanel';
 import AgentSecretPanel from './AgentSecretPanel';
+import AgentPlanPanel from './AgentPlanPanel';
 import type { AgentSessionDrawerProps, SessionDrawerTab } from './types';
 
 export const AgentSessionDrawer: React.FC<AgentSessionDrawerProps> = ({
@@ -74,6 +75,10 @@ export const AgentSessionDrawer: React.FC<AgentSessionDrawerProps> = ({
               </span>
             }
           />
+                    <Tabs.TabPane
+            key='plan'
+            title={<span className='flex items-center gap-6px'><Write theme='outline' size={13} /><span>Plan</span></span>}
+          />
           <Tabs.TabPane
             key='secret'
             title={
@@ -90,7 +95,8 @@ export const AgentSessionDrawer: React.FC<AgentSessionDrawerProps> = ({
           {activeTab === 'context' && (
             <AgentContextPanel conversationId={conversationId} active={visible} previewData={previewData} />
           )}
-          {activeTab === 'secret' && <AgentSecretPanel repository={repository} active={visible} />}
+                    {activeTab === 'secret' && <AgentSecretPanel repository={repository} active={visible} />}
+          {activeTab === 'plan' && <AgentPlanPanel conversationId={conversationId} active={visible} />}
         </div>
       </div>
     </Drawer>

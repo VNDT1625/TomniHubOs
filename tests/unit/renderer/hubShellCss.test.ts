@@ -15,6 +15,14 @@ describe('Hub shell layout rules', () => {
     );
   });
 
+    it('keeps package surfaces fully inside the Hub centre without a fixed-height footer overlap', () => {
+    const packageCss = readFileSync(path.resolve('packages/desktop/src/renderer/pages/hub/HubWorkspacePage.module.css'), 'utf8');
+    expect(css).toMatch(/\.hub-main--package\s*\{\s*overflow:\s*hidden;/u);
+    expect(css).toMatch(/\.hub-main--package\s*>\s*\*\s*\{[^}]*height:\s*100%;/u);
+    expect(packageCss).toMatch(/\.packageApp\s*\{[^}]*height:\s*100%;[^}]*min-height:\s*0;/u);
+    expect(packageCss).toMatch(/\.packageFrameShell\s*\{[^}]*min-height:\s*0;/u);
+  });
+
   it('keeps the Home composer dock within the centre at every responsive width', () => {
     expect(css).toMatch(/\.hub-main--home\s*\{\s*overflow:\s*hidden;\s*\}/u);
     expect(css).toMatch(

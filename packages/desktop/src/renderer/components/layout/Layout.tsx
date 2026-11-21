@@ -25,6 +25,7 @@ import { useDirectorySelection } from '@renderer/hooks/file/useDirectorySelectio
 import { processCustomCss } from '@renderer/utils/theme/customCssProcessor';
 import { applyWallpaper } from '@renderer/utils/theme/wallpaper';
 import { applyMarkdownTextColors } from '@renderer/utils/theme/markdownTextColors';
+import { applyMarkdownTextStyles } from '@renderer/utils/theme/markdownTextStyles';
 import { cleanupSiderTooltips } from '@renderer/utils/ui/siderTooltip';
 import HubShell from '@/renderer/pages/guid/shell/HubShell';
 import { useConversationShortcuts } from '@renderer/hooks/ui/useConversationShortcuts';
@@ -72,7 +73,12 @@ const Layout: React.FC<{
 
   useEffect(() => {
     applyMarkdownTextColors(configService.get('ui.markdownTextColors'));
-    return configService.subscribe('ui.markdownTextColors', applyMarkdownTextColors);
+        return configService.subscribe('ui.markdownTextColors', applyMarkdownTextColors);
+  }, []);
+
+  useEffect(() => {
+    applyMarkdownTextStyles(configService.get('ui.markdownTextStyles'));
+    return configService.subscribe('ui.markdownTextStyles', applyMarkdownTextStyles);
   }, []);
 
   const workspaceAvailable =

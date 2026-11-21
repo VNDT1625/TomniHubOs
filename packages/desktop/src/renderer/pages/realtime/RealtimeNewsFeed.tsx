@@ -2,6 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { partitionArticlesIntoBlocks } from './services/newsProvider';
 import type { NewsArticle } from './services/types';
+import { RealtimeTranslationToolbar, TranslatedNewsText } from './RealtimeTranslation';
 
 type Props = {
   onSelectArticle: (article: NewsArticle) => void;
@@ -11,6 +12,8 @@ type Props = {
   updatedAt?: string;
   error?: string;
   onRefresh?: () => void;
+  sourceManager?: React.ReactNode;
+  noSourcesEnabled?: boolean;
 };
 
 /** The centre owns editorial content only; widgets now live in the shared HubRail. */
@@ -22,6 +25,8 @@ export const RealtimeNewsFeed: React.FC<Props> = ({
   updatedAt,
   error,
   onRefresh,
+  sourceManager,
+  noSourcesEnabled = false,
 }) => {
   const { t } = useTranslation();
   const blocks = partitionArticlesIntoBlocks(articles);
@@ -37,6 +42,8 @@ export const RealtimeNewsFeed: React.FC<Props> = ({
           {t('news.refresh')} ↻
         </button>
       </header>
+      {sourceManager}
+      <RealtimeTranslationToolbar />
       {updatedAt && (
         <p className='realtime-metadata'>{t('news.lastUpdated', { time: new Date(updatedAt).toLocaleString() })}</p>
       )}
@@ -50,7 +57,9 @@ export const RealtimeNewsFeed: React.FC<Props> = ({
           <h2 className='realtime-section-title'>{t('news.hub.feedTitle')}</h2>
           {status === 'loading' && <p role='status'>{t('news.refreshing')}</p>}
           {blocks.length === 0 && status !== 'loading' ? (
-            <div className='realtime-empty'>{t('news.hub.custom.noLiveNews')}</div>
+            <div className='realtime-empty'>
+              {t(noSourcesEnabled ? 'news.hub.custom.noSourcesEnabled' : 'news.hub.custom.noLiveNews')}
+            </div>
           ) : (
             blocks.map((block, index) =>
               block.type === 'hero' ? (
@@ -65,10 +74,10 @@ export const RealtimeNewsFeed: React.FC<Props> = ({
                         className='realtime-title-button'
                         onClick={() => onSelectArticle(block.article)}
                       >
-                        {block.article.title}
+                        <TranslatedNewsText original={block.article.title} />
                       </button>
                     </h3>
-                    <p>{block.article.excerpt}</p>
+                    <TranslatedNewsText tag='p' original={block.article.excerpt} />
                     <span className='realtime-metadata'>
                       {t('news.sourceCount', { count: block.article.sources.length })}
                     </span>
@@ -106,7 +115,7 @@ export const RealtimeNewsFeed: React.FC<Props> = ({
                             type='button'
                             onClick={() => onSelectArticle(article)}
                           >
-                            {article.title}
+                            <TranslatedNewsText original={article.title} />
                           </button>
                         </h3>
                         <span className='realtime-metadata'>{article.publishedAt ?? ''}</span>

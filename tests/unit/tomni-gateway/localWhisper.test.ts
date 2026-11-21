@@ -6,8 +6,16 @@ import {
   createLocalWhisperTranscriber,
   findLocalWhisperModel,
   localWhisperModelDirs,
+  localWhisperLanguageFor,
 } from '@process/services/telegram/localWhisper';
 import { VoiceSetupError } from '@process/services/telegram/voice';
+
+it('keeps PhoWhisper Vietnamese-only but allows Whisper multilingual auto-detection', () => {
+  expect(localWhisperLanguageFor('pho-medium')).toBe('vi');
+  for (const size of ['tiny', 'base', 'small', 'medium'] as const) {
+    expect(localWhisperLanguageFor(size)).toBeUndefined();
+  }
+});
 
 /** A stand-in for scripts/whisper_sidecar.py; the mode is the "model directory" argument. */
 const FAKE = String.raw`
@@ -190,9 +198,13 @@ describe('local Whisper sidecar', () => {
 
 describe('where the model is looked for', () => {
   const saved = process.env.TOMNY_WHISPER_MODEL_DIR;
+  const appData = process.env.APPDATA;
+  beforeEach(() => { process.env.APPDATA = path.join(root, 'isolated-appdata'); });
   afterEach(() => {
     if (saved === undefined) delete process.env.TOMNY_WHISPER_MODEL_DIR;
     else process.env.TOMNY_WHISPER_MODEL_DIR = saved;
+    if (appData === undefined) delete process.env.APPDATA;
+    else process.env.APPDATA = appData;
   });
 
   it('prefers the folder from the environment, then user data, then the app resources', () => {
@@ -200,7 +212,8 @@ describe('where the model is looked for', () => {
     const dirs = localWhisperModelDirs('base', '/data');
     expect(dirs[0]).toBe('/custom/model');
     expect(dirs[1]).toBe(path.join('/data', 'models', 'whisper-base'));
-    expect(dirs[2]).toContain(path.join('resources', 'models', 'whisper-base'));
+    expect(dirs[2]).toContain(path.join('Tomny', 'models', 'whisper-base'));
+    expect(dirs[3]).toContain(path.join('resources', 'models', 'whisper-base'));
   });
 
   it('returns only a folder that really holds model.bin', () => {

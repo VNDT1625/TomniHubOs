@@ -238,6 +238,16 @@ describe('downloaded package app sandbox', () => {
     cleanup();
   });
 
+    it('fills the Hub centre without adding publisher, title or a card around the app', async () => {
+    render(<PackageAppHost packageId='com.tomni.calculator' moduleId='calculator' onBack={vi.fn()} allowSandboxedWeb />);
+
+    const host = await screen.findByTestId('package-app-host');
+    expect(host.tagName).toBe('DIV');
+    expect(host).not.toHaveClass('arco-card');
+    expect(host.querySelector('h2, .arco-card, .arco-tag')).toBeNull();
+    expect(screen.getByTestId('package-app-frame')).toBeInTheDocument();
+  });
+
   it('places a host-owned restrictive CSP first in the downloaded document', () => {
     const source = buildSandboxDocument('<html><head><title>App</title></head><body>Ready</body></html>');
     const parsed = new DOMParser().parseFromString(source, 'text/html');

@@ -125,7 +125,9 @@
     "inspectElementEnable": "要素インスペクターを有効化",
     "inspectElementDisable": "要素インスペクターを無効化"
   },
-  "ppt": {
+    "ppt": {
+    "previousSlide": "前のスライド",
+    "nextSlide": "次のスライド",
     "loading": "PPTプレビューを起動中...",
     "installing": "プレビューコンポーネントをインストール中...",
     "startFailed": "PPTプレビューの起動に失敗しました",

@@ -90,11 +90,38 @@ const setup = (url = '/realtime', includeRail = false) =>
   );
 
 describe('Realtime live page transitions', () => {
+  it('sends only active publisher sources after the user toggles a default RSS channel', async () => {
+    setup('/realtime');
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(window.electronAPI!.realtimeContent!.read)
+          .mock.calls.some(([request]) => request.source === 'news' && request.newsSources?.length === 5)
+      ).toBe(true)
+    );
+    fireEvent.click(screen.getByRole('button', { name: /news.hub.custom.manageSources/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /BBC World/ }));
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(window.electronAPI!.realtimeContent!.read)
+          .mock.calls.some(
+            ([request]) =>
+              request.source === 'news' &&
+              request.newsSources?.length === 4 &&
+              request.newsSources.every((item) => item.id !== 'bbc-world')
+          )
+      ).toBe(true)
+    );
+  });
+
   it('renders Main-supplied RSS content, opens the reader and hands source context to Hub', async () => {
     setup();
     fireEvent.click((await screen.findAllByRole('button', { name: 'Live RSS headline' }))[0]!);
-        expect(screen.getByText('A public RSS description')).toBeTruthy();
-    await screen.findByText('Verified text from the publisher is shown here, with no markup or arbitrary script injection.');
+    expect(screen.getByText('A public RSS description')).toBeTruthy();
+    await screen.findByText(
+      'Verified text from the publisher is shown here, with no markup or arbitrary script injection.'
+    );
     const field = screen.getByRole('textbox', { name: 'news.hub.askPlaceholder' });
     fireEvent.change(field, { target: { value: 'Why?' } });
     fireEvent.keyDown(field, { key: 'Enter', code: 'Enter' });
@@ -123,8 +150,10 @@ describe('Realtime live page transitions', () => {
   it('returns to News Feed after opening a widget from an article reader', async () => {
     setup('/realtime', true);
     fireEvent.click((await screen.findAllByRole('button', { name: 'Live RSS headline' }))[0]!);
-        expect(screen.getByRole('heading', { name: 'Live RSS headline' })).toBeTruthy();
-    await screen.findByText('Verified text from the publisher is shown here, with no markup or arbitrary script injection.');
+    expect(screen.getByRole('heading', { name: 'Live RSS headline' })).toBeTruthy();
+    await screen.findByText(
+      'Verified text from the publisher is shown here, with no markup or arbitrary script injection.'
+    );
     fireEvent.click(screen.getByRole('button', { name: 'news.github.title' }));
     expect(await screen.findByTestId('realtime-focus-github')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '← news.hub.back' }));
@@ -140,14 +169,14 @@ describe('Realtime live page transitions', () => {
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('item=example%2Frepo'));
     expect(screen.getAllByText('Live repository').length).toBeGreaterThan(0);
   });
-    it('lets users remove Market and install Hugging Face persistently', async () => {
+  it('lets users remove Market and install Hugging Face persistently', async () => {
     setup('/realtime', true);
     fireEvent.click(screen.getByRole('button', { name: 'news.hub.custom.settings' }));
     const marketCard = screen.getByTestId('realtime-widget-market');
     fireEvent.click(marketCard.querySelector('button[aria-label="news.market.remove"]')!);
     expect(screen.queryByTestId('realtime-widget-market')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'news.hub.custom.add news.hub.custom.huggingface' }));
-        expect(screen.getByTestId('realtime-widget-huggingface')).toBeTruthy();
+    expect(screen.getByTestId('realtime-widget-huggingface')).toBeTruthy();
     await screen.findByText('org/model');
     expect(window.localStorage.getItem('tomni.realtime.widgets.v1')).toContain('huggingface');
     expect(window.localStorage.getItem('tomni.realtime.widgets.v1')).not.toContain('"id":"market"');
@@ -192,19 +221,23 @@ describe('Realtime live page transitions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'TypeScript' }));
     expect(screen.getByRole('button', { name: 'TypeScript' }).getAttribute('aria-pressed')).toBe('true');
   });
-    it('keeps Shift+Enter for multiline follow-ups', async () => {
+  it('keeps Shift+Enter for multiline follow-ups', async () => {
     setup();
     fireEvent.click((await screen.findAllByRole('button', { name: 'Live RSS headline' }))[0]!);
-    await screen.findByText('Verified text from the publisher is shown here, with no markup or arbitrary script injection.');
+    await screen.findByText(
+      'Verified text from the publisher is shown here, with no markup or arbitrary script injection.'
+    );
     const field = screen.getByRole('textbox', { name: 'news.hub.askPlaceholder' });
     fireEvent.change(field, { target: { value: 'First' } });
     fireEvent.keyDown(field, { key: 'Enter', code: 'Enter', shiftKey: true });
     expect(screen.queryByText('news.hub.continuedFrom')).toBeNull();
   });
-    it('opens a verified HTTPS source in the internal Browser route', async () => {
+  it('opens a verified HTTPS source in the internal Browser route', async () => {
     setup();
     fireEvent.click((await screen.findAllByRole('button', { name: 'Live RSS headline' }))[0]!);
-    await screen.findByText('Verified text from the publisher is shown here, with no markup or arbitrary script injection.');
+    await screen.findByText(
+      'Verified text from the publisher is shown here, with no markup or arbitrary script injection.'
+    );
     fireEvent.click(screen.getByRole('button', { name: /Hacker News RSS/ }));
     expect(screen.getByTestId('location').textContent).toContain('/browser');
   });

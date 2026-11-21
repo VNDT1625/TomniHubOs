@@ -105,7 +105,9 @@ export type PackageManagerServiceDeps = {
   resolveArtifactUrl?: (url: string) => string;
   allowLocalArtifactUrls?: boolean;
   /** Optional Main-owned local artifact transport for isolated development profiles. */
-  readArtifactBytes?: (url: string) => Promise<Buffer | undefined>;
+    readArtifactBytes?: (url: string) => Promise<Buffer | undefined>;
+  /** Compiled-in first-party metadata for reconciliation, never a source of executable payload bytes. */
+  firstPartyCatalog?: readonly PackageCatalogEntry[];
   contributionHostApiVersion?: string;
   isPackageSandboxActive?: (packageId: string) => boolean | Promise<boolean>;
   reservePackageSandboxMutation?: (packageId: string) => PackageSandboxMutationLease | undefined;
@@ -126,6 +128,25 @@ export type PackageManagerServiceDeps = {
 
   catalogLoader?: () => Promise<readonly PackageCatalogEntry[]>;
 };
+
+/** Options for a manual re-download. `admission` applies to the enable step, exactly as it does for `enable`. */
+export type PackageRedownloadOptions = Readonly<{
+  enable?: boolean;
+  admission?: PaidPackageActivationAdmission;
+}>;
+
+/**
+ * Durable install or uninstall of a package record, emitted after the change is committed to `installed.json`.
+ * `removed` means the record no longer exists. Trust and delivery are the record's values at the time of the change, so
+ * a subscriber can filter Store packages without reading the state file.
+ */
+export type PackageRecordCommittedEvent = Readonly<{
+  id: string;
+  kind: 'installed' | 'removed';
+  version: string;
+  trust: InstalledPackageRecord['trust'];
+  delivery: InstalledPackageRecord['delivery'];
+}>;
 
 export type PackageManagerService = {
   initialize: () => Promise<void>;
@@ -156,6 +177,16 @@ export type PackageManagerService = {
    * the path from a package manifest, renderer, or other untrusted input.
    */
   acquireVerifiedRuntimeEntry: (id: string, assetPath: string) => Promise<PackageRuntimeEntryLease>;
+  /**
+   * Manual repair of a Store package whose payload folder is missing (`needs-download`). Only a person's request reaches
+   * it: startup never downloads. The payload comes from the normal Store download and verification.
+   */
+  redownloadPackage: (id: string, options?: PackageRedownloadOptions) => Promise<PackageListing>;
+  /**
+   * Post-commit notice for each durable install and uninstall. A crashed or rolled-back mutation emits nothing; an
+   * uninstall emits `removed`.
+   */
+  onRecordCommitted: (listener: (event: PackageRecordCommittedEvent) => void) => () => void;
   onStateChanged: (listener: (event: PackageStateChangedEvent) => void) => () => void;
   onContributionsChanged: (listener: (event: PackageContributionChangedEvent) => void) => () => void;
 };
@@ -186,6 +217,7 @@ const PACKAGE_PUBLIC_ERROR_CODES = new Set<PackagePublicErrorCode>([
   'PACKAGE_DEPENDENCY_CYCLE',
   'PACKAGE_DEPENDENCY_QUARANTINED',
   'PACKAGE_PAYLOAD_INCONSISTENT',
+  'PACKAGE_PAYLOAD_MISSING',
   'PACKAGE_CORE_REPAIR_REQUIRED',
   'PACKAGE_OPERATION_FAILED',
   'PACKAGE_QUARANTINED',
@@ -199,6 +231,7 @@ const publicErrorCode = (
   if (lastError && PACKAGE_PUBLIC_ERROR_CODES.has(lastError as PackagePublicErrorCode)) {
     return lastError as PackagePublicErrorCode;
   }
+  if (state === 'needs-download') return 'PACKAGE_PAYLOAD_MISSING';
   if (state === 'quarantined') return 'PACKAGE_QUARANTINED';
   return lastError ? 'PACKAGE_OPERATION_FAILED' : undefined;
 };
@@ -397,6 +430,7 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
   let mutationQueue: Promise<void> = Promise.resolve();
   const listeners = new Set<(event: PackageStateChangedEvent) => void>();
   const contributionListeners = new Set<(event: PackageContributionChangedEvent) => void>();
+  const recordListeners = new Set<(event: PackageRecordCommittedEvent) => void>();
   const contributionRegistry = new PackageContributionRegistry(deps.contributionHostApiVersion);
   let contributionDiagnostics: PackageContributionDiagnostic[] = [];
   let reconciliationDiagnostics: PackageContributionDiagnostic[] = [];
@@ -421,6 +455,20 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
         listener(event);
       } catch {
         console.error('[PackagePlatform] State listener failed.');
+      }
+    }
+  };
+
+  /**
+   * Called only after the durable record changed. A listener failure is logged and never reverts the committed change.
+   */
+  const emitRecordCommitted = (event: PackageRecordCommittedEvent): void => {
+    const frozen = Object.freeze({ ...event });
+    for (const listener of recordListeners) {
+      try {
+        listener(frozen);
+      } catch {
+        console.error('[PackagePlatform] Record listener failed.');
       }
     }
   };
@@ -632,24 +680,51 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
 
   const isCorePackage = (record: InstalledPackageRecord): boolean => record.provenance?.scope === 'core';
 
-  const recordReconciliationFailure = async (record: InstalledPackageRecord): Promise<void> => {
+  /**
+   * A downloaded Store package (signed-store or signed-first-party) that the catalog still offers as an artifact to
+   * download. Only these packages are downloaded again when their payload folder is missing. Repo-converted and local
+   * packages have no Store artifact and keep the quarantine path.
+   */
+  const isRedownloadableStorePackage = (record: InstalledPackageRecord): boolean => {
+    if (isCorePackage(record) || record.delivery !== 'downloaded-package') return false;
+    if (record.trust !== 'signed-store' && record.trust !== 'signed-first-party') return false;
+    const entry = catalog.get(record.id);
+    return (
+      entry !== undefined &&
+      entry.delivery === 'downloaded-package' &&
+      entry.trust === record.trust &&
+      entry.artifactUrl !== undefined
+    );
+  };
+
+  const recordReconciliationFailure = async (
+    record: InstalledPackageRecord
+  ): Promise<{ state: PackageLifecycleState; code: PackagePublicErrorCode }> => {
     const core = isCorePackage(record);
-    const failure = core
-      ? { phase: 'restore' as const, code: 'PACKAGE_CORE_REPAIR_REQUIRED' as const }
-      : { phase: 'restore' as const, code: 'PACKAGE_PAYLOAD_INCONSISTENT' as const };
+    // A missing payload folder is not tampering: a Store package is downloaded again. A present but changed payload
+    // stays quarantined.
+    const missingPayload = !core && !(await exists(path.join(packagesDir, record.id, record.version)));
+    const redownload = missingPayload && isRedownloadableStorePackage(record);
+    const state = core ? 'failed' : redownload ? 'needs-download' : 'quarantined';
+    const code = core
+      ? 'PACKAGE_CORE_REPAIR_REQUIRED'
+      : redownload
+        ? 'PACKAGE_PAYLOAD_MISSING'
+        : 'PACKAGE_PAYLOAD_INCONSISTENT';
     await stateStore.save({
       ...record,
-      state: core ? 'failed' : 'quarantined',
+      state,
       enabled: false,
       updatedAt: now(),
-      lastError: failure.code,
+      lastError: code,
     });
     clearReconciliationDiagnostic(record.id);
     reconciliationDiagnostics.push({
       packageId: record.id,
-      code: core ? 'core-repair-required' : 'payload-inconsistent',
-      failure,
+      code: core ? 'core-repair-required' : redownload ? 'payload-missing' : 'payload-inconsistent',
+      failure: { phase: 'restore', code },
     });
+    return { state, code };
   };
 
   type OwnedPayloadEvidence = Pick<InstalledPackageRecord, 'manifest' | 'provenance' | 'trust'>;
@@ -802,8 +877,8 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
         // again once that verification passes. It comes back disabled: enabling it still needs the normal approval.
         // A revoked local key is never recovered here (its trust is `unsigned-revoked`).
         const recovered =
-          record.state === 'quarantined' &&
-          record.lastError === 'PACKAGE_PAYLOAD_INCONSISTENT' &&
+          ((record.state === 'quarantined' && record.lastError === 'PACKAGE_PAYLOAD_INCONSISTENT') ||
+            record.state === 'needs-download') &&
           activePayload.trust !== 'unsigned-revoked';
         if (metadataChanged || recovered) {
           await stateStore.save({
@@ -912,14 +987,9 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
     verificationError: unknown
   ): Promise<never> => {
     try {
-      await recordReconciliationFailure(record);
+      const { state, code } = await recordReconciliationFailure(record);
       const dependentQuarantines = await restoreContributionRegistryFailClosed();
-      const core = isCorePackage(record);
-      emit(
-        record.id,
-        core ? 'failed' : 'quarantined',
-        core ? 'PACKAGE_CORE_REPAIR_REQUIRED' : 'PACKAGE_PAYLOAD_INCONSISTENT'
-      );
+      emit(record.id, state, code);
       for (const packageId of dependentQuarantines) {
         if (packageId !== record.id) emit(packageId, 'quarantined', 'PACKAGE_QUARANTINED');
       }
@@ -1094,7 +1164,15 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
     allEntries()
       .filter((entry) => !filter.type || entry.manifest.type === filter.type)
       .map(listingFor)
-      .filter((entry) => !filter.installedOnly || entry.state === 'installed')
+      .filter(
+        (entry) =>
+          !filter.installedOnly ||
+          entry.state === 'installed' ||
+          // Quarantined or failed non-core records stay listed so the person can remove or reinstall them.
+          (filter.includeUnhealthy === true &&
+            (entry.state === 'quarantined' || entry.state === 'failed' || entry.state === 'needs-download') &&
+            stateStore.get(entry.manifest.id)?.provenance?.scope !== 'core')
+      )
       .toSorted((left, right) => left.manifest.name.localeCompare(right.manifest.name));
 
   const refreshCatalog = (): Promise<PackageListing[]> => {
@@ -1378,7 +1456,7 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
     if ('error' in result) throw new PackageOperationError(result.error);
   };
 
-  const installArtifact = async (entry: PackageCatalogEntry): Promise<ArtifactInstallTransaction> => {
+    const installArtifact = async (entry: PackageCatalogEntry): Promise<ArtifactInstallTransaction> => {
     let sourceDirectory = entry.sourceDirectory;
     let downloadedSource: string | undefined;
     if (!sourceDirectory && entry.artifactUrl) {
@@ -1392,6 +1470,7 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
           verifiedArtifactBinding === undefined && deps.allowLocalArtifactUrls === true
             ? (deps.resolveArtifactUrl?.(entry.artifactUrl) ?? entry.artifactUrl)
             : entry.artifactUrl;
+                // Signed Store assets are always downloaded. No packaged fallback may silently reinstall an app.
         await downloadPackageArtifact(artifactUrl, downloadedSource, {
           expectedManifest: entry.manifest,
           trustedKeys,
@@ -1509,7 +1588,9 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
 
   const performInstall = async (
     id: string,
-    admission: PaidPackageActivationAdmission | undefined
+    admission: PaidPackageActivationAdmission | undefined,
+    /** A repair commits disabled so that its enable step runs the full activation admission. */
+    enableOnCommit = true
   ): Promise<PackageListing> => {
     const entry = entryFor(id);
     assertEntryNotRevoked(entry);
@@ -1583,7 +1664,7 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
             : {}),
         state: 'installed',
         delivery: entry.delivery,
-        enabled: true,
+        enabled: enableOnCommit,
         installedAt: existing?.installedAt ?? timestamp,
         updatedAt: timestamp,
         manifest: structuredClone(entry.manifest),
@@ -1599,7 +1680,9 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
         }
         verifyDependencies(entry);
         contributionRegistry.validate(record);
-        if (entry.delivery === 'downloaded-package') artifactTransaction = await installArtifact(entry);
+        if (entry.delivery === 'downloaded-package') {
+          artifactTransaction = await installArtifact(entry);
+        }
         await stateStore.save(record);
         durableStateCommitted = true;
         contributionRegistry.register(record);
@@ -1611,6 +1694,13 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
         });
         transientStates.delete(id);
         emit(id, 'installed');
+        emitRecordCommitted({
+          id,
+          kind: 'installed',
+          version: record.version,
+          trust: record.trust,
+          delivery: record.delivery,
+        });
         return listingFor(entry);
       } catch (error) {
         const rollbackTasks: Promise<unknown>[] = [artifactTransaction.rollback()];
@@ -1654,7 +1744,7 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
           rollbackErrors.push(stateError);
         }
         transientStates.delete(id);
-        emit(id, 'failed', failure.code);
+        emit(id, existing?.state === 'needs-download' ? 'needs-download' : 'failed', failure.code);
         if (rollbackErrors.length > 0) {
           const aggregateError = new AggregateError(
             [error, ...rollbackErrors],
@@ -1923,6 +2013,13 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
         );
         transientStates.delete(id);
         emit(id, 'available');
+        emitRecordCommitted({
+          id,
+          kind: 'removed',
+          version: installed.version,
+          trust: installed.trust,
+          delivery: installed.delivery,
+        });
         const removedListing = listingFor(entry);
         removedListings.set(id, structuredClone(removedListing));
         return removedListing;
@@ -1980,6 +2077,35 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
       }
     } finally {
       sandboxMutationLease?.release();
+    }
+  };
+
+  /**
+   * Manual repair of a Store package whose payload folder is missing. The install commits disabled, so the enable step is
+   * the only path that turns the package on, and it runs the full activation admission again. When that enable step fails,
+   * the install stays in place and the failure is recorded. A payload verification failure still quarantines, as before.
+   */
+  const performRedownload = async (
+    id: string,
+    options: PackageRedownloadOptions | undefined
+  ): Promise<PackageListing> => {
+    const record = stateStore.get(id);
+    if (!record || record.state !== 'needs-download' || !isRedownloadableStorePackage(record)) {
+      throw new Error(`Package ${id} has no missing Store payload to download again.`);
+    }
+    await performInstall(id, options?.admission, false);
+    if (options?.enable !== true) return listingFor(entryFor(id));
+    try {
+      return await performEnable(id, options.admission);
+    } catch (error) {
+      const current = stateStore.get(id);
+      if (current?.state === 'installed' && !current.enabled) {
+        const failure = toPackageOperationFailure(error, 'activation');
+        const message = error instanceof PackageOperationError ? failure.code : errorMessage(error);
+        await stateStore.save({ ...current, updatedAt: now(), lastError: message });
+        emit(id, 'installed', failure.code);
+      }
+      return listingFor(entryFor(id));
     }
   };
 
@@ -2066,6 +2192,7 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
     disable: (id) => runOperation(id, 'disabling', () => performDisable(id)),
     rollback: (id) => runOperation(id, 'rolling-back', () => performRollback(id)),
     uninstall: (id) => runOperation(id, 'uninstalling', () => performUninstall(id)),
+    redownloadPackage: (id, options) => runOperation(id, 'installing', () => performRedownload(id, options)),
     registerLocalPackage,
     reconcileLocalKeyRevocations: () => {
       const queued = mutationQueue.catch((): undefined => undefined).then(() => reconcileRevokedLocalKeys());
@@ -2078,6 +2205,12 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
     contributions: async () => contributionState(),
     readAsset,
     acquireVerifiedRuntimeEntry,
+    onRecordCommitted: (listener) => {
+      recordListeners.add(listener);
+      return () => {
+        recordListeners.delete(listener);
+      };
+    },
     onStateChanged: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

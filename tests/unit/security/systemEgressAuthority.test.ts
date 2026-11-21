@@ -45,7 +45,7 @@ describe('SystemEgressAuthority', () => {
 
   it('allows only canonical public Store catalog endpoints and pins packaged refreshes to the signed release', () => {
     const authority = createSystemEgressAuthority();
-    const pinnedCatalog = 'https://github.com/VNDT1625/OmniAgent/releases/download/tomni-store-v1/catalog.json';
+    const pinnedCatalog = 'https://github.com/VNDT1625/Tomny-Store/releases/download/tomni-store-v1/catalog.json';
 
     expect(
       authority.authorize({

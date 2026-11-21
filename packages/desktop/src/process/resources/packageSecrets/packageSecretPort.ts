@@ -36,6 +36,18 @@ const PROCESS_USE = { surface: 'secret-firewall', purpose: 'opaque-use' } as con
 /** Per package; the vault as a whole holds a few hundred sets. */
 export const MAX_OWN_SETS = 50;
 
+/**
+ * Removes one set from a package's OWN space and reports whether it did. Another package's set, a general app set and
+ * a session set are never touched, so a package cannot delete what it does not own. Used when a package rotates or
+ * revokes a key it created itself (the Blender pairing key, design 3.7).
+ */
+export const removeOwnPackageSecret = async (packageId: string, handle: string): Promise<boolean> => {
+  if (!shared) throw new Error('Package secrets are unavailable.');
+  const target = (await shared.vault.list()).find((item) => item.handle === handle);
+  if (target?.scope?.kind !== 'package' || target.scope.packageId !== packageId) return false;
+  return shared.vault.remove(handle);
+};
+
 /** The port of one package. Without Main's wiring every call fails closed or lists nothing. */
 export const getPackageSecretPort = (packageId: string): PackageSecretPort => ({
   async list() {

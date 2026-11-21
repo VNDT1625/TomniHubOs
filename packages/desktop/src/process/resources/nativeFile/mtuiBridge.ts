@@ -7,7 +7,7 @@
  */
 
 import { bridge } from '@office-ai/platform';
-import { spawn } from 'node:child_process';
+import { runOffMainProcess } from '@process/resources/nativeFile/offMainProcess';
 import * as fs from 'node:fs';
 import { dirname, isAbsolute, relative, resolve as resolvePath } from 'node:path';
 
@@ -188,45 +188,29 @@ function resolveProjectRootForPath(filePath: string): string {
   return dirname(absolute);
 }
 
-function spawnMtui(args: string[], options?: { cwd?: string; stdin?: string }): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const mtuiPath = resolveMtuiPath();
-    const child = spawn(mtuiPath, args, {
-      cwd: options?.cwd ?? getProjectRoot(),
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
-
-    let stdout = '';
-    let stderr = '';
-
-    child.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString();
-    });
-
-    child.stderr?.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-
-    child.on('close', (code) => {
-      if (code === 0) {
-        resolve(stdout);
-      } else {
-        reject(new MtuiCliError(stderr || stdout || `mtui exited with code ${code}`, stdout, stderr, code));
-      }
-    });
-
-    child.on('error', (err) => {
-      reject(new Error(`Failed to spawn mtui: ${err.message}`));
-    });
-
-    if (options?.stdin !== undefined) {
-      child.stdin?.end(options.stdin);
-    } else {
-      child.stdin?.end();
-    }
+/**
+ * Runs mtui in the worker-backed runner, so process creation never blocks the Electron main thread (a measured run
+ * blocked it for 3.4 s inside spawn). Resolves with stdout on exit code 0; otherwise rejects with MtuiCliError.
+ */
+async function spawnMtui(args: string[], options?: { cwd?: string; stdin?: string }): Promise<string> {
+  const result = await runOffMainProcess({
+    file: resolveMtuiPath(),
+    args,
+    cwd: options?.cwd ?? getProjectRoot(),
+    stdin: options?.stdin ?? '',
+    timeoutMs: MTUI_TIMEOUT_MS,
+    maxOutputBytes: MTUI_MAX_OUTPUT_BYTES,
   });
+  if (result.startError !== undefined) throw new Error(`Failed to spawn mtui: ${result.startError}`);
+  if (result.exitCode === 0 && !result.timedOut) return result.stdout;
+  const message = result.timedOut
+    ? `mtui timed out after ${MTUI_TIMEOUT_MS} ms`
+    : `mtui exited with code ${String(result.exitCode)}`;
+  throw new MtuiCliError(result.stderr || result.stdout || message, result.stdout, result.stderr, result.exitCode);
 }
+
+const MTUI_TIMEOUT_MS = 120_000;
+const MTUI_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 export function parseMtuiOutput(output: string, fallbackMessage = 'mtui returned invalid JSON'): MtuiResponse {
   try {

@@ -31,7 +31,8 @@
  * Process boundary: Main-process (Node.js / Electron) module.
  */
 
-import type { BrowserWindow } from 'electron';
+import { dialog, shell, type BrowserWindow } from 'electron';
+import { normalizeBrowserExternalUrl } from './browserControlServer';
 import { NativeFileGateway } from '@process/resources/nativeFileGateway';
 import { getResourceCoordinator } from '@process/resource/resourceCoordinator';
 import { getBrowserServices } from './browserBridge';
@@ -257,8 +258,28 @@ export const getBrowserControlDeps = (getWindow: () => BrowserWindow | null | un
     coordinator,
   });
 
-  cachedDeps = {
+    cachedDeps = {
     viewManager,
+    openExternalUrl: async (url) => {
+      const validatedUrl = normalizeBrowserExternalUrl(url);
+      const parent = getWindow();
+      const options = {
+        type: 'question' as const,
+        buttons: ['Open in browser', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+        title: 'External browser request',
+        message: 'Allow the agent to open this URL in your default browser?',
+        detail: validatedUrl,
+      };
+      const { response } = parent && !parent.isDestroyed()
+        ? await dialog.showMessageBox(parent, options)
+        : await dialog.showMessageBox(options);
+      if (response !== 0) return 'denied';
+      await shell.openExternal(validatedUrl);
+      return 'opened';
+    },
     createInput: (sink) => createHumanLikeInput({ sink }),
     pagePerception,
     mediaPipeline,

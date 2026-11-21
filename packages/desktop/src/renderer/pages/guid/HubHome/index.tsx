@@ -1,6 +1,8 @@
 import { ipcBridge } from '@/common';
 import { Bot, Cpu, FolderOpen, Paperclip, X } from 'lucide-react';
 import { rememberApprovedWorkspace } from '@/renderer/components/workspace';
+import { workspaceFolderName } from '@/renderer/components/workspace/workspaceFolderName';
+import { useDefaultWorkspace } from '@/renderer/hooks/system/useDefaultWorkspace';
 import { useSystemMetrics } from '@/renderer/pages/settings/ResourceSettings/system/useSystemMetrics';
 import type { HubActivityItem } from '@/common/types/agent/hubActivity';
 import type { Assistant } from '@/common/types/agent/assistantTypes';
@@ -90,6 +92,8 @@ const HubHome: React.FC<HubHomeProps> = ({
   );
   const [contextStarted, setContextStarted] = useState(false);
   const [choosingWorkspace, setChoosingWorkspace] = useState(false);
+  // With no chosen folder the chip names the folder new chats will actually start in (never a conversation id).
+  const { status: defaultWorkspace } = useDefaultWorkspace({ notify: true });
   const hasContext = contextStarted || Boolean(workspaceName?.trim()) || attachmentCount > 0 || activity.items.length > 0;
   const runningAgentCount = activity.items.filter((item) => item.kind === 'agent' && item.status === 'running').length;
   // A selected live tile owns the folder the rail is showing, so the chat input bar must show
@@ -255,10 +259,15 @@ const HubHome: React.FC<HubHomeProps> = ({
                 onClick={() => void chooseComposerWorkspace()}
                 disabled={choosingWorkspace}
                 aria-label={t('guid.hubHome.composerContext.changeWorkspace')}
-                title={composerRoot || t('guid.hubHome.composerContext.chooseWorkspace')}
+                title={composerRoot || defaultWorkspace?.path || t('guid.hubHome.composerContext.chooseWorkspace')}
               >
                 <FolderOpen size={15} strokeWidth={1.75} aria-hidden='true' />
-                <span>{composerWorkspace || t('guid.hubHome.composerContext.defaultWorkspace')}</span>
+                <span>
+                  {composerWorkspace ||
+                    (defaultWorkspace
+                      ? workspaceFolderName(defaultWorkspace.path)
+                      : t('guid.hubHome.composerContext.defaultWorkspace'))}
+                </span>
               </button>
               {composerRoot && (
                 <button

@@ -1,6 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { RealtimeNewsFeed } from './RealtimeNewsFeed';
+import { RealtimeSourceManager } from './RealtimeSourceManager';
+import { enabledNewsSources, readFollowedNewsSources, NEWS_SOURCES_CHANGED } from './services/newsSourceSettings';
 import { RealtimeArticleView } from './article/RealtimeArticleView';
 import { ArticleChatThread } from './article/ArticleChatThread';
 import { RealtimeSourceFocusView } from './focus/RealtimeSourceFocusView';
@@ -30,7 +32,14 @@ const RealtimePage: React.FC = () => {
   }, [source]);
   const [article, setArticle] = useState<NewsArticle | null>(null);
   const [initialQuestion, setInitialQuestion] = useState('');
-  const news = useRealtimeSource('news');
+  const [trackedSources, setTrackedSources] = useState(readFollowedNewsSources);
+  useEffect(() => {
+    const changed = (): void => setTrackedSources(readFollowedNewsSources());
+    window.addEventListener(NEWS_SOURCES_CHANGED, changed);
+    return () => window.removeEventListener(NEWS_SOURCES_CHANGED, changed);
+  }, []);
+  const newsSources = enabledNewsSources(trackedSources);
+  const news = useRealtimeSource('news', undefined, undefined, undefined, undefined, newsSources);
   const feedRef = useRef<HTMLDivElement>(null);
   const scrollPosition = useRef(0);
   useLayoutEffect(() => {
@@ -80,17 +89,23 @@ const RealtimePage: React.FC = () => {
     body: [] as string[],
     category: item.sourceLabel ?? 'RSS',
     publishedAt: item.publishedAt,
-    sources: item.url ? [{ label: item.sourceLabel ?? 'RSS', url: item.url }] : [],
+    sources: item.sources?.length
+      ? item.sources.map((citation) => ({ label: citation.label, url: citation.url }))
+      : item.url
+        ? [{ label: item.sourceLabel ?? 'RSS', url: item.url }]
+        : [],
     isDemo: false,
   }));
   return (
     <RealtimeNewsFeed
+      sourceManager={<RealtimeSourceManager sources={trackedSources} onChange={setTrackedSources} />}
+      noSourcesEnabled={newsSources.length === 0}
       articles={articles}
       status={news.status}
       updatedAt={news.updatedAt}
       error={news.error}
       scrollRef={feedRef}
-      onRefresh={() => void refreshRealtime('news', undefined, true)}
+      onRefresh={() => void refreshRealtime('news', undefined, true, undefined, undefined, undefined, newsSources)}
       onSelectArticle={(selected) => {
         scrollPosition.current = feedRef.current?.scrollTop ?? scrollPosition.current;
         setArticle(selected);

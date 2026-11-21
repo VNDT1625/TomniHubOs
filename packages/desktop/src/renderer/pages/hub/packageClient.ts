@@ -35,7 +35,6 @@ import type {
   PackageRuntimeSurfaceIdentity,
 } from '@/common/types/platform/electron';
 import { isElectronDesktop } from '@renderer/utils/platform';
-import { syncCompletedPackageMutation } from './cloudPackageLibrary';
 
 type ApiEnvelope<T> = {
   data?: T;
@@ -134,7 +133,7 @@ const mutatePackageOverHttp = async (
   });
 };
 
-const mutatePackageAndSync = async (
+const mutatePackage = async (
   action: PackageMutationAction,
   id: string,
   permissionConsentId?: string
@@ -143,15 +142,8 @@ const mutatePackageAndSync = async (
   const listing = isElectronDesktop()
     ? await mutatePackageOverDesktop(action, id, permissionConsentId)
     : await mutatePackageOverHttp(action, id, permissionConsentId);
+  // Account library reporting happens in Main after the disk commit (design 4.6). The renderer sends nothing.
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('tomni-packages-changed'));
-  if (action === 'install' || action === 'uninstall') {
-    try {
-      await syncCompletedPackageMutation(action, listing);
-    } catch {
-      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('tomni-package-cloud-sync-failed'));
-      // Remote account sync must not invalidate a completed local disk mutation.
-    }
-  }
   return listing;
 };
 
@@ -229,11 +221,11 @@ export const packageClient = {
     return api.approvePermissionConsent({ challengeId, confirmed: true });
   },
     install: (id: string, permissionConsentId?: string): Promise<PackageListing> =>
-    mutatePackageAndSync('install', id, permissionConsentId),
-  uninstall: (id: string): Promise<PackageListing> => mutatePackageAndSync('uninstall', id),
-  enable: (id: string): Promise<PackageListing> => mutatePackageAndSync('enable', id),
-  disable: (id: string): Promise<PackageListing> => mutatePackageAndSync('disable', id),
-  rollback: (id: string): Promise<PackageListing> => mutatePackageAndSync('rollback', id),
+    mutatePackage('install', id, permissionConsentId),
+  uninstall: (id: string): Promise<PackageListing> => mutatePackage('uninstall', id),
+  enable: (id: string): Promise<PackageListing> => mutatePackage('enable', id),
+  disable: (id: string): Promise<PackageListing> => mutatePackage('disable', id),
+  rollback: (id: string): Promise<PackageListing> => mutatePackage('rollback', id),
   openRuntime: async (packageId: string, runtimeId: string, surface: PackageRuntimeSurfaceIdentity): Promise<void> => {
     if (!isElectronDesktop()) {
       await request(`/api/packages/${encodeURIComponent(packageId)}/runtime/open`, {

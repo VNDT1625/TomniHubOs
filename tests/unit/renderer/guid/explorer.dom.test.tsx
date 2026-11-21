@@ -735,13 +735,17 @@ describe('human Explorer renderer', () => {
     );
   });
 
-  it('routes opening and deletion through native actions', async () => {
+    it('opens files through the guarded Quick View bridge and still deletes through native actions', async () => {
+    const openFromExplorer = vi.fn().mockResolvedValue({ ok: true, data: { viewId: 'view-1', name: 'a.txt' } });
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: { explorer: api, fileViewer: { openFromExplorer } },
+    });
     render(<HubExplorer onFocusDirectory={() => undefined} />);
     const file = await screen.findByRole('option', { name: 'a.txt' });
     fireEvent.doubleClick(file);
-    await waitFor(() =>
-      expect(api.action).toHaveBeenCalledWith({ sessionId: 'session-a', operation: 'open', paths: ['a.txt'] })
-    );
+    await waitFor(() => expect(openFromExplorer).toHaveBeenCalledWith({ sessionId: 'session-a', relativePath: 'a.txt' }));
+    expect(api.action).not.toHaveBeenCalledWith({ sessionId: 'session-a', operation: 'open', paths: ['a.txt'] });
     await waitFor(() => expect(screen.getByTestId('hub-explorer').getAttribute('aria-busy')).toBe('false'));
     fireEvent.click(screen.getByRole('option', { name: 'a.txt' }));
     await waitFor(() =>

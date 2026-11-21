@@ -13,10 +13,10 @@
 "assistantSessionCounts": "{{skills}} kỹ năng · {{plugins}} plugin · {{hooks}} hook",
   "assistantSessionNotApplied": "Một số mục của trợ lý này chưa được bật nên chưa được áp dụng.",
   
-"assistantPickerButton": "Trợ lý",
-  "assistantPickerTitle": "Chọn trợ lý",
-  "assistantPickerCreate": "Tạo trợ lý",
-  "assistantPickerNone": "Không dùng trợ lý",
+"assistantPickerButton": "Nhân vật",
+  "assistantPickerTitle": "Chọn nhân vật",
+  "assistantPickerCreate": "Tạo nhân vật",
+  "assistantPickerNone": "Không dùng nhân vật",
   
 "agentFallbackNotice": "{{original}} không khả dụng, đang dùng {{fallback}} thay thế.",
   "noAgentAvailable": "Không có tác nhân chính nào khả dụng. Vui lòng đăng nhập Google hoặc cài Claude/Codex CLI. Đến cài đặt?",
@@ -427,7 +427,10 @@
       "reinstall": "Cài đặt lại",
       "updateAvailable": "Có bản cập nhật",
       "incompatible": "Không tương thích",
-      "quarantined": "Không vượt qua kiểm tra bảo mật",
+      "needsDownload": "Cần tải lại",
+      "redownload": "Tải lại từ Store",
+      
+"quarantined": "Không vượt qua kiểm tra bảo mật",
       "removeTitle": "Gỡ {{name}}?",
       "removeDescription": "Package đã tải và các tệp cục bộ của nó sẽ bị xóa khỏi thiết bị này.",
       "empty": "Không có package phù hợp. Hãy làm mới catalog hoặc thay đổi nội dung tìm kiếm.",
@@ -654,13 +657,143 @@
           }
         },
 
-        "connections": {
+        "connectors": {
+          "title": "Thiết lập trình kết nối",
+          "intro": "Làm theo các bước sau để kết nối {{name}}. Nhấn Kết nối để thiết lập tự động có hướng dẫn, hoặc tự làm từng bước.",
+          "unavailable": "Không thể thiết lập trình kết nối ở đây.",
+          "failed": "Không đọc được trạng thái thiết lập ({{code}}).",
+          "recheck": "Kiểm tra lại",
+          "command": "Lệnh sẽ được chạy",
+          "fixedSettings": "Thiết lập cố định (không phải bí mật)",
+          "localPort": "Cổng cục bộ (chỉ trên máy này)",
+          "riskTitle": "Trình kết nối này có thể chạy mã với quyền của bạn",
+          "riskBody": "Mã chạy trong Blender với tệp và quyền của bạn. Hãy lưu công việc trước và cân nhắc dùng bản sao của dự án. Dự án Blender khuyên dùng máy ảo hoặc máy không chứa dữ liệu nhạy cảm.",
+          "appCandidates": "Tìm thấy {{count}} bản cài đặt. Hãy liên kết một bản bằng nút điều khiển ứng dụng ở trên.",
+          "step": {
+            "detectApp": "Tìm Blender",
+            "checkRunner": "Kiểm tra trình chạy uv",
+            "installAddon": "Cài add-on trong Blender",
+            "startServer": "Khởi động máy chủ của add-on",
+            "verify": "Xác minh kết nối",
+            "keys": "Khóa tùy chọn"
+          },
+          "state": {
+            "done": "Xong",
+            "todo": "Cần làm",
+            "blocked": "Bị chặn",
+            "unknown": "Chưa kiểm tra"
+          },
+          "hint": {
+            "appFoundLinkNeeded": "Đã tìm thấy Blender. Hãy liên kết tệp thực thi trong phần điều khiển ứng dụng.",
+            "appNotFound": "Không tìm thấy Blender. Hãy cài đặt hoặc chọn tệp thực thi của nó.",
+            "runnerMissing": "Không tìm thấy uvx. Hãy cài uv từ trang chính thức; Tomny sẽ không cài giúp bạn.",
+            "addonVerifiedInstallNeeded": "Tệp add-on khớp với mã băm đã ký. Trong Blender, mở Edit > Preferences > Add-ons > Install..., chọn tệp này rồi bật nó.",
+            "addonNotPinned": "Gói này chưa có tệp add-on đã xác minh. Đừng cài add-on từ nguồn khác.",
+            "addonMissing": "Gói thiếu tệp add-on.",
+            "addonTooLarge": "Tệp add-on lớn hơn mức cho phép.",
+            "addonHashMismatch": "Tệp add-on không khớp với mã băm đã ký. Đừng cài nó.",
+            "portClosed": "Không có gì phản hồi ở cổng này. Nhấn Kết nối, hoặc trong Blender nhấn N, mở tab MCP for Blender và nhấn Start.",
+            "connectionOff": "Hãy bật kết nối trước.",
+            "identityUnchecked": "Có thứ gì đó phản hồi ở cổng này, nhưng Tomny chưa xác nhận đó là add-on.",
+            "optional": "Chỉ cần cho dịch vụ tài nguyên hoặc AI. Bạn có thể bỏ qua."
+          },
+          "addon": {
+            "file": "Tệp add-on",
+            "install": "Chọn tệp này trong Blender: Edit > Preferences > Add-ons > Install...",
+            "reveal": "Hiện tệp"
+          },
+          "serverStart": "Nhấn Kết nối thì Tomny sẽ mở Blender và add-on tự khởi động máy chủ. Làm thủ công: trong Blender nhấn N ở khung nhìn 3D, mở tab MCP for Blender và nhấn Start.",
+          "probe": "Kiểm tra cổng",
+          "exposed": "Cổng này cũng phản hồi trên địa chỉ mạng. Hãy dừng máy chủ và kiểm tra cài đặt add-on.",
+          "reachable": "Cổng {{port}} phản hồi trên 127.0.0.1.",
+          "connect": {
+            "button": "Kết nối",
+            "checking": "Đang kiểm tra máy tính này...",
+            "starting": "Đang bắt đầu...",
+            "cancel": "Hủy",
+            "continue": "Tiếp tục",
+            "stop": "Dừng",
+            "close": "Đóng",
+            "error": "Không thể chạy kết nối ({{code}}).",
+            "success": "Đã kết nối. Blender {{version}} đã phản hồi là MCP for Blender. Tiếp theo, hãy bật kết nối trong danh sách kết nối để agent dùng được. Mã lệnh vẫn cần bạn duyệt mỗi lần.",
+            "dialog": {
+              "title": "Kết nối {{name}}",
+              "intro": "Khi bạn nhấn Tiếp tục, Tomny sẽ làm các việc sau trên máy này mà không hỏi lại. Nhấn Hủy thì không có gì thay đổi.",
+              "blender": "Dùng Blender {{version}} tại {{path}}.",
+              "download": "Tải về (nếu chưa có trong bộ nhớ đệm) gói máy chủ đã ghim {{package}} từ kho gói Python (PyPI) thông qua uv. Không tải thêm gì khác.",
+              "install": "Ghi add-on đã ghim {{version}} (sha256 {{hash}}, được kiểm tra trước và sau khi sao chép) vào thư mục add-on của Blender: {{folder}}. Tệp cũ khác ở đó sẽ được giữ lại dưới dạng bản sao .bak.",
+              "installCurrent": "Add-on đã ghim {{version}} (sha256 {{hash}}) đã có trong {{folder}}; nó sẽ được kiểm tra lại.",
+              "enable": "Chạy Blender một lần ở chế độ nền để bật add-on và lưu tùy chọn của Blender.",
+              "start": "Mở Blender như một cửa sổ bình thường. Add-on sẽ tự khởi động máy chủ cục bộ của nó.",
+              "port": "Mở cổng cục bộ 127.0.0.1:{{port}}. Chỉ máy này truy cập được, nhưng cổng không có mật khẩu: mọi chương trình trên máy này đều dùng được khi Blender đang mở.",
+              "portBusy": "Đã có thứ gì đó phản hồi ở cổng {{port}}. Tomny sẽ hỏi nó là gì (chỉ đọc) và sẽ dừng nếu đó không phải add-on đã ghim.",
+              "consent": "Sau đó bạn chỉ được hỏi lại khi agent muốn chạy mã hoặc thay đổi cảnh: mã luôn cần bạn duyệt mỗi lần."
+            },
+            "step": {
+              "check": "Kiểm tra Blender, cổng và tệp đã ghim",
+              "download": "Tải gói máy chủ đã ghim",
+              "installAddon": "Cài add-on đã ghim",
+              "enableAddon": "Bật add-on",
+              "startServer": "Mở Blender và máy chủ cục bộ",
+              "verify": "Xác minh kết nối"
+            },
+            "state": {
+              "pending": "Đang chờ",
+              "running": "Đang chạy",
+              "done": "Xong",
+              "skipped": "Bỏ qua",
+              "failed": "Lỗi"
+            },
+            "failure": {
+              "runnerMissing": "Không tìm thấy uvx. Hãy cài uv từ trang chính thức (Tomny không cài giúp), rồi nhấn Kết nối lại.",
+              "blenderNotFound": "Không tìm thấy Blender. Hãy cài Blender 3.1 trở lên hoặc liên kết tệp thực thi ở phần điều khiển ứng dụng phía trên, rồi thử lại.",
+              "blenderTooOld": "Blender này cũ hơn bản 3.1 mà add-on cần. Hãy cài Blender mới hơn rồi thử lại.",
+              "blenderRunning": "Blender đang mở nên không thể bật add-on một cách an toàn. Hãy đóng Blender rồi nhấn Kết nối lại. Làm thủ công: trong Blender mở Edit > Preferences > Add-ons, cài blender_mcp.py (nút Hiện tệp) rồi bật nó.",
+              "addonUnverified": "Tệp add-on trong gói này không khớp mã băm đã ký hoặc bị thiếu. Đừng cài add-on từ nơi khác; hãy cài lại gói.",
+              "downloadFailed": "Không tải được gói máy chủ đã ghim. Hãy kiểm tra kết nối mạng và uv rồi thử lại. Làm thủ công: chạy một lần lệnh hiển thị trong bảng trình kết nối ở terminal.",
+              "installFailed": "Không ghi được add-on vào Blender. Làm thủ công: trong Blender chọn Edit > Preferences > Add-ons > Install..., chọn tệp ở nút Hiện tệp rồi bật nó.",
+              "enableFailed": "Add-on chưa được bật. Nếu phiên bản Blender này chưa từng được mở, hãy mở một lần và chọn thiết lập. Sau đó bật MCP for Blender trong Edit > Preferences > Add-ons.",
+              "startFailed": "Blender không khởi động hoặc máy chủ không phản hồi kịp. Hãy tự mở Blender, nhấn N ở khung nhìn 3D, mở tab MCP for Blender và nhấn Start.",
+              "portBusy": "Một chương trình khác đang dùng cổng này và nó không phải add-on đã ghim. Hãy đóng nó (ví dụ một Blender khác có add-on khác) rồi thử lại.",
+              "portExposed": "Cổng này cũng phản hồi trên địa chỉ mạng nên không chỉ cục bộ. Hãy dừng máy chủ trong Blender và đừng tiếp tục.",
+              "identityFailed": "Chương trình ở cổng không tự nhận là add-on MCP for Blender đã ghim. Trong Blender nhấn N và kiểm tra tab MCP for Blender xem máy chủ đã chạy chưa.",
+              "cancelled": "Đã dừng. Sau đó không có gì bị thay đổi thêm. Cửa sổ Blender đã mở vẫn giữ nguyên.",
+              "unexpected": "Có sự cố không mong đợi. Hãy thử lại; nếu lặp lại, dùng các bước thủ công trong bảng trình kết nối."
+            }
+          },
+          "session": {
+            "label": "Cho phép chạy mã trong cuộc trò chuyện này",
+            "hint": "Cho phép agent xin chạy Python trong Blender. Mỗi lần chạy vẫn cần bạn duyệt, tác vụ đã lên lịch không bao giờ chạy được mã, và công tắc này tự tắt khi đóng ứng dụng.",
+            "failed": "Không đổi được thiết lập ({{code}})."
+          }
+        },
+        
+"connections": {
 
       "autoStart": "Tự bật khi mở lại ứng dụng",
       "autoStartHint": "Tắt thì kết nối chạy mã chỉ bật trong phiên này và tắt khi thoát ứng dụng.",
       "activationTitle": "Duyệt kết nối của gói mới cài",
       "activationMessage": "Gói {{package}} có {{total}} kết nối chạy mã. Bật các kết nối này trên máy bạn? Chọn Hủy để giữ tắt.",
-      "chooseExecutable": "Chọn tệp thực thi",
+      "serviceActiveTitle": "Dịch vụ của gói",
+      "serviceHideLogs": "Ẩn nhật ký",
+      "serviceLogLabel": "Đầu ra của {{name}}",
+      "serviceLogs": "Nhật ký",
+      "serviceNoLogs": "Chưa có đầu ra.",
+      "serviceStart": "Chạy",
+      "serviceStartFailed": "Không thể chạy. Mở nhật ký để xem lý do.",
+      "serviceState": {
+        "error": "Dừng do lỗi",
+        "running": "Đang chạy",
+        "starting": "Đang khởi động",
+        "stopped": "Chưa chạy"
+      },
+      "serviceStop": "Dừng",
+      "serviceStopNamed": "Dừng {{name}}",
+      "serviceTurnOnFirst": "Hãy bật trước. Bạn sẽ thấy chính xác nó chạy gì trước khi có thể khởi động.",
+      "serviceUnsupported": "Máy này chưa chạy được. Kiểm tra đã cài Docker hoặc chương trình cần thiết.",
+      
+
+"chooseExecutable": "Chọn tệp thực thi",
       "downloadApp": "Trang tải ứng dụng",
       "openApp": "Mở ứng dụng",
 
@@ -706,6 +839,30 @@
 "confirmEnable": "Bật \"{{title}}\" của gói {{package}}? Kết nối này có thể chạy mã trên máy bạn. Xem kỹ chi tiết bên dưới trước khi cho phép."
     },
     "secrets": {
+
+      "placeholder": {
+        "title": "Giá trị đã che trong cuộc trò chuyện này",
+        "hint": "Giá trị chỉ nằm trong bộ nhớ của app. Bảng chỉ hiện tên và loại, không hiện giá trị.",
+        "empty": "Chưa có giá trị nào bị che trong cuộc trò chuyện này.",
+        "colName": "Tên",
+        "colType": "Loại",
+        "colState": "Trạng thái",
+        "colActions": "Thao tác",
+        "stateMasked": "Đang che",
+        "stateForgotten": "Đã quên",
+        "rename": "Đổi tên",
+        "renameLabel": "Tên mới",
+        "renameSave": "Lưu tên",
+        "renameInvalid": "Tên chỉ gồm chữ, số, dấu cách, _ . - và tối đa 40 ký tự.",
+        "forget": "Quên giá trị",
+        "confirmForget": "Quên giá trị này? Giá trị bị xóa khỏi cuộc trò chuyện và không thể khôi phục.",
+        "saveToVault": "Lưu vào két",
+        "saveToVaultDisabled": "Cần thiết lập Két khóa cục bộ trước khi lưu.",
+        "reveal": "Xem giá trị",
+        "revealDisabled": "Xem giá trị cần mật khẩu cấp 2 của Két khóa cục bộ. Chưa thiết lập nên chưa dùng được.",
+        "loadError": "Chưa tải được danh sách giá trị đã che.",
+        "actionError": "Chưa cập nhật được giá trị này. Thử lại."
+      },
       "title": "Khóa bí mật",
       "titleSession": "Khóa tạm cho phiên này",
       "titleCompany": "Khóa bí mật của công ty",
@@ -896,6 +1053,16 @@
         "BUSY": "Một thao tác tệp khác đang chạy",
         "AUDIT_FAILED": "Không thể lưu biên nhận thao tác"
       }
+    },
+    "sync": {
+      "suggestTitle": "Tải các ứng dụng còn thiếu?",
+      "suggestDescription": "{{count}} ứng dụng trong tài khoản chưa có trên máy này.",
+      "suggestConfirm": "Tải ứng dụng đã chọn",
+      "suggestDecline": "Không tải",
+      "extrasNotice": "{{count}} ứng dụng khác trên máy này chưa có trong danh sách tài khoản.",
+      "queuedOffline": "Chưa đồng bộ danh sách ứng dụng. Sẽ thử lại khi có mạng.",
+      "entitlementNeeded": "Cần xác minh quyền mua để tải {{name}}.",
+      "uninstallNotice": "Gỡ {{name}}? Ứng dụng sẽ không tự tải lại. Bạn có thể tải lại từ Store bất cứ lúc nào."
     },
     "layout": {
             "startAgent": "Bắt đầu agent mới",

@@ -37,6 +37,22 @@ describe('useGuidInput — ELECTRON-1K6', () => {
     expect(result.current.dir).toBe('/Users/me/projects/my-project');
   });
 
+    it('preserves Main-issued clipboard preview IDs and cleans them when the chip is removed', () => {
+    const { result } = renderHook(() => useGuidInput({ locationState: null }));
+    act(() => {
+      result.current.handleFilesPasted([
+        { path: '/tmp/pasted.png', name: 'pasted.png', size: 1234,
+          type: 'image/png', lastModified: 1, attachmentId: 'main-staged-preview-1' },
+      ]);
+    });
+    expect(result.current.attachmentQuickViewIds).toEqual({
+      '/tmp/pasted.png': 'main-staged-preview-1',
+    });
+    expect(result.current.attachmentReferences[0].attachmentKey).toBe('/tmp/pasted.png');
+    act(() => result.current.removeAttachmentReference(result.current.attachmentReferences[0].id));
+    expect(result.current.attachmentQuickViewIds).toEqual({});
+  });
+
   it('handleFilesUploaded also preserves the selected workspace dir', () => {
     const { result } = renderHook(() => useGuidInput({ locationState: null }));
 
@@ -137,6 +153,25 @@ describe('useGuidInput — ELECTRON-1K6', () => {
     ], 'C:\\work'));
     expect(result.current.attachmentReferences).toHaveLength(1);
     expect(result.current.workspaceReferences).toHaveLength(1);
+  });
+
+    it('places the caret after the last inserted file or Explorer reference, including multi-selection', () => {
+    const { result } = renderHook(() => useGuidInput({ locationState: null }));
+    act(() => {
+      result.current.setInput('Check ');
+      result.current.setAttachmentCaret(6);
+      result.current.handleFilesUploaded(['/tmp/one.md', '/tmp/two.txt']);
+    });
+    expect(result.current.attachmentCaret).toBe(result.current.input.length);
+    act(() => {
+      result.current.setAttachmentCaret(result.current.input.length);
+      result.current.handleExplorerReferencesAdded([
+        { relativePath: 'readme.md', kind: 'file' },
+        { relativePath: 'docs', kind: 'directory' },
+      ]);
+    });
+    expect(result.current.attachmentCaret).toBe(result.current.input.length);
+    expect(result.current.attachmentReferences).toHaveLength(4);
   });
 
   it('removes uploaded-file inventory after deleting the last token, retaining repeated placements', () => {

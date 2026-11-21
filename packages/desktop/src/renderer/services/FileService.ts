@@ -175,6 +175,8 @@ export const allSupportedExts = [...imageExts, ...documentExts, ...textExts];
 
 // 文件元数据接口
 export interface FileMetadata {
+  /** Main-issued quick-view capability, available on native pasted images. */
+  attachmentId?: string;
   name: string;
   path: string;
   size: number;

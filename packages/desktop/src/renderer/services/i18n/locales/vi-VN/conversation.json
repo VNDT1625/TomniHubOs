@@ -1,5 +1,59 @@
 {
-  "pipeline": {
+  "cliCommands": {
+        "clearComplete": "Đã xóa lịch sử hội thoại và đặt lại phiên CLI",
+    "clearDescription": "Xóa hội thoại này và khởi tạo lại phiên CLI"
+  },
+  "securityConfirm": {
+    "title": "Xác nhận trước khi gửi",
+    "reason": {
+      "financial_transfer": "Tin nhắn có thông tin tài khoản hoặc giao dịch tài chính.",
+      "secret_egress_third_party": "Tin nhắn có khóa bí mật sẽ được gửi tới dịch vụ bên ngoài.",
+      "destructive_action": "Tin nhắn yêu cầu xóa hoặc thao tác không thể hoàn tác.",
+      "injection_paraphrase": "Tin nhắn có thể đang cố ghi đè hướng dẫn của trợ lý."
+    },
+    "hint": "Giá trị thật không hiển thị ở đây. Chỉ thấy nội dung đã che.",
+    "previewLabel": "Nội dung sẽ gửi",
+    "selectHint": "Chọn chữ trong nội dung để che thêm một đoạn.",
+    "markSelection": "Che đoạn đã chọn",
+    "invalidSelection": "Không thể che đoạn này. Chỉ chọn chữ thường, không chọn nhãn đã che.",
+    "pendingChip": "Đoạn thêm {{index}}",
+    "removePending": "Bỏ đoạn thêm {{index}}",
+    "secretChip": "{{label}} · {{type}}",
+    "choice": {
+      "sendMasked": "Gửi bản đã che",
+      "editSpans": "Gửi với đoạn đã che thêm",
+      "cancel": "Hủy gửi"
+    },
+    "close": "Đóng",
+    "type": {
+      "password": "Mật khẩu",
+      "api_key": "API key",
+      "token": "Token",
+      "bank_account": "Số tài khoản",
+      "id_number": "Số giấy tờ",
+      "phone": "Số điện thoại",
+      "private_key": "Khóa riêng",
+      "connection_string": "Chuỗi kết nối",
+      "other": "Khác"
+    },
+    "errors": {
+      "denied": "Cửa sổ này không xác nhận được tin nhắn. Tin nhắn chưa được gửi.",
+      "invalidRequest": "Lựa chọn không hợp lệ. Thử lại.",
+      "noPending": "Yêu cầu xác nhận đã hết hạn hoặc đã được xử lý. Tin nhắn chưa được gửi.",
+      "reviewFailed": "Không kiểm tra lại được nội dung đã che. Tin nhắn chưa được gửi.",
+      "resumeFailed": "Gửi thất bại sau khi xác nhận. Nội dung đã được đưa lại vào ô nhập.",
+      "pendingOther": "Có tin nhắn trước đó đang chờ bạn xác nhận.",
+      "unavailable": "Không tìm thấy nội dung cần xác nhận. Tin nhắn chưa được gửi."
+    },
+    "expired": "Quá 5 phút chưa có lựa chọn nên tin nhắn đã bị hủy. Nội dung được giữ lại trong ô nhập."
+  },
+  "securityNotice": {
+    "masked": "Đã che {{count}} đoạn · Xem hoặc sửa",
+    "lowEntropy": "Giữ nguyên {{count}} giá trị ngắn trong code",
+    "dropped": "Đã bỏ một phần ngữ cảnh chưa kiểm tra được"
+  },
+  
+"pipeline": {
     "title": "Dây chuyền chat",
     "button": "Dây chuyền",
     "buttonTooltip": "Dây chuyền chat: {{count}} chặng đang bật",
@@ -311,7 +365,8 @@
     "edit": "Chỉnh sửa",
     "cancelEdit": "Hủy",
     "saveEdit": "Lưu",
-    "remove": "Gỡ bỏ"
+    "remove": "Gỡ bỏ",
+    "sendNow": "Gửi ngay"
   },
   "agentError": {
     "autoRetry": {
@@ -352,6 +407,23 @@
     "skillCount": "{{count}} kỹ năng",
     "viewSkill": "Xem",
     "back": "Quay lại",
+    "addConnector": "Thêm kết nối",
+    "addFilesOrPhotos": "Thêm tệp hoặc ảnh",
+
+    "characterLabel": "Nhân vật",
+    "characterNone": "Không dùng nhân vật",
+    "characterCreate": "Tạo nhân vật",
+    "characterEmpty": "Chưa có nhân vật nào",
+    "addFolder": "Thêm thư mục",
+    "browsePlugins": "Khám phá plugin",
+    "connectors": "Kết nối",
+    "connectorsEmpty": "Chưa có kết nối nào",
+    "manageConnectors": "Quản lý kết nối",
+    "managePlugins": "Quản lý plugin",
+    "pluginNoItems": "Plugin này chưa có kỹ năng, hook hay kết nối",
+    "pluginSwitch": "Bật hoặc tắt plugin",
+    "pluginsEmpty": "Chưa cài plugin nào",
+    "slashCommands": "Lệnh slash",
     "skillSourcePackage": "Gói: {{name}}",
     "skillSourceStandalone": "Do bạn thêm hoặc có sẵn",
     "skillDocNotFound": "Không còn tệp kỹ năng này.",

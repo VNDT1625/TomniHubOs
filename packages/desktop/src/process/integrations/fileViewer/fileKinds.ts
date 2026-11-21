@@ -71,7 +71,9 @@ const CODE_LANGUAGE: Readonly<Record<string, string>> = {
 const EXTERNAL_OPEN = new Set([
   ...MARKDOWN,
   ...Object.keys(IMAGE_MIME),
-  '.pdf',
+    '.pdf',
+  // Office documents are data, not executables; they can be handed to an OS-registered app.
+  '.docx', '.doc', '.xlsx', '.xls', '.pptx', '.ppt', '.odt', '.ods', '.odp',
   '.txt',
   '.log',
   '.csv',

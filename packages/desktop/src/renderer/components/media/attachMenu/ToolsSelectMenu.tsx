@@ -14,7 +14,7 @@ import React, { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import useSWR from 'swr';
 import { AutoSelectRow } from './AutoSelectRow';
-import { HookMenuList, useActiveHookRows } from './HookColumn';
+import { HookMenuList, countHookMenuEntries, useActiveHookRows } from './HookColumn';
 import { useEnableInstalledPlugin, useInstalledPlugins } from './useInstalledPlugins';
 import { MenuItem } from './AttachMenuItem';
 import { PluginGroup } from './PluginGroup';
@@ -386,7 +386,7 @@ const ToolsSelectPanel: React.FC<PanelProps> = ({
             <div className='px-6px'>
               <MenuItem
                 icon={<Link theme='outline' size={15} strokeWidth={2.5} />}
-                label={`${t('conversation.attachMenu.hookLabel', { defaultValue: 'Hook' })} (${hookRows.length})`}
+                label={`${t('conversation.attachMenu.hookLabel', { defaultValue: 'Hook' })} (${countHookMenuEntries(hookRows)})`}
                 suffix={<Right theme='outline' size={12} strokeWidth={3} style={{ color: '#c9cdd4' }} />}
                 active={category === 'hooks'}
                 onClick={() => onCategory('hooks')}

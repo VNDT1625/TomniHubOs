@@ -30,6 +30,28 @@ export {
   ADAPTER_SCHEMA_VERSION,
   ADAPTER_SOURCE_DIRECTORY,
 } from './primitives';
+
+export {
+  CONNECTOR_SETUP_STEPS,
+  CONNECTOR_TOOL_CLASSES,
+  LOOPBACK_MCP_HOST,
+  connectorLaunchProblem,
+  fixedEnvNameProblem,
+  isFixedEnvValue,
+  isLoopbackMcpUrl,
+  loopbackMcpPort,
+  loopbackMcpProblem,
+  sourceScriptProblem,
+  toolClassRank,
+  unpinnedLaunchProblem,
+  type ConnectorAddon,
+  type ConnectorMetadata,
+  type ConnectorSetupStep,
+  type ConnectorToolClass,
+  type FixedEnvEntry,
+  type ToolClassDeclaration,
+} from './connector';
+
 export {
   ADAPTER_CONNECTION_KINDS,
   ADAPTER_HOOK_EVENTS,

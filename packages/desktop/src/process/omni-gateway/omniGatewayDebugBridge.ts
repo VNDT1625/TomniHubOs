@@ -35,11 +35,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import * as path from 'node:path';
 import type { IdeMcpService } from '@package-apps/ide/process/mcp/ideServer';
 import { buildOmniBootstrapResult } from './omniBootstrap';
-import { OMNI_IDE_BASE_ALLOWLIST, OMNI_IDE_DANGEROUS_TOOLS } from './omniIdeAllowlist';
-import { OMNI_IDE_SERVER_INSTRUCTIONS } from './omniGatewayProfile';
+
 import type { OmniGatewayTokenStore } from './omniGatewayExternalToken';
 import type { OmniGatewayState } from './omniGatewayState';
-import { loadProjectRules } from '@package-apps/ide/process/workspace/rulesLoader';
 
 /** Inputs to {@link createOmniDebugBridge}. */
 export type OmniDebugBridgeDeps = {
@@ -146,33 +144,26 @@ export const createOmniDebugBridge = (deps: OmniDebugBridgeDeps): OmniDebugBridg
           });
           return;
         case 'bootstrap': {
-          const planningEnabled = url.searchParams.get('planningEnabled') === 'true';
-          const rules = await loadProjectRules(deps.rootPath).catch(() => [] as string[]);
           const result = buildOmniBootstrapResult({
             rootPath: deps.rootPath,
-            rules,
-            planningEnabled,
-            allowDangerous: false, // debug plane never advertises dangerous tools
-            baseAllowlist: OMNI_IDE_BASE_ALLOWLIST,
-            dangerousTools: OMNI_IDE_DANGEROUS_TOOLS,
-            serverInstructions: OMNI_IDE_SERVER_INSTRUCTIONS,
+            allowDangerous: false,
             sessionTtlMs: deps.sessionTtlMs,
             state: deps.state,
           });
-          // The Debug Bridge exposes the same allowlist the MCP plane does —
-          // see `availableDebugTools` for the URL-callable subset (browsers
-          // can't invoke MCP tools directly); the full list is informational
-          // so the caller can fall back to the MCP endpoint when it has one.
+          // Web Debug bootstrap is also compact. Browser clients may use the
+          // MCP endpoint for full schemas; this GET bridge stays read-only.
+
           sendJson(res, 200, {
             ok: true,
             sessionId: result.sessionId,
             workspace: result.workspace,
-            activeGuide: result.activeGuide,
+            mode: result.mode,
+            guide: result.guide,
             availableDebugTools: OMNI_DEBUG_TOOLS,
             mcpEndpoint: deps.getMcpEndpoint(),
-            tools: result.tools,
+
             policy: result.policy,
-            serverInstructions: result.serverInstructions,
+
             note: 'Web Access bootstrap — token stays valid until you disable Web Access.',
           });
           return;

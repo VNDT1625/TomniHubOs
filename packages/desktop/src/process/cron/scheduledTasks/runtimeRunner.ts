@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { connectorConsentStore } from '@process/connectors/consent';
 import type { CoreScheduleRunInput, CoreScheduleRunner } from './types';
 
 export type ScheduledCoreRuntimeEvent = {
@@ -89,10 +90,13 @@ export const scopeAllowsTool = (scopes: readonly string[], tool: string): boolea
 export const createScheduledCoreRuntimeRunner = (port: ScheduledCoreRuntimePort): CoreScheduleRunner => ({
   run(input: CoreScheduleRunInput): Promise<void> {
     return new Promise((resolve, reject) => {
+      // An unattended run: connector tools that run code or delete data are refused for as long as it lasts.
+      const endAutomation = connectorConsentStore.beginAutomationRun(input.runId);
       let settled = false;
       const finish = (error?: Error): void => {
         if (settled) return;
         settled = true;
+        endAutomation();
         input.signal.removeEventListener('abort', abort);
         unsubscribe();
         if (error) reject(error);

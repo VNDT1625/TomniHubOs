@@ -11,7 +11,7 @@ import { normalizeProductId, parseLinkedMicrosoftAppRecord } from './validation'
 
 const availabilityForPackage = (listing: PackageListing): CatalogAvailability => {
   if (listing.state === 'installed') return 'installed';
-  if (listing.state === 'quarantined') return 'unavailable';
+  if (listing.state === 'quarantined' || listing.state === 'needs-download') return 'unavailable';
   if (listing.state === 'failed') return 'unknown';
   return 'available';
 };

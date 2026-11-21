@@ -42,9 +42,11 @@ describe('setup steps of a source MCP server', () => {
     await mkdir(path.join(packageDirectory, 'source'), { recursive: true });
     await writeFile(path.join(packageDirectory, 'source', 'index.mjs'), 'export {};\n');
     const markerDirectory = path.join(await tempRoot(), 'markers');
+    const runtimeDirectory = path.join(await tempRoot(), 'runtime');
     const calls: Array<{ command: string; args: string[]; cwd: string }> = [];
     const runtime = createSourceMcpRuntime({
       markerDirectory,
+      runtimeDirectory,
       nodeExecutable: 'C:/node/node.exe',
       runSetup: async (command, args, cwd) => {
         calls.push({ command, args: [...args], cwd });
@@ -68,8 +70,13 @@ describe('setup steps of a source MCP server', () => {
 
     const transport = await runtime.prepare(context, connection);
 
-    expect(calls).toEqual([{ command: 'npm', args: ['ci'], cwd: expect.stringContaining('source') }]);
+    // Setup runs in the runnable copy, never in the signed package folder.
+    const runCwd = transport.cwd ?? '';
+    expect(runCwd.startsWith(path.join(runtimeDirectory, 'demo-pack') + path.sep)).toBe(true);
+    expect(runCwd).not.toBe(path.join(packageDirectory, 'source'));
+    expect(calls).toEqual([{ command: 'npm', args: ['ci'], cwd: runCwd }]);
     expect(transport).toMatchObject({ type: 'stdio', command: 'C:/node/node.exe' });
+    expect(existsSync(path.join(runCwd, 'index.mjs'))).toBe(true);
     await runtime.prepare(context, connection);
     expect(calls).toHaveLength(1);
   });
@@ -79,8 +86,10 @@ describe('setup steps of a source MCP server', () => {
     await mkdir(path.join(packageDirectory, 'source'), { recursive: true });
     await writeFile(path.join(packageDirectory, 'source', 'index.mjs'), 'export {};\n');
     const markerDirectory = path.join(await tempRoot(), 'markers');
+    const runtimeDirectory = path.join(await tempRoot(), 'runtime');
     const runtime = createSourceMcpRuntime({
       markerDirectory,
+      runtimeDirectory,
       nodeExecutable: 'C:/node/node.exe',
       runSetup: async () => {
         throw new Error('npm exited with code 1');

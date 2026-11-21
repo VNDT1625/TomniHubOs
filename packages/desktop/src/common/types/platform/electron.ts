@@ -1,4 +1,6 @@
 import type { SessionMemoryNativeAPI } from './sessionMemory';
+import type { SecurityConfirmRequest, SecurityConfirmResult } from '../../security/securityConfirmContract';
+import type { SessionPlaceholderNativeAPI } from '../../security/sessionPlaceholderContract';
 import type { CompanySecretsNativeAPI, PackageSecretsNativeAPI, SessionSecretsNativeAPI } from './sessionSecrets';
 import type { ExplorerNativeAPI } from './explorer';
 import type { LocalKeyNativeAPI, PackageConnectionsNativeAPI } from './packageConnections';
@@ -7,10 +9,13 @@ import type { SkillDocumentNativeAPI } from '../../skills/skillDocument';
 import type { ExtensionStripNativeAPI } from '../../integrations/extensions/stripContract';
 import type { RepoStoreNativeAPI } from './repoStore';
 import type { LauncherNativeAPI } from './launcher';
+import type { ConnectorNativeAPI } from '../../packages/adapter/connectorSetup';
+import type { BlenderDataFolderNativeAPI } from '../../integrations/connectors/blenderDataFolder';
 import type { RealtimeContentNativeAPI } from './realtimeContent';
 import type { HookSettingsNativeAPI } from '../../integrations/hooks/hookSettings';
 
 import type { FileViewerNativeAPI, LibraryNativeAPI } from '../../integrations/library/libraryContracts';
+import type { AccountLibraryNativeAPI } from '../../packages/libraryContract';
 
 import type {
   PackageIdentity,
@@ -679,11 +684,24 @@ export type E2ENativeConversationAPI = {
   getNativeConversationCapture(): Promise<E2ENativeConversationCapture>;
 };
 
+/** Dedicated, Main-bounded temporary image staging for user clipboard pastes. */
+export const CLIPBOARD_IMAGE_STAGE_CHANNEL = 'chat.clipboard-image.stage' as const;
+export type ClipboardImageAttachment = Readonly<{
+  /** Opaque capability for the Main-generated, bounded image preview. */
+  attachmentId: string;
+  name: string;
+  path: string;
+  size: number;
+  type: 'image/png';
+  lastModified: number;
+}>;
+
 export interface ElectronBridgeAPI {
   emit: (name: string, data: unknown) => Promise<unknown> | void;
   on: (callback: (event: { value: string }) => void) => void;
   // ??????/??????? / Get absolute path for dragged file/directory
-  getPathForFile?: (file: File) => string;
+    getPathForFile?: (file: File) => string;
+  clipboardImage?: { stage: (bytes?: Uint8Array) => Promise<ClipboardImageAttachment | null> };
   // Feedback log collection / ??????
   collectFeedbackLogs?: () => Promise<{ filename: string; data: number[] } | null>;
   // Feedback screenshot capture / ????
@@ -702,10 +720,17 @@ export interface ElectronBridgeAPI {
   /** Revokes this machine's local signing key; Main confirms first (packages.revokeLocalKey). */
   localKeys?: LocalKeyNativeAPI;
   launcher?: LauncherNativeAPI;
+  connectors?: ConnectorNativeAPI;
+  blenderDataFolder?: BlenderDataFolderNativeAPI;
   hookSettings?: HookSettingsNativeAPI;
 
   fileViewer?: FileViewerNativeAPI;
   library?: LibraryNativeAPI;
+  accountLibrary?: AccountLibraryNativeAPI;
+  /** Confirms or cancels a held send (AP-16). Main checks the sender and the choice; no value crosses this call. */
+  securityConfirm?: { confirm: (request: SecurityConfirmRequest) => Promise<SecurityConfirmResult> };
+  /** Chat placeholders of one conversation: metadata, rename and forget. No value crosses this bridge. */
+  sessionPlaceholders?: SessionPlaceholderNativeAPI;
   accountSession?: AccountSessionNativeAPI;
   hubModelSelection?: HubModelSelectionNativeAPI;
   providerDiscovery?: ProviderDiscoveryNativeAPI;

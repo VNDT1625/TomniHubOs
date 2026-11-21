@@ -9,7 +9,7 @@ import { configService } from '@/common/config/configService';
 import { ROUTER9_REASONING_EFFORTS, TOMNI_GATEWAY_PROVIDER_ID, type Router9ReasoningEffort } from '@/common/router9';
 import { useGoogleAuthModels } from '@/renderer/hooks/agent/useGoogleAuthModels';
 import { useProvidersQuery } from '@/renderer/hooks/agent/useModelProviderList';
-import { hasAvailableModels } from '../utils/modelUtils';
+import { getGuidReasoningEfforts, hasAvailableModels } from '../utils/modelUtils';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 const buildModelKey = (providerId?: string, modelName?: string) => {
@@ -59,12 +59,13 @@ export const useGuidModelSelection = (agentKey: ProviderAgentKey = 'tomnyagentic
   const storageKey = MODEL_STORAGE_KEY[agentKey];
 
   const setCurrentModel = useCallback(async (modelInfo: TProviderWithModel) => {
-    const reasoningEffort =
-      modelInfo.id === TOMNI_GATEWAY_PROVIDER_ID && isReasoningEffort(modelInfo.reasoning_effort)
-        ? modelInfo.reasoning_effort
-        : undefined;
+        const available = getGuidReasoningEfforts(modelInfo);
+    const reasoningEffort = isReasoningEffort(modelInfo.reasoning_effort) && available.includes(modelInfo.reasoning_effort)
+      ? modelInfo.reasoning_effort
+      : undefined;
+        const { reasoning_effort: _previousEffort, ...baseModel } = modelInfo;
     const nextModel: TProviderWithModel = {
-      ...modelInfo,
+      ...baseModel,
       ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     };
     selectedModelKeyRef.current = buildModelKey(nextModel.id, nextModel.use_model);
@@ -78,8 +79,9 @@ export const useGuidModelSelection = (agentKey: ProviderAgentKey = 'tomnyagentic
   }, [storageKey]);
 
   const setReasoningEffort = useCallback(async (reasoningEffort?: Router9ReasoningEffort) => {
-    if (current_model?.id !== TOMNI_GATEWAY_PROVIDER_ID) return;
-    await setCurrentModel({ ...current_model, ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}) });
+        if (!current_model || current_model.id !== TOMNI_GATEWAY_PROVIDER_ID) return;
+    if (reasoningEffort && !getGuidReasoningEfforts(current_model).includes(reasoningEffort)) return;
+    await setCurrentModel({ ...current_model, reasoning_effort: reasoningEffort });
   }, [current_model, setCurrentModel]);
 
   useEffect(() => {

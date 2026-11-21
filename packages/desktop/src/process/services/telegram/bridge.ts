@@ -25,7 +25,9 @@ export const registerTelegramChannelBridge = (service: TelegramChannelService): 
       ? service.test(token)
       : Promise.resolve({ success: false, error: 'Native Telegram bridge only accepts telegram.' })
   );
-  telegramChannel.getPendingPairings.provider(() => service.pendingPairings());
+    telegramChannel.getPendingPairings.provider(() => service.pendingPairings());
+  telegramChannel.getPendingVerifications.provider(() => service.pendingVerificationRequests());
+  telegramChannel.revealVerification.provider(({ platformUserId }) => service.revealVerification(platformUserId));
   telegramChannel.approvePairing.provider(({ code }) => service.approve(code));
   telegramChannel.rejectPairing.provider(({ code }) => service.reject(code));
   telegramChannel.getAuthorizedUsers.provider(() => service.authorizedUsers());

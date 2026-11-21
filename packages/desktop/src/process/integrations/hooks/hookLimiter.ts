@@ -1,5 +1,5 @@
 /**
- * App-wide concurrency gate for hook processes (design section 11.6 item 6): at most 8 hooks run at
+ * App-wide concurrency gate for hook processes (design section 11.6 item 6): at most 2 hooks run at
  * once; extra hooks wait in a FIFO queue. Droppable hooks (Notification, SessionEnd) are discarded
  * instead of queued once the queue is longer than the cap.
  */
@@ -8,7 +8,7 @@ import type { HookEventName } from '@/common/integrations/hooks';
 import type { HookLimiter, HookLimiterTicket } from './hookTypes';
 
 /** Hooks allowed to run at the same time across the whole app. */
-export const DEFAULT_MAX_CONCURRENT_HOOKS = 8;
+export const DEFAULT_MAX_CONCURRENT_HOOKS = 2;
 
 /** Queue length above which droppable hooks are discarded. */
 export const DEFAULT_MAX_QUEUED_DROPPABLE_HOOKS = 64;

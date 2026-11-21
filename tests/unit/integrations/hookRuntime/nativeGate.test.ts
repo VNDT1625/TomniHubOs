@@ -8,6 +8,7 @@ import {
   type DetectedCoreTarget,
 } from '@process/experimentalCore/adapters';
 import { configureHookRuntime, dispatchPreToolUse } from '@process/integrations/hookRuntime/hookDispatcher';
+import { createPreActionDecisionGate } from '@process/experimentalCore/preActionDecisionGate';
 import { createHookWorld, hookAnswer, readRecords, type HookWorld } from './hookTestKit';
 
 /**
@@ -93,7 +94,8 @@ type Outcome = { events: CoreAdapterEvent[]; commands: Array<Record<string, unkn
 
 const runTurn = async (
   tools: Tool[],
-  options: { permissionMode?: CoreRunInput['permissionMode']; answerPermission?: boolean; gate?: boolean } = {}
+    options: { permissionMode?: CoreRunInput['permissionMode']; answerPermission?: boolean; gate?: boolean;
+    preActionGate?: ReturnType<typeof createPreActionDecisionGate> } = {}
 ): Promise<Outcome> => {
   const script = path.join(world.dir, `sidecar-${Math.random().toString(36).slice(2)}.js`);
   const commandsLog = path.join(world.dir, `commands-${Math.random().toString(36).slice(2)}.jsonl`);
@@ -118,7 +120,11 @@ const runTurn = async (
       permissionCalls.push(request);
       return options.answerPermission ?? true;
     },
-    ...(options.gate === false ? {} : { preToolUse: (call) => dispatchPreToolUse(turn, call) }),
+        ...(options.gate === false ? {} : { preToolUse: async (call) => {
+      const routing = options.preActionGate?.check(call.tool, call.input);
+      if (routing?.action === 'deny') return routing;
+      return dispatchPreToolUse(turn, call);
+    } }),
   });
   return { events, commands: await readRecords(commandsLog), permissionCalls };
 };
@@ -137,6 +143,29 @@ const verdictsOf = (outcome: Outcome): Array<{ type: unknown; reason?: unknown }
 const record = (name: string): string => `${world.dir}/${name}.jsonl`;
 
 describe('native adapter PreToolUse gate', { timeout: 90_000 }, () => {
+    it('allows an ordinary one-tool request without any planning MCP call', async () => {
+    const gate = createPreActionDecisionGate('Read README.md', { workflow: true, glob: true, read: true });
+    const out = await runTurn([{ name: 'tomny_read', category: 'mcp', input: { filePath: 'README.md' } }],
+      { preActionGate: gate });
+    expect(verdictsOf(out)).toEqual([{ type: 'tool_approve' }]);
+    expect(gate.stats()).toEqual({ directCalls: 1, workflowCalls: 0 });
+  });
+
+    it('refuses serial direct tools for read-all and accepts a workflow without a plan tool', async () => {
+    const gate = createPreActionDecisionGate('đọc tất cả file trong docs/plan', { workflow: true, glob: true, read: true });
+    const out = await runTurn([
+      { name: 'tomny_glob', category: 'mcp', input: { pattern: 'docs/plan/**/*' } },
+      { name: 'workflow_run', category: 'mcp', input: { steps: [
+        { id: 'find', tool: 'tomny_glob', input: { pattern: 'docs/plan/**/*', maxResults: 33 } },
+        { id: 'read_all', tool: 'tomny_read', input: {}, dependsOn: ['find'],
+          foreach: { stepId: 'find', source: 'files', maxItems: 32 } },
+      ] } },
+    ], { preActionGate: gate });
+    expect(verdictsOf(out)).toEqual([
+      { type: 'tool_deny', reason: expect.stringContaining('PRE_ACTION_USE_WORKFLOW_RUN') },
+      { type: 'tool_approve' },
+    ]);
+  });
   it('without a hook verdict the normal flow decides and the tool call is announced once', async () => {
     await world.install({ event: 'PreToolUse', spec: { record: record('none') } });
     const outcome = await runTurn([{ name: 'Bash', input: { command: 'ls' } }]);

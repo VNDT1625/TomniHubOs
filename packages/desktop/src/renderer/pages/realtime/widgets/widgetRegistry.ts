@@ -51,7 +51,7 @@ export const readWidgetSettings = (): RealtimeWidgetSettings => {
 };
 export const saveWidgetSettings = (settings: RealtimeWidgetSettings): void => {
   try {
-        window.localStorage.setItem(KEY, JSON.stringify(settings));
+    window.localStorage.setItem(KEY, JSON.stringify(settings));
     window.dispatchEvent(new Event(REALTIME_WIDGET_SETTINGS_CHANGED));
   } catch {
     /* optional persistence */

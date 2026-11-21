@@ -32,7 +32,9 @@ import {
   PACKAGE_RUNTIME_NATIVE_CHANNELS,
   PACKAGE_SURFACE_AI_ACCESS_NATIVE_CHANNELS,
   PACKAGE_SURFACE_AI_RUNTIME_NATIVE_CHANNELS,
-  DESIGN_VIU_NATIVE_CHANNELS,
+    DESIGN_VIU_NATIVE_CHANNELS,
+  CLIPBOARD_IMAGE_STAGE_CHANNEL,
+  type ClipboardImageAttachment,
   type PackageSurfaceAiRuntimePortBinding,
   type PackageSurfaceAiRuntimePortHandoff,
 } from '../common/types/platform/electron';
@@ -51,6 +53,11 @@ import {
   SESSION_SECRETS_CHANNELS,
   type ScopedSecretsNativeAPI,
 } from '../common/types/platform/sessionSecrets';
+import { SECURITY_CONFIRM_CHANNEL, type SecurityConfirmRequest } from '../common/security/securityConfirmContract';
+import {
+  SESSION_PLACEHOLDER_CHANNELS,
+  type SessionPlaceholderNativeAPI,
+} from '../common/security/sessionPlaceholderContract';
 import { EXPLORER_CHANNELS, type ExplorerActionRequest } from '../common/types/platform/explorer';
 import {
   INSTALL_APPROVAL_CHANNELS,
@@ -68,8 +75,11 @@ import {
   type RepoStoreProgress,
 } from '../common/types/platform/repoStore';
 import { LAUNCHER_CHANNELS } from '../common/types/platform/launcher';
-import { REALTIME_CONTENT_CHANNEL, REALTIME_ARTICLE_CHANNEL, type RealtimeContentNativeAPI } from '../common/types/platform/realtimeContent';
+import { CONNECTOR_CHANNELS } from '../common/packages/adapter/connectorSetup';
+import { BLENDER_DATA_FOLDER_CHANNELS } from '../common/integrations/connectors/blenderDataFolder';
+import { REALTIME_CONTENT_CHANNEL, REALTIME_ARTICLE_CHANNEL, REALTIME_DISCOVER_CHANNEL, type RealtimeContentNativeAPI } from '../common/types/platform/realtimeContent';
 import { HOOK_SETTINGS_CHANNELS } from '../common/integrations/hooks/hookSettings';
+import { LIBRARY_SYNC_CHANNELS, type AccountLibraryNativeAPI } from '../common/packages/libraryContract';
 
 import {
   FILE_VIEWER_CHANNELS,
@@ -172,7 +182,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     };
   },
   // 获取拖拽文件/目录的绝对路径 / Get absolute path for dragged file/directory
-  getPathForFile: (file: File) => webUtils.getPathForFile(file),
+    getPathForFile: (file: File) => webUtils.getPathForFile(file),
+  // Only Main can choose the path and normalize user-pasted images.
+  clipboardImage: {
+    stage: (bytes?: Uint8Array): Promise<ClipboardImageAttachment | null> =>
+      ipcRenderer.invoke(CLIPBOARD_IMAGE_STAGE_CHANNEL, bytes),
+  },
   // Feedback: collect and compress recent log files
   collectFeedbackLogs: () => ipcRenderer.invoke('feedback:collect-logs'),
   // Feedback: capture a screenshot of the current window
@@ -222,6 +237,30 @@ contextBridge.exposeInMainWorld('electronAPI', {
     open: (request: { packageId: string; connectionId: string }) => ipcRenderer.invoke(LAUNCHER_CHANNELS.open, request),
     download: (request: { packageId: string; connectionId: string }) =>
       ipcRenderer.invoke(LAUNCHER_CHANNELS.download, request),
+  },
+  // Connector setup status and the per-chat "Allow scripts" switch. Ids and one boolean only; Main validates again.
+  connectors: {
+    list: () => ipcRenderer.invoke(CONNECTOR_CHANNELS.list),
+    status: (request: { packageId: string; connectionId: string; probe?: boolean }) =>
+      ipcRenderer.invoke(CONNECTOR_CHANNELS.status, request),
+    revealAddon: (request: { packageId: string; connectionId: string }) =>
+      ipcRenderer.invoke(CONNECTOR_CHANNELS.revealAddon, request),
+    setSessionScripts: (request: { conversationId: string; packageId: string; connectionId: string; allowed: boolean }) =>
+      ipcRenderer.invoke(CONNECTOR_CHANNELS.setSessionScripts, request),
+        getSessionScripts: (request: { conversationId: string; packageId: string; connectionId: string }) =>
+      ipcRenderer.invoke(CONNECTOR_CHANNELS.getSessionScripts, request),
+    // Connect flow: read the environment, then run a plan the person confirmed. Ids only; Main derives the rest.
+    connectCheck: (request: { packageId: string; connectionId: string }) =>
+      ipcRenderer.invoke(CONNECTOR_CHANNELS.connectCheck, request),
+    connectStart: (request: { packageId: string; connectionId: string; planId: string }) =>
+      ipcRenderer.invoke(CONNECTOR_CHANNELS.connectStart, request),
+    connectProgress: (request: { runId: string }) => ipcRenderer.invoke(CONNECTOR_CHANNELS.connectProgress, request),
+    connectCancel: (request: { runId: string }) => ipcRenderer.invoke(CONNECTOR_CHANNELS.connectCancel, request),
+  },
+  // Folder the Blender agent works in (Settings). One path string or null crosses; Main validates it again.
+  blenderDataFolder: {
+    get: () => ipcRenderer.invoke(BLENDER_DATA_FOLDER_CHANNELS.get),
+    set: (request: { path: string | null }) => ipcRenderer.invoke(BLENDER_DATA_FOLDER_CHANNELS.set, request),
   },
   repoStore: {
     import: (request: RepoStoreImportRequest) => ipcRenderer.invoke(REPO_STORE_CHANNELS.import, request),
@@ -315,15 +354,29 @@ contextBridge.exposeInMainWorld('electronAPI', {
         workspace: payload.workspace,
       }),
     servicesList: () => ipcRenderer.invoke(PACKAGE_CONNECTIONS_CHANNELS.servicesList, {}),
-    servicesStart: (payload: { packageId: string; connectionId: string }) =>
+    servicesStart: (payload: { packageId: string; connectionId: string; kind?: 'service' | 'launcher' }) =>
       ipcRenderer.invoke(PACKAGE_CONNECTIONS_CHANNELS.servicesStart, {
         packageId: payload.packageId,
         connectionId: payload.connectionId,
+        ...(payload.kind === undefined ? {} : { kind: payload.kind }),
       }),
-    servicesStop: (payload: { packageId: string; connectionId: string }) =>
+    servicesStop: (payload: { packageId: string; connectionId: string; kind?: 'service' | 'launcher' }) =>
       ipcRenderer.invoke(PACKAGE_CONNECTIONS_CHANNELS.servicesStop, {
         packageId: payload.packageId,
         connectionId: payload.connectionId,
+        ...(payload.kind === undefined ? {} : { kind: payload.kind }),
+      }),
+    servicesLogs: (payload: {
+      packageId: string;
+      connectionId: string;
+      serviceId: string;
+      kind?: 'service' | 'launcher';
+    }) =>
+      ipcRenderer.invoke(PACKAGE_CONNECTIONS_CHANNELS.servicesLogs, {
+        packageId: payload.packageId,
+        connectionId: payload.connectionId,
+        serviceId: payload.serviceId,
+        ...(payload.kind === undefined ? {} : { kind: payload.kind }),
       }),
   },
   // Hook settings (design S10). Only the named fields cross; Main validates them again and refuses anything else.
@@ -358,7 +411,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
     realtimeContent: {
     read: (payload) => ipcRenderer.invoke(REALTIME_CONTENT_CHANNEL, payload),
-    readArticle: (payload) => ipcRenderer.invoke(REALTIME_ARTICLE_CHANNEL, payload),
+        readArticle: (payload) => ipcRenderer.invoke(REALTIME_ARTICLE_CHANNEL, payload),
+    discoverWebsite: (payload) => ipcRenderer.invoke(REALTIME_DISCOVER_CHANNEL, payload),
   } satisfies RealtimeContentNativeAPI,
   explorer: {
     open: (payload: { path?: string; pick?: boolean }) => ipcRenderer.invoke(EXPLORER_CHANNELS.open, payload),
@@ -376,7 +430,23 @@ contextBridge.exposeInMainWorld('electronAPI', {
         relativePath: payload.relativePath,
       }),
     read: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.read, { ref: payload.ref }),
-    openExternal: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.openExternal, { ref: payload.ref }),
+        openExternal: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.openExternal, { ref: payload.ref }),
+    prepareEditor: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.prepareEditor, {
+      ref: payload.ref, packageId: payload.packageId, moduleId: payload.moduleId,
+    }),
+        consumeEditor: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.consumeEditor, {
+      launchId: payload.launchId, packageId: payload.packageId, moduleId: payload.moduleId,
+    }),
+    sessionOpen: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionOpen, {
+      launchId: payload.launchId, packageId: payload.packageId, moduleId: payload.moduleId,
+    }),
+    sessionRead: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionRead, payload),
+    sessionStage: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionStage, payload),
+    sessionCommit: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionCommit, payload),
+        sessionClose: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionClose, payload),
+    sessionAbort: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionAbort, payload),
+    sessionStatus: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionStatus, payload),
+    sessionRenew: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionRenew, payload),
   } satisfies FileViewerNativeAPI,
   library: {
     list: () => ipcRenderer.invoke(LIBRARY_CHANNELS.list),
@@ -385,6 +455,32 @@ contextBridge.exposeInMainWorld('electronAPI', {
     repick: (payload) => ipcRenderer.invoke(LIBRARY_CHANNELS.repick, { entryId: payload.entryId }),
     remove: (payload) => ipcRenderer.invoke(LIBRARY_CHANNELS.remove, { entryId: payload.entryId }),
   } satisfies LibraryNativeAPI,
+  // Account app library sync (T7). Requests carry ids only; Main validates the sender and each payload.
+  accountLibrary: {
+    snapshot: () => ipcRenderer.invoke(LIBRARY_SYNC_CHANNELS.snapshot),
+    decline: (payload) => ipcRenderer.invoke(LIBRARY_SYNC_CHANNELS.decline, { packageIds: payload.packageIds }),
+    restore: (payload) => ipcRenderer.invoke(LIBRARY_SYNC_CHANNELS.restore, { packageId: payload.packageId }),
+    importLegacyOutbox: (payload) =>
+      ipcRenderer.invoke(LIBRARY_SYNC_CHANNELS.importLegacyOutbox, { userId: payload.userId, raw: payload.raw }),
+  } satisfies AccountLibraryNativeAPI,
+
+  // Held-send confirmation (AP-16). The renderer sends a choice only; Main validates the sender, the payload and the hold.
+  securityConfirm: {
+    confirm: (payload: SecurityConfirmRequest) => ipcRenderer.invoke(SECURITY_CONFIRM_CHANNEL, payload),
+  },
+  // Chat placeholders of one conversation: metadata, rename and forget. No value crosses this bridge.
+  sessionPlaceholders: {
+    list: (payload: { conversationId: string }) =>
+      ipcRenderer.invoke(SESSION_PLACEHOLDER_CHANNELS.list, { conversationId: payload.conversationId }),
+    rename: (payload: { conversationId: string; n: number; label: string }) =>
+      ipcRenderer.invoke(SESSION_PLACEHOLDER_CHANNELS.rename, {
+        conversationId: payload.conversationId,
+        n: payload.n,
+        label: payload.label,
+      }),
+    forget: (payload: { conversationId: string; n: number }) =>
+      ipcRenderer.invoke(SESSION_PLACEHOLDER_CHANNELS.forget, { conversationId: payload.conversationId, n: payload.n }),
+  } satisfies SessionPlaceholderNativeAPI,
 
   accountSession: {
     getStatus: () => ipcRenderer.invoke(ACCOUNT_SESSION_NATIVE_CHANNELS.getStatus),

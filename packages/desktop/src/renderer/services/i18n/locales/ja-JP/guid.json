@@ -361,7 +361,10 @@
       "reinstall": "再インストール",
       "updateAvailable": "更新があります",
       "incompatible": "互換性がありません",
-      "quarantined": "セキュリティチェックに失敗",
+      "needsDownload": "再ダウンロードが必要",
+      "redownload": "ストアから再ダウンロード",
+      
+"quarantined": "セキュリティチェックに失敗",
       "removeTitle": "{{name}} を削除しますか？",
       "removeDescription": "ダウンロードしたパッケージとローカルファイルをこの端末から削除します。",
       "empty": "一致するストアパッケージがありません。カタログを更新するか検索を変更してください。",
@@ -651,13 +654,143 @@
           }
         },
 
-        "connections": {
+        "connectors": {
+          "title": "コネクタのセットアップ",
+          "intro": "次の手順で {{name}} に接続します。「接続」を押すと案内に沿って自動で設定されます。自分で手順を実行することもできます。",
+          "unavailable": "ここではコネクタのセットアップを利用できません。",
+          "failed": "セットアップの状態を読み取れませんでした ({{code}})。",
+          "recheck": "再確認",
+          "command": "実行されるコマンド",
+          "fixedSettings": "固定設定 (秘密情報ではありません)",
+          "localPort": "ローカルポート (このコンピューターのみ)",
+          "riskTitle": "このコネクタはあなたの権限でコードを実行できます",
+          "riskBody": "スクリプトはあなたのファイルと権限で Blender 内で実行されます。先に作業を保存し、プロジェクトのコピーの利用を検討してください。Blender プロジェクトは仮想マシンか機密データのないコンピューターを推奨しています。",
+          "appCandidates": "{{count}} 件のインストールが見つかりました。上のアプリ操作でひとつをリンクしてください。",
+          "step": {
+            "detectApp": "Blender を探す",
+            "checkRunner": "uv ランナーを確認",
+            "installAddon": "Blender にアドオンをインストール",
+            "startServer": "アドオンのサーバーを起動",
+            "verify": "接続を確認",
+            "keys": "任意のキー"
+          },
+          "state": {
+            "done": "完了",
+            "todo": "未対応",
+            "blocked": "ブロック中",
+            "unknown": "未確認"
+          },
+          "hint": {
+            "appFoundLinkNeeded": "Blender が見つかりました。アプリ操作で実行ファイルをリンクしてください。",
+            "appNotFound": "Blender が見つかりません。インストールするか実行ファイルを選択してください。",
+            "runnerMissing": "uvx が見つかりません。公式ページから uv をインストールしてください。Tomny は代わりにインストールしません。",
+            "addonVerifiedInstallNeeded": "アドオンファイルは署名済みハッシュと一致しています。Blender で Edit > Preferences > Add-ons > Install... を開き、このファイルを選んで有効にしてください。",
+            "addonNotPinned": "このパッケージには検証済みのアドオンファイルがまだありません。他の場所からアドオンをインストールしないでください。",
+            "addonMissing": "アドオンファイルがパッケージにありません。",
+            "addonTooLarge": "アドオンファイルが許容サイズを超えています。",
+            "addonHashMismatch": "アドオンファイルが署名済みハッシュと一致しません。インストールしないでください。",
+            "portClosed": "このポートは応答しません。「接続」を押すか、Blender で N を押し、MCP for Blender タブを開いて Start を押してください。",
+            "connectionOff": "先に接続をオンにしてください。",
+            "identityUnchecked": "ポートは応答していますが、Tomny はそれがアドオンであることをまだ確認していません。",
+            "optional": "アセットや AI サービスを使う場合のみ必要です。省略できます。"
+          },
+          "addon": {
+            "file": "アドオンファイル",
+            "install": "Blender でこのファイルを選択: Edit > Preferences > Add-ons > Install...",
+            "reveal": "ファイルを表示"
+          },
+          "serverStart": "「接続」を押すと Tomny が Blender を開き、アドオンが自動でサーバーを起動します。手動の場合: Blender の 3D ビューで N を押し、MCP for Blender タブを開いて Start を押してください。",
+          "probe": "ポートを確認",
+          "exposed": "このポートはネットワークアドレスでも応答しています。サーバーを停止し、アドオンの設定を確認してください。",
+          "reachable": "ポート {{port}} は 127.0.0.1 で応答しています。",
+          "connect": {
+            "button": "接続",
+            "checking": "このコンピューターを確認しています...",
+            "starting": "開始しています...",
+            "cancel": "キャンセル",
+            "continue": "続行",
+            "stop": "停止",
+            "close": "閉じる",
+            "error": "接続を実行できませんでした ({{code}})。",
+            "success": "接続しました。Blender {{version}} が MCP for Blender として応答しました。次に、エージェントが使えるよう接続一覧で接続をオンにしてください。スクリプトは毎回承認が必要です。",
+            "dialog": {
+              "title": "{{name}} に接続",
+              "intro": "「続行」を押すと、Tomny がこのコンピューターで次の処理を再確認なしで行います。「キャンセル」では何も変更されません。",
+              "blender": "{{path}} の Blender {{version}} を使用します。",
+              "download": "未キャッシュの場合、固定されたサーバーパッケージ {{package}} を uv 経由で Python パッケージインデックス (PyPI) からダウンロードします。他のダウンロードは行いません。",
+              "install": "固定されたアドオン {{version}} (sha256 {{hash}}、コピーの前後で検証) を Blender のアドオンフォルダー {{folder}} に書き込みます。異なる古いファイルは .bak として残します。",
+              "installCurrent": "固定されたアドオン {{version}} (sha256 {{hash}}) は {{folder}} に既にあります。再度検証します。",
+              "enable": "Blender をバックグラウンドで一度実行し、アドオンをオンにして Blender の設定を保存します。",
+              "start": "Blender を通常のウィンドウで開きます。アドオンが自動でローカルサーバーを起動します。",
+              "port": "ローカルポート 127.0.0.1:{{port}} を開きます。このコンピューターからのみ到達できますが、パスワードはなく、Blender が開いている間はこのコンピューター上のどのプログラムでも使えます。",
+              "portBusy": "ポート {{port}} で既に何かが応答しています。Tomny は相手を確認し (読み取りのみ)、固定されたアドオンでなければ中止します。",
+              "consent": "この後に確認を求められるのは、エージェントがスクリプトを実行する場合やシーンを変更する場合のみです。スクリプトは毎回承認が必要です。"
+            },
+            "step": {
+              "check": "Blender、ポート、固定ファイルを確認",
+              "download": "固定されたサーバーパッケージを取得",
+              "installAddon": "固定されたアドオンをインストール",
+              "enableAddon": "アドオンをオンにする",
+              "startServer": "Blender とローカルサーバーを起動",
+              "verify": "接続を検証"
+            },
+            "state": {
+              "pending": "待機中",
+              "running": "実行中",
+              "done": "完了",
+              "skipped": "スキップ",
+              "failed": "失敗"
+            },
+            "failure": {
+              "runnerMissing": "uvx が見つかりません。公式ページから uv をインストールしてください (Tomny は代行しません)。その後もう一度「接続」を押してください。",
+              "blenderNotFound": "Blender が見つかりません。Blender 3.1 以降をインストールするか、上のアプリ操作で実行ファイルをリンクしてから再試行してください。",
+              "blenderTooOld": "この Blender はアドオンが必要とする 3.1 より古いです。新しい Blender をインストールして再試行してください。",
+              "blenderRunning": "Blender が開いているため、アドオンを安全にオンにできません。Blender を閉じて、もう一度「接続」を押してください。手動の場合: Blender の Edit > Preferences > Add-ons で、「ファイルを表示」の blender_mcp.py をインストールして有効にします。",
+              "addonUnverified": "このパッケージのアドオンファイルが署名済みハッシュと一致しないか、見つかりません。他の場所のアドオンをインストールせず、パッケージを入れ直してください。",
+              "downloadFailed": "固定サーバーパッケージを取得できませんでした。インターネット接続と uv の動作を確認して再試行してください。手動の場合: コネクタ画面に表示されたコマンドをターミナルで一度実行します。",
+              "installFailed": "アドオンを Blender に書き込めませんでした。手動の場合: Blender で Edit > Preferences > Add-ons > Install... を選び、「ファイルを表示」のファイルを選んで有効にします。",
+              "enableFailed": "アドオンがオンになりませんでした。この Blender のバージョンを一度も開いたことがない場合は、一度開いて設定を選んでください。その後 Edit > Preferences > Add-ons で MCP for Blender を有効にします。",
+              "startFailed": "Blender が起動しないか、サーバーが時間内に応答しませんでした。Blender を自分で開き、3D ビューで N を押し、MCP for Blender タブを開いて Start を押してください。",
+              "portBusy": "別のプログラムが既にこのポートを使っており、固定されたアドオンではありません。それを閉じて (たとえば別のアドオンを持つ別の Blender) 再試行してください。",
+              "portExposed": "このポートはネットワークアドレスでも応答しており、ローカル専用ではありません。Blender でサーバーを停止し、続行しないでください。",
+              "identityFailed": "ポート上のプログラムが、固定された MCP for Blender アドオンとして名乗りませんでした。Blender で N を押し、MCP for Blender タブで開始されているか確認してください。",
+              "cancelled": "停止しました。それ以上は何も変更していません。既に開いた Blender のウィンドウは開いたままです。",
+              "unexpected": "予期しない問題が発生しました。もう一度試し、繰り返す場合はコネクタ画面の手動手順を使ってください。"
+            }
+          },
+          "session": {
+            "label": "このチャットでスクリプトを許可",
+            "hint": "エージェントが Blender で Python の実行を求められるようになります。実行のたびにあなたの承認が必要で、スケジュールされたタスクはスクリプトを実行できず、アプリを閉じるとこのスイッチはオフに戻ります。",
+            "failed": "設定を変更できませんでした ({{code}})。"
+          }
+        },
+        
+"connections": {
 
       "autoStart": "アプリを再度開いたときに自動で開始",
       "autoStartHint": "オフの場合、コードを実行する接続はこのセッションのみ有効で、アプリ終了時にオフになります。",
       "activationTitle": "新しくインストールしたパッケージの接続を承認",
       "activationMessage": "パッケージ {{package}} にはコードを実行する接続が {{total}} 件あります。有効にしますか？オフのままにする場合はキャンセルを選んでください。",
-      "chooseExecutable": "Choose executable",
+      "serviceActiveTitle": "パッケージのサービス",
+      "serviceHideLogs": "ログを隠す",
+      "serviceLogLabel": "{{name}} の出力",
+      "serviceLogs": "ログ",
+      "serviceNoLogs": "出力はまだありません。",
+      "serviceStart": "開始",
+      "serviceStartFailed": "開始できませんでした。ログで理由を確認してください。",
+      "serviceState": {
+        "error": "エラーで停止",
+        "running": "実行中",
+        "starting": "開始中",
+        "stopped": "停止中"
+      },
+      "serviceStop": "停止",
+      "serviceStopNamed": "{{name}} を停止",
+      "serviceTurnOnFirst": "先にオンにしてください。開始する前に、実行される内容が正確に表示されます。",
+      "serviceUnsupported": "このコンピューターではまだ実行できません。Docker または必要なプログラムがインストールされているか確認してください。",
+      
+
+"chooseExecutable": "Choose executable",
       "downloadApp": "Download page",
       "openApp": "Open app",
 
@@ -703,6 +836,30 @@
 "confirmEnable": "パッケージ {{package}} の「{{title}}」を有効にしますか？このコンピューター上でコードが実行される可能性があります。許可する前に下の詳細を確認してください。"
     },
     "secrets": {
+
+      "placeholder": {
+        "title": "この会話でマスクされた値",
+        "hint": "値はアプリのメモリにのみ保存されます。この表には名前と種類だけが表示され、値は表示されません。",
+        "empty": "この会話でマスクされた値はまだありません。",
+        "colName": "名前",
+        "colType": "種類",
+        "colState": "状態",
+        "colActions": "操作",
+        "stateMasked": "マスク中",
+        "stateForgotten": "忘れた値",
+        "rename": "名前を変更",
+        "renameLabel": "新しい名前",
+        "renameSave": "名前を保存",
+        "renameInvalid": "名前には文字、数字、スペース、_ . - を使い、40 文字以内で入力してください。",
+        "forget": "値を忘れる",
+        "confirmForget": "この値を忘れますか？この会話から削除され、元に戻せません。",
+        "saveToVault": "保管庫に保存",
+        "saveToVaultDisabled": "保存するには、先にローカル鍵保管庫を設定してください。",
+        "reveal": "値を表示",
+        "revealDisabled": "値の表示にはローカル鍵保管庫の第二パスワードが必要です。まだ設定されていません。",
+        "loadError": "マスクされた値の一覧を読み込めませんでした。",
+        "actionError": "この値を更新できませんでした。もう一度お試しください。"
+      },
       "title": "Secret keys",
       "titleSession": "Temporary secrets for this conversation",
       "titleCompany": "Company secrets",
@@ -892,7 +1049,19 @@
         "AUDIT_FAILED": "Unable to save the operation receipt"
       }
     },
+    "sync": {
+      "suggestTitle": "不足しているアプリをダウンロードしますか？",
+      "suggestDescription": "アカウント内の{{count}}個のアプリがこのデバイスにありません。",
+      "suggestConfirm": "選択したアプリをダウンロード",
+      "suggestDecline": "今はしない",
+      "extrasNotice": "このデバイスにあるほかの{{count}}個のアプリは、アカウントのリストにありません。",
+      "queuedOffline": "アプリリストはまだ同期されていません。オンラインになったら再試行します。",
+      "entitlementNeeded": "{{name}}をダウンロードするには購入の確認が必要です。",
+      "uninstallNotice": "{{name}}をアンインストールしますか？自動では再ダウンロードされません。いつでもStoreから再ダウンロードできます。"
+    },
     "layout": {
+      "firstLoginTitle": "既定の5つのアプリをインストール",
+      "firstLoginDescription": "Tomnyへようこそ。ダウンロードする既定のアプリを選択してください。後からアンインストールして再インストールできます。",
       "startAgent": "Start a new agent",
       "statusInProgress": "Running",
       "statusTodo": "Queued",

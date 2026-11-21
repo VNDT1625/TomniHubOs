@@ -1,0 +1,581 @@
+{
+  "description": "Shared test vectors of the Tomni Blender operator policy (design 5.3, task T5). The TypeScript classifier (packages/desktop/src/process/connectors/blender/policy/opsClassifier.ts) and the Python mirror (source/contract/ops_policy.py, vendored into the add-on) must give every answer below. Scenarios marked policy 'shipped' run against source/policy/ops-policy.json, whose CONTENT IS A PLACEHOLDER until spike S2 (a real operator index); a content change there may need a matching change here, which is intended. Scenarios with an inline policy test the mechanism and do not depend on the shipped content. 'expect' lists decision fields; every listed field must be equal, unlisted fields are not compared.",
+  "scenarios": [
+    {
+      "name": "shipped: namespaces, overrides, raised prefixes",
+      "policy": "shipped",
+      "cases": [
+        {
+          "name": "write namespace",
+          "op": "mesh.primitive_cube_add",
+          "params": { "size": 2 },
+          "expect": { "policyClass": "write", "source": "namespace", "code": null, "connectorClass": "write", "pathParams": [], "implicitPaths": [], "escalations": [], "autorunSensitive": false }
+        },
+        {
+          "name": "missing params means none",
+          "op": "object.select_all",
+          "expect": { "policyClass": "write", "source": "namespace", "code": null }
+        },
+        {
+          "name": "null params means none",
+          "op": "object.select_all",
+          "params": null,
+          "expect": { "policyClass": "write", "source": "namespace" }
+        },
+        {
+          "name": "delete is raised to destructive",
+          "op": "object.delete",
+          "params": { "use_global": false },
+          "expect": { "policyClass": "destructive", "source": "raise-prefix", "connectorClass": "destructive", "escalations": ["raise-prefix:object.delete"] }
+        },
+        {
+          "name": "mesh.delete_loose is covered by the prefix",
+          "op": "mesh.delete_loose",
+          "expect": { "policyClass": "destructive", "source": "raise-prefix", "escalations": ["raise-prefix:mesh.delete"] }
+        },
+        {
+          "name": "exact override",
+          "op": "outliner.delete",
+          "expect": { "policyClass": "destructive", "source": "override", "escalations": [] }
+        },
+        {
+          "name": "image.new is a safe override",
+          "op": "image.new",
+          "params": { "name": "paint" },
+          "expect": { "policyClass": "write", "source": "override", "pathParams": [] }
+        },
+        {
+          "name": "image.save always overwrites",
+          "op": "image.save",
+          "expect": { "policyClass": "destructive", "source": "override" }
+        },
+        {
+          "name": "save as main file stays destructive and keeps its path",
+          "op": "wm.save_as_mainfile",
+          "params": { "filepath": "C:\\work\\scene.blend", "copy": true },
+          "expect": { "policyClass": "destructive", "source": "override", "connectorClass": "destructive", "pathParams": [{ "name": "filepath", "action": "write" }], "escalations": [] }
+        },
+        {
+          "name": "export is write-files with a write path",
+          "op": "wm.obj_export",
+          "params": { "filepath": "C:\\data\\out.obj", "export_selected_objects": true },
+          "expect": { "policyClass": "write-files", "source": "override", "connectorClass": "write", "pathParams": [{ "name": "filepath", "action": "write" }] }
+        },
+        {
+          "name": "import reads its path",
+          "op": "wm.obj_import",
+          "params": { "filepath": "C:\\data\\in.obj" },
+          "expect": { "policyClass": "write-files", "pathParams": [{ "name": "filepath", "action": "read" }] }
+        },
+        {
+          "name": "link keeps the link action, names sorted, and loads a blend",
+          "op": "wm.link",
+          "params": { "filepath": "C:\\lib\\a.blend\\Object\\Cube", "files": [{ "name": "Cube" }], "filename": "Cube", "directory": "C:\\lib\\a.blend\\Object\\" },
+          "expect": {
+            "policyClass": "write-files",
+            "pathParams": [
+              { "name": "directory", "action": "link" },
+              { "name": "filename", "action": "link" },
+              { "name": "filepath", "action": "link" },
+              { "name": "files", "action": "link" }
+            ],
+            "autorunSensitive": true
+          }
+        },
+        {
+          "name": "legacy importer namespace reads",
+          "op": "import_scene.fbx",
+          "params": { "filepath": "C:\\data\\a.fbx" },
+          "expect": { "policyClass": "write-files", "source": "namespace", "pathParams": [{ "name": "filepath", "action": "read" }] }
+        },
+        {
+          "name": "legacy exporter namespace writes",
+          "op": "export_scene.gltf",
+          "params": { "filepath": "C:\\data\\a.glb" },
+          "expect": { "policyClass": "write-files", "source": "namespace", "pathParams": [{ "name": "filepath", "action": "write" }] }
+        },
+        {
+          "name": "image.open reads",
+          "op": "image.open",
+          "params": { "filepath": "C:\\data\\t.png" },
+          "expect": { "policyClass": "write-files", "pathParams": [{ "name": "filepath", "action": "read" }] }
+        },
+        {
+          "name": "autorun-sensitive append",
+          "op": "wm.append",
+          "params": { "filepath": "C:\\lib\\a.blend\\Object\\Cube" },
+          "expect": { "policyClass": "write-files", "autorunSensitive": true, "pathParams": [{ "name": "filepath", "action": "read" }] }
+        }
+      ]
+    },
+    {
+      "name": "shipped: blocked and unknown (fail closed)",
+      "policy": "shipped",
+      "cases": [
+        {
+          "name": "run a Python file",
+          "op": "script.python_file_run",
+          "params": { "filepath": "C:\\x.py" },
+          "expect": { "policyClass": "blocked", "source": "blocked-prefix", "code": "POLICY_BLOCKED", "connectorClass": "deny", "pathParams": [], "escalations": [] }
+        },
+        {
+          "name": "text editor run",
+          "op": "text.run_script",
+          "expect": { "policyClass": "blocked", "source": "blocked-prefix", "code": "POLICY_BLOCKED" }
+        },
+        {
+          "name": "console",
+          "op": "console.execute",
+          "expect": { "policyClass": "blocked", "source": "blocked-prefix" }
+        },
+        {
+          "name": "context value is evaluated",
+          "op": "wm.context_set_value",
+          "params": { "data_path": "x", "value": "1" },
+          "expect": { "policyClass": "blocked", "source": "blocked-prefix", "code": "POLICY_BLOCKED" }
+        },
+        {
+          "name": "open url",
+          "op": "wm.url_open_preset",
+          "expect": { "policyClass": "blocked", "source": "blocked-prefix" }
+        },
+        {
+          "name": "open a main file",
+          "op": "wm.open_mainfile",
+          "params": { "filepath": "C:\\x.blend" },
+          "expect": { "policyClass": "blocked", "source": "blocked-exact" }
+        },
+        {
+          "name": "quit",
+          "op": "wm.quit_blender",
+          "expect": { "policyClass": "blocked", "source": "blocked-exact" }
+        },
+        {
+          "name": "factory settings",
+          "op": "wm.read_factory_settings",
+          "expect": { "policyClass": "blocked", "source": "blocked-exact" }
+        },
+        {
+          "name": "preferences",
+          "op": "preferences.addon_install",
+          "expect": { "policyClass": "blocked", "source": "blocked-prefix" }
+        },
+        {
+          "name": "driver expressions",
+          "op": "anim.driver_button_add",
+          "expect": { "policyClass": "blocked", "source": "blocked-prefix" }
+        },
+        {
+          "name": "graph editor drivers",
+          "op": "graph.driver_variables_copy",
+          "expect": { "policyClass": "blocked", "source": "blocked-prefix" }
+        },
+        {
+          "name": "OSL script update",
+          "op": "node.shader_script_update",
+          "expect": { "policyClass": "blocked", "source": "blocked-exact" }
+        },
+        {
+          "name": "unclassified wm operator",
+          "op": "wm.some_new_operator",
+          "expect": { "policyClass": "blocked", "source": "unclassified", "code": "POLICY_UNCLASSIFIED", "connectorClass": "deny" }
+        },
+        {
+          "name": "unclassified module",
+          "op": "brandnew.thing",
+          "expect": { "policyClass": "blocked", "source": "unclassified", "code": "POLICY_UNCLASSIFIED" }
+        },
+        {
+          "name": "third-party add-on operator",
+          "op": "my_addon.do_it",
+          "params": { "x": 1 },
+          "expect": { "policyClass": "blocked", "source": "unclassified", "code": "POLICY_UNCLASSIFIED" }
+        },
+        {
+          "name": "ui module is not classified",
+          "op": "ui.eyedropper_color",
+          "expect": { "policyClass": "blocked", "source": "unclassified" }
+        },
+        {
+          "name": "render.opengl is not classified",
+          "op": "render.opengl",
+          "expect": { "policyClass": "blocked", "source": "unclassified" }
+        }
+      ]
+    },
+    {
+      "name": "shipped: RNA path and code hints, parameter rules, modal, index",
+      "policy": "shipped",
+      "cases": [
+        {
+          "name": "a path name raises a write operator to write-files",
+          "op": "material.new",
+          "params": { "filepath": "C:\\x.png" },
+          "expect": { "policyClass": "write-files", "source": "rna-path", "escalations": ["rna-path"], "pathParams": [{ "name": "filepath", "action": "write" }] }
+        },
+        {
+          "name": "a path suffix is a path",
+          "op": "mesh.primitive_cube_add",
+          "params": { "bake_output_path": "C:\\x" },
+          "expect": { "policyClass": "write-files", "source": "rna-path", "pathParams": [{ "name": "bake_output_path", "action": "write" }] }
+        },
+        {
+          "name": "RNA subtype marks a supplied parameter as a path",
+          "op": "mesh.primitive_cube_add",
+          "params": { "texture": "C:\\t.png" },
+          "index": { "found": true, "props": { "texture": { "type": "STRING", "subtype": "FILE_PATH" } } },
+          "expect": { "policyClass": "write-files", "source": "rna-path", "pathParams": [{ "name": "texture", "action": "write" }] }
+        },
+        {
+          "name": "an unsupplied path property still raises the class",
+          "op": "mesh.primitive_cube_add",
+          "params": {},
+          "index": { "found": true, "props": { "texture": { "type": "STRING", "subtype": "FILE_PATH" } } },
+          "expect": { "policyClass": "write-files", "source": "rna-path", "pathParams": [] }
+        },
+        {
+          "name": "a harmless property leaves the class alone",
+          "op": "mesh.primitive_cube_add",
+          "params": { "size": 2 },
+          "index": { "found": true, "modal": false, "has_exec": true, "props": { "size": { "type": "FLOAT", "subtype": "DISTANCE" } } },
+          "expect": { "policyClass": "write", "source": "namespace", "escalations": [] }
+        },
+        {
+          "name": "a parameter named like code blocks",
+          "op": "object.add",
+          "params": { "expression": "__import__('os')" },
+          "expect": { "policyClass": "blocked", "source": "rna-code", "code": "POLICY_BLOCKED", "pathParams": [], "escalations": ["rna-code"] }
+        },
+        {
+          "name": "a string property named like code blocks even when unsupplied",
+          "op": "object.add",
+          "params": {},
+          "index": { "found": true, "props": { "script": { "type": "STRING" } } },
+          "expect": { "policyClass": "blocked", "source": "rna-code" }
+        },
+        {
+          "name": "a non-string property with a code-like name does not block when unsupplied",
+          "op": "object.add",
+          "params": {},
+          "index": { "found": true, "props": { "script": { "type": "INT" } } },
+          "expect": { "policyClass": "write", "source": "namespace" }
+        },
+        {
+          "name": "render without flags stays write",
+          "op": "render.render",
+          "params": {},
+          "expect": { "policyClass": "write", "source": "override", "implicitPaths": [] }
+        },
+        {
+          "name": "write_still reaches write-files with an implicit path",
+          "op": "render.render",
+          "params": { "write_still": true },
+          "expect": { "policyClass": "write-files", "source": "param-rule", "implicitPaths": ["scene.render.filepath"], "escalations": ["param-rule:render-write-still"] }
+        },
+        {
+          "name": "animation as a number counts",
+          "op": "render.render",
+          "params": { "animation": 1 },
+          "expect": { "policyClass": "write-files", "escalations": ["param-rule:render-animation"] }
+        },
+        {
+          "name": "both flags: one escalation, one implicit path",
+          "op": "render.render",
+          "params": { "animation": true, "write_still": true },
+          "expect": { "policyClass": "write-files", "implicitPaths": ["scene.render.filepath"], "escalations": ["param-rule:render-write-still"] }
+        },
+        {
+          "name": "write_still false stays write",
+          "op": "render.render",
+          "params": { "write_still": false },
+          "expect": { "policyClass": "write", "implicitPaths": [], "escalations": [] }
+        },
+        {
+          "name": "write_still zero stays write",
+          "op": "render.render",
+          "params": { "write_still": 0 },
+          "expect": { "policyClass": "write" }
+        },
+        {
+          "name": "write_still as the string false is not falsy",
+          "op": "render.render",
+          "params": { "write_still": "false" },
+          "expect": { "policyClass": "write-files" }
+        },
+        {
+          "name": "transform without value is modal",
+          "op": "transform.translate",
+          "params": {},
+          "expect": { "policyClass": "blocked", "source": "param-rule", "code": "MODAL_NOT_SUPPORTED", "escalations": ["param-rule:transform-needs-value"] }
+        },
+        {
+          "name": "transform with value is write",
+          "op": "transform.translate",
+          "params": { "value": [1, 0, 0] },
+          "expect": { "policyClass": "write", "source": "namespace" }
+        },
+        {
+          "name": "transform.mirror is not in the modal list",
+          "op": "transform.mirror",
+          "params": { "constraint_axis": [true, false, false] },
+          "expect": { "policyClass": "write", "source": "namespace" }
+        },
+        {
+          "name": "script node",
+          "op": "node.add_node",
+          "params": { "type": "ShaderNodeScript" },
+          "expect": { "policyClass": "blocked", "source": "param-rule", "code": "POLICY_BLOCKED" }
+        },
+        {
+          "name": "ordinary node",
+          "op": "node.add_node",
+          "params": { "type": "ShaderNodeBsdfPrincipled" },
+          "expect": { "policyClass": "write", "source": "namespace" }
+        },
+        {
+          "name": "external bake",
+          "op": "object.bake",
+          "params": { "save_mode": "EXTERNAL" },
+          "expect": { "policyClass": "blocked", "source": "param-rule" }
+        },
+        {
+          "name": "internal bake",
+          "op": "object.bake",
+          "params": { "save_mode": "INTERNAL" },
+          "expect": { "policyClass": "write" }
+        },
+        {
+          "name": "static modal list",
+          "op": "view3d.rotate",
+          "expect": { "policyClass": "blocked", "source": "modal", "code": "MODAL_NOT_SUPPORTED" }
+        },
+        {
+          "name": "non-modal view operator",
+          "op": "view3d.view_all",
+          "expect": { "policyClass": "write", "source": "namespace" }
+        },
+        {
+          "name": "index says modal without an instant form",
+          "op": "mesh.primitive_cube_add",
+          "index": { "found": true, "modal": true, "has_exec": false },
+          "expect": { "policyClass": "blocked", "source": "modal", "code": "MODAL_NOT_SUPPORTED" }
+        },
+        {
+          "name": "index says modal and unknown instant form",
+          "op": "mesh.primitive_cube_add",
+          "index": { "found": true, "modal": true },
+          "expect": { "policyClass": "blocked", "source": "modal" }
+        },
+        {
+          "name": "index says modal but it has an instant form",
+          "op": "mesh.primitive_cube_add",
+          "index": { "found": true, "modal": true, "has_exec": true },
+          "expect": { "policyClass": "write", "source": "namespace" }
+        },
+        {
+          "name": "index says the operator does not exist",
+          "op": "object.delete",
+          "index": { "found": false },
+          "expect": { "policyClass": "blocked", "source": "not-found", "code": "OP_NOT_FOUND", "connectorClass": "deny" }
+        },
+        {
+          "name": "not found comes before the blocked list",
+          "op": "script.python_file_run",
+          "index": { "found": false },
+          "expect": { "source": "not-found", "code": "OP_NOT_FOUND" }
+        },
+        {
+          "name": "malformed index entry blocks",
+          "op": "mesh.primitive_cube_add",
+          "index": { "modal": false },
+          "expect": { "policyClass": "blocked", "source": "invalid-index", "code": "POLICY_BLOCKED" }
+        },
+        {
+          "name": "null index is malformed, not absent",
+          "op": "mesh.primitive_cube_add",
+          "index": null,
+          "expect": { "policyClass": "blocked", "source": "invalid-index" }
+        },
+        {
+          "name": "unknown key in the index entry blocks",
+          "op": "mesh.primitive_cube_add",
+          "index": { "found": true, "extra": 1 },
+          "expect": { "policyClass": "blocked", "source": "invalid-index" }
+        },
+        {
+          "name": "parameters must be an object",
+          "op": "mesh.primitive_cube_add",
+          "params": [1, 2],
+          "expect": { "policyClass": "blocked", "source": "invalid-params", "code": "POLICY_BLOCKED" }
+        },
+        {
+          "name": "upper-case parameter name",
+          "op": "mesh.primitive_cube_add",
+          "params": { "FilePath": "x" },
+          "expect": { "policyClass": "blocked", "source": "invalid-params" }
+        },
+        {
+          "name": "dunder parameter name",
+          "op": "mesh.primitive_cube_add",
+          "params": { "__class__": 1 },
+          "expect": { "policyClass": "blocked", "source": "invalid-params" }
+        }
+      ]
+    },
+    {
+      "name": "mechanism: precedence, raise-only, rule conditions",
+      "policy": {
+        "schema": 1,
+        "policy_version": 7,
+        "blocked": { "exact": ["a.blocked"], "prefix": ["b."] },
+        "overrides": { "c.lowered": "read", "c.raised": "destructive", "code.run": "code-exec", "e.exp": "write-files", "d.dangerous": "write" },
+        "namespaces": { "c": "write", "d": "read", "e": "write-files", "f": "blocked" },
+        "raise_prefixes": { "d.dang": "destructive" },
+        "modal": { "exact": ["d.modalx"], "prefix": ["e.modal_"] },
+        "rna": {
+          "path_subtypes": ["FILE_PATH"],
+          "path_param_names": ["target"],
+          "path_param_suffixes": ["_file"],
+          "code_param_names": ["snippet"],
+          "path_min_class": "destructive"
+        },
+        "path_actions": { "default": "read", "exact": { "e.exp": "overwrite" }, "prefix": { "e.": "link", "e.long_": "write" } },
+        "param_rules": [
+          { "id": "num-eq", "ops": ["c.rule"], "param": "count", "when": { "equals": 1 }, "raise_to": "write-files", "reason": "count equals one" },
+          { "id": "str-in", "ops": ["c.rule"], "param": "mode", "when": { "in": ["A", "B"] }, "raise_to": "destructive", "implicit_paths": ["scene.x"], "reason": "mode A or B" },
+          { "id": "late-low", "ops": ["c.rule"], "param": "again", "when": { "not_falsy": true }, "raise_to": "write-files", "reason": "tries to raise to a lower class" },
+          { "id": "missing-flag", "prefixes": ["c.need_"], "param": "flag", "when": { "missing": true }, "raise_to": "blocked", "code": "MODAL_NOT_SUPPORTED", "reason": "flag is required" },
+          { "id": "bool-eq", "ops": ["c.boolrule"], "param": "on", "when": { "equals": true }, "raise_to": "destructive", "reason": "on is true" }
+        ],
+        "autorun_sensitive": ["e.exp"]
+      },
+      "cases": [
+        { "name": "exact blocked", "op": "a.blocked", "expect": { "policyClass": "blocked", "source": "blocked-exact" } },
+        { "name": "prefix blocked", "op": "b.anything", "expect": { "policyClass": "blocked", "source": "blocked-prefix" } },
+        { "name": "blocked module name must match the whole prefix", "op": "bb.anything", "expect": { "policyClass": "blocked", "source": "unclassified" } },
+        { "name": "an override may lower the namespace class", "op": "c.lowered", "expect": { "policyClass": "read", "source": "override", "connectorClass": "read" } },
+        { "name": "an override may raise", "op": "c.raised", "expect": { "policyClass": "destructive", "source": "override" } },
+        { "name": "code-exec class maps to code-execution", "op": "code.run", "expect": { "policyClass": "code-exec", "source": "override", "connectorClass": "code-execution", "code": null } },
+        { "name": "a blocked namespace blocks", "op": "f.anything", "expect": { "policyClass": "blocked", "source": "namespace", "code": "POLICY_BLOCKED" } },
+        { "name": "read namespace", "op": "d.other", "expect": { "policyClass": "read", "source": "namespace", "connectorClass": "read" } },
+        { "name": "raised prefix lifts a read namespace", "op": "d.dangling", "expect": { "policyClass": "destructive", "source": "raise-prefix", "escalations": ["raise-prefix:d.dang"] } },
+        { "name": "raised prefix cannot lower an override", "op": "d.dangerous", "expect": { "policyClass": "destructive", "source": "raise-prefix" } },
+        { "name": "a path lifts a read operator to the floor", "op": "d.other", "params": { "target": "x" }, "expect": { "policyClass": "destructive", "source": "rna-path", "pathParams": [{ "name": "target", "action": "read" }] } },
+        { "name": "a path lifts write-files to the floor", "op": "e.exp", "params": { "target": "x" }, "expect": { "policyClass": "destructive", "source": "rna-path", "pathParams": [{ "name": "target", "action": "overwrite" }], "autorunSensitive": true } },
+        { "name": "suffix match", "op": "c.lowered", "params": { "my_file": "x" }, "expect": { "policyClass": "destructive", "pathParams": [{ "name": "my_file", "action": "read" }] } },
+        { "name": "a name that only contains the suffix is not a path", "op": "c.lowered", "params": { "file_count": 3 }, "expect": { "policyClass": "read", "pathParams": [] } },
+        { "name": "path action: longest prefix wins", "op": "e.long_run", "params": { "target": "x" }, "expect": { "policyClass": "destructive", "pathParams": [{ "name": "target", "action": "write" }] } },
+        { "name": "path action: shorter prefix", "op": "e.other", "params": { "target": "x" }, "expect": { "pathParams": [{ "name": "target", "action": "link" }] } },
+        { "name": "path action: default", "op": "c.raised", "params": { "target": "x" }, "expect": { "policyClass": "destructive", "pathParams": [{ "name": "target", "action": "read" }] } },
+        { "name": "code hint (custom name)", "op": "c.lowered", "params": { "snippet": "1" }, "expect": { "policyClass": "blocked", "source": "rna-code" } },
+        { "name": "the default code names are replaced by the file", "op": "c.lowered", "params": { "expression": "1" }, "expect": { "policyClass": "read" } },
+        { "name": "modal exact", "op": "d.modalx", "expect": { "policyClass": "blocked", "source": "modal", "code": "MODAL_NOT_SUPPORTED" } },
+        { "name": "modal prefix", "op": "e.modal_run", "expect": { "policyClass": "blocked", "source": "modal", "code": "MODAL_NOT_SUPPORTED" } },
+        { "name": "equals: number matches", "op": "c.rule", "params": { "count": 1 }, "expect": { "policyClass": "write-files", "escalations": ["param-rule:num-eq"] } },
+        { "name": "equals: 1.0 equals 1", "op": "c.rule", "params": { "count": 1.0 }, "expect": { "policyClass": "write-files" } },
+        { "name": "equals: true is not 1", "op": "c.rule", "params": { "count": true }, "expect": { "policyClass": "write", "escalations": [] } },
+        { "name": "equals: the string 1 is not 1", "op": "c.rule", "params": { "count": "1" }, "expect": { "policyClass": "write" } },
+        { "name": "equals: absent parameter", "op": "c.rule", "params": {}, "expect": { "policyClass": "write" } },
+        { "name": "equals: boolean wanted, number given", "op": "c.boolrule", "params": { "on": 1 }, "expect": { "policyClass": "write" } },
+        { "name": "equals: boolean wanted, boolean given", "op": "c.boolrule", "params": { "on": true }, "expect": { "policyClass": "destructive", "source": "param-rule" } },
+        { "name": "in: member", "op": "c.rule", "params": { "mode": "B" }, "expect": { "policyClass": "destructive", "implicitPaths": ["scene.x"], "escalations": ["param-rule:str-in"] } },
+        { "name": "in: not a member", "op": "c.rule", "params": { "mode": "C" }, "expect": { "policyClass": "write", "implicitPaths": [] } },
+        { "name": "two rules raise in order", "op": "c.rule", "params": { "count": 1, "mode": "A" }, "expect": { "policyClass": "destructive", "escalations": ["param-rule:num-eq", "param-rule:str-in"] } },
+        { "name": "a later rule cannot lower", "op": "c.rule", "params": { "mode": "A", "again": true }, "expect": { "policyClass": "destructive", "escalations": ["param-rule:str-in"] } },
+        { "name": "missing parameter by prefix", "op": "c.need_flag", "params": {}, "expect": { "policyClass": "blocked", "source": "param-rule", "code": "MODAL_NOT_SUPPORTED" } },
+        { "name": "missing parameter satisfied", "op": "c.need_flag", "params": { "flag": 0 }, "expect": { "policyClass": "write" } },
+        { "name": "a blocked result carries no paths", "op": "c.need_flag", "params": { "target": "x" }, "expect": { "policyClass": "blocked", "pathParams": [], "implicitPaths": [] } }
+      ]
+    },
+    {
+      "name": "mechanism: empty policy blocks everything",
+      "policy": { "schema": 1, "policy_version": 1 },
+      "cases": [
+        { "name": "any operator", "op": "object.delete", "expect": { "policyClass": "blocked", "source": "unclassified", "code": "POLICY_UNCLASSIFIED" } },
+        { "name": "default RNA hints still apply", "op": "object.delete", "params": { "expression": "x" }, "expect": { "policyClass": "blocked", "source": "unclassified" } }
+      ]
+    },
+    {
+      "name": "mechanism: default RNA hints apply when the file has no rna section",
+      "policy": { "schema": 1, "policy_version": 1, "namespaces": { "m": "write" } },
+      "cases": [
+        { "name": "default path name", "op": "m.go", "params": { "filepath": "x" }, "expect": { "policyClass": "write-files", "pathParams": [{ "name": "filepath", "action": "write" }] } },
+        { "name": "default code name", "op": "m.go", "params": { "script": "x" }, "expect": { "policyClass": "blocked", "source": "rna-code" } },
+        { "name": "default subtype", "op": "m.go", "params": { "x": "y" }, "index": { "found": true, "props": { "x": { "subtype": "DIR_PATH" } } }, "expect": { "policyClass": "write-files", "pathParams": [{ "name": "x", "action": "write" }] } }
+      ]
+    }
+  ],
+  "invalid_ids": [
+    "",
+    " ",
+    "object",
+    "object.",
+    ".delete",
+    "Object.delete",
+    "OBJECT.DELETE",
+    "object.delete\n",
+    " object.delete",
+    "object.delete ",
+    "object..delete",
+    "object.delete.all",
+    "object-delete",
+    "bpy.ops.object.delete",
+    "object.delete();",
+    "object.dele\u0000te",
+    "\uff4fbject.delete",
+    "\u043ebject.delete",
+    "1object.delete",
+    "_object.delete",
+    "object._delete",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b",
+    null,
+    5,
+    true,
+    ["object.delete"],
+    { "op": "object.delete" }
+  ],
+  "invalid_policies": [
+    { "name": "unknown top-level key", "path": ["extra"], "set": 1 },
+    { "name": "schema 2", "path": ["schema"], "set": 2 },
+    { "name": "schema missing", "path": ["schema"], "delete": true },
+    { "name": "policy_version 0", "path": ["policy_version"], "set": 0 },
+    { "name": "policy_version fractional", "path": ["policy_version"], "set": 1.5 },
+    { "name": "policy_version boolean", "path": ["policy_version"], "set": true },
+    { "name": "status is a string", "path": ["status"], "set": "ok" },
+    { "name": "unknown class in namespaces", "path": ["namespaces", "object"], "set": "safe" },
+    { "name": "upper-case module in namespaces", "path": ["namespaces", "Object"], "set": "write" },
+    { "name": "unknown class in raise_prefixes", "path": ["raise_prefixes", "object.delete"], "set": "dangerous" },
+    { "name": "bad id in blocked.exact", "path": ["blocked", "exact"], "append": "Not An Id" },
+    { "name": "duplicate in blocked.exact", "path": ["blocked", "exact"], "append": "wm.quit_blender" },
+    { "name": "explicit null blocked.exact", "path": ["blocked", "exact"], "set": null },
+    { "name": "null blocked section", "path": ["blocked"], "set": null },
+    { "name": "blocked.prefix without a dot", "path": ["blocked", "prefix"], "append": "wm" },
+    { "name": "override of an exactly blocked operator", "path": ["overrides", "wm.quit_blender"], "set": "write" },
+    { "name": "override of a prefix-blocked operator", "path": ["overrides", "script.python_file_run"], "set": "read" },
+    { "name": "override with a bad id", "path": ["overrides", "NoDot"], "set": "write" },
+    { "name": "modal.exact bad entry", "path": ["modal", "exact"], "append": "view3d" },
+    { "name": "path_min_class read", "path": ["rna", "path_min_class"], "set": "read" },
+    { "name": "path_min_class unknown", "path": ["rna", "path_min_class"], "set": "high" },
+    { "name": "unknown rna key", "path": ["rna", "extra"], "set": [] },
+    { "name": "lower-case subtype", "path": ["rna", "path_subtypes"], "append": "file_path" },
+    { "name": "bad suffix", "path": ["rna", "path_param_suffixes"], "append": "path" },
+    { "name": "path_actions.default unknown", "path": ["path_actions", "default"], "set": "execute" },
+    { "name": "path_actions.exact unknown action", "path": ["path_actions", "exact", "image.open"], "set": "delete" },
+    { "name": "param_rules is not a list", "path": ["param_rules"], "set": {} },
+    { "name": "rule without operators", "path": ["param_rules", 0, "ops"], "set": [] },
+    { "name": "rule when has two conditions", "path": ["param_rules", 0, "when"], "set": { "not_falsy": true, "missing": true } },
+    { "name": "rule when not_falsy false", "path": ["param_rules", 0, "when"], "set": { "not_falsy": false } },
+    { "name": "rule when in empty", "path": ["param_rules", 0, "when"], "set": { "in": [] } },
+    { "name": "rule when equals an object", "path": ["param_rules", 0, "when"], "set": { "equals": {} } },
+    { "name": "rule raise_to unknown", "path": ["param_rules", 0, "raise_to"], "set": "nope" },
+    { "name": "rule code without blocked", "path": ["param_rules", 0, "code"], "set": "POLICY_BLOCKED" },
+    { "name": "rule code not allowed", "path": ["param_rules", 2, "code"], "set": "OP_NOT_FOUND" },
+    { "name": "rule unknown key", "path": ["param_rules", 0, "extra"], "set": 1 },
+    { "name": "rule duplicate id", "path": ["param_rules", 1, "id"], "set": "render-write-still" },
+    { "name": "rule reason empty", "path": ["param_rules", 0, "reason"], "set": "" },
+    { "name": "rule param upper-case", "path": ["param_rules", 0, "param"], "set": "WriteStill" },
+    { "name": "autorun_sensitive bad id", "path": ["autorun_sensitive"], "append": "wm" },
+    { "name": "root replaced by a list", "path": [], "set": [] },
+    { "name": "root replaced by null", "path": [], "set": null }
+  ]
+}

@@ -448,11 +448,21 @@ const patchTomnySurfaceCatalog = (sourceDir) => {
                     is_error: true,
                 };
             }
+                        // Explicit exact names in one query have no top-k cap. Keyword discovery can
+            // still return a ranked subset, but it must never drop a requested schema.
+            let requested = query.split_whitespace().collect::<BTreeSet<_>>();
+            let exact = state
+                .tool_defs
+                .iter()
+                .filter(|tool| requested.contains(tool.name.as_str()))
+                .map(|tool| tool.name.clone())
+                .collect::<BTreeSet<_>>();
             let matches = state.search(query);
+            state.loaded.extend(exact.iter().cloned());
             let schemas = state
                 .tool_defs
                 .iter()
-                .filter(|tool| matches.contains(&tool.name))
+                .filter(|tool| matches.contains(&tool.name) || exact.contains(&tool.name))
                 .map(|tool| {
                     json!({
                         "name": tool.name,

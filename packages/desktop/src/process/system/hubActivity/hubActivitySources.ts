@@ -12,7 +12,7 @@ import { projectHubToolTrace } from './hubToolTrace';
 
 type EventEnvelope = { kind: string; payload: unknown };
 
-type ConversationInfo = { name?: string; extra?: unknown };
+type ConversationInfo = { name?: string; source?: string; channel_chat_id?: string; extra?: unknown };
 
 /** The slice of the native conversation service the activity source needs. */
 export type ConversationActivityPort = {
@@ -74,8 +74,24 @@ export const attachConversationActivity = (
         if (!conversation || !registry.get('agent', conversationId)) return;
         const extra = record(conversation.extra);
         const temporary = extra.is_temporary_workspace === true;
+        const name = conversation.name?.trim() || '';
+        const source = conversation.source?.trim() || 'tomny';
+        const isTelegram = source === 'telegram';
+        const handle = text(extra.telegram_username).trim().replace(/^@/u, '');
+        const speaker = handle ? `@${handle}`
+          : text(extra.telegram_user_name).trim()
+            || (name.startsWith('Telegram · ') ? name.slice('Telegram · '.length).trim() : '')
+            || text(conversation.channel_chat_id).replace(/^user:/u, '');
+        const chatName = name.startsWith('Telegram · ') ? 'Cuộc trò chuyện' : name || 'Cuộc trò chuyện';
+        const workspaceName = text(extra.workspace).split(/[\\/]+/u).filter(Boolean).at(-1) || 'Mặc định';
+        const appName = text(extra.app_name).trim() || text(extra.appName).trim();
+        const title = isTelegram
+          ? ['Telegram', speaker || 'Không rõ tài khoản', chatName].join(' › ')
+          : appName || (source !== 'tomny' && source !== 'chat')
+            ? [appName || source, chatName].join(' › ')
+            : ['Chat', workspaceName, chatName].join(' › ');
         registry.upsert('agent', conversationId, {
-          title: conversation.name?.trim() || undefined,
+          title,
           workspace: temporary ? undefined : text(extra.workspace) || undefined,
         });
       })

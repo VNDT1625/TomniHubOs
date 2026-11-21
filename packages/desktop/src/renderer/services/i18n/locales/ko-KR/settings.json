@@ -1,4 +1,18 @@
 {
+    "externalImageProvider": {
+    "title": "External CLI image provider (custom)",
+    "description": "Let Tomni CLI delegate image requests to a supervised external CLI and receive the verified image file.",
+    "agent": "CLI agent",
+    "auto": "Automatic (first available CLI)",
+    "unavailable": "unavailable",
+    "return": "Automatically pass the generated image to Tomni CLI",
+    "fallback": "Try a second available CLI when image generation fails",
+    "notice": "Only valid local images inside the active workspace are accepted. External agents must already have image tools and permission to write the image. The legacy Image MCP remains disabled.",
+    "save": "Save image provider",
+    "saved": "Image provider settings saved",
+    "saveFailed": "Could not save image provider settings",
+    "refresh": "Refresh agents"
+  },
   "assistantAgentMd": "agent.md",
   "assistantPluginTitle": "플러그인",
   "assistantPluginHint": "이 어시스턴트가 채팅에서 사용하는 MCP 서버 및 패키지 도구입니다.",
@@ -241,6 +255,48 @@
   "cacheDir": "캐시 디렉토리",
   "workDir": "작업 디렉토리",
   "logDir": "로그 디렉토리",
+  "defaultWorkspace": {
+    "title": "기본 워크스페이스",
+    "desc": "워크스페이스를 선택하지 않은 새 채팅은 여기서 시작합니다. 각 채팅은 생성 당시의 워크스페이스를 유지합니다.",
+    "builtin": "내장",
+    "choose": "폴더 선택",
+    "reset": "초기화",
+    "updateFailed": "기본 워크스페이스를 업데이트할 수 없습니다.",
+    "rememberedMissing": "워크스페이스 “{{name}}”을(를) 더 이상 사용할 수 없습니다. 새 채팅은 기본 워크스페이스를 사용합니다.",
+    "rememberedMissingUnnamed": "마지막으로 사용한 워크스페이스를 더 이상 사용할 수 없습니다. 새 채팅은 기본 워크스페이스를 사용합니다.",
+    "configuredMissing": "설정의 기본 워크스페이스 폴더가 없습니다. 다른 폴더를 선택하기 전까지 새 채팅은 내장 워크스페이스를 사용합니다."
+  },
+  "blenderData": {
+    "title": "Blender 데이터 폴더",
+    "desc": "Blender 에이전트가 읽고 쓸 수 있는 폴더입니다. 내보낸 파일, 참조 이미지, 체크포인트, 렌더 이미지가 이곳의 하위 폴더에 저장됩니다. 이 폴더와 현재 작업 공간 밖의 모든 항목은 매번 승인이 필요합니다.",
+    "choose": "폴더 선택",
+    "reset": "기본값으로 재설정",
+    "source": {
+      "default": "기본",
+      "custom": "사용자 지정",
+      "fallback": "대체"
+    },
+    "notice": {
+      "configuredInvalid": "선택한 폴더를 더 이상 사용할 수 없어 기본 폴더를 사용 중입니다. 바꾸려면 다른 폴더를 선택하세요.",
+      "defaultUnavailable": "문서 아래에 기본 폴더를 만들 수 없어 Tomni가 자체 데이터 안의 폴더를 사용 중입니다. 원하면 다른 폴더를 선택하세요."
+    },
+    "moved": "\"{{path}}\"의 파일은 이동되거나 삭제되지 않았습니다. 새 폴더에 두려면 직접 복사하세요.",
+    "loadFailed": "Blender 데이터 폴더 설정을 읽을 수 없습니다.",
+    "error": {
+      "DRIVE_ROOT": "드라이브 전체가 아니라 폴더를 선택하세요.",
+      "FAILED": "Blender 데이터 폴더를 업데이트할 수 없습니다.",
+      "INVALID_PATH": "올바른 폴더 경로가 아닙니다.",
+      "LAYOUT_FAILED": "Tomni가 그곳에 하위 폴더를 만들 수 없습니다.",
+      "NETWORK_PATH": "네트워크 폴더와 특수 장치 경로는 허용되지 않습니다.",
+      "NOT_A_DIRECTORY": "폴더가 아니라 파일입니다.",
+      "NOT_ABSOLUTE": "상대 경로가 아니라 전체 폴더 경로를 선택하세요.",
+      "NOT_FOUND": "해당 폴더가 없습니다.",
+      "NOT_WRITABLE": "Tomni가 해당 폴더에 쓸 수 없습니다.",
+      "PROTECTED_LOCATION": "해당 폴더는 시스템, Tomni, Blender 또는 계정 폴더이거나 그런 폴더를 포함합니다. 다른 폴더를 선택하세요.",
+      "TOO_LONG": "경로가 너무 깁니다. 더 짧은 경로를 선택하세요.",
+      "UNRESOLVABLE": "Tomni가 해당 폴더를 안전하게 읽을 수 없습니다."
+    }
+  },
   "dirNotConfigured": "아직 구성되지 않음",
   "cacheClean": "캐시 정리",
   "clean": "정리",
@@ -499,6 +555,7 @@
       "workspace": "프로젝트의 .claude/settings.json에 있는 훅입니다. 해당 작업 공간을 허용하고 각 훅을 승인하기 전까지 꺼져 있습니다."
     },
     "sourceEmpty": "여기에는 훅이 없습니다.",
+    "unknownPluginGroup": "플러그인 훅(플러그인 확인 불가)",
     "status": {
       "ready": "켜짐",
       "needs-approval": "승인 필요",
@@ -644,6 +701,28 @@
     }
   },
   "capabilitiesTab": {
+    "connectorsEnabled": "Enabled (pairing not rechecked)",
+    "connectorsNeedsSetup": "Setup required",
+    "connectorsAvailable": "Ready to connect",
+    "connectorsReconnect": "Reconnect",
+    "connectorsConnect": "Connect",
+    "connectorsManage": "Manage",
+    "connectorsNotPublished": "Tomny Blender Support is not available in the signed Store catalog yet. This app cannot install it automatically.",
+    "connectorsNotTrusted": "This connector package is not trusted, compatible, or has been revoked.",
+    "connectorsDisabled": "Could not enable the Blender support package. Review its permissions in the Store.",
+    "connectorsInstallTitle": "Connect Blender",
+    "connectorsInstallDescription": "Tomny will install verified Blender support (30 tools) from the Store. Setup of the Blender add-on and local access needs your approval.",
+    "connectorsPublisher": "Publisher: {{publisher}}",
+    "connectorsInstallContinue": "Install and continue",
+    "connectorsActionFailed": "Connection failed: {{code}}",
+    "connectorsGrantTitle": "Allow Blender tools",
+    "connectorsGrantHint": "Review the signed connector actions below. Approving allows Tomny to use Blender tools; further write and destructive operations still need their own permission.",
+    "connectors": "커넥터",
+    "connectorsDescription": "설치된 앱과 서비스를 Tomny에 연결합니다. 승인과 페어링은 데스크톱 앱에서 처리합니다.",
+    "connectorsEmpty": "설치된 커넥터 패키지가 없습니다. Blender를 연결하려면 Tomny Blender Support를 설치하세요.",
+    "connectorsOpenStore": "스토어 보기",
+    "connectorsUnavailable": "데스크톱 커넥터를 불러올 수 없습니다. Tomny 데스크톱 앱에서 열어 주세요.",
+    "connectorsCount": "연결 {{count}}개",
 
     "assistants": "어시스턴트",
     "hooks": "훅",
@@ -682,6 +761,19 @@
     "hubEmptyCustom": "사용자 지정 MCP 서버가 아직 없습니다. 아래에서 추가하세요.",
     "hubCustomHint": "직접 추가한 MCP 서버입니다. 플러그인의 서버는 설치됨에 표시됩니다.",
     "hubAutoStartCaption": "Tomny가 열릴 때 승인이 유효하면 다시 켜집니다.",
+    "needsDownloadAction": "스토어에서 다시 다운로드",
+    "needsDownloadBadge": "다운로드 필요",
+    "needsDownloadReason": "이 기기에 패키지 파일이 없습니다.",
+    
+"quarantinedBadge": "격리됨",
+    "quarantinedHint": "파일이 서명된 내용과 더 이상 일치하지 않아 Tomny가 이 플러그인을 중지했습니다. 제거하면 손상된 복사본을 지울 수 있습니다.",
+    "quarantineReasonPayload": "서명 후 플러그인 내용이 변경되었습니다.",
+    "quarantineReasonRevoked": "스토어가 이 플러그인을 취소했습니다.",
+    "quarantineReasonFailed": "마지막 설치가 완료되지 않았습니다.",
+    "quarantineReasonCore": "핵심 플러그인은 실행 전에 복구가 필요합니다.",
+    "quarantineReasonGeneric": "지금은 이 플러그인을 실행할 수 없습니다.",
+    "quarantineRemove": "제거",
+
     "hubDetails": "자세히",
     "hubCollapse": "접기",
     "hubEnableAria": "{{name}} 켜기/끄기",
@@ -893,6 +985,7 @@
   "imageGenUnsupportedTooltip": "gpt-image-* / dall-e-* / Imagen / FLUX 등의 모델은 다른 API를 사용하므로 현재 지원되지 않습니다.",
   "imageGenerationGuide": "이미지 모델 설정 가이드",
   "noAvailable": "사용 가능한 이미지 모델이 없습니다. 먼저 구성하세요.",
+  "externalMcpDuplicateDomain": "이 도메인은 이 기기의 \"{{name}}\"에서 이미 사용 중입니다. 하나의 도메인을 공유하는 연결은 충돌할 수 있습니다.",
   "mcpSettings": "MCP 도구 구성",
   "mcpServerList": "MCP 서버",
   "mcpStatus": "상태",

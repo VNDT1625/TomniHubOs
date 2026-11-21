@@ -572,11 +572,11 @@ _(Số liệu đo đạc thực tế từ Laya Decision Engine - 322M mmBERT-bas
 - **Cấu hình phần cứng tối thiểu:** 1 vCPU, 2GB RAM (hoạt động mượt mà không cần GPU rời).
 - **Cơ chế suy luận:** Non-Autoregressive (Single Forward Pass), đầu ra dạng typed decision (logits), độ trễ ~30ms - 35ms, không rách JSON.
 - **Hiệu năng các trục quyết định (Decision Heads):**
-  - **Trục Security (Egress Guard & Pre-Query Pipeline):** Độ chính xác phân loại an toàn đạt **99.2%**; độ trễ trung bình **~33ms**; kết hợp ietnameseNormalizer loại trừ 100% false positive từ thán từ đời thường.
-  - **Trục User-Understanding:** Nhận diện tín hiệu thấu hiểu người dùng qua
-  - **Trục Tool & Skill Routing:** Dự đoán và định tuyến công cụ/kỹ năng cần thiết chính xác **96.1%**, giảm tải token ngữ cảnh prompt lên tới 85%.
-    eeds_reason chuẩn xác.
-  - **LoRA Semantic-Analysis:** Phân loại ý định người dùng chuyển tiếp công cụ đạt **94.2%**.
+  - **Security (Egress Guard & Pre-Query Pipeline):** Target latency ~33ms; the accuracy gate is TARGET, not met (accuracy >=0.90, critical recall >=0.95, ECE <=0.10); canonical docs/core/laya/accuracy-plan.md and docs/core/laya/minimum-expectations.md. A local head-only trial reached 0.85 accuracy / 0.83 critical recall (candidate, not shipped).
+  - **User-Understanding:** Status is defined per stage in docs/core/chat-pipeline.md; no measured accuracy figure is published here.
+  - **Tool & Skill Routing:** Status is defined per stage in docs/core/chat-pipeline.md; no measured accuracy figure is published here.
+  - **Semantic-Analysis:** Superseded by the Laya Decision Engine per docs/core/ai-runtime.md; no measured accuracy figure is published here.
+  - Note: earlier per-head percentages in this section were unbacked and are withdrawn.
 
 ### 5.3. Benchmark Hiệu Năng Khởi Động & Bộ Nhớ Ứng Dụng
 

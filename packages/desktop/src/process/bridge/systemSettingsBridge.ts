@@ -14,7 +14,17 @@
 
 import { ipcBridge } from '@/common';
 import { getPlatformServices } from '@/common/platform';
+import { app } from 'electron';
+import { mkdir, stat } from 'node:fs/promises';
+import path from 'node:path';
 import { ProcessConfig } from '@process/utils/initStorage';
+import { applyOmniGatewayConfig } from '@process/omni-gateway/registerOmniGateway';
+import {
+  createDefaultWorkspaceManager,
+  DEFAULT_WORKSPACE_DIRNAME,
+  type DefaultWorkspaceManager,
+  type DefaultWorkspaceStore,
+} from '@process/workspace/defaultWorkspace';
 import { changeLanguage } from '@process/services/i18n';
 import {
   setPetPackageConfirmEnabled,
@@ -24,7 +34,7 @@ import {
 } from '@process/resources/packageProcessRuntime/petPackageRuntime';
 import type { PetSize } from '@process/pet/petTypes';
 
-import { setCloseToTrayEnabled } from '@process/utils/tray';
+import { getCloseToTrayEnabled, setCloseToTrayEnabled } from '@process/utils/tray';
 import type { SleepMetricsMonitor } from '@process/system/backgroundMedia/sleepMetrics';
 
 let backgroundSleepMetrics: SleepMetricsMonitor | undefined;
@@ -47,7 +57,68 @@ export function onLanguageChanged(listener: LanguageChangeListener): void {
   _languageChangeListener = listener;
 }
 
+let defaultWorkspaceManager: DefaultWorkspaceManager | undefined;
+
+/** Config-backed store for the remembered and Settings default workspace folders. */
+const defaultWorkspaceStore: DefaultWorkspaceStore = {
+  readRemembered: async () => ProcessConfig.get('workspace.lastUsed'),
+  writeRemembered: async (value) => {
+    if (value === undefined) await ProcessConfig.remove('workspace.lastUsed');
+    else await ProcessConfig.set('workspace.lastUsed', value);
+  },
+  readConfigured: async () => ProcessConfig.get('workspace.defaultPath'),
+  writeConfigured: async (value) => {
+    if (value === undefined) await ProcessConfig.remove('workspace.defaultPath');
+    else await ProcessConfig.set('workspace.defaultPath', value);
+  },
+};
+
+/**
+ * Process-wide default workspace resolver. The built-in folder is a stable app-data folder, never a
+ * per-conversation one; the surface scratch root is excluded so it can never be remembered.
+ */
+export const getDefaultWorkspaceManager = (): DefaultWorkspaceManager => {
+  defaultWorkspaceManager ??= createDefaultWorkspaceManager({
+    store: defaultWorkspaceStore,
+    fs: {
+      isDirectory: (target) =>
+        stat(target)
+          .then((info) => info.isDirectory())
+          .catch(() => false),
+      ensureDirectory: async (target) => {
+        await mkdir(target, { recursive: true });
+      },
+    },
+    builtinPath: path.join(app.getPath('userData'), 'workspaces', DEFAULT_WORKSPACE_DIRNAME),
+    ephemeralRoots: [path.join(app.getPath('userData'), 'tomny-core', 'surface-workspaces')],
+    onNotice: (status) => ipcBridge.systemSettings.defaultWorkspaceChanged.emit(status),
+  });
+  return defaultWorkspaceManager;
+};
+
 export function initSystemSettingsBridge(): void {
+  ipcBridge.systemSettings.getDefaultWorkspace.provider(() => getDefaultWorkspaceManager().resolve());
+
+      ipcBridge.systemSettings.setDefaultWorkspace.provider(async ({ path: folder }) => {
+    if (folder !== null && typeof folder !== 'string') throw new Error('Invalid workspace folder.');
+    const next = await getDefaultWorkspaceManager().setConfigured(folder);
+    // The External MCP Gateway has a separate persisted rootPath. Keep it in
+    // sync with an explicit Settings change so external IDE sessions do not
+    // remain pinned to the previously selected repository.
+    await applyOmniGatewayConfig({ rootPath: folder === null ? next.path : next.configuredPath ?? folder });
+    return next;
+  });
+
+  ipcBridge.systemSettings.rememberLastUsedWorkspace.provider(async ({ path: folder }) => {
+    if (typeof folder !== 'string') return;
+    await getDefaultWorkspaceManager().rememberUsed(folder);
+  });
+
+  ipcBridge.systemSettings.forgetRememberedWorkspace.provider(async ({ path: folder }) => {
+    if (folder !== undefined && typeof folder !== 'string') return;
+    await getDefaultWorkspaceManager().forgetRemembered(folder);
+  });
+
   ipcBridge.systemSettings.getBackgroundSleepMetrics.provider(() => {
     if (!backgroundSleepMetrics) throw new Error('Background sleep metrics are unavailable.');
     return Promise.resolve(backgroundSleepMetrics.snapshot());
@@ -56,13 +127,20 @@ export function initSystemSettingsBridge(): void {
   // Set "keep awake" — toggle prevent-display-sleep blocker.
   // getKeepAwake is served by the backend via HTTP; only the setter remains
   // because it drives the local power.preventDisplaySleep blocker.
-  ipcBridge.systemSettings.getCloseToTray.provider(async () => {
-    return (await ProcessConfig.get('system.closeToTray')) ?? false;
-  });
+  ipcBridge.systemSettings.getCloseToTray.provider(async () => getCloseToTrayEnabled());
 
   ipcBridge.systemSettings.setCloseToTray.provider(async ({ enabled }) => {
-    await ProcessConfig.set('system.closeToTray', enabled);
+    const previous = getCloseToTrayEnabled();
+    // First ensure the tray exists before accepting the preference. A failed
+    // Windows tray creation must never leave Tomny hidden and inaccessible.
     setCloseToTrayEnabled(enabled);
+    try {
+      await ProcessConfig.set('system.closeToTray', enabled);
+    } catch (error) {
+      // Keep the runtime behavior in sync if the persisted write fails.
+      setCloseToTrayEnabled(previous);
+      throw error;
+    }
   });
 
   ipcBridge.systemSettings.getNotificationEnabled.provider(async () => {

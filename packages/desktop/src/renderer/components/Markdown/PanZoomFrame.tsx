@@ -156,7 +156,7 @@ const PanZoomFrame: React.FC<{
           overflow: 'hidden',
           cursor: drag.current ? 'grabbing' : 'grab',
           touchAction: 'none',
-          background: 'var(--bg-1)',
+          background: 'var(--md-surface, var(--bg-1))',
           borderRadius: 8,
           outline: 'none',
         }}

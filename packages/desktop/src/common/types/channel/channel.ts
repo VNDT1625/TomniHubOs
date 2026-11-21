@@ -43,6 +43,13 @@ export interface IChannelPairingRequest {
   expiresAt: number;
 }
 
+/** Public metadata for a Desktop-approved Telegram OTP; no code/digest leaves Main here. */
+export interface IChannelPendingVerification {
+  platformUserId: string;
+  display_name?: string;
+  expiresAt: number;
+}
+
 export interface IChannelUser {
   id: string;
   platformUserId: string;

@@ -29,6 +29,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { IToolSelector } from '@process/toolselect/toolSelector';
+
 import type { ISelectionLog } from '@process/toolselect/selectionLog';
 import type { SkillResource } from '@process/resources/nativePlatform/skillCatalog';
 import { isBuiltinToolOutsidePatterns, renderToolNameGuide } from '@process/toolselect/builtinToolCatalog';
@@ -87,7 +88,9 @@ export const createToolSelectorServer = (
 
   /** Runs one tool body under the hard deadline. A timeout or a thrown error becomes an error result, never a hang. */
   const bounded = (label: string, run: () => Promise<ToolTextResult>): Promise<ToolTextResult> =>
-    runWithDeadline(label, () => (setWatchdogBreadcrumb(`tool:${label}`), run()), deadlineMs).catch((error: unknown) => textResult(describeError(error), true));
+    runWithDeadline(label, () => (setWatchdogBreadcrumb(`tool:${label}`), run()), deadlineMs).catch((error: unknown) =>
+      textResult(describeError(error), true)
+    );
 
   server.tool(
     'tools_search',
@@ -144,9 +147,14 @@ Returns a JSON array of { id, name, source, score, reason }.`,
 when ToolSearch or tools_search found nothing; names are what ToolSearch needs.
 
 Input:
-- group: optional, one of ide, browser, office, agents, testing (omit for every group)`,
+- group: optional, one of desktop, ide, browser, office, agents, testing (omit for every group)`,
     {
-      group: z.string().trim().max(60).optional().describe('ide, browser, office, agents or testing; omit for all.'),
+      group: z
+        .string()
+        .trim()
+        .max(60)
+        .optional()
+        .describe('desktop, ide, browser, office, agents or testing; omit for all.'),
     },
     async ({ group }) => textResult(renderToolNameGuide(group ? [group] : undefined, allowedPatterns))
   );

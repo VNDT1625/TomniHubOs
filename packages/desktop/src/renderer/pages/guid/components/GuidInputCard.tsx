@@ -23,7 +23,8 @@ type GuidInputCardProps = {
   variant?: 'default' | 'hub';
   input: string;
   onInputChange: (value: string) => void;
-  onAttachmentCaretChange: (caret: number) => void;
+    onAttachmentCaretChange: (caret: number) => void;
+  attachmentCaret?: number;
   onRemoveAttachmentReference: (referenceId: string) => void;
   onKeyDown: (event: React.KeyboardEvent) => void;
   onPaste: React.ClipboardEventHandler;
@@ -40,7 +41,7 @@ type GuidInputCardProps = {
   mentionSelectorBadge: React.ReactNode;
   mentionDropdown: React.ReactNode;
   attachmentReferences: readonly SemanticAttachmentReference[];
-  quickViews?: Readonly<Record<string, () => Promise<AttachmentQuickView>>>;
+    quickViews?: Readonly<Record<string, (offset?: number, search?: string, copyAll?: boolean) => Promise<AttachmentQuickView>>>;
   actionRow: React.ReactNode;
   workspaceDir: string;
   onSelectWorkspace: (dir: string) => void;
@@ -51,7 +52,8 @@ const GuidInputCard: React.FC<GuidInputCardProps> = ({
   variant = 'default',
   input,
   onInputChange,
-  onAttachmentCaretChange,
+    onAttachmentCaretChange,
+  attachmentCaret,
   onRemoveAttachmentReference,
   onKeyDown,
   onPaste,
@@ -77,7 +79,8 @@ const GuidInputCard: React.FC<GuidInputCardProps> = ({
   const layout = useLayoutContext();
   const isMobile = layout?.isMobile ?? false;
   const { compositionHandlers, isComposing } = useCompositionInput();
-  const [caretPosition, setCaretPosition] = useState(0);
+    const [localCaretPosition, setCaretPosition] = useState(0);
+  const caretPosition = attachmentCaret ?? localCaretPosition;
   const [inlineQuickViewPath, setInlineQuickViewPath] = useState<string>();
   const [inlineQuickView, setInlineQuickView] = useState<AttachmentQuickView>();
   const [inlineQuickViewLoading, setInlineQuickViewLoading] = useState(false);
@@ -182,8 +185,11 @@ const GuidInputCard: React.FC<GuidInputCardProps> = ({
 
   const scheduleInlineQuickViewClose = useCallback(() => {
     cancelInlineQuickViewClose();
-    inlineQuickViewCloseTimerRef.current = window.setTimeout(dismissInlineQuickView, 180);
-  }, [cancelInlineQuickViewClose, dismissInlineQuickView]);
+        // Allow time to move from the chip to page controls or the video player.
+        const interactive = inlineQuickView && ['text', 'document', 'office-page', 'video'].includes(inlineQuickView.kind);
+    const delay = interactive ? 850 : 180;
+    inlineQuickViewCloseTimerRef.current = window.setTimeout(dismissInlineQuickView, delay);
+  }, [cancelInlineQuickViewClose, dismissInlineQuickView, inlineQuickView]);
 
   const inlineQuickViewLabel = inlineQuickViewPath
     ? (attachmentReferences.find((reference) => reference.attachmentKey === inlineQuickViewPath)?.label ??
@@ -224,7 +230,7 @@ const GuidInputCard: React.FC<GuidInputCardProps> = ({
           references={attachmentReferences}
           onValueChange={onInputChange}
           onCaretChange={onCaretChange}
-          caretOffset={caretPosition}
+                    caretOffset={caretPosition}
           onRemoveReference={onRemoveAttachmentReference}
           onQuickViewReference={openInlineQuickView}
           onQuickViewReferenceLeave={scheduleInlineQuickViewClose}
@@ -242,7 +248,11 @@ const GuidInputCard: React.FC<GuidInputCardProps> = ({
             label={inlineQuickViewLabel}
             anchor={composerRef.current}
             result={inlineQuickView}
-            loading={inlineQuickViewLoading}
+                        loading={inlineQuickViewLoading}
+                        onLoadMore={quickViews?.[inlineQuickViewPath] ? (offset) => quickViews[inlineQuickViewPath](offset) : undefined}
+                        onSearchAll={quickViews?.[inlineQuickViewPath] ? (query) => quickViews[inlineQuickViewPath](0, query) : undefined}
+            onCopyAll={quickViews?.[inlineQuickViewPath] ? () => quickViews[inlineQuickViewPath](0, undefined, true) : undefined}
+            storageKey={inlineQuickViewPath}
             onMouseEnter={cancelInlineQuickViewClose}
             onMouseLeave={scheduleInlineQuickViewClose}
             onFocus={cancelInlineQuickViewClose}

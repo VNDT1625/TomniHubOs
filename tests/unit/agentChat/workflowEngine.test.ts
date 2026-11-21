@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import * as path from 'node:path';
+
 import { createResourceCoordinator } from '@/process/resource/resourceCoordinator';
 import {
   createWorkflowCoordinatorAdmission,
@@ -51,6 +53,106 @@ const gate = (initial: number) => {
     },
   };
 };
+
+describe('safe dynamic read fan-out', () => {
+  const readAll = (maxItems = 32): WorkflowToolStep[] => [
+    { id: 'find', tool: 'tomny_glob', input: { pattern: 'docs/plan/**/*', maxResults: 33 } },
+    { id: 'read_all', tool: 'tomny_read', input: { maxBytes: 24000 },
+      dependsOn: ['find'], foreach: { stepId: 'find', source: 'files', inputKey: 'filePath', maxItems } },
+  ];
+  const options = (globText: string, read: (filePath: string) => Promise<unknown> = async (filePath) => [{ type: 'text', text: filePath }]) => {
+    const admission = vi.fn(async () => ({ release: vi.fn(), waitMs: 0 }));
+    const invoke = vi.fn(async (entry: WorkflowToolStep) => entry.tool === 'tomny_glob'
+      ? [{ type: 'text', text: globText }] : read(String(entry.input.filePath)));
+    return { admission, invoke, config: { admit: admission, invoke, signal: new AbortController().signal } };
+  };
+  it('discovers N files then admits, authorizes and reads each one without returning to the model', async () => {
+    const o = options('docs/plan/a.md\ndocs/plan/b.md\ndocs/plan/c.md');
+    const result = await executeToolWorkflow(readAll(), o.config);
+    expect(result.status).toBe('completed');
+    expect(o.invoke.mock.calls.map(([step]) => step.tool)).toEqual([
+      'tomny_glob', 'tomny_read', 'tomny_read', 'tomny_read',
+    ]);
+    expect(o.admission).toHaveBeenCalledTimes(4);
+    expect(o.admission.mock.calls.slice(1).map(([step]) => step.input.filePath)).toEqual([
+      'docs/plan/a.md', 'docs/plan/b.md', 'docs/plan/c.md',
+    ]);
+    expect(result.steps[1]?.output).toMatchObject({ total: 3, completed: 3, failed: 0 });
+    expect((result.steps[1]?.output as { files: Array<{output:unknown}> }).files).toHaveLength(3);
+  });
+    it('accepts absolute Windows file paths from the IDE glob but still refuses UNC and traversal', async () => {
+        const file = String.raw`C:\repo\docs\plan\a.md`;
+    const o = options(file);
+    const result = await executeToolWorkflow(readAll(), o.config);
+    expect(result.status).toBe('completed');
+    expect(o.admission.mock.calls[1]?.[0].input.filePath).toBe(file);
+        for (const unsafe of [String.raw`\\host\share\a.md`, String.raw`C:\repo\..\secret.md`]) {
+      const bad = await executeToolWorkflow(readAll(), options(unsafe).config);
+      expect(bad.steps[1]?.error).toContain('WORKFLOW_FANOUT_SOURCE_UNAVAILABLE');
+    }
+  });
+  it('anchors dir-relative glob output to the absolute glob dir for fan-out and singleFile reads', async () => {
+    const dir = path.resolve('/repo/docs');
+    const reads: string[] = [];
+    const run = (globText: string, read: WorkflowToolStep) =>
+      executeToolWorkflow(
+        [{ id: 'find', tool: 'tomny_glob', input: { dir, pattern: '**/*.md' } }, read],
+        {
+          signal: new AbortController().signal,
+          admit: async () => ({ release: () => undefined }),
+          invoke: async (entry) => {
+            if (entry.tool === 'tomny_glob') return [{ type: 'text', text: globText }];
+            reads.push(String(entry.input.filePath));
+            return [{ type: 'text', text: 'ok' }];
+          },
+        }
+      );
+    const fanout = await run('a.md\nsub/b.md', {
+      id: 'read_all', tool: 'tomny_read', input: {}, dependsOn: ['find'],
+      foreach: { stepId: 'find', source: 'files', inputKey: 'filePath' },
+    });
+    expect(fanout.status).toBe('completed');
+    expect(reads.toSorted()).toEqual([path.join(dir, 'a.md'), path.join(dir, 'sub', 'b.md')].toSorted());
+    reads.length = 0;
+    const single = await run('only.md', {
+      id: 'read', tool: 'tomny_read', input: {}, dependsOn: ['find'],
+      inputFrom: { filePath: { stepId: 'find', select: 'singleFile' } },
+    });
+    expect(single.status).toBe('completed');
+    expect(reads).toEqual([path.join(dir, 'only.md')]);
+  });
+
+  it('explicitly fails instead of silently skipping files beyond the limit', async () => {
+    const o = options(Array.from({ length: 33 }, (_, i) => `docs/plan/${i}.md`).join('\n'));
+    const result = await executeToolWorkflow(readAll(), o.config);
+    expect(result.status).toBe('failed');
+    expect(result.steps[1]?.error).toContain('WORKFLOW_FANOUT_LIMIT_EXCEEDED');
+    expect(o.invoke).toHaveBeenCalledTimes(1);
+  });
+  it('refuses unsafe or truncated glob lists and forbids foreach for non-read tools', async () => {
+    const o = options('docs/plan/a.md\n../secret.txt');
+    const result = await executeToolWorkflow(readAll(), o.config);
+    expect(result.steps[1]?.error).toContain('WORKFLOW_FANOUT_SOURCE_UNAVAILABLE');
+    expect(o.invoke).toHaveBeenCalledTimes(1);
+    await expect(executeToolWorkflow([
+      readAll()[0]!,
+      { ...readAll()[1]!, tool: 'tomny_command' },
+    ], o.config)).rejects.toThrow('WORKFLOW_FANOUT_INVALID');
+  });
+  it('surfaces per-file denial or partial/truncated output instead of success', async () => {
+    const o = options('docs/plan/a.md\ndocs/plan/b.md', async (filePath) => {
+      if (filePath.endsWith('b.md')) throw new Error('WORKFLOW_CHILD_PERMISSION_DENIED');
+      return [{ type: 'text', text: 'ok ...[truncated]' }];
+    });
+    const result = await executeToolWorkflow(readAll(), o.config);
+    expect(result.status).toBe('failed');
+    expect(result.steps[1]?.error).toBe('WORKFLOW_FANOUT_INCOMPLETE');
+    expect(result.steps[1]?.output).toMatchObject({
+      total: 2, completed: 0, failed: 2,
+      files: [{ status: 'truncated' }, { status: 'failed', error: 'WORKFLOW_CHILD_PERMISSION_DENIED' }],
+    });
+  });
+});
 
 describe('tool workflow DAG under ResourceCoordinator admission', () => {
   it('runs A and B together, then C after both; sends one collected result', async () => {
@@ -289,6 +391,36 @@ describe('tool workflow DAG under ResourceCoordinator admission', () => {
     );
     expect(result.status).toBe('completed');
     expect(inputs).toEqual([{ filePath: 'C', query: 'file-result' }]);
+  });
+
+    it('explains why an inputFrom singleFile binding is invalid instead of a bare error code', async () => {
+    await expect(executeToolWorkflow([
+      { id: 'find', tool: 'tomny_glob', input: { pattern: '*.ts' } },
+      { id: 'read', tool: 'tomny_read', input: {}, dependsOn: ['find'],
+        inputFrom: { filePath: { stepId: 'find', select: 'singleFile', path: ['text'] } } },
+    ], { signal: new AbortController().signal, admit: async () => ({ release: () => undefined }),
+      invoke: async () => [] })).rejects.toThrow('must specify EITHER select=singleFile OR path');
+    await expect(executeToolWorkflow([
+      { id: 'find', tool: 'tomny_glob', input: { pattern: '*.ts' } },
+      { id: 'read', tool: 'tomny_read', input: {}, dependsOn: ['find'],
+        inputFrom: { filePath: { stepId: 'find', select: 'singleFile', decode: 'mcpText' } } },
+    ], { signal: new AbortController().signal, admit: async () => ({ release: () => undefined }),
+      invoke: async () => [] })).rejects.toThrow('cannot be combined with decode');
+  });
+
+  it('explains the actual match count when singleFile receives nine files', async () => {
+    const result = await executeToolWorkflow([
+      { id: 'find', tool: 'tomny_glob', input: { pattern: '*.ts' } },
+      { id: 'read', tool: 'tomny_read', input: {}, dependsOn: ['find'],
+        inputFrom: { filePath: { stepId: 'find', select: 'singleFile' } } },
+    ], { signal: new AbortController().signal, admit: async () => ({ release: () => undefined }),
+      invoke: async (step) => {
+        if (step.tool !== 'tomny_glob') throw new Error('Unexpected read');
+        return [{ type: 'text', text: Array.from({ length: 9 }, (_, i) => `src/file${i}.ts`).join('\n') }];
+      } });
+    expect(result.steps[1]?.status).toBe('failed');
+    expect(result.steps[1]?.error).toContain('received 9');
+    expect(result.steps[1]?.error).toContain('foreach');
   });
 
   it('reads automatically only when tomny_glob returns one verified path', async () => {

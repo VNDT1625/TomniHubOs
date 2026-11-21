@@ -361,7 +361,10 @@
       "reinstall": "重新安裝",
       "updateAvailable": "有可用更新",
       "incompatible": "不相容",
-      "quarantined": "安全檢查失敗",
+      "needsDownload": "需要重新下載",
+      "redownload": "從商店重新下載",
+      
+"quarantined": "安全檢查失敗",
       "removeTitle": "移除 {{name}}？",
       "removeDescription": "下載的套件及其本機檔案將從此裝置刪除。",
       "empty": "沒有符合的 Store 套件。請重新整理目錄或變更搜尋內容。",
@@ -651,13 +654,143 @@
           }
         },
 
-        "connections": {
+        "connectors": {
+          "title": "連接器設定",
+          "intro": "依下列步驟連接 {{name}}。按「連線」可依引導自動完成設定，也可以自己執行這些步驟。",
+          "unavailable": "此處無法使用連接器設定。",
+          "failed": "無法讀取設定狀態（{{code}}）。",
+          "recheck": "重新檢查",
+          "command": "將要執行的命令",
+          "fixedSettings": "固定設定（非機密）",
+          "localPort": "本機連接埠（僅限本機）",
+          "riskTitle": "此連接器可以你的身分執行程式碼",
+          "riskBody": "指令碼會以你的檔案與權限在 Blender 中執行。請先儲存工作，並考慮使用專案副本。Blender 專案建議使用虛擬機器或不含敏感資料的電腦。",
+          "appCandidates": "找到 {{count}} 個安裝。請使用上方的應用程式控制項連結其中一個。",
+          "step": {
+            "detectApp": "尋找 Blender",
+            "checkRunner": "檢查 uv 執行器",
+            "installAddon": "在 Blender 中安裝外掛",
+            "startServer": "啟動外掛伺服器",
+            "verify": "驗證連線",
+            "keys": "選用金鑰"
+          },
+          "state": {
+            "done": "完成",
+            "todo": "待辦",
+            "blocked": "已封鎖",
+            "unknown": "未檢查"
+          },
+          "hint": {
+            "appFoundLinkNeeded": "已找到 Blender。請在應用程式控制項中連結其可執行檔。",
+            "appNotFound": "找不到 Blender。請安裝它或選擇其可執行檔。",
+            "runnerMissing": "找不到 uvx。請從官方頁面安裝 uv；Tomny 不會替你安裝。",
+            "addonVerifiedInstallNeeded": "外掛檔案與已簽署的雜湊一致。在 Blender 中開啟 Edit > Preferences > Add-ons > Install...，選擇此檔案並啟用。",
+            "addonNotPinned": "此套件尚未包含經過驗證的外掛檔案。請勿從其他地方安裝外掛。",
+            "addonMissing": "套件中缺少外掛檔案。",
+            "addonTooLarge": "外掛檔案超過允許的大小。",
+            "addonHashMismatch": "外掛檔案與已簽署的雜湊不一致。請勿安裝。",
+            "portClosed": "此連接埠沒有回應。按「連線」，或在 Blender 中按 N，開啟 MCP for Blender 分頁並按 Start。",
+            "connectionOff": "請先開啟連線。",
+            "identityUnchecked": "該連接埠有回應，但 Tomny 尚未確認它就是該外掛。",
+            "optional": "僅資源或 AI 服務需要。可以略過。"
+          },
+          "addon": {
+            "file": "外掛檔案",
+            "install": "在 Blender 中選擇此檔案：Edit > Preferences > Add-ons > Install...",
+            "reveal": "顯示檔案"
+          },
+          "serverStart": "按下「連線」後 Tomny 會開啟 Blender，外掛會自行啟動伺服器。手動方式：在 Blender 的 3D 檢視中按 N，開啟 MCP for Blender 分頁並按 Start。",
+          "probe": "檢查連接埠",
+          "exposed": "此連接埠在網路位址上也有回應。請停止伺服器並檢查外掛設定。",
+          "reachable": "連接埠 {{port}} 在 127.0.0.1 上有回應。",
+          "connect": {
+            "button": "連線",
+            "checking": "正在檢查這台電腦...",
+            "starting": "正在開始...",
+            "cancel": "取消",
+            "continue": "繼續",
+            "stop": "停止",
+            "close": "關閉",
+            "error": "無法執行連線（{{code}}）。",
+            "success": "已連線。Blender {{version}} 以 MCP for Blender 的身分回應。接下來請在連線清單中開啟該連線，代理才能使用它。腳本仍需你每次核准。",
+            "dialog": {
+              "title": "連線 {{name}}",
+              "intro": "按下「繼續」後，Tomny 會在這台電腦上執行下列操作，不會再次詢問。按下「取消」不會變更任何內容。",
+              "blender": "使用位於 {{path}} 的 Blender {{version}}。",
+              "download": "若快取中沒有，則透過 uv 從 Python 套件索引 (PyPI) 下載已固定的伺服器套件 {{package}}。不會下載其他任何內容。",
+              "install": "將已固定的外掛 {{version}}（sha256 {{hash}}，複製前後各驗證一次）寫入 Blender 的外掛資料夾 {{folder}}。那裡不同的舊檔案會保留為 .bak 副本。",
+              "installCurrent": "已固定的外掛 {{version}}（sha256 {{hash}}）已在 {{folder}} 中；將再次驗證。",
+              "enable": "在背景執行一次 Blender，以啟用外掛並儲存 Blender 的偏好設定。",
+              "start": "以一般視窗開啟 Blender。接著外掛會自行啟動它的本機伺服器。",
+              "port": "開啟本機連接埠 127.0.0.1:{{port}}。只有這台電腦能存取，但它沒有密碼：Blender 開啟期間，這台電腦上的任何程式都可以使用它。",
+              "portBusy": "連接埠 {{port}} 上已有程式在回應。Tomny 會詢問它的身分（唯讀），若不是已固定的外掛就會停止。",
+              "consent": "之後只有在代理要執行腳本或修改場景時才會再次詢問：腳本每次都需要你核准。"
+            },
+            "step": {
+              "check": "檢查 Blender、連接埠與已固定的檔案",
+              "download": "取得已固定的伺服器套件",
+              "installAddon": "安裝已固定的外掛",
+              "enableAddon": "啟用外掛",
+              "startServer": "啟動 Blender 與本機伺服器",
+              "verify": "驗證連線"
+            },
+            "state": {
+              "pending": "等待中",
+              "running": "進行中",
+              "done": "完成",
+              "skipped": "已略過",
+              "failed": "失敗"
+            },
+            "failure": {
+              "runnerMissing": "找不到 uvx。請從官方頁面安裝 uv（Tomny 不會代為安裝），然後再按一次「連線」。",
+              "blenderNotFound": "找不到 Blender。請安裝 Blender 3.1 或更新版本，或在上方的應用程式控制項中連結其可執行檔，然後重試。",
+              "blenderTooOld": "此 Blender 低於外掛所需的 3.1 版。請安裝較新的 Blender 後重試。",
+              "blenderRunning": "Blender 正在執行，無法安全地啟用外掛。請關閉 Blender 後再按一次「連線」。手動方式：在 Blender 的 Edit > Preferences > Add-ons 中安裝「顯示檔案」所指的 blender_mcp.py 並啟用。",
+              "addonUnverified": "此套件中的外掛檔案與已簽署的雜湊不符或遺失。請勿安裝其他來源的外掛；請重新安裝該套件。",
+              "downloadFailed": "無法取得已固定的伺服器套件。請檢查網路與 uv 是否正常，然後重試。手動方式：在終端機中執行一次連接器面板顯示的指令。",
+              "installFailed": "無法將外掛寫入 Blender。手動方式：在 Blender 中選擇 Edit > Preferences > Add-ons > Install...，選取「顯示檔案」所指的檔案並啟用。",
+              "enableFailed": "外掛沒有被啟用。若這個 Blender 版本從未開啟過，請先開啟一次並選擇設定。然後在 Edit > Preferences > Add-ons 中啟用 MCP for Blender。",
+              "startFailed": "Blender 沒有啟動，或其伺服器未能及時回應。請自行開啟 Blender，在 3D 檢視中按 N，開啟 MCP for Blender 分頁並按 Start。",
+              "portBusy": "另一個程式已佔用此連接埠，且它不是已固定的外掛。請關閉它（例如裝有其他外掛的另一個 Blender）後重試。",
+              "portExposed": "此連接埠在網路位址上也有回應，因此並非僅限本機。請在 Blender 中停止伺服器，不要繼續。",
+              "identityFailed": "連接埠上的程式沒有表明自己是已固定的 MCP for Blender 外掛。請在 Blender 中按 N，在 MCP for Blender 分頁中確認伺服器已啟動。",
+              "cancelled": "已停止。之後沒有再變更任何內容。已經開啟的 Blender 視窗會保持開啟。",
+              "unexpected": "發生非預期的問題。請重試；若反覆發生，請使用連接器面板中的手動步驟。"
+            }
+          },
+          "session": {
+            "label": "在此對話中允許指令碼",
+            "hint": "允許代理請求在 Blender 中執行 Python。每次執行仍需你核准，排程任務永遠無法執行指令碼，關閉應用程式後此開關會自動關閉。",
+            "failed": "無法變更設定（{{code}}）。"
+          }
+        },
+        
+"connections": {
 
       "autoStart": "應用程式再次開啟時自動啟動",
       "autoStartHint": "關閉時，執行程式碼的連線僅在本次工作階段開啟，結束應用程式時關閉。",
       "activationTitle": "確認新安裝套件的連線",
       "activationMessage": "套件 {{package}} 有 {{total}} 個執行程式碼的連線。要開啟嗎？選擇取消則保持關閉。",
-      "chooseExecutable": "Choose executable",
+      "serviceActiveTitle": "套件服務",
+      "serviceHideLogs": "隱藏記錄",
+      "serviceLogLabel": "{{name}} 的輸出",
+      "serviceLogs": "記錄",
+      "serviceNoLogs": "尚無輸出。",
+      "serviceStart": "啟動",
+      "serviceStartFailed": "無法啟動。開啟記錄查看原因。",
+      "serviceState": {
+        "error": "因錯誤而停止",
+        "running": "執行中",
+        "starting": "正在啟動",
+        "stopped": "未執行"
+      },
+      "serviceStop": "停止",
+      "serviceStopNamed": "停止 {{name}}",
+      "serviceTurnOnFirst": "請先開啟。啟動前你會看到它具體執行什麼。",
+      "serviceUnsupported": "此電腦暫時無法執行。請確認已安裝 Docker 或所需程式。",
+      
+
+"chooseExecutable": "Choose executable",
       "downloadApp": "Download page",
       "openApp": "Open app",
 
@@ -703,6 +836,30 @@
 "confirmEnable": "要開啟套件 {{package}} 的「{{title}}」嗎？它可能在這台電腦上執行程式碼。請先查看下方詳細資料再允許。"
     },
     "secrets": {
+
+      "placeholder": {
+        "title": "本對話中已遮蔽的值",
+        "hint": "值只保存在應用程式記憶體中。此表只顯示名稱和類型，不顯示值。",
+        "empty": "本對話中尚未有被遮蔽的值。",
+        "colName": "名稱",
+        "colType": "類型",
+        "colState": "狀態",
+        "colActions": "操作",
+        "stateMasked": "已遮蔽",
+        "stateForgotten": "已忘記",
+        "rename": "重新命名",
+        "renameLabel": "新名稱",
+        "renameSave": "儲存名稱",
+        "renameInvalid": "名稱只能包含文字、數字、空格、_ . -，最多 40 個字元。",
+        "forget": "忘記值",
+        "confirmForget": "忘記此值？它會從本對話移除，無法復原。",
+        "saveToVault": "儲存到保險箱",
+        "saveToVaultDisabled": "儲存前請先設定本機金鑰保險箱。",
+        "reveal": "檢視值",
+        "revealDisabled": "檢視值需要本機金鑰保險箱的第二組密碼，目前尚未設定。",
+        "loadError": "無法載入已遮蔽的值清單。",
+        "actionError": "無法更新此值，請再試一次。"
+      },
       "title": "Secret keys",
       "titleSession": "Temporary secrets for this conversation",
       "titleCompany": "Company secrets",
@@ -892,7 +1049,19 @@
         "AUDIT_FAILED": "Unable to save the operation receipt"
       }
     },
+    "sync": {
+      "suggestTitle": "下載缺少的應用程式？",
+      "suggestDescription": "帳戶中有 {{count}} 個應用程式不在此裝置上。",
+      "suggestConfirm": "下載所選應用程式",
+      "suggestDecline": "暫不",
+      "extrasNotice": "此裝置上有 {{count}} 個其他應用程式不在帳戶清單中。",
+      "queuedOffline": "應用程式清單尚未同步，連線後將重試。",
+      "entitlementNeeded": "請先驗證購買資格，才能下載 {{name}}。",
+      "uninstallNotice": "解除安裝 {{name}}？它不會自動重新下載，您可以隨時從 Store 重新下載。"
+    },
     "layout": {
+      "firstLoginTitle": "安裝 5 個預設應用程式",
+      "firstLoginDescription": "歡迎使用 Tomny。選擇要下載的預設應用程式。之後可以解除安裝並重新安裝。",
       "startAgent": "Start a new agent",
       "statusInProgress": "Running",
       "statusTodo": "Queued",

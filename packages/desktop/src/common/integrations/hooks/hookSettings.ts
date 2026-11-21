@@ -80,6 +80,19 @@ export type HookSettingsSwitches = { disableAll: boolean; sources: Record<HookSe
 
 export type HookSettingsList = { hooks: HookSettingsRow[]; switches: HookSettingsSwitches };
 
+/** Group key of package hooks whose row carries no plugin id. They are shown inside this group, never as loose rows. */
+export const UNKNOWN_PLUGIN_GROUP = 'unknown-plugin';
+
+/**
+ * The plugin group that owns a hook in the menus and Settings. Package hooks always belong to a plugin group (one with
+ * no plugin id falls back to UNKNOWN_PLUGIN_GROUP). User and workspace hooks have no plugin group (undefined).
+ */
+export const hookPluginGroupOf = (hook: Pick<HookSettingsRow, 'source' | 'pluginId'>): string | undefined => {
+  if (hook.source !== 'package') return undefined;
+  const pluginId = hook.pluginId?.trim();
+  return pluginId ? pluginId : UNKNOWN_PLUGIN_GROUP;
+};
+
 /** A line of the approval dialog. The renderer translates `key`; `value` is data. */
 export type HookSettingsLineKey =
   | 'source'

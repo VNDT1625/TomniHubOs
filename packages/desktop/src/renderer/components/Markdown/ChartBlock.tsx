@@ -28,7 +28,7 @@ const ChartBlock: React.FC<{ source: string }> = ({ source }) => {
     return (
       <div
         data-testid='chart-error'
-        style={{ border: '1px solid var(--bg-3)', borderRadius: 8, padding: 12, margin: '8px 0', fontSize: 13 }}
+        style={{ border: '1px solid var(--md-border)', background: 'var(--md-surface)', color: 'var(--md-text)', borderRadius: 8, padding: 12, margin: '8px 0', fontSize: 13 }}
       >
         <div style={{ fontWeight: 600 }}>Không vẽ được biểu đồ</div>
         <div style={{ opacity: 0.8, margin: '4px 0 8px' }}>{parsed.error}</div>
@@ -41,7 +41,7 @@ const ChartBlock: React.FC<{ source: string }> = ({ source }) => {
   return (
     <div
       data-testid='chart-block'
-      style={{ border: '1px solid var(--bg-3)', borderRadius: 8, padding: 10, margin: '8px 0' }}
+      style={{ border: '1px solid var(--md-border)', background: 'var(--md-surface)', color: 'var(--md-text)', borderRadius: 8, padding: 10, margin: '8px 0' }}
     >
       <PanZoomFrame
         svgMarkup={buildChartSvg(spec)}
@@ -81,6 +81,6 @@ const ChartBlock: React.FC<{ source: string }> = ({ source }) => {
   );
 };
 
-const cell: React.CSSProperties = { border: '1px solid var(--bg-3)', padding: '3px 8px' };
+const cell: React.CSSProperties = { border: '1px solid var(--md-border)', padding: '3px 8px' };
 
 export default ChartBlock;

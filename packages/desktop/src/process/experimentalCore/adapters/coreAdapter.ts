@@ -61,13 +61,19 @@ export type CoreAdapterEvent =
       input?: unknown;
     };
 
+/** Tool-name hints supplied by each MCP toolset, not full schemas or a grant. */
+export type CoreMcpToolGuideEntry = Readonly<{ name: string; description?: string }>;
+
 export type CoreMcpServer =
   | {
       name: string;
       transport?: 'sse' | 'http' | 'streamable_http';
       url: string;
       headers?: Array<{ name: string; value: string }>;
-      deferred?: boolean;
+                  deferred?: boolean;
+      /** Originating registry entry; used to reject stale package snapshots after uninstall. */
+      registryId?: string;
+      toolGuide?: readonly CoreMcpToolGuideEntry[];
     }
   | {
       name: string;
@@ -76,7 +82,10 @@ export type CoreMcpServer =
       command: string;
       args?: string[];
       env?: Array<{ name: string; value: string }>;
-      deferred?: boolean;
+                  deferred?: boolean;
+      /** Originating registry entry; used to reject stale package snapshots after uninstall. */
+      registryId?: string;
+      toolGuide?: readonly CoreMcpToolGuideEntry[];
     };
 
 export type CoreContextTool = {
@@ -137,7 +146,7 @@ export type CoreToolHookCall = { tool: string; callId?: string; input?: unknown 
 export type CoreToolHookVerdict =
   | { action: 'none' }
   | { action: 'deny'; reason: string }
-  | { action: 'ask'; reason?: string };
+  | { action: 'ask'; reason?: string; detail?: string };
 
 /** Immutable parent execution boundary used only while resolving trusted live capability hosts. */
 export type CoreCapabilityHostContext = Readonly<{
@@ -159,6 +168,8 @@ export type CoreRunInput = {
   target: DetectedCoreTarget;
   /** Main-owned opt-in: retain one private provider session per chat conversation, never across chats. */
   persistentSession?: boolean;
+  /** Main-owned conversation binding for the placeholder gate (AP-17). Absent: a secret placeholder is refused. */
+  conversationId?: string;
   prompt: string;
   workspace: string;
   modelKey?: string;
@@ -196,7 +207,7 @@ export type CoreAdapter = {
   protocol: CoreAdapterProtocol;
   /** False when the host must rehydrate canonical session history on every turn. */
   retainsConversationHistory?: boolean;
-    listModels: (target: DetectedCoreTarget, workspace?: string) => Promise<ExperimentalCoreModel[]>;
+    listModels: (target: DetectedCoreTarget, workspace?: string, forceRefresh?: boolean) => Promise<ExperimentalCoreModel[]>;
   /** Optional provider-native command discovery; never execute a prompt to discover commands. */
     listCommands?: (
     target: DetectedCoreTarget,

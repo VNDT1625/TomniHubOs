@@ -86,7 +86,10 @@ const parseInstalledPackageRecord = (value: unknown): InstalledPackageRecord | u
       (typeof record.previousVersion === 'string' &&
         record.previousVersion.length <= MAX_VERSION_LENGTH &&
         semver.valid(record.previousVersion) !== null)) &&
-    (record.state === 'installed' || record.state === 'failed' || record.state === 'quarantined') &&
+    (record.state === 'installed' ||
+      record.state === 'failed' ||
+      record.state === 'quarantined' ||
+      record.state === 'needs-download') &&
     (record.delivery === 'bundled-legacy' ||
       record.delivery === 'bundled-package' ||
       record.delivery === 'downloaded-package') &&

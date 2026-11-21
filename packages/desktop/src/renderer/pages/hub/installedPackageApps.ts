@@ -11,6 +11,17 @@ import type { PackageConnectionView } from '@/common/types/platform/packageConne
 export const isPackageListingInstalled = (listing: PackageListing): boolean =>
   listing.delivery === 'downloaded-package' && listing.state === 'installed' && listing.installedManifest !== undefined;
 
+/**
+ * Usable means installed, switched on, compatible with this Tomny and not revoked. Quarantined, failed,
+ * needs-download and Store-only listings are never usable, so the sidebar and search never offer them.
+ */
+export const isPackageListingUsable = (listing: PackageListing): boolean =>
+  isPackageListingInstalled(listing) &&
+  listing.enabled &&
+  listing.compatible &&
+  !listing.revoked &&
+  listing.installedTrust !== 'unsigned-revoked';
+
 /** Only signed, non-revoked and host-compatible Store apps can be offered for installation. */
 export const isAvailableSignedAppPackage = (listing: PackageListing | undefined): boolean =>
     !!listing && listing.delivery === 'downloaded-package' && listing.manifest.type === 'app' &&
@@ -46,28 +57,16 @@ export type InstalledPackageCard = Readonly<{
   revoked: boolean;
 }>;
 
-/** The launcher shows five default app choices even before downloads; their install state remains explicit. */
-export type LauncherAppCard = InstalledPackageCard & Readonly<{ installed: boolean }>;
+/** "All Apps" is a local installation inventory, never a Store catalog of suggested apps. */
+export type LauncherAppCard = InstalledPackageCard & Readonly<{ installed: true }>;
 
-export const buildAllAppCards = (
-  defaults: readonly { packageId: string; moduleId: string; title: string }[],
-  installed: readonly InstalledPackageCard[]
-): LauncherAppCard[] => {
-  const installedById = new Map(installed.map((card) => [card.packageId, card]));
+export const buildAllAppCards = (installed: readonly InstalledPackageCard[]): LauncherAppCard[] => {
   const seen = new Set<string>();
-  const defaultCards = defaults.map((app): LauncherAppCard => {
-    seen.add(app.packageId);
-    const actual = installedById.get(app.packageId);
-    return actual
-      ? { ...actual, installed: true }
-      : { packageId: app.packageId, moduleId: app.moduleId, title: app.title, pinnable: true,
-        localBuilt: false, enabled: false, revoked: false, installed: false };
+  return installed.flatMap((card): LauncherAppCard[] => {
+    if (seen.has(card.packageId)) return [];
+    seen.add(card.packageId);
+    return [{ ...card, installed: true }];
   });
-    const additional: LauncherAppCard[] = [];
-  for (const card of installed) {
-    if (!seen.has(card.packageId)) additional.push({ ...card, installed: true });
-  }
-  return [...defaultCards, ...additional];
 };
 
 export const buildInstalledPackageCards = (
@@ -131,10 +130,11 @@ export type LauncherModel<TBuiltIn extends LauncherBuiltInApp> = {
 };
 
 /**
- * Derives the All Apps launcher from one installed-package snapshot. Built-in
- * entries that are backed by a package (for example Studio) appear only while
- * that package is installed, and a package module already represented by a
- * built-in entry is not listed or counted a second time.
+ * Derives the sidebar and search app model from one installed-package snapshot. Only usable packages
+ * (see `isPackageListingUsable`) contribute entries, so a default app that is merely available or
+ * disabled is never listed as an app. Built-in entries that are backed by a package (for example Studio)
+ * appear only while that package is usable, and a package module already represented by a built-in
+ * entry is not listed or counted a second time.
  */
 export const buildLauncherModel = <TBuiltIn extends LauncherBuiltInApp>(
   builtIns: readonly TBuiltIn[],
@@ -142,7 +142,7 @@ export const buildLauncherModel = <TBuiltIn extends LauncherBuiltInApp>(
   runnableModulesOf: (listing: PackageListing) => readonly RunnableModuleRef[],
   webEmbedApps: readonly LauncherWebEmbedApp[] = []
 ): LauncherModel<TBuiltIn> => {
-  const installed = installedListings.filter(isPackageListingInstalled);
+  const installed = installedListings.filter(isPackageListingUsable);
   const installedIds = new Set(installed.flatMap((item) => (item.installedManifest ? [item.installedManifest.id] : [])));
   const builtInApps = builtIns.filter((app) => !app.packageId || installedIds.has(app.packageId));
   const represented = new Set(

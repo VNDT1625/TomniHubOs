@@ -1,4 +1,5 @@
 import { attachmentReferenceToken, type SemanticAttachmentReference } from '@/common/chat/semanticAttachmentReference';
+import { clipboardFiles } from '@/renderer/services/PasteService';
 import React, { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 type SemanticAttachmentEditorProps = {
@@ -59,15 +60,40 @@ const nodeValue = (node: Node): string => {
 
 const editorValue = (element: HTMLElement): string => [...element.childNodes].map(nodeValue).join('');
 
+/**
+ * Keeps the caret visible inside the bounded (max-height) editor while the user types, pastes or arrows.
+ * Only runs while the editor owns focus so programmatic value updates never scroll the page.
+ */
+const scrollCaretIntoView = (element: HTMLElement): void => {
+  if (document.activeElement !== element) return;
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || !element.contains(selection.anchorNode)) return;
+  const range = selection.getRangeAt(0);
+  if (typeof range.getBoundingClientRect !== 'function') return;
+  const caret = range.getBoundingClientRect();
+  // A zero-size rect after a trailing line break means "at the end"; follow the bottom of the content.
+  if (caret.top === 0 && caret.bottom === 0) {
+    element.scrollTop = element.scrollHeight;
+    return;
+  }
+  const box = element.getBoundingClientRect();
+  if (caret.bottom > box.bottom) element.scrollTop += caret.bottom - box.bottom;
+  else if (caret.top < box.top) element.scrollTop -= box.top - caret.top;
+};
+
+const selectionOffsetAt = (element: HTMLElement, node: Node, nodeOffset: number): number => {
+  const before = document.createRange();
+  before.selectNodeContents(element);
+  before.setEnd(node, nodeOffset);
+  return [...before.cloneContents().childNodes].map(nodeValue).join('').length;
+};
+
 const selectionOffset = (element: HTMLElement): number => {
   const selection = window.getSelection();
   if (!selection?.rangeCount) return editorValue(element).length;
   const range = selection.getRangeAt(0);
   if (!element.contains(range.startContainer)) return editorValue(element).length;
-  const before = range.cloneRange();
-  before.selectNodeContents(element);
-  before.setEnd(range.startContainer, range.startOffset);
-  return [...before.cloneContents().childNodes].map(nodeValue).join('').length;
+  return selectionOffsetAt(element, range.startContainer, range.startOffset);
 };
 
 const restoreSelectionOffset = (element: HTMLElement, target: number): void => {
@@ -102,6 +128,17 @@ const restoreSelectionOffset = (element: HTMLElement, target: number): void => {
 };
 
 /** Writes only known reference records into the editable DOM; typed unknown marker text stays ordinary text. */
+const editorMatches = (element: HTMLElement, value: string, parts: readonly EditorPart[]): boolean => {
+  if (editorValue(element) !== value) return false;
+  const expected = parts.filter((part): part is ReferencePart => part.kind === 'reference');
+  const rendered = element.querySelectorAll<HTMLElement>(':scope > [data-attachment-reference]');
+  return rendered.length === expected.length && expected.every((part, index) =>
+    rendered[index]?.dataset.attachmentReference === part.reference.id &&
+    rendered[index]?.querySelector('.semantic-attachment-reference__label')?.textContent === part.reference.label
+  );
+};
+
+/** Rebuild only on externally changed content/chips; native selections must survive caret updates. */
 const renderParts = (element: HTMLElement, parts: readonly EditorPart[]): void => {
   const fragment = document.createDocumentFragment();
   for (const part of parts) {
@@ -163,11 +200,14 @@ const SemanticAttachmentEditor: React.FC<SemanticAttachmentEditorProps> = ({
   useLayoutEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
-    renderParts(editor, parts);
-    restoreSelectionOffset(
-      editor,
-      pendingCaretRef.current ?? caretOffset ?? Math.min(selectionOffset(editor), value.length)
-    );
+        // Caret-state renders must not replace the DOM: that collapses Ctrl+A/range
+    // selections before the browser can process Delete/Backspace.
+    if (!editorMatches(editor, value, parts)) {
+      const target = pendingCaretRef.current ?? caretOffset ?? Math.min(selectionOffset(editor), value.length);
+      renderParts(editor, parts);
+      restoreSelectionOffset(editor, target);
+      scrollCaretIntoView(editor);
+    }
     pendingCaretRef.current = undefined;
   }, [caretOffset, parts, value]);
 
@@ -184,12 +224,63 @@ const SemanticAttachmentEditor: React.FC<SemanticAttachmentEditorProps> = ({
     [onValueChange]
   );
 
+          const handlePaste = useCallback(
+    (event: React.ClipboardEvent<HTMLDivElement>) => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      // Files still use the existing async upload pipeline; capture the real
+      // selection before focus can change during the upload.
+            if (clipboardFiles(event.clipboardData).length > 0) {
+        syncCaret();
+        onPaste?.(event);
+        return;
+      }
+
+      const pastedText = event.clipboardData.getData('text/plain');
+      if (!pastedText) {
+        onPaste?.(event);
+        return;
+      }
+
+      // The generic paste hook only knows textarea selection. For this rich
+      // editor replace the exact selected semantic range, then restore the
+      // caret after the pasted text (including Ctrl+A -> Ctrl+V).
+      const selection = window.getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+      const start = selectionOffset(editor);
+      const end = range && editor.contains(range.endContainer)
+        ? selectionOffsetAt(editor, range.endContainer, range.endOffset)
+        : start;
+      const text = pastedText.replace(/\n\s*$/, '');
+      const nextCaret = start + text.length;
+      event.preventDefault();
+      event.stopPropagation();
+      pendingCaretRef.current = nextCaret;
+      onValueChange(value.slice(0, start) + text + value.slice(end));
+      onCaretChange(nextCaret);
+    },
+    [onCaretChange, onPaste, onValueChange, syncCaret, value]
+  );
+
   const handleKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLDivElement>) => {
+        (event: React.KeyboardEvent<HTMLDivElement>) => {
       if ((event.key === 'Backspace' || event.key === 'Delete') && !event.nativeEvent.isComposing) {
         const editor = editorRef.current;
         const selection = window.getSelection();
-        if (editor && selection?.rangeCount && selection.getRangeAt(0).collapsed && editor.contains(selection.anchorNode)) {
+        const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+        if (editor && range && editor.contains(range.startContainer) && editor.contains(range.endContainer) &&
+          !range.collapsed) {
+          // Resolve the entire selection in semantic offsets so non-editable chips
+          // are removed as atomic references across DOM implementations.
+          const start = selectionOffsetAt(editor, range.startContainer, range.startOffset);
+          const end = selectionOffsetAt(editor, range.endContainer, range.endOffset);
+          event.preventDefault();
+          pendingCaretRef.current = start;
+          onValueChange(value.slice(0, start) + value.slice(end));
+          onCaretChange(start);
+          return;
+        }
+        if (editor && range?.collapsed && editor.contains(selection?.anchorNode ?? null)) {
           const caret = selectionOffset(editor);
           let start = 0;
           for (const part of parts) {
@@ -270,7 +361,7 @@ const SemanticAttachmentEditor: React.FC<SemanticAttachmentEditorProps> = ({
       }}
       onKeyDown={handleKeyDown}
       aria-label={placeholder}
-      onPaste={onPaste}
+                        onPaste={handlePaste}
       onBlur={onBlur}
       onCompositionStartCapture={onCompositionStartCapture}
       onCompositionEndCapture={onCompositionEndCapture}

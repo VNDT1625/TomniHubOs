@@ -113,6 +113,15 @@ describe('Hub Overview actions from redacted Main Tool Trace', () => {
     expect(projectHubOverviewActions(registry.toolTrace('agent', 's1'))[0]?.number).toBe(1);
   });
 
+    it('describes ACP natural titles and Codex item kinds without exposing raw commands', () => {
+    expect(toolActionDescription(tool('Read fixture file', 'running', { path: 'docs/README.md' }))).toBe('Đang đọc README.md');
+    expect(toolActionDescription(tool('Read fixture file', 'done', { path: 'docs/README.md' }))).toBe('Đã đọc README.md');
+    expect(toolActionDescription(tool('fileChange', 'running', { path: 'src/Home.tsx' }))).toBe('Đang chỉnh sửa Home.tsx');
+    expect(toolActionDescription(tool('commandExecution', 'running', { command: 'secret-value' }))).toBe('Đang chạy lệnh');
+    expect(toolActionDescription(tool('webSearch', 'running', { query: 'secret-value' }))).toBe('Đang tìm: secret-value');
+    expect(toolActionDescription(tool('browser_click', 'running', { url: 'https://private.example' }))).toBe('Đang thao tác trong Browser');
+  });
+
   it('does not show raw commands, redacted secrets or arbitrary tool input', () => {
     expect(toolActionDescription(tool('tomny_command', 'running', { command: 'echo password-secret' }))).toBe(
       'Đang chạy lệnh'

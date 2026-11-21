@@ -15,7 +15,8 @@ import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 import { loadPublishCatalogDocument, mergePublishCatalog } from './publishCatalog.js';
 import {
-  assertPublicStoreVisibility,
+    assertPublicStoreVisibility,
+  assertPublicReleaseRepository,
   assertPublishCatalogUnchanged,
   assertStorePublisherAuthorized,
   computePublishCatalogIdentity,
@@ -53,7 +54,7 @@ const artifactArgument = args.find((value) => !value.startsWith('--'));
 const bootstrap = args.includes('--bootstrap');
 if (isPublishEntrypoint && !artifactArgument) throw new Error('Usage: bun run store:publish -- <artifact.tomny>');
 
-const repository = process.env.TOMNI_STORE_REPOSITORY ?? 'VNDT1625/tomni-hub-agent-os';
+const repository = process.env.TOMNI_STORE_REPOSITORY ?? 'VNDT1625/Tomny-Store';
 const releaseTag = process.env.TOMNI_STORE_RELEASE_TAG ?? 'tomni-store-v1';
 if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
   throw new Error('TOMNI_STORE_REPOSITORY must be an owner/repository identifier.');
@@ -294,6 +295,13 @@ const selectReleaseAsset = async (name: string, expected: VerifiedArtifact['rele
 const deleteReleaseAsset = async (assetId: number): Promise<void> =>
   runGh(['api', '--method', 'DELETE', `repos/${repository}/releases/assets/${assetId}`]);
 
+
+
+const verifyReleaseRepositoryVisibility = async (): Promise<void> => {
+  const visibility = await runGhOutput(['api', `repos/${repository}`, '--jq', '.visibility']);
+  assertPublicReleaseRepository(visibility);
+};
+
 const authenticatedPublisher = async (): Promise<{ login: string; repositoryPermission: string }> => {
   const login = (await runGhOutput(['api', 'user', '--jq', '.login'])).trim();
   const repositoryPermission = (
@@ -329,7 +337,8 @@ const main = async (): Promise<void> => {
     new Date().toISOString(),
     process.env.TOMNI_STORE_REVIEWER_ID
   );
-  assertPublicStoreVisibility(process.env.TOMNI_STORE_VISIBILITY);
+    assertPublicStoreVisibility(process.env.TOMNI_STORE_VISIBILITY);
+  await verifyReleaseRepositoryVisibility();
   const artifactName = `${manifest.id}-${manifest.version}.tomny`;
   if (path.basename(artifactPath) !== artifactName) {
     throw new Error(`Store artifact must be named ${artifactName} to keep its release URL deterministic.`);

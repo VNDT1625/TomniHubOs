@@ -49,13 +49,15 @@ describe('hook events', () => {
 
   it('uses 60s by default, 30s for UserPromptSubmit, 1.5s budget for SessionEnd', () => {
     expect(defaultTimeoutSec('PreToolUse')).toBe(60);
-    expect(defaultTimeoutSec('UserPromptSubmit')).toBe(30);
+    expect(defaultTimeoutSec('UserPromptSubmit')).toBe(4);
     expect(defaultTimeoutSec('SessionEnd')).toBe(1.5);
     expect(defaultTimeoutSec('PreCompact')).toBe(60);
   });
 
   it('caps SessionEnd at the shared budget even if the handler asks for more', () => {
     expect(effectiveTimeoutSec('SessionEnd', 30)).toBe(1.5);
+    expect(effectiveTimeoutSec('UserPromptSubmit', 30)).toBe(4);
+    expect(effectiveTimeoutSec('UserPromptSubmit', 2)).toBe(2);
     expect(effectiveTimeoutSec('SessionEnd', 1)).toBe(1);
     expect(effectiveTimeoutSec('PostToolUse', 120)).toBe(120);
     expect(effectiveTimeoutSec('PostToolUse', undefined)).toBe(60);

@@ -12,16 +12,19 @@
  * resetting removes the override and the CSS default applies again.
  */
 export const MARKDOWN_TEXT_TOKENS = [
-  { id: 'h1', cssVar: '--md-h1', light: '#1d4ed8', dark: '#7aa2ff' },
-  { id: 'h2', cssVar: '--md-h2', light: '#0f766e', dark: '#5fd4c0' },
-  { id: 'h3', cssVar: '--md-h3', light: '#8a5a00', dark: '#e6c26b' },
-  { id: 'text', cssVar: '--md-text', light: '#1c1f24', dark: '#e8eaee' },
-  { id: 'bold', cssVar: '--md-bold', light: '#0a0b0d', dark: '#ffffff' },
-  { id: 'link', cssVar: '--md-link', light: '#0550ae', dark: '#6cb6ff' },
-  { id: 'path', cssVar: '--md-path', light: '#6d28d9', dark: '#c4a1ff' },
-  { id: 'codeFg', cssVar: '--md-code-fg', light: '#a3320f', dark: '#ff9e7a' },
-  { id: 'codeBg', cssVar: '--md-code-bg', light: '#1f2328', dark: '#000000' },
-  { id: 'quote', cssVar: '--md-quote', light: '#4b5260', dark: '#aab0bb' },
+    { id: 'h1', cssVar: '--md-h1', light: '#79541c', dark: '#e6c992' },
+  { id: 'h2', cssVar: '--md-h2', light: '#216955', dark: '#a3d2be' },
+  { id: 'h3', cssVar: '--md-h3', light: '#6c5d7a', dark: '#a79ab4' },
+  { id: 'text', cssVar: '--md-text', light: '#232323', dark: '#e7e7e7' },
+      { id: 'bold', cssVar: '--md-bold', light: '#315d7a', dark: '#b9d4ea' },
+  { id: 'italic', cssVar: '--md-italic', light: '#5e5e5e', dark: '#b8b8b8' },
+  { id: 'underline', cssVar: '--md-underline', light: '#216955', dark: '#a3d2be' },
+    { id: 'listMarker', cssVar: '--md-list-marker', light: '#216955', dark: '#a3d2be' },
+  { id: 'link', cssVar: '--md-link', light: '#216b87', dark: '#8fc4d8' },
+  { id: 'path', cssVar: '--md-path', light: '#315d7a', dark: '#b9d4ea' },
+  { id: 'codeFg', cssVar: '--md-code-fg', light: '#80551c', dark: '#e6c992' },
+  { id: 'codeBg', cssVar: '--md-code-bg', light: '#f2f2f2', dark: '#242424' },
+  { id: 'quote', cssVar: '--md-quote', light: '#5e5e5e', dark: '#b8b8b8' },
 ] as const;
 
 export type MarkdownTextTokenId = (typeof MARKDOWN_TEXT_TOKENS)[number]['id'];

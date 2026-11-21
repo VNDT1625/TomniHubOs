@@ -125,7 +125,9 @@
     "inspectElementEnable": "开启审核元素",
     "inspectElementDisable": "关闭审核元素"
   },
-  "ppt": {
+    "ppt": {
+    "previousSlide": "上一张幻灯片",
+    "nextSlide": "下一张幻灯片",
     "loading": "正在启动 PPT 预览...",
     "installing": "正在安装预览组件...",
     "startFailed": "启动 PPT 预览失败",

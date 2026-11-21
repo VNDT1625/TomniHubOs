@@ -34,6 +34,8 @@ const isCommand = (connection: { kind?: string }): connection is CommandConnecti
 /** Names the application already uses for `/`; a package command with one of these is offered as `<plugin>:<name>`. */
 export const RESERVED_SLASH_NAMES: ReadonlySet<string> = new Set([
   ...SLASH_MODES.map((mode) => mode.name),
+  'plan',
+  'plan-run',
   'repotopackage',
   'guide',
   'schedule',
@@ -44,8 +46,13 @@ export const RESERVED_SLASH_NAMES: ReadonlySet<string> = new Set([
   'btw',
   'open',
   'execute',
+  // Media slash words offered by the home palette (BUILTIN_SLASH_ITEMS); a package must not shadow them.
+  'image',
+  'video',
+  'audio',
   GOAL_COMMAND_NAME,
   GOAL_ALL_COMMAND_NAME,
+  'goal-off',
   BUILD0_COMMAND_NAME,
 ]);
 

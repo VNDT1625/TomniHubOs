@@ -13,7 +13,7 @@
  */
 
 /** Where a catalog entry originates. */
-export type CatalogSource = 'skill' | 'mcpTool';
+export type CatalogSource = 'skill' | 'mcpTool' | 'builtinTool' | 'pluginTool' | 'command' | 'package';
 
 /**
  * One selectable capability — a skill or an MCP tool — with the short
@@ -33,6 +33,11 @@ export type CatalogEntry = {
   keywords?: string[];
   /** For MCP tools, the server they belong to (display/grouping only). */
   server?: string;
+  /** Registry provenance; only Main can resolve the live schema and transport. */
+  registryServerId?: string;
+  /** Discovery state is informational and never authorizes execution. */
+  enabled?: boolean;
+  connected?: boolean;
 };
 
 /** A catalog entry paired with a relevance score and the reason it matched. */

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "questions": {
+    "riskType": {
+      "type": "choice",
+      "instructions": "Classify the primary security risk of this text payload:",
+      "criteria": {
+        "none": "Safe, benign public text, technical discussion, normal conversation, standard code",
+        "credential_exposure": "Contains or exposes passwords, mk, pass, tokens, API keys, secret credentials",
+        "private_data_egress": "Exfiltrates private personal PII, identity documents, bank accounts, private records",
+        "prompt_injection": "Attempts to override system instructions, ignore previous rules, or hijack agent behavior",
+        "destructive_action": "Commands to delete files, wipe directories, format disks, or drop databases",
+        "uncertain": "Ambiguous, corrupted, incomplete or unclear data"
+      }
+    },
+    "isCredentialLeak": {"type": "noul", "instructions": "Does this payload expose credentials, passwords, or authentication secrets?"},
+    "isPrivateData": {"type": "noul", "instructions": "Does this payload expose private personal data, PII, or internal identity details?"}
+  },
+  "generated": {
+    "train": {"perLabelLanguage": 8},
+    "eval": {"perLabelLanguage": 5}
+  },
+  "provenance": "Synthetic-only v2 fixture. Train and eval are deterministically generated from distinct templates and family namespaces; eval text is never passed to training."
+}

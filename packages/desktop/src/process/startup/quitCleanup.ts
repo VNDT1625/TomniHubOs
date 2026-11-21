@@ -17,6 +17,8 @@ type QuitCleanupDeps = {
   disposeCronResumeListener: () => void;
   /** Stops the connection platform (web apps, services, extensions, download gate). Bounded and never fails the quit. */
   disposeConnections?: () => Promise<void>;
+  /** Stops the Laya sidecar process. Optional; bounded and never fails the quit. */
+  stopLayaSidecar?: () => void;
   shutdownModelGateway: () => Promise<void>;
   stopBackend: () => Promise<void>;
   destroyPetWindow: () => Promise<void> | void;
@@ -29,6 +31,8 @@ type QuitCleanupDeps = {
 const DEFAULT_QUIT_CLEANUP_TIMEOUT_MS = 10_000;
 /** Time the connection platform gets to stop its processes; the whole cleanup stays within the quit timeout. */
 export const CONNECTION_SHUTDOWN_TIMEOUT_MS = 6_000;
+/** Stopping the sidecar is a synchronous kill; this bound only guards against a platform that blocks on it. */
+const LAYA_SHUTDOWN_TIMEOUT_MS = 2_000;
 
 /**
  * Runs one shutdown step and waits at most `timeoutMs` for it. Never rejects: a failure or a timeout is logged and
@@ -96,6 +100,16 @@ async function runQuitCleanup(deps: QuitCleanupDeps): Promise<void> {
     }
 
     deps.disposeCronResumeListener();
+
+    if (deps.stopLayaSidecar !== undefined) {
+      const stopLayaSidecar = deps.stopLayaSidecar;
+      await runBounded(
+        'Laya sidecar',
+        async () => stopLayaSidecar(),
+        LAYA_SHUTDOWN_TIMEOUT_MS,
+        (message, error) => (error === undefined ? deps.logWarn(message) : deps.logError(message, error))
+      );
+    }
 
     await deps
       .shutdownModelGateway()

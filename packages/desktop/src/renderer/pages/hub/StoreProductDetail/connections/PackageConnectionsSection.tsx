@@ -251,6 +251,7 @@ export const PackageConnectionsSection: React.FC<Props> = ({ packageId, onSecret
           {groups.map((group) => (
             <PackageConnectionGroup
               key={group.kind}
+              packageId={packageId}
               group={group}
               open={openChoice[group.kind] ?? group.needsAttention}
               onToggle={() =>

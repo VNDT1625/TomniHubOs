@@ -612,74 +612,27 @@
 }
 
 .packageApp {
-  border-color: var(--hub-border) !important;
-  border-radius: 14px !important;
-  background: var(--hub-surface) !important;
-  box-shadow: var(--surface-glass-shadow-soft) !important;
-  backdrop-filter: var(--surface-glass-filter-compact);
-}
-
-.packageApp :global(.arco-card-body) {
   display: flex;
-  min-height: min(720px, calc(100vh - 218px));
-  flex-direction: column;
-  padding: 20px !important;
-}
-
-.packageAppMain .packageApp,
-.packageAppMain .packageApp :global(.arco-card-body) {
-  min-height: 0;
+  width: 100%;
   height: 100%;
-}
-
-.packageAppHeading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--hub-border);
-}
-
-.packageAppIdentity {
   min-width: 0;
-}
-
-.packageAppHeading h2 {
-  margin: 10px 0 4px;
-  font-size: 22px;
-}
-
-.packageAppHeading p {
-  max-width: 720px;
-  margin: 0;
-  color: var(--hub-muted);
-}
-
-.packageSandboxBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 10px;
-  color: var(--hub-muted);
-  font-size: 11px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .packageFrameShell {
-  min-height: 420px;
-  flex: 1;
-  margin-top: 16px;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--hub-border);
-  border-radius: 12px;
-  background: var(--hub-surface-subtle);
 }
 
 .packageFrame {
   display: block;
   width: 100%;
   height: 100%;
-  min-height: 420px;
+  min-height: 0;
   border: 0;
   background: transparent;
 }
@@ -687,7 +640,8 @@
 .trustedPackageMount {
   width: 100%;
   height: 100%;
-  min-height: 420px;
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
 }
 

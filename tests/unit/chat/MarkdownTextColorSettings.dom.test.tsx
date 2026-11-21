@@ -82,7 +82,7 @@ describe('MarkdownTextColorSettings', () => {
     const link = screen.getByLabelText('settings.markdownColors.tokens.link') as HTMLInputElement;
     expect(link.value).toBe('#101010');
     const h1 = screen.getByLabelText('settings.markdownColors.tokens.h1') as HTMLInputElement;
-    expect(h1.value).toBe('#1d4ed8');
+    expect(h1.value).toBe('#79541c');
   });
 
   it('resets one token to its default and removes its variable', () => {
@@ -107,6 +107,29 @@ describe('MarkdownTextColorSettings', () => {
     expect(document.documentElement.style.getPropertyValue('--md-h1')).toBe('');
     expect(storage.remove).toHaveBeenCalledWith(KEY);
     expect(storage.values.has(KEY)).toBe(false);
+  });
+
+    it('lets users color ordered markers and opt into uppercase, italic/underline while keeping defaults basic', () => {
+    render(<MarkdownTextColorSettings />);
+    const marker = screen.getByLabelText('Số thứ tự & dấu đầu dòng / List markers') as HTMLInputElement;
+    fireEvent.change(marker, { target: { value: '#AABBCC' } });
+    expect(document.documentElement.style.getPropertyValue('--md-list-marker')).toBe('#aabbcc');
+    expect(storage.set).toHaveBeenCalledWith(KEY, { listMarker: '#aabbcc' });
+
+    fireEvent.click(screen.getByText('Kiểu chữ nâng cao · Italic / Underline / Uppercase'));
+    const heading = screen.getByLabelText('Kiểu chữ tiêu đề') as HTMLSelectElement;
+    const bold = screen.getByLabelText('Kiểu chữ nhấn mạnh') as HTMLSelectElement;
+    expect(heading.value).toBe('normal');
+    expect(bold.value).toBe('normal');
+    fireEvent.change(heading, { target: { value: 'uppercase' } });
+    fireEvent.change(bold, { target: { value: 'italic-underline' } });
+    expect(storage.values.get('ui.markdownTextStyles')).toEqual({
+      heading: 'uppercase', bold: 'italic-underline',
+    });
+    expect(document.documentElement.style.getPropertyValue('--md-heading-transform')).toBe('uppercase');
+    expect(document.documentElement.style.getPropertyValue('--md-bold-decoration')).toBe('underline');
+    fireEvent.change(heading, { target: { value: 'normal' } });
+    expect(document.documentElement.style.getPropertyValue('--md-heading-transform')).toBe('');
   });
 
   it('renders the live preview with the shared Markdown token classes', () => {

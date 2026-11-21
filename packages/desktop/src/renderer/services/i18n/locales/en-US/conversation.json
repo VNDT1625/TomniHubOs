@@ -1,5 +1,59 @@
 {
-  "pipeline": {
+  "cliCommands": {
+        "clearComplete": "Conversation history and CLI session cleared",
+    "clearDescription": "Clear this conversation and restart its CLI session"
+  },
+  "securityConfirm": {
+    "title": "Confirm before sending",
+    "reason": {
+      "financial_transfer": "The message contains bank or payment details.",
+      "secret_egress_third_party": "A secret in the message would be sent to an outside service.",
+      "destructive_action": "The message asks for a delete or an action that cannot be undone.",
+      "injection_paraphrase": "The message may try to override the assistant's instructions."
+    },
+    "hint": "Real values are not shown here. Only the masked text appears.",
+    "previewLabel": "Message to send",
+    "selectHint": "Select text in the message to mark more of it as secret.",
+    "markSelection": "Mark selection as secret",
+    "invalidSelection": "This selection cannot be marked. Select plain text only.",
+    "pendingChip": "Added part {{index}}",
+    "removePending": "Remove added part {{index}}",
+    "secretChip": "{{label}} · {{type}}",
+    "choice": {
+      "sendMasked": "Send masked text",
+      "editSpans": "Send with added parts masked",
+      "cancel": "Cancel sending"
+    },
+    "close": "Close",
+    "type": {
+      "password": "Password",
+      "api_key": "API key",
+      "token": "Token",
+      "bank_account": "Bank account",
+      "id_number": "ID number",
+      "phone": "Phone number",
+      "private_key": "Private key",
+      "connection_string": "Connection string",
+      "other": "Other"
+    },
+    "errors": {
+      "denied": "This window cannot confirm the message. The message was not sent.",
+      "invalidRequest": "That choice was not valid. Try again.",
+      "noPending": "The confirmation expired or was already handled. The message was not sent.",
+      "reviewFailed": "The masked text could not be checked again. The message was not sent.",
+      "resumeFailed": "Sending failed after confirmation. The text is back in the box.",
+      "pendingOther": "An earlier message is still waiting for your confirmation.",
+      "unavailable": "The message to confirm could not be found. The message was not sent."
+    },
+    "expired": "No answer in 5 minutes, so the message was not sent. The text is back in the box."
+  },
+  "securityNotice": {
+    "masked": "Masked {{count}} parts · View or edit",
+    "lowEntropy": "Kept {{count}} short values in code",
+    "dropped": "Dropped part of the context that could not be checked"
+  },
+  
+"pipeline": {
     "title": "Chat pipeline",
     "button": "Pipeline",
     "buttonTooltip": "Chat pipeline: {{count}} active stages",
@@ -561,6 +615,7 @@
     "moreActions": "More actions",
     "reorder": "Drag to reorder queued command",
     "remove": "Remove",
+    "sendNow": "Send now",
     "files": "{{count}} files",
     "pausedAfterFailure": "The next queued command could not start. Edit, reorder, or remove it to continue.",
     "emptyInput": "Queued commands cannot be empty.",
@@ -619,6 +674,23 @@
     "skillCount": "{{count}} skill",
     "viewSkill": "View",
     "back": "Back",
+    "addConnector": "Add connector",
+    "addFilesOrPhotos": "Add files or photos",
+
+    "characterLabel": "Character",
+    "characterNone": "No character",
+    "characterCreate": "Create character",
+    "characterEmpty": "No characters yet",
+    "addFolder": "Add folder",
+    "browsePlugins": "Browse plugins",
+    "connectors": "Connectors",
+    "connectorsEmpty": "No connectors yet",
+    "manageConnectors": "Manage connectors",
+    "managePlugins": "Manage plugins",
+    "pluginNoItems": "This plugin has no skills, hooks or connectors",
+    "pluginSwitch": "Turn plugin on or off",
+    "pluginsEmpty": "No plugins installed",
+    "slashCommands": "Slash commands",
     "skillSourcePackage": "Package: {{name}}",
     "skillSourceStandalone": "Added by you or built in",
     "skillDocNotFound": "This skill file is no longer available.",

@@ -7,7 +7,7 @@
 
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { open, type FileHandle } from 'node:fs/promises';
+import { open, readFile, type FileHandle } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
@@ -107,9 +107,42 @@ import type { C4LocalSurfaceAiTrust } from '@process/resources/packageCapability
 import {
   createPackageManagerService,
   type PackageManagerService,
+  type PackageRecordCommittedEvent,
   type PackageSandboxMutationLease,
 } from './PackageManagerService';
 import { packageArtifactManifestsMatch } from './artifactSecurity';
+import {
+  LIBRARY_SYNC_CHANNELS,
+  isTrustedLibrarySender,
+  parseLibraryDeclineRequest,
+  parseLibraryLegacyImportRequest,
+  parseLibraryName,
+  parseLibraryRestoreRequest,
+  parseLibrarySnapshotRequest,
+  parseLibraryTrust,
+  type LibraryEntitlement,
+  type LibraryLegacyImportResult,
+  type LibraryQueueChangedEvent,
+  type LibraryRestoreResult,
+  type LibraryRow,
+  type LibrarySyncAction,
+  type LibrarySyncErrorCode,
+  type LibrarySyncResult,
+  type LibrarySyncSnapshot,
+  type LibraryTrust,
+} from '@/common/packages/libraryContract';
+import {
+  createAccountLibrarySync,
+  type AccountLibrarySession,
+  type AccountLibrarySyncClient,
+  type AccountLibrarySyncError,
+} from './library/accountLibrarySync';
+import { DeviceState } from './library/deviceState';
+import { SyncOutbox } from './library/syncOutbox';
+import {
+  readSupabaseAccountConfigurationFromEnvironment,
+  type SupabaseAccountConfiguration,
+} from '@process/services/security/accountSession/oidcConfiguration';
 import {
   createLocalPackageMutationRuntime,
   registerTrustedPackageMutationIpcBridge,
@@ -392,9 +425,12 @@ const LOCAL_DEV_PACKAGE_IDS = new Set([
   'com.tomni.automation-studio',
   'com.tomni.company',
   'com.tomni.knowledge',
-  'com.tomni.pet',
+    'com.tomni.pet',
+  // Optional connector package; local development artifacts require explicit opt-in.
+  'com.tomni.connector.blender',
 ]);
 const LOCAL_DEV_ARTIFACT_NAME = /^[a-z0-9.-]+\.tomni-package\.json$/;
+const LOCAL_DEV_BLENDER_ARTIFACT_NAME = /^com\.tomni\.connector\.blender-\d+\.\d+\.\d+\.dev\.tomny$/;
 
 type LocalDevelopmentPackageMetadata = Readonly<{
   keyId: string;
@@ -439,7 +475,9 @@ export const loadLocalDevelopmentPackageCatalog = ():
           !LOCAL_DEV_PACKAGE_IDS.has(parsedManifest.id) ||
           parsedManifest.publisherId !== 'com.tomni' ||
           parsedManifest.artifact?.signature.keyId !== LOCAL_DEV_PACKAGE_KEY_ID ||
-          !LOCAL_DEV_ARTIFACT_NAME.test(artifactUrl)
+                    !(parsedManifest.id === 'com.tomni.connector.blender'
+            ? LOCAL_DEV_BLENDER_ARTIFACT_NAME.test(artifactUrl)
+            : LOCAL_DEV_ARTIFACT_NAME.test(artifactUrl))
         ) {
           throw new Error('Local development metadata contains an unadmitted package.');
         }
@@ -1251,6 +1289,8 @@ export const getLocalSigningKeys = (): LocalSigningKeys =>
     createLocalKeyStore(app.getPath('userData'), safeStorage)
   ));
 
+
+
 export const getPackageManagerService = (): PackageManagerService => {
   const rootDir = path.join(app.getPath('userData'), 'tomny-packages');
   const localDevelopmentCatalog = loadLocalDevelopmentPackageCatalog();
@@ -1284,6 +1324,7 @@ export const getPackageManagerService = (): PackageManagerService => {
     ...(remoteCatalogLoader
       ? { catalogLoader: async () => excludeDefaultSurfaceCatalogEntries(await remoteCatalogLoader()) }
       : {}),
+        firstPartyCatalog: FIRST_PARTY_PACKAGE_CATALOG,
     resolveArtifactUrl: resolveDevelopmentArtifactUrl,
     allowLocalArtifactUrls: useLocalDevelopmentStoreArtifacts(),
     isPackageSandboxActive: (packageId) => getPackageRuntimeRegistry().isActive(packageId),
@@ -2418,6 +2459,430 @@ export const createC4SurfaceAiOperationDispatcher = async (
 };
 
 /** Main-only read facade over the single Package Manager lifecycle. */
+/* ---------------------------------------------------------------------------------------------------------------
+ * Account app library sync (docs/platform/store-app-sync-design.md sections 4.2, 4.6, 4.7 and 11, task T6).
+ *
+ * Main owns the sync. The account token is read per call from the Main account session; it is never stored, logged
+ * or returned. Only Store-trust packages (signed-store or signed-first-party, delivery downloaded-package) produce
+ * intents. The account list is a suggestion source: nothing here installs or removes a package on its own.
+ * ------------------------------------------------------------------------------------------------------------- */
+
+const LIBRARY_STORE_TRUSTS: ReadonlySet<string> = new Set(['signed-store', 'signed-first-party']);
+
+type LibraryPackages = Pick<PackageManagerService, 'list' | 'status' | 'redownloadPackage' | 'onRecordCommitted'>;
+
+/** A committed Store app on this device, shaped the way the account list stores it. */
+export type LibraryCommittedApp = Readonly<{
+  packageId: string;
+  name: string;
+  version: string;
+  trust: LibraryTrust;
+  entitlement: LibraryEntitlement;
+}>;
+
+/**
+ * Crash repair (design 4.6.5), pure. Returns committed Store apps for which this device has no row in the account list
+ * (installed or removed) and that have no pending intent. `rows` must hold this device's rows only: another device's
+ * removal never blocks a repair here, and a tombstone written by this device is never re-added. Sorted by package id.
+ */
+export const planLibraryCrashRepair = (
+  input: Readonly<{
+    committed: readonly LibraryCommittedApp[];
+    rows: readonly LibraryRow[];
+    pendingPackageIds: ReadonlySet<string>;
+  }>
+): readonly LibraryCommittedApp[] => {
+  const listed = new Set(input.rows.map((row) => row.packageId));
+  return input.committed
+    .filter((app) => !listed.has(app.packageId) && !input.pendingPackageIds.has(app.packageId))
+    .toSorted((left, right) => (left.packageId < right.packageId ? -1 : left.packageId > right.packageId ? 1 : 0));
+};
+
+const nameFor = (manifestName: unknown, packageId: string): string => {
+  const parsed = parseLibraryName(manifestName);
+  return parsed.ok === true ? parsed.value : packageId;
+};
+
+/** Paid only when the catalog offer has a positive price. Paid rows are suggestions and never restore automatically. */
+const entitlementOf = (listing: PackageListing | undefined): LibraryEntitlement =>
+  (listing?.offer?.price.amountMinor ?? 0) > 0 ? 'paid' : 'free';
+
+const committedStoreApps = async (packages: LibraryPackages): Promise<readonly LibraryCommittedApp[]> => {
+  const listings = await packages.list({ installedOnly: true });
+  const apps: LibraryCommittedApp[] = [];
+  for (const listing of listings) {
+    if (listing.installedVersion === undefined || listing.delivery !== 'downloaded-package') continue;
+    const trust = parseLibraryTrust(listing.installedTrust);
+    if (trust.ok === false || !LIBRARY_STORE_TRUSTS.has(trust.value)) continue;
+    apps.push({
+      packageId: listing.manifest.id,
+      name: nameFor(listing.manifest.name, listing.manifest.id),
+      version: listing.installedVersion,
+      trust: trust.value,
+      entitlement: entitlementOf(listing),
+    });
+  }
+  return apps;
+};
+
+/** Maps a sync client error to a renderer-safe code. A failed read is never an empty list. */
+const mapLibraryClientError = (error: AccountLibrarySyncError): LibrarySyncErrorCode => {
+  if (error === 'library-limit') return 'LIBRARY_LIMIT';
+  if (error === 'unauthorized' || error === 'invalid-session') return 'DENIED';
+  return 'UNAVAILABLE';
+};
+
+export type LibraryAccountRuntimeDeps = Readonly<{
+  packages: LibraryPackages;
+  session: Pick<AccountSessionService, 'snapshot' | 'requireOnlineSession'>;
+  /** Undefined when the Supabase origin or key is not configured. Intents are still queued locally. */
+  client: AccountLibrarySyncClient | undefined;
+  deviceState: DeviceState;
+  outbox: SyncOutbox;
+  /** Waits for package service initialization before a read. Rejects when that initialization failed. */
+  ready: () => Promise<void>;
+  now?: () => number;
+  /** Receives whether account-library intents remain queued after a flush (design section 4.6.6). Optional for tests. */
+  onQueueChanged?: (event: LibraryQueueChangedEvent) => void;
+}>;
+
+export type LibraryAccountRuntime = Readonly<{
+  /** Reports committed Store installs and uninstalls. Returns the unsubscribe function. */
+  subscribe: () => () => void;
+  snapshot: () => Promise<LibrarySyncResult<LibrarySyncSnapshot>>;
+  decline: (packageIds: readonly string[]) => Promise<LibrarySyncAction>;
+  restore: (packageId: string) => Promise<LibraryRestoreResult>;
+  /** One-time import of the old renderer outbox (design Q9). `userId` must be the signed-in account. */
+  importLegacyOutbox: (userId: string, raw: string | null) => Promise<LibraryLegacyImportResult>;
+}>;
+
+export const createLibraryAccountRuntime = (deps: LibraryAccountRuntimeDeps): LibraryAccountRuntime => {
+  const now = deps.now ?? ((): number => Date.now());
+  let chain: Promise<unknown> = Promise.resolve();
+  /** One sync service: flushes, account reads and device-state writes run in call order. */
+  const serial = <T>(task: () => Promise<T>): Promise<T> => {
+    const run = chain.then(task);
+    chain = run.catch((): undefined => undefined);
+    return run;
+  };
+
+  const signedInAccount = (): string | null => {
+    const snap = deps.session.snapshot();
+    return snap.phase === 'authenticated' && snap.accountId !== undefined ? snap.accountId : null;
+  };
+
+  /** The Main-held online session for one call. Nothing keeps the token after the call returns. */
+  const onlineSession = (): AccountLibrarySession | null => {
+    try {
+      const session = deps.session.requireOnlineSession();
+      return { accessToken: session.accessToken, userId: session.accountId };
+    } catch {
+      return null;
+    }
+  };
+
+  const failureWithoutSession = (): LibrarySyncErrorCode => (signedInAccount() === null ? 'DENIED' : 'UNAVAILABLE');
+
+  const queueIntent = async (userId: string, input: Readonly<Record<string, unknown>>): Promise<boolean> => {
+    const queued = await deps.outbox.enqueue(userId, input);
+    if (queued.ok === false) {
+      console.error(`[PackagePlatform] Account library intent was not queued: ${queued.error}`);
+      return false;
+    }
+    return true;
+  };
+
+  /** Reports whether any intent of this account is still queued, so the Hub can show or clear its notice. */
+  const publishQueueState = async (userId: string): Promise<void> => {
+    const pending = await deps.outbox.pending(userId);
+    if (pending.ok === false) return;
+    deps.onQueueChanged?.({ queued: pending.value.length > 0 });
+  };
+
+  /** Sends pending intents in order. A transient failure keeps that entry and the rest for the next attempt. */
+  const sendPending = async (session: AccountLibrarySession): Promise<void> => {
+    const client = deps.client;
+    if (client === undefined) return;
+    const pending = await deps.outbox.pending(session.userId);
+    if (pending.ok === false) return;
+    for (const entry of pending.value) {
+      const sent = await client.applyIntent(session, entry.intent);
+      if (sent.ok === false) {
+        if (sent.error !== 'server-rejected') return;
+        console.error(`[PackagePlatform] Account library rejected ${entry.intent.packageId}; entry dropped.`);
+      }
+      await deps.outbox.acknowledge(entry.id);
+    }
+  };
+
+  /** One flush attempt, then the queue state the Hub sees: queued after a failure, cleared after a full send. */
+  const flushWith = async (session: AccountLibrarySession): Promise<void> => {
+    await sendPending(session);
+    await publishQueueState(session.userId);
+  };
+
+  const flushIfOnline = async (userId: string): Promise<void> => {
+    const session = onlineSession();
+    if (session !== null && session.userId === userId) {
+      await flushWith(session);
+      return;
+    }
+    // Offline or signed in elsewhere: nothing is sent, but an intent left in the outbox must still show.
+    await publishQueueState(userId);
+  };
+
+  const reportCommitted = async (event: PackageRecordCommittedEvent): Promise<void> => {
+    if (!LIBRARY_STORE_TRUSTS.has(event.trust) || event.delivery !== 'downloaded-package') return;
+    const userId = signedInAccount();
+    if (userId === null) return;
+    const device = await deps.deviceState.deviceId();
+    if (device.ok === false) return;
+    await deps.ready();
+    const listing = await deps.packages.status(event.id).catch((): undefined => undefined);
+    const queued = await queueIntent(userId, {
+      packageId: event.id,
+      name: nameFor(listing?.manifest.name, event.id),
+      state: event.kind,
+      installedVersion: event.version,
+      trust: event.trust,
+      entitlement: entitlementOf(listing),
+      intentAt: new Date(now()).toISOString(),
+      deviceId: device.value,
+    });
+    if (queued) await serial((): Promise<void> => flushIfOnline(userId));
+  };
+
+  /**
+   * Crash repair at sign-in (design 4.6.5), per device. A committed Store app is re-reported only when this device has
+   * no row for it, installed or removed. Best effort: a failed read skips the repair and never fails the snapshot.
+   */
+  const repairCommittedInstalls = async (session: AccountLibrarySession, client: AccountLibrarySyncClient): Promise<void> => {
+    const device = await deps.deviceState.deviceId();
+    if (device.ok === false) return;
+    const deviceRows = await client.readDeviceRows(session, device.value);
+    if (deviceRows.ok === false) {
+      console.error(`[PackagePlatform] Account library repair skipped: ${deviceRows.error}`);
+      return;
+    }
+    const committed = await deps.ready().then(() => committedStoreApps(deps.packages)).catch((): readonly LibraryCommittedApp[] => []);
+    const pending = await deps.outbox.pending(session.userId);
+    if (pending.ok === false) return;
+    const missing = planLibraryCrashRepair({
+      committed,
+      rows: deviceRows.value,
+      pendingPackageIds: new Set(pending.value.map((entry) => entry.intent.packageId)),
+    });
+    if (missing.length === 0) return;
+    for (const app of missing) {
+      await queueIntent(session.userId, {
+        packageId: app.packageId,
+        name: app.name,
+        state: 'installed',
+        installedVersion: app.version,
+        trust: app.trust,
+        entitlement: app.entitlement,
+        intentAt: new Date(now()).toISOString(),
+        deviceId: device.value,
+      });
+    }
+    await flushWith(session);
+  };
+
+  const subscribe = (): (() => void) =>
+    deps.packages.onRecordCommitted((event) => {
+      void reportCommitted(event).catch((): void => {
+        console.error('[PackagePlatform] Account library report failed.');
+      });
+    });
+
+  const snapshot = (): Promise<LibrarySyncResult<LibrarySyncSnapshot>> =>
+    serial(async (): Promise<LibrarySyncResult<LibrarySyncSnapshot>> => {
+      const session = onlineSession();
+      const client = deps.client;
+      if (session === null || client === undefined) return { ok: false, error: failureWithoutSession() };
+      await flushWith(session);
+      const rows = await client.readSnapshot(session);
+      if (rows.ok === false) return { ok: false, error: mapLibraryClientError(rows.error) };
+      const onboarding = await client.readOnboarding(session);
+      if (onboarding.ok === false) return { ok: false, error: mapLibraryClientError(onboarding.error) };
+      await repairCommittedInstalls(session, client);
+      if (onboarding.value !== null) await deps.deviceState.recordOnboarding(session.userId, onboarding.value);
+      const device = await deps.deviceState.accountState(session.userId);
+      if (device.ok === false) return { ok: false, error: 'IO_ERROR' };
+      return {
+        ok: true,
+        data: {
+          rows: rows.value,
+          onboarding: onboarding.value,
+          declinedIds: device.value?.declinedPackageIds ?? [],
+        },
+      };
+    });
+
+  const decline = (packageIds: readonly string[]): Promise<LibrarySyncAction> =>
+    serial(async (): Promise<LibrarySyncAction> => {
+      const userId = signedInAccount();
+      if (userId === null) return { ok: false, error: 'DENIED' };
+      const result = await deps.deviceState.declinePackages(userId, packageIds);
+      return result.ok === true ? { ok: true } : { ok: false, error: 'IO_ERROR' };
+    });
+
+  /**
+   * Restore for a Store app on the account list. Only a `needs-download` payload is repaired here, through the manual
+   * re-download path with enable. Results:
+   * - INSTALL_REQUIRED: the app is not on this device. The renderer runs the normal Store install (consent included).
+   *   Main never installs an absent app on its own.
+   * - ok with the current state: the app is already on this device. Nothing is downloaded.
+   * - ok with enabled false and enableError ENABLE_FAILED: the download succeeded, but enabling did not.
+   * Renderers must read `enabled`; ok alone does not mean the app runs.
+   */
+  const restore = (packageId: string): Promise<LibraryRestoreResult> =>
+    serial(async (): Promise<LibraryRestoreResult> => {
+      const session = onlineSession();
+      const client = deps.client;
+      if (session === null || client === undefined) return { ok: false, error: failureWithoutSession() };
+      const rows = await client.readSnapshot(session);
+      if (rows.ok === false) return { ok: false, error: mapLibraryClientError(rows.error) };
+      const row = rows.value.find((item) => item.packageId === packageId);
+      if (row === undefined) return { ok: false, error: 'NOT_FOUND' };
+      // Paid restore waits for a remote entitlement API (design P1).
+      if (row.entitlement === 'paid') return { ok: false, error: 'DENIED' };
+      try {
+        await deps.ready();
+        const listing = await deps.packages.status(packageId);
+        if (listing.revoked === true) return { ok: false, error: 'DENIED' };
+        if (!LIBRARY_STORE_TRUSTS.has(listing.trust) || listing.delivery !== 'downloaded-package') {
+          return { ok: false, error: 'DENIED' };
+        }
+        if (listing.state === 'available') return { ok: false, error: 'INSTALL_REQUIRED' };
+        if (listing.state === 'installed') return { ok: true, enabled: listing.enabled };
+        if (listing.state !== 'needs-download') return { ok: false, error: 'UNAVAILABLE' };
+        const repaired = await deps.packages.redownloadPackage(packageId, { enable: true });
+        return repaired.enabled === true
+          ? { ok: true, enabled: true }
+          : { ok: true, enabled: false, enableError: 'ENABLE_FAILED' };
+      } catch {
+        return { ok: false, error: 'UNAVAILABLE' };
+      }
+    });
+
+  /**
+   * One-time import of the old renderer outbox (design Q9). `userId` must be the signed-in account, so a payload can
+   * never write into another account's queue. Local only: no network.
+   */
+  const importLegacyOutbox = (userId: string, raw: string | null): Promise<LibraryLegacyImportResult> =>
+    serial(async (): Promise<LibraryLegacyImportResult> => {
+      const account = signedInAccount();
+      if (account === null || account.toLowerCase() !== userId) return { ok: false, error: 'DENIED' };
+      const device = await deps.deviceState.deviceId();
+      if (device.ok === false) return { ok: false, error: 'IO_ERROR' };
+      const imported = await deps.outbox.importLegacyRendererOutbox(userId, raw, device.value);
+      if (imported.ok === false) return { ok: false, error: 'IO_ERROR' };
+      return {
+        ok: true,
+        imported: imported.value.imported,
+        skipped: imported.value.skipped,
+        alreadyImported: imported.value.alreadyImported,
+      };
+    });
+
+  return { subscribe, snapshot, decline, restore, importLegacyOutbox };
+};
+
+const UNAUTHENTICATED_LIBRARY_SESSION: Pick<AccountSessionService, 'snapshot' | 'requireOnlineSession'> = {
+  snapshot: () => ({ phase: 'unauthenticated' }),
+  requireOnlineSession: () => {
+    throw new Error('ACCOUNT_SESSION_UNAUTHENTICATED');
+  },
+};
+
+let libraryDeviceStateSingleton: DeviceState | undefined;
+let libraryOutboxSingleton: SyncOutbox | undefined;
+let disposeLibraryIpc: (() => void) | undefined;
+let disposeLibraryRecordSubscription: (() => void) | undefined;
+
+const libraryDirectory = (): string => path.join(app.getPath('userData'), 'tomny-packages', 'library');
+
+const getLibraryDeviceState = (): DeviceState => {
+  libraryDeviceStateSingleton ??= new DeviceState({ directory: libraryDirectory() });
+  return libraryDeviceStateSingleton;
+};
+
+const getLibraryOutbox = (): SyncOutbox => {
+  libraryOutboxSingleton ??= new SyncOutbox({ filePath: path.join(libraryDirectory(), 'outbox.json') });
+  return libraryOutboxSingleton;
+};
+
+/** The sync client exists only when the deployment configures the Supabase origin and key. */
+const createLibrarySyncClient = (): AccountLibrarySyncClient | undefined => {
+  let configuration: SupabaseAccountConfiguration | undefined;
+  try {
+    configuration = readSupabaseAccountConfigurationFromEnvironment();
+  } catch {
+    console.error('[PackagePlatform] Supabase account configuration is invalid; account library sync is disabled.');
+    return undefined;
+  }
+  if (configuration === undefined) return undefined;
+  const client = createAccountLibrarySync({ supabaseUrl: configuration.origin, apiKey: configuration.anonKey });
+  return client.ok === true ? client.value : undefined;
+};
+
+/** Sender rule for the library channels: the same top-level app frame as package mutations, plus a verified account. */
+const isTrustedLibraryIpcSender = (event: IpcMainInvokeEvent, isAuthenticated: () => boolean): boolean => {
+  const sender = event.sender;
+  const owner = sender.isDestroyed() ? null : BrowserWindow.fromWebContents(sender);
+  return isTrustedLibrarySender({
+    windowOpen: owner !== null && !owner.isDestroyed(),
+    fromWindowContents: owner !== null && owner.webContents === sender,
+    fromMainFrame: event.senderFrame === sender.mainFrame,
+    senderAlive: !sender.isDestroyed(),
+    accountVerified: isTrustedTopLevelPackageSender(event) && isAuthenticated(),
+  });
+};
+
+const registerProductionLibraryIpc = (runtime: LibraryAccountRuntime, isAuthenticated: () => boolean): (() => void) => {
+  const trusted = (event: IpcMainInvokeEvent): boolean => isTrustedLibraryIpcSender(event, isAuthenticated);
+  ipcMain.handle(
+    LIBRARY_SYNC_CHANNELS.snapshot,
+    async (event, payload: unknown): Promise<LibrarySyncResult<LibrarySyncSnapshot>> => {
+      if (!trusted(event)) return { ok: false, error: 'DENIED' };
+      if (parseLibrarySnapshotRequest(payload).ok === false) return { ok: false, error: 'INVALID_REQUEST' };
+      return runtime.snapshot().catch((): LibrarySyncResult<LibrarySyncSnapshot> => ({ ok: false, error: 'UNAVAILABLE' }));
+    }
+  );
+  ipcMain.handle(LIBRARY_SYNC_CHANNELS.decline, async (event, payload: unknown): Promise<LibrarySyncAction> => {
+    if (!trusted(event)) return { ok: false, error: 'DENIED' };
+    const request = parseLibraryDeclineRequest(payload);
+    if (request.ok === false) return { ok: false, error: 'INVALID_REQUEST' };
+    return runtime
+      .decline(request.value.packageIds)
+      .catch((): LibrarySyncAction => ({ ok: false, error: 'IO_ERROR' }));
+  });
+  ipcMain.handle(LIBRARY_SYNC_CHANNELS.restore, async (event, payload: unknown): Promise<LibraryRestoreResult> => {
+    if (!trusted(event)) return { ok: false, error: 'DENIED' };
+    const request = parseLibraryRestoreRequest(payload);
+    if (request.ok === false) return { ok: false, error: 'INVALID_REQUEST' };
+    return runtime
+      .restore(request.value.packageId)
+      .catch((): LibraryRestoreResult => ({ ok: false, error: 'UNAVAILABLE' }));
+  });
+  ipcMain.handle(
+    LIBRARY_SYNC_CHANNELS.importLegacyOutbox,
+    async (event, payload: unknown): Promise<LibraryLegacyImportResult> => {
+      if (!trusted(event)) return { ok: false, error: 'DENIED' };
+      const request = parseLibraryLegacyImportRequest(payload);
+      if (request.ok === false) return { ok: false, error: 'INVALID_REQUEST' };
+      return runtime
+        .importLegacyOutbox(request.value.userId, request.value.raw)
+        .catch((): LibraryLegacyImportResult => ({ ok: false, error: 'IO_ERROR' }));
+    }
+  );
+  return () => {
+    for (const channel of Object.values(LIBRARY_SYNC_CHANNELS)) ipcMain.removeHandler(channel);
+  };
+};
+
+
 export type PackageManagerStoreReadRuntime = Readonly<{
   ensureReady: () => Promise<void>;
   list: (filter?: { type?: 'app'; installedOnly?: boolean }) => Promise<PackageListing[]>;
@@ -2599,6 +3064,22 @@ export const registerPackageManagerBridge = (
   disposeAppGroupIpc = registerProductionPackageAppGroupIpc();
   disposePublisherSubmissionIpc?.();
   disposePublisherSubmissionIpc = registerProductionPublisherSubmissionIpc();
+  disposeLibraryIpc?.();
+  disposeLibraryRecordSubscription?.();
+  const libraryRuntime = createLibraryAccountRuntime({
+    packages: service,
+    session: options.accountSession ?? UNAUTHENTICATED_LIBRARY_SESSION,
+    client: createLibrarySyncClient(),
+    deviceState: getLibraryDeviceState(),
+    outbox: getLibraryOutbox(),
+    ready: ensureReady,
+    onQueueChanged: (event): void => ipcBridge.packagePlatform.libraryQueueChanged.emit(event),
+  });
+  disposeLibraryIpc = registerProductionLibraryIpc(
+    libraryRuntime,
+    (): boolean => options.accountSession?.snapshot().phase === 'authenticated'
+  );
+  disposeLibraryRecordSubscription = libraryRuntime.subscribe();
 
   ipcBridge.packagePlatform.refresh.provider(async () => {
     requireAuthenticatedPackageAccount();
@@ -2712,6 +3193,10 @@ export const disposePackageManagerBridge = (): void => {
   disposeCapabilityIpc?.();
   disposeMicrosoftStoreNativeIpc?.();
   disposeAppGroupIpc?.();
+  disposeLibraryIpc?.();
+  disposeLibraryRecordSubscription?.();
+  disposeLibraryIpc = undefined;
+  disposeLibraryRecordSubscription = undefined;
   unsubscribe?.();
   unsubscribeConnections?.();
   disposePublisherSubmissionIpc?.();
@@ -2758,4 +3243,6 @@ export const __resetPackageManagerBridgeForTests = (): void => {
   publisherSubmissionStoreSingleton = undefined;
   publisherSubmissionBoundarySingleton = undefined;
   publisherSubmissionAccountSession = undefined;
+  libraryDeviceStateSingleton = undefined;
+  libraryOutboxSingleton = undefined;
 };

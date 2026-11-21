@@ -1,33 +1,134 @@
 import { ellipse, rounded, strokeLine, busy, sleeping, UCON_STATE_COLORS, type UconBotPose } from './uconBotScene';
 import type { UconEyes } from './uconBotConfig';
 
-const METAL = '#dce8fb';
-const RIM = '#546b91';
-const DARK = '#15243d';
+// Neutral ceramic and dark visor remain independent of the agent's status hue.
+const METAL = '#eff3f9';
+
+const DARK = '#111a2a';
+const ACCENT = '#4eabff';
+
 const shellPaint = (c: CanvasRenderingContext2D): CanvasGradient => {
-  const g = c.createLinearGradient(49, 24, 170, 159);
+  const g = c.createLinearGradient(44, 31, 173, 154);
   g.addColorStop(0, '#ffffff');
-  g.addColorStop(0.35, METAL);
-  g.addColorStop(0.7, '#94aaca');
-  g.addColorStop(1, '#334970');
+  g.addColorStop(0.28, '#f8fbff');
+  g.addColorStop(0.58, METAL);
+  g.addColorStop(0.83, '#b6c5d8');
+  g.addColorStop(1, '#6c82a3');
   return g;
 };
+const jointPaint = (c: CanvasRenderingContext2D): CanvasGradient => {
+  const g = c.createLinearGradient(46, 138, 181, 204);
+  g.addColorStop(0, '#566981');
+  g.addColorStop(0.44, '#1b2b42');
+  g.addColorStop(1, '#0b1423');
+  return g;
+};
+function ring(c: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number): void {
+  ellipse(c, x, y, rx, ry);
+  c.fill();
+  c.stroke();
+}
+/** Boots and shins: a true full-body silhouette even without a handheld prop. */
+function legs(c: CanvasRenderingContext2D): void {
+  c.save();
+  c.fillStyle = jointPaint(c);
+  c.strokeStyle = '#3b506a';
+  c.lineWidth = 2;
+  for (const side of [-1, 1]) {
+    c.save();
+    c.translate(110, 0);
+    c.scale(side, 1);
+    c.translate(-110, 0);
+    c.fillStyle = '#1b2c45';
+    ring(c, 94, 181, 12.5, 12);
+    c.fillStyle = shellPaint(c);
+    c.strokeStyle = '#8195b2';
+    c.lineWidth = 1.8;
+    c.beginPath();
+    c.moveTo(84, 186);
+    c.quadraticCurveTo(77, 196, 79, 203);
+    c.quadraticCurveTo(82, 211, 97, 209);
+    c.quadraticCurveTo(109, 205, 105, 196);
+    c.lineTo(102, 185);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    c.fillStyle = '#0e1b2e';
+    rounded(c, 75, 201, 34, 10, 5);
+    c.fill();
+    c.strokeStyle = '#536b8d';
+    c.lineWidth = 1.3;
+    c.stroke();
+    c.strokeStyle = ACCENT;
+    c.globalAlpha = 0.65;
+    strokeLine(c, [79, 201, 103, 201]);
+    c.globalAlpha = 1;
+    c.restore();
+  }
+  c.restore();
+}
+/** Articulated shoulder, forearm and mitten fingers; compact enough for 36px minis. */
+function arms(c: CanvasRenderingContext2D, p: UconBotPose): void {
+  c.save();
+  const floating = p.detail === 'mini' ? 0 : Math.sin(p.time * 1.7) * 1.5;
+  for (const side of [-1, 1]) {
+    c.save();
+    c.translate(110, 0);
+    c.scale(side, 1);
+    c.translate(-110, 0);
+    c.fillStyle = jointPaint(c);
+    c.strokeStyle = '#556e8a';
+    c.lineWidth = 2;
+    ring(c, 72, 156, 13, 13);
+    c.save();
+    c.translate(70, 155);
+    c.rotate(side === -1 ? 0.08 + floating * 0.012 : -0.1 - floating * 0.012);
+    c.fillStyle = shellPaint(c);
+    c.strokeStyle = '#7a90aa';
+    c.lineWidth = 2;
+    rounded(c, -17, -4, 27, 22, 10);
+    c.fill();
+    c.stroke();
+    c.strokeStyle = '#a7bad3';
+    strokeLine(c, [-9, 2, 1, 2]);
+    c.fillStyle = '#15243b';
+    ring(c, -18, 11, 8, 8);
+    c.fillStyle = shellPaint(c);
+    rounded(c, -33, 6, 23, 19, 8);
+    c.fill();
+    c.stroke();
+    // Three readable fingers with joint gaps; the left hand is gently raised.
+    c.fillStyle = '#eff5fd';
+    c.strokeStyle = '#53657c';
+    c.lineWidth = 1.3;
+    for (let i = 0; i < 3; i++) {
+      rounded(c, -34 + i * 7.2, -1 - (i === 1 ? 3 : 0), 6.5, 14, 3.1);
+      c.fill();
+      c.stroke();
+    }
+    c.restore();
+    c.restore();
+  }
+  c.restore();
+}
 function cloak(c: CanvasRenderingContext2D, pose: UconBotPose): void {
   const type = pose.appearance.outfit;
   if (type !== 'cloak' && type !== 'robe') return;
   c.save();
-  const g = c.createLinearGradient(75, 140, 156, 204);
-  g.addColorStop(0, type === 'robe' ? '#bfcbed' : '#738eb9');
-  g.addColorStop(1, '#263b61');
+  const g = c.createLinearGradient(69, 137, 151, 207);
+  g.addColorStop(0, type === 'robe' ? '#f4f1ee' : '#80b4f9');
+  g.addColorStop(0.56, '#45699b');
+  g.addColorStop(1, '#1a3254');
   c.fillStyle = g;
-  c.strokeStyle = RIM;
-  c.lineWidth = 2;
+  c.strokeStyle = '#748eb0';
+  c.lineWidth = 1.8;
   c.beginPath();
-  c.moveTo(83, 145);
-  c.bezierCurveTo(54, 151, 53, 187, 46, 201);
-  c.quadraticCurveTo(79, 215, 111, 194);
-  c.quadraticCurveTo(149, 215, 176, 201);
-  c.bezierCurveTo(164, 182, 157, 148, 136, 143);
+  c.moveTo(86, 141);
+  c.bezierCurveTo(52, 144, 53, 179, 40, 196);
+  c.quadraticCurveTo(68, 208, 94, 187);
+  c.quadraticCurveTo(115, 204, 146, 192);
+  c.quadraticCurveTo(178, 209, 184, 192);
+  c.bezierCurveTo(166, 165, 154, 145, 134, 139);
   c.closePath();
   c.fill();
   c.stroke();
@@ -35,161 +136,262 @@ function cloak(c: CanvasRenderingContext2D, pose: UconBotPose): void {
 }
 function torso(c: CanvasRenderingContext2D, p: UconBotPose): void {
   c.save();
-  c.fillStyle = '#344866';
-  ellipse(c, 74, 159, 13, 15);
-  c.fill();
-  ellipse(c, 146, 159, 13, 15);
-  c.fill();
-  c.fillStyle = shellPaint(c);
-  c.strokeStyle = RIM;
-  c.lineWidth = 2.5;
-  c.beginPath();
-  c.moveTo(91, 139);
-  c.quadraticCurveTo(110, 134, 129, 139);
-  c.bezierCurveTo(152, 149, 151, 182, 135, 192);
-  c.quadraticCurveTo(110, 201, 85, 192);
-  c.bezierCurveTo(68, 180, 70, 151, 91, 139);
+  c.strokeStyle = '#425671';
+  c.fillStyle = jointPaint(c);
+  c.lineWidth = 1.7;
+  rounded(c, 96, 137, 28, 19, 8);
   c.fill();
   c.stroke();
-  c.fillStyle = DARK;
+  // Compact white armored body below an oversized head.
+  c.fillStyle = shellPaint(c);
+  c.strokeStyle = '#7e95b3';
+  c.lineWidth = 2.1;
+  c.beginPath();
+  c.moveTo(93, 142);
+  c.quadraticCurveTo(110, 137, 127, 142);
+  c.bezierCurveTo(144, 150, 144, 178, 132, 187);
+  c.quadraticCurveTo(110, 195, 88, 187);
+  c.bezierCurveTo(76, 177, 77, 151, 93, 142);
+  c.closePath();
+  c.fill();
+  c.stroke();
+  c.strokeStyle = '#ffffff';
+  c.lineWidth = 1.8;
+  c.globalAlpha = 0.7;
+  c.beginPath();
+  c.moveTo(88, 153);
+  c.quadraticCurveTo(110, 144, 132, 153);
+  c.stroke();
+  c.globalAlpha = 1;
   const outfit = p.appearance.outfit;
   if (outfit === 'jacket' || outfit === 'uniform') {
+    c.fillStyle = DARK;
     c.beginPath();
-    c.moveTo(91, 145);
-    c.lineTo(108, 172);
-    c.lineTo(92, 182);
+    c.moveTo(87, 152);
+    c.lineTo(104, 177);
+    c.lineTo(91, 180);
     c.closePath();
     c.fill();
     c.beginPath();
-    c.moveTo(129, 145);
-    c.lineTo(112, 172);
-    c.lineTo(129, 182);
+    c.moveTo(133, 152);
+    c.lineTo(116, 177);
+    c.lineTo(129, 180);
     c.closePath();
     c.fill();
-    c.strokeStyle = '#96a8c7';
-    c.lineWidth = 1.6;
-    strokeLine(c, [110, 173, 110, 193]);
   } else if (outfit === 'armor') {
-    c.fillStyle = '#304665';
-    rounded(c, 85, 146, 50, 29, 7);
+    c.fillStyle = '#465e83';
+    rounded(c, 89, 149, 42, 29, 8);
     c.fill();
-    c.strokeStyle = '#bdcae0';
-    c.lineWidth = 2;
+    c.strokeStyle = '#dbe6f6';
     c.stroke();
-    strokeLine(c, [93, 181, 128, 181]);
   } else if (outfit === 'cloak' || outfit === 'robe') {
-    c.fillStyle = '#243551';
+    c.fillStyle = '#253f60';
     c.beginPath();
-    c.moveTo(90, 144);
-    c.lineTo(109, 164);
-    c.lineTo(130, 144);
-    c.lineTo(123, 174);
-    c.lineTo(97, 174);
+    c.moveTo(90, 150);
+    c.lineTo(110, 170);
+    c.lineTo(130, 150);
+    c.lineTo(122, 179);
+    c.lineTo(98, 179);
     c.closePath();
     c.fill();
   }
   if (p.appearance.apron && p.appearance.apron !== 'none') {
-    // A small, separately painted textile layer, independent from the uniform.
-    c.save();
     c.fillStyle =
       p.appearance.apron === 'chef'
-        ? '#f8e9d5'
+        ? '#f9eddb'
         : p.appearance.apron === 'mechanic'
-          ? '#8d9fae'
+          ? '#93a6b4'
           : p.appearance.apron === 'lab'
-            ? '#d8e7f0'
-            : '#b1b6a2';
-    c.strokeStyle = '#516280';
-    c.lineWidth = 1.8;
-    rounded(c, 99, 152, 22, 34, 4);
+            ? '#dfedf5'
+            : '#b9bcab';
+    c.strokeStyle = '#7588a0';
+    c.lineWidth = 1.4;
+    rounded(c, 100, 155, 20, 30, 4);
     c.fill();
     c.stroke();
-    c.strokeStyle = '#d8e0ef';
-    strokeLine(c, [100, 154, 94, 146, 89, 151]);
-    strokeLine(c, [120, 154, 126, 146, 131, 151]);
-    c.strokeStyle = '#5f708b';
-    strokeLine(c, [101, 176, 119, 176]);
-    c.restore();
+    c.strokeStyle = '#d2e0ef';
+    strokeLine(c, [100, 159, 95, 149, 91, 152]);
+    strokeLine(c, [120, 159, 125, 149, 129, 152]);
   }
+  // Native core LED is never the provider's emblem (CLI marks are painted later).
+  c.fillStyle = '#101c30';
+  c.strokeStyle = '#87a0be';
+  c.lineWidth = 2;
+  ring(c, 110, 159, 12.5, 12.5);
   c.fillStyle = UCON_STATE_COLORS[p.state];
   c.shadowColor = c.fillStyle as string;
-  c.shadowBlur = sleeping(p.state) ? 0 : 8;
-  ellipse(c, 110, 178, 4.1, 4.1);
+  c.shadowBlur = sleeping(p.state) || p.detail === 'mini' ? 0 : 5;
+  ellipse(c, 110, 159, 4.2, 4.2);
   c.fill();
+  c.shadowBlur = 0;
+  c.strokeStyle = '#6780a0';
+  strokeLine(c, [91, 184, 129, 184]);
   c.restore();
 }
 function ears(c: CanvasRenderingContext2D, p: UconBotPose): void {
   const style = p.appearance.ears;
-  if (style === 'none') return;
   c.save();
-  c.fillStyle = shellPaint(c);
-  c.strokeStyle = RIM;
-  c.lineWidth = 2.3;
   for (const side of [-1, 1]) {
     c.save();
     c.translate(110, 0);
     c.scale(side, 1);
     c.translate(-110, 0);
-    if (style === 'round') {
-      ellipse(c, 45, 87, 14, 21);
-      c.fill();
-      c.stroke();
-    } else if (style === 'square') {
-      rounded(c, 25, 78, 34, 27, 7);
-      c.fill();
-      c.stroke();
-    } else if (style === 'fin' || style === 'wing') {
+    if (style === 'fin' || style === 'wing') {
+      c.fillStyle = shellPaint(c);
+      c.strokeStyle = '#869bb3';
+      c.lineWidth = 2;
       c.beginPath();
-      c.moveTo(57, 77);
-      c.lineTo(style === 'wing' ? 17 : 29, style === 'wing' ? 51 : 63);
-      c.lineTo(style === 'wing' ? 26 : 24, style === 'wing' ? 110 : 102);
-      c.lineTo(59, 110);
+      c.moveTo(55, 79);
+      c.lineTo(style === 'wing' ? 28 : 37, style === 'wing' ? 43 : 50);
+      c.quadraticCurveTo(24, 71, 43, 106);
       c.closePath();
       c.fill();
       c.stroke();
     } else if (style === 'antenna') {
-      c.strokeStyle = '#91a9ca';
-      c.lineWidth = 4;
-      strokeLine(c, [58, 72, 36, 47, 33, 33]);
+      c.strokeStyle = '#8da7c7';
+      c.lineWidth = 3;
+      strokeLine(c, [57, 70, 40, 44, 39, 30]);
       c.fillStyle = UCON_STATE_COLORS[p.state];
-      ellipse(c, 33, 31, 6, 6);
+      ellipse(c, 39, 29, 4, 4);
       c.fill();
-    }
-    if (style !== 'antenna') {
-      c.fillStyle = DARK;
-      rounded(c, style === 'square' ? 31 : 37, 85, 15, 12, 4);
+    } else if (style === 'square') {
+      c.fillStyle = '#d4e1f1';
+      c.strokeStyle = '#5b6f8b';
+      c.lineWidth = 1.8;
+      rounded(c, 28, 74, 25, 30, 6);
       c.fill();
+      c.stroke();
+    } else if (style === 'round') {
+      c.fillStyle = '#dce9f9';
+      c.strokeStyle = '#6e819b';
+      c.lineWidth = 2;
+      ellipse(c, 44, 88, 16, 25);
+      c.fill();
+      c.stroke();
     }
+    // Every robot retains the signature acoustic dock from the reference.
+    c.fillStyle = '#111b2d';
+    c.strokeStyle = '#7c92ae';
+    c.lineWidth = 2.1;
+    ring(c, 43, 92, 15, 24);
+    c.fillStyle = shellPaint(c);
+    c.strokeStyle = '#c3d2e7';
+    c.lineWidth = 1.7;
+    ring(c, 43, 92, 11, 19);
+    c.fillStyle = '#132440';
+    c.strokeStyle = ACCENT;
+    c.lineWidth = 1.7;
+    ring(c, 43, 92, 6, 13);
+    c.globalAlpha = 0.65;
+    c.strokeStyle = '#e0f5ff';
+    c.lineWidth = 1.1;
+    c.beginPath();
+    c.ellipse(43, 92, 8.5, 16.5, 0, -0.9, 0.9);
+    c.stroke();
     c.restore();
   }
   c.restore();
 }
 function helmet(c: CanvasRenderingContext2D): void {
   c.save();
-  c.fillStyle = shellPaint(c);
-  c.strokeStyle = RIM;
+  // Compact rear shell, high white crown, glazed face window and curved chin.
+  c.fillStyle = '#101a2b';
+  c.strokeStyle = '#7c90ae';
   c.lineWidth = 2;
-  ellipse(c, 110, 88, 63, 62);
+  ellipse(c, 110, 86, 63, 64);
   c.fill();
   c.stroke();
-  const glass = c.createRadialGradient(89, 52, 5, 119, 103, 70);
-  glass.addColorStop(0, '#273e60');
-  glass.addColorStop(0.43, '#0c192f');
-  glass.addColorStop(1, '#040b19');
-  c.fillStyle = glass;
-  ellipse(c, 110, 89, 55, 54);
-  c.fill();
-  c.strokeStyle = '#90a7c8';
-  c.lineWidth = 1.6;
-  c.stroke();
-  c.strokeStyle = '#ffffff';
-  c.globalAlpha = 0.35;
-  c.lineWidth = 5;
+  c.fillStyle = shellPaint(c);
+  c.strokeStyle = '#879bb5';
+  c.lineWidth = 2.7;
   c.beginPath();
-  c.ellipse(110, 88, 59, 58, 0, 3.4, 5.08);
+  c.moveTo(52, 79);
+  c.bezierCurveTo(52, 42, 77, 25, 108, 24);
+  c.bezierCurveTo(145, 23, 168, 44, 170, 81);
+  c.lineTo(167, 113);
+  c.bezierCurveTo(161, 137, 137, 148, 110, 149);
+  c.bezierCurveTo(83, 148, 59, 137, 53, 114);
+  c.closePath();
+  c.fill();
+  c.stroke();
+  // Crown seam, top specular and side seam sell the ceramic material.
+  c.strokeStyle = '#ffffff';
+  c.lineWidth = 3;
+  c.globalAlpha = 0.82;
+  c.beginPath();
+  c.moveTo(65, 65);
+  c.bezierCurveTo(73, 39, 88, 34, 115, 32);
+  c.stroke();
+  c.globalAlpha = 1;
+  c.strokeStyle = '#8197b3';
+  c.lineWidth = 1.5;
+  c.beginPath();
+  c.moveTo(81, 41);
+  c.quadraticCurveTo(110, 29, 139, 41);
+  c.stroke();
+  // Helmet visor's sculpted thick dark bezel (wide rather than perfectly round).
+  c.fillStyle = '#0a111e';
+  c.strokeStyle = '#6b86a6';
+  c.lineWidth = 3;
+  c.beginPath();
+  c.moveTo(63, 68);
+  c.bezierCurveTo(81, 51, 139, 51, 157, 68);
+  c.bezierCurveTo(164, 77, 163, 105, 156, 117);
+  c.bezierCurveTo(141, 133, 79, 133, 64, 117);
+  c.bezierCurveTo(57, 105, 56, 78, 63, 68);
+  c.closePath();
+  c.fill();
+  c.stroke();
+  const glass = c.createLinearGradient(75, 54, 147, 130);
+  glass.addColorStop(0, '#344766');
+  glass.addColorStop(0.22, '#0a1628');
+  glass.addColorStop(0.63, '#030810');
+  glass.addColorStop(1, '#101e34');
+  c.fillStyle = glass;
+  c.beginPath();
+  c.moveTo(66, 73);
+  c.bezierCurveTo(86, 59, 135, 59, 154, 73);
+  c.bezierCurveTo(158, 83, 156, 103, 149, 113);
+  c.bezierCurveTo(134, 125, 85, 126, 70, 113);
+  c.bezierCurveTo(63, 103, 62, 83, 66, 73);
+  c.closePath();
+  c.fill();
+  c.strokeStyle = '#9fb6d2';
+  c.lineWidth = 1;
+  c.globalAlpha = 0.6;
+  c.stroke();
+  // Controlled glass reflection; no costly filters or texture decoding.
+  c.strokeStyle = '#e8f3ff';
+  c.globalAlpha = 0.28;
+  c.lineWidth = 4.5;
+  c.beginPath();
+  c.moveTo(76, 69);
+  c.quadraticCurveTo(109, 57, 147, 70);
+  c.stroke();
+  c.globalAlpha = 0.16;
+  c.lineWidth = 7;
+  c.beginPath();
+  c.moveTo(73, 81);
+  c.quadraticCurveTo(68, 96, 76, 109);
+  c.stroke();
+  c.globalAlpha = 1;
+  // Pale lower jaw with a narrow signature-blue seam.
+  c.strokeStyle = '#eaf5ff';
+  c.lineWidth = 3.4;
+  c.beginPath();
+  c.moveTo(69, 120);
+  c.quadraticCurveTo(110, 149, 151, 120);
+  c.stroke();
+  c.strokeStyle = ACCENT;
+  c.lineWidth = 1.7;
+  c.globalAlpha = 0.78;
+  c.beginPath();
+  c.moveTo(84, 137);
+  c.quadraticCurveTo(110, 148, 136, 137);
   c.stroke();
   c.restore();
 }
+
 function headwear(c: CanvasRenderingContext2D, p: UconBotPose): void {
   const a = p.appearance.headwear;
   if (a === 'none') return;
@@ -480,9 +682,11 @@ export function paintUconParts(c: CanvasRenderingContext2D, p: UconBotPose): voi
     c.translate(-110, -116);
   }
   cloak(c, p);
+  legs(c);
+  arms(c, p);
   torso(c, p);
-  ears(c, p);
   helmet(c);
+  ears(c, p);
   headwear(c, p);
   face(c, p);
   prop(c, p);

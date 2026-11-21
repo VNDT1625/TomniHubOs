@@ -1,0 +1,1265 @@
+{
+  "description": "Shared test vectors of the Tomni Blender path gate (design 3.9, task T6). The TypeScript gate (process/connectors/blender/policy) and the Python mirror (path_gate.py, later vendored into the add-on) must give every answer below. Generated once, then edited by hand; every value is the intended behaviour, not a recording.",
+  "spec": {
+    "syntax": "parsePathSyntax(input, platform, base?) returns {ok:true, path} (normalised absolute spelling) or {ok:false, reason}. Order: not a string / empty / over 4096 characters / control character => invalid. Windows: device namespace (\\\\?\\, \\\\.\\, \\??\\ after turning / into \\) => device-namespace; leading \\\\ => unc; X: not followed by \\ or rooted without a drive => drive-relative; no drive => join base or relative-no-base; then in the part after the drive: any colon => stream, any of <>\"|?* => illegal-char; then per segment (empty and . dropped): .. => traversal, over 255 characters => invalid, ends with dot or space => trailing-dot-space, device name (text before the first dot, trailing spaces removed, upper-cased, in CON PRN AUX NUL CONIN$ CONOUT$ or COM/LPT followed by 1-9 or superscript 1-3) => device-name. POSIX: leading // => blender-relative; no leading / => join base (trailing / removed) or relative-no-base; per segment: .. => traversal, over 255 characters => invalid. Windows result is DRIVE:\\seg\\seg with the drive upper-cased; POSIX result is /seg/seg.",
+    "inside": "isInsidePath(child, root, platform): equal, or child starts with root plus the separator (root already ending with it counts). Windows folds with upper().lower(); POSIX compares exactly.",
+    "extension": "The extension is the text after the last dot of the last segment, lower-cased; a dot at position 0 is not an extension. Script extensions: py pyc pyo pyw pyd bat cmd ps1 psm1 vbs wsf sh exe dll so dylib msi scr com lnk jar.",
+    "fs": "dirs/files/links describe a virtual disk. Ancestors of every entry exist as directories. A link is looked up for every prefix of a path, shortest first; a hit replaces the prefix with the target and starts again (40 times at most); a link whose target does not exist makes the path unresolvable. The resolver answers {canonical, exists: file|dir|none}: the stored spelling of the deepest existing part plus the missing tail; a file in the middle of the path, or a drive that does not exist, is unresolvable.",
+    "gate": "checkPath(config, {path, action, base?, automation?}): 1 syntax; 2 script extension => script-extension; 3 resolve (undefined => unresolvable); 4 re-check the resolved spelling with the syntax rules (a UNC result => unc); 5 script extension of the resolved path; 6 a zone containing the resolved path refuses it unless a root contains the path and lies strictly inside that zone => zone; 7 write on a directory => is-directory, write on a file => overwrite; 8 inside a root => allow with minClass read/write/destructive (overwrite and write-over-file => destructive, read => read, write and link => write); 9 spelled inside a root but resolved outside => link-escape; 10 link => link-outside-root; 11 automation => AUTOMATION_REFUSED/outside-root; 12 ask with the effective action."
+  },
+  "syntax": [
+    {
+      "name": "windows plain path is kept",
+      "platform": "win32",
+      "input": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports\\a.glb",
+      "expect": {
+        "ok": true,
+        "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports\\a.glb"
+      }
+    },
+    {
+      "name": "windows forward slashes, dots, doubled separators and a lower-case drive are normalised",
+      "platform": "win32",
+      "input": "c:/Users/a//b/./c.png",
+      "expect": {
+        "ok": true,
+        "path": "C:\\Users\\a\\b\\c.png"
+      }
+    },
+    {
+      "name": "windows drive root",
+      "platform": "win32",
+      "input": "C:\\",
+      "expect": {
+        "ok": true,
+        "path": "C:\\"
+      }
+    },
+    {
+      "name": "windows drive root with forward slash",
+      "platform": "win32",
+      "input": "d:/",
+      "expect": {
+        "ok": true,
+        "path": "D:\\"
+      }
+    },
+    {
+      "name": "windows trailing separator is dropped",
+      "platform": "win32",
+      "input": "C:\\Users\\a\\x\\\\",
+      "expect": {
+        "ok": true,
+        "path": "C:\\Users\\a\\x"
+      }
+    },
+    {
+      "name": "windows relative path joins the base",
+      "platform": "win32",
+      "input": "references\\ref.png",
+      "expect": {
+        "ok": true,
+        "path": "C:\\Data\\references\\ref.png"
+      },
+      "base": "C:\\Data"
+    },
+    {
+      "name": "windows names that only look like devices are fine",
+      "platform": "win32",
+      "input": "C:\\a\\CONSOLE\\COM10\\COM0\\LPT.txt",
+      "expect": {
+        "ok": true,
+        "path": "C:\\a\\CONSOLE\\COM10\\COM0\\LPT.txt"
+      }
+    },
+    {
+      "name": "windows non-ASCII names are kept",
+      "platform": "win32",
+      "input": "C:\\Users\\a\\Tài liệu\\mô hình.blend",
+      "expect": {
+        "ok": true,
+        "path": "C:\\Users\\a\\Tài liệu\\mô hình.blend"
+      }
+    },
+    {
+      "name": "windows UNC with backslashes",
+      "platform": "win32",
+      "input": "\\\\server\\share\\x.png",
+      "expect": {
+        "ok": false,
+        "reason": "unc"
+      }
+    },
+    {
+      "name": "windows UNC with forward slashes",
+      "platform": "win32",
+      "input": "//server/share/x.png",
+      "expect": {
+        "ok": false,
+        "reason": "unc"
+      }
+    },
+    {
+      "name": "windows extended-length prefix",
+      "platform": "win32",
+      "input": "\\\\?\\C:\\Users\\a\\x.png",
+      "expect": {
+        "ok": false,
+        "reason": "device-namespace"
+      }
+    },
+    {
+      "name": "windows extended-length prefix with forward slashes",
+      "platform": "win32",
+      "input": "//?/C:/x",
+      "expect": {
+        "ok": false,
+        "reason": "device-namespace"
+      }
+    },
+    {
+      "name": "windows device namespace",
+      "platform": "win32",
+      "input": "\\\\.\\COM1",
+      "expect": {
+        "ok": false,
+        "reason": "device-namespace"
+      }
+    },
+    {
+      "name": "windows NT object prefix",
+      "platform": "win32",
+      "input": "\\??\\C:\\x",
+      "expect": {
+        "ok": false,
+        "reason": "device-namespace"
+      }
+    },
+    {
+      "name": "windows drive-relative",
+      "platform": "win32",
+      "input": "C:foo",
+      "expect": {
+        "ok": false,
+        "reason": "drive-relative"
+      }
+    },
+    {
+      "name": "windows bare drive",
+      "platform": "win32",
+      "input": "C:",
+      "expect": {
+        "ok": false,
+        "reason": "drive-relative"
+      }
+    },
+    {
+      "name": "windows rooted without drive",
+      "platform": "win32",
+      "input": "\\foo\\bar",
+      "expect": {
+        "ok": false,
+        "reason": "drive-relative"
+      }
+    },
+    {
+      "name": "windows relative without a base",
+      "platform": "win32",
+      "input": "foo\\bar",
+      "expect": {
+        "ok": false,
+        "reason": "relative-no-base"
+      }
+    },
+    {
+      "name": "windows parent segment",
+      "platform": "win32",
+      "input": "C:\\a\\..\\b",
+      "expect": {
+        "ok": false,
+        "reason": "traversal"
+      }
+    },
+    {
+      "name": "windows parent segment in a relative path",
+      "platform": "win32",
+      "input": "..\\x.png",
+      "expect": {
+        "ok": false,
+        "reason": "traversal"
+      },
+      "base": "C:\\Data"
+    },
+    {
+      "name": "windows trailing space after dots",
+      "platform": "win32",
+      "input": "C:\\a\\.. \\b",
+      "expect": {
+        "ok": false,
+        "reason": "trailing-dot-space"
+      }
+    },
+    {
+      "name": "windows three dots",
+      "platform": "win32",
+      "input": "C:\\a\\...\\b",
+      "expect": {
+        "ok": false,
+        "reason": "trailing-dot-space"
+      }
+    },
+    {
+      "name": "windows trailing dot",
+      "platform": "win32",
+      "input": "C:\\a\\file.",
+      "expect": {
+        "ok": false,
+        "reason": "trailing-dot-space"
+      }
+    },
+    {
+      "name": "windows trailing space",
+      "platform": "win32",
+      "input": "C:\\a\\file ",
+      "expect": {
+        "ok": false,
+        "reason": "trailing-dot-space"
+      }
+    },
+    {
+      "name": "windows alternate data stream",
+      "platform": "win32",
+      "input": "C:\\a\\b.txt:stream",
+      "expect": {
+        "ok": false,
+        "reason": "stream"
+      }
+    },
+    {
+      "name": "windows colon in a directory",
+      "platform": "win32",
+      "input": "C:\\a:b\\c",
+      "expect": {
+        "ok": false,
+        "reason": "stream"
+      }
+    },
+    {
+      "name": "windows question mark",
+      "platform": "win32",
+      "input": "C:\\a\\b?.txt",
+      "expect": {
+        "ok": false,
+        "reason": "illegal-char"
+      }
+    },
+    {
+      "name": "windows angle brackets",
+      "platform": "win32",
+      "input": "C:\\a\\<x>",
+      "expect": {
+        "ok": false,
+        "reason": "illegal-char"
+      }
+    },
+    {
+      "name": "windows asterisk",
+      "platform": "win32",
+      "input": "C:\\a\\*.png",
+      "expect": {
+        "ok": false,
+        "reason": "illegal-char"
+      }
+    },
+    {
+      "name": "windows CON",
+      "platform": "win32",
+      "input": "C:\\a\\CON",
+      "expect": {
+        "ok": false,
+        "reason": "device-name"
+      }
+    },
+    {
+      "name": "windows NUL with an extension",
+      "platform": "win32",
+      "input": "C:\\a\\nul.txt",
+      "expect": {
+        "ok": false,
+        "reason": "device-name"
+      }
+    },
+    {
+      "name": "windows COM1 with an extension in a directory",
+      "platform": "win32",
+      "input": "C:\\a\\COM1.png\\b",
+      "expect": {
+        "ok": false,
+        "reason": "device-name"
+      }
+    },
+    {
+      "name": "windows LPT9",
+      "platform": "win32",
+      "input": "C:\\a\\LPT9",
+      "expect": {
+        "ok": false,
+        "reason": "device-name"
+      }
+    },
+    {
+      "name": "windows superscript COM",
+      "platform": "win32",
+      "input": "C:\\a\\com¹.txt",
+      "expect": {
+        "ok": false,
+        "reason": "device-name"
+      }
+    },
+    {
+      "name": "windows CONIN$",
+      "platform": "win32",
+      "input": "C:\\a\\CONIN$",
+      "expect": {
+        "ok": false,
+        "reason": "device-name"
+      }
+    },
+    {
+      "name": "windows device name with trailing dot is caught as trailing dot",
+      "platform": "win32",
+      "input": "C:\\a\\Aux.",
+      "expect": {
+        "ok": false,
+        "reason": "trailing-dot-space"
+      }
+    },
+    {
+      "name": "windows control character",
+      "platform": "win32",
+      "input": "C:\\a\\b\u0001c",
+      "expect": {
+        "ok": false,
+        "reason": "invalid"
+      }
+    },
+    {
+      "name": "windows empty",
+      "platform": "win32",
+      "input": "",
+      "expect": {
+        "ok": false,
+        "reason": "invalid"
+      }
+    },
+    {
+      "name": "windows not a string",
+      "platform": "win32",
+      "input": null,
+      "expect": {
+        "ok": false,
+        "reason": "invalid"
+      }
+    },
+    {
+      "name": "windows over 4096 characters",
+      "platform": "win32",
+      "input": "C:\\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expect": {
+        "ok": false,
+        "reason": "invalid"
+      }
+    },
+    {
+      "name": "windows segment over 255 characters",
+      "platform": "win32",
+      "input": "C:\\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expect": {
+        "ok": false,
+        "reason": "invalid"
+      }
+    },
+    {
+      "name": "posix plain path",
+      "platform": "posix",
+      "input": "/home/a/x.glb",
+      "expect": {
+        "ok": true,
+        "path": "/home/a/x.glb"
+      }
+    },
+    {
+      "name": "posix doubled separators and dots are normalised",
+      "platform": "posix",
+      "input": "/a//b/./c",
+      "expect": {
+        "ok": true,
+        "path": "/a/b/c"
+      }
+    },
+    {
+      "name": "posix backslash is an ordinary character",
+      "platform": "posix",
+      "input": "/a/b\\c",
+      "expect": {
+        "ok": true,
+        "path": "/a/b\\c"
+      }
+    },
+    {
+      "name": "posix root",
+      "platform": "posix",
+      "input": "/",
+      "expect": {
+        "ok": true,
+        "path": "/"
+      }
+    },
+    {
+      "name": "posix relative path joins the base",
+      "platform": "posix",
+      "input": "rel/x",
+      "expect": {
+        "ok": true,
+        "path": "/home/a/rel/x"
+      },
+      "base": "/home/a"
+    },
+    {
+      "name": "posix relative path joins the root base",
+      "platform": "posix",
+      "input": "rel/x",
+      "expect": {
+        "ok": true,
+        "path": "/rel/x"
+      },
+      "base": "/"
+    },
+    {
+      "name": "posix leading double slash is Blender-relative",
+      "platform": "posix",
+      "input": "//home/a/x",
+      "expect": {
+        "ok": false,
+        "reason": "blender-relative"
+      }
+    },
+    {
+      "name": "posix leading triple slash is also refused",
+      "platform": "posix",
+      "input": "///home/a/x",
+      "expect": {
+        "ok": false,
+        "reason": "blender-relative"
+      }
+    },
+    {
+      "name": "posix parent segment",
+      "platform": "posix",
+      "input": "/home/a/../b",
+      "expect": {
+        "ok": false,
+        "reason": "traversal"
+      }
+    },
+    {
+      "name": "posix relative without a base",
+      "platform": "posix",
+      "input": "rel/x",
+      "expect": {
+        "ok": false,
+        "reason": "relative-no-base"
+      }
+    },
+    {
+      "name": "posix NUL",
+      "platform": "posix",
+      "input": "/a\u0000b",
+      "expect": {
+        "ok": false,
+        "reason": "invalid"
+      }
+    },
+    {
+      "name": "posix segment over 255 characters",
+      "platform": "posix",
+      "input": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expect": {
+        "ok": false,
+        "reason": "invalid"
+      }
+    }
+  ],
+  "inside": [
+    {
+      "name": "equal",
+      "platform": "win32",
+      "child": "C:\\Users\\a",
+      "root": "C:\\Users\\a",
+      "expect": true
+    },
+    {
+      "name": "below",
+      "platform": "win32",
+      "child": "C:\\Users\\a\\x\\y",
+      "root": "C:\\Users\\a",
+      "expect": true
+    },
+    {
+      "name": "case-insensitive on Windows",
+      "platform": "win32",
+      "child": "c:\\USERS\\A\\x",
+      "root": "C:\\Users\\a",
+      "expect": true
+    },
+    {
+      "name": "a longer sibling name is not inside",
+      "platform": "win32",
+      "child": "C:\\Users\\ab\\x",
+      "root": "C:\\Users\\a",
+      "expect": false
+    },
+    {
+      "name": "a parent is not inside",
+      "platform": "win32",
+      "child": "C:\\Users",
+      "root": "C:\\Users\\a",
+      "expect": false
+    },
+    {
+      "name": "a drive root contains the drive",
+      "platform": "win32",
+      "child": "C:\\x",
+      "root": "C:\\",
+      "expect": true
+    },
+    {
+      "name": "another drive is not inside",
+      "platform": "win32",
+      "child": "D:\\x",
+      "root": "C:\\",
+      "expect": false
+    },
+    {
+      "name": "POSIX is case-sensitive",
+      "platform": "posix",
+      "child": "/Data/x",
+      "root": "/data",
+      "expect": false
+    },
+    {
+      "name": "POSIX below",
+      "platform": "posix",
+      "child": "/data/x/y",
+      "root": "/data",
+      "expect": true
+    },
+    {
+      "name": "POSIX longer sibling name",
+      "platform": "posix",
+      "child": "/data2/x",
+      "root": "/data",
+      "expect": false
+    },
+    {
+      "name": "POSIX root contains everything",
+      "platform": "posix",
+      "child": "/data",
+      "root": "/",
+      "expect": true
+    }
+  ],
+  "extensions": [
+    {
+      "platform": "win32",
+      "path": "C:\\a\\x.py",
+      "expect": true
+    },
+    {
+      "platform": "win32",
+      "path": "C:\\a\\X.PY",
+      "expect": true
+    },
+    {
+      "platform": "win32",
+      "path": "C:\\a\\run.bat",
+      "expect": true
+    },
+    {
+      "platform": "win32",
+      "path": "C:\\a\\tool.exe",
+      "expect": true
+    },
+    {
+      "platform": "win32",
+      "path": "C:\\a\\x.png",
+      "expect": false
+    },
+    {
+      "platform": "win32",
+      "path": "C:\\a\\scene.blend",
+      "expect": false
+    },
+    {
+      "platform": "win32",
+      "path": "C:\\a\\.py",
+      "expect": false
+    },
+    {
+      "platform": "win32",
+      "path": "C:\\a\\py",
+      "expect": false
+    },
+    {
+      "platform": "win32",
+      "path": "C:\\a.py\\x",
+      "expect": false
+    },
+    {
+      "platform": "posix",
+      "path": "/a/x.sh",
+      "expect": true
+    },
+    {
+      "platform": "posix",
+      "path": "/a/x.glb",
+      "expect": false
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Windows, data folder and a workspace",
+      "platform": "win32",
+      "roots": [
+        {
+          "kind": "data",
+          "path": "C:\\Users\\a\\Documents\\Tomni\\Blender"
+        },
+        {
+          "kind": "workspace",
+          "path": "D:\\Work\\proj"
+        }
+      ],
+      "zones": [
+        "C:\\Windows",
+        "C:\\Program Files",
+        "C:\\Users\\a\\.ssh",
+        "C:\\Users\\a\\AppData\\Roaming\\Blender Foundation",
+        "C:\\Users\\a\\AppData\\Roaming\\Tomni"
+      ],
+      "fs": {
+        "dirs": [
+          "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports",
+          "C:\\Users\\a\\Documents\\Tomni\\Blender\\references",
+          "C:\\Users\\a\\Documents\\Tomni\\Blender\\checkpoints",
+          "C:\\Users\\a\\Documents\\Tomni\\Blender\\renders",
+          "D:\\Work\\proj",
+          "C:\\Users\\a\\Pictures",
+          "C:\\Windows\\System32",
+          "C:\\Users\\a\\.ssh",
+          "C:\\Users\\a\\AppData\\Roaming\\Blender Foundation\\Blender\\3.6",
+          "E:\\secret",
+          "C:\\Program Files\\Blender Foundation",
+          "Z:\\",
+          "\\\\srv\\share\\proj"
+        ],
+        "files": [
+          "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports\\exists.glb",
+          "C:\\Users\\a\\Documents\\Tomni\\Blender\\references\\ref.png",
+          "D:\\Work\\proj\\old.blend",
+          "C:\\Users\\a\\Pictures\\ref.png",
+          "C:\\Users\\a\\.ssh\\id_rsa",
+          "C:\\Windows\\System32\\drivers\\hosts",
+          "E:\\secret\\secret.png"
+        ],
+        "links": {
+          "C:\\Users\\a\\Documents\\Tomni\\Blender\\references\\escape": "E:\\secret",
+          "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports\\dangling": "E:\\nowhere",
+          "D:\\Work\\proj\\ln.png": "C:\\Users\\a\\Pictures\\ref.png",
+          "C:\\Users\\a\\Pictures\\inlink": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports",
+          "Z:\\proj": "\\\\srv\\share\\proj"
+        }
+      },
+      "cases": [
+        {
+          "name": "new file in the data folder is allowed as a write",
+          "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports\\new.glb",
+          "action": "write",
+          "expect": {
+            "decision": "allow",
+            "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports\\new.glb",
+            "root": "data",
+            "minClass": "write"
+          }
+        },
+        {
+          "name": "overwriting an existing file in the data folder is destructive",
+          "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports\\exists.glb",
+          "action": "write",
+          "expect": {
+            "decision": "allow",
+            "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports\\exists.glb",
+            "root": "data",
+            "minClass": "destructive"
+          }
+        },
+        {
+          "name": "reading inside the data folder needs only the read class",
+          "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\references\\ref.png",
+          "action": "read",
+          "expect": {
+            "decision": "allow",
+            "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\references\\ref.png",
+            "root": "data",
+            "minClass": "read"
+          }
+        },
+        {
+          "name": "case does not matter on Windows and the answer carries the on-disk spelling",
+          "path": "c:\\users\\A\\documents\\TOMNI\\blender\\EXPORTS\\EXISTS.GLB",
+          "action": "read",
+          "expect": {
+            "decision": "allow",
+            "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports\\exists.glb",
+            "root": "data",
+            "minClass": "read"
+          }
+        },
+        {
+          "name": "a relative path is joined to the base",
+          "path": "references\\ref.png",
+          "action": "read",
+          "expect": {
+            "decision": "allow",
+            "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\references\\ref.png",
+            "root": "data",
+            "minClass": "read"
+          },
+          "base": "C:\\Users\\a\\Documents\\Tomni\\Blender"
+        },
+        {
+          "name": "a relative path with a parent segment is refused",
+          "path": "..\\..\\x.png",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "traversal"
+          },
+          "base": "C:\\Users\\a\\Documents\\Tomni\\Blender"
+        },
+        {
+          "name": "a file in the workspace is allowed",
+          "path": "D:\\Work\\proj\\old.blend",
+          "action": "read",
+          "expect": {
+            "decision": "allow",
+            "path": "D:\\Work\\proj\\old.blend",
+            "root": "workspace",
+            "minClass": "read"
+          }
+        },
+        {
+          "name": "linking a library from the workspace is a write-class access",
+          "path": "D:\\Work\\proj\\old.blend",
+          "action": "link",
+          "expect": {
+            "decision": "allow",
+            "path": "D:\\Work\\proj\\old.blend",
+            "root": "workspace",
+            "minClass": "write"
+          }
+        },
+        {
+          "name": "reading outside every root asks each time",
+          "path": "C:\\Users\\a\\Pictures\\ref.png",
+          "action": "read",
+          "expect": {
+            "decision": "ask",
+            "path": "C:\\Users\\a\\Pictures\\ref.png",
+            "action": "read",
+            "minClass": "read"
+          }
+        },
+        {
+          "name": "writing a new file outside every root asks each time",
+          "path": "C:\\Users\\a\\Pictures\\new.png",
+          "action": "write",
+          "expect": {
+            "decision": "ask",
+            "path": "C:\\Users\\a\\Pictures\\new.png",
+            "action": "write",
+            "minClass": "write"
+          }
+        },
+        {
+          "name": "overwriting outside every root asks as destructive",
+          "path": "C:\\Users\\a\\Pictures\\ref.png",
+          "action": "write",
+          "expect": {
+            "decision": "ask",
+            "path": "C:\\Users\\a\\Pictures\\ref.png",
+            "action": "overwrite",
+            "minClass": "destructive"
+          }
+        },
+        {
+          "name": "saving over a file that is not visible yet is destructive",
+          "path": "C:\\Users\\a\\Pictures\\later.blend",
+          "action": "overwrite",
+          "expect": {
+            "decision": "ask",
+            "path": "C:\\Users\\a\\Pictures\\later.blend",
+            "action": "overwrite",
+            "minClass": "destructive"
+          }
+        },
+        {
+          "name": "outside every root in cron or workflow is refused",
+          "path": "C:\\Users\\a\\Pictures\\ref.png",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "AUTOMATION_REFUSED",
+            "reason": "outside-root"
+          },
+          "automation": true
+        },
+        {
+          "name": "a library link from outside the roots is refused",
+          "path": "C:\\Users\\a\\Pictures\\ref.png",
+          "action": "link",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "link-outside-root"
+          }
+        },
+        {
+          "name": "a junction that leaves the data folder is refused",
+          "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\references\\escape\\secret.png",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "link-escape"
+          }
+        },
+        {
+          "name": "a link in the workspace to a file elsewhere is refused",
+          "path": "D:\\Work\\proj\\ln.png",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "link-escape"
+          }
+        },
+        {
+          "name": "a link from outside that points into a root is allowed and the answer is the real path",
+          "path": "C:\\Users\\a\\Pictures\\inlink\\exists.glb",
+          "action": "read",
+          "expect": {
+            "decision": "allow",
+            "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports\\exists.glb",
+            "root": "data",
+            "minClass": "read"
+          }
+        },
+        {
+          "name": "a dangling link is not resolvable",
+          "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports\\dangling\\x.glb",
+          "action": "write",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "unresolvable"
+          }
+        },
+        {
+          "name": "a network drive that resolves to a UNC path is refused",
+          "path": "Z:\\proj\\x.png",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "unc"
+          }
+        },
+        {
+          "name": "the Windows folder is a deny zone",
+          "path": "C:\\Windows\\System32\\drivers\\hosts",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "zone"
+          }
+        },
+        {
+          "name": "a credential folder is a deny zone",
+          "path": "C:\\Users\\a\\.ssh\\id_rsa",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "zone"
+          }
+        },
+        {
+          "name": "Blender preferences are a deny zone",
+          "path": "C:\\Users\\a\\AppData\\Roaming\\Blender Foundation\\Blender\\3.6\\config\\userpref.blend",
+          "action": "write",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "zone"
+          }
+        },
+        {
+          "name": "a script file is refused inside a root",
+          "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports\\x.py",
+          "action": "write",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "script-extension"
+          }
+        },
+        {
+          "name": "an executable is refused in the workspace",
+          "path": "D:\\Work\\proj\\RUN.BAT",
+          "action": "write",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "script-extension"
+          }
+        },
+        {
+          "name": "UNC is refused",
+          "path": "\\\\srv\\s\\a.png",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "unc"
+          }
+        },
+        {
+          "name": "the extended-length prefix is refused",
+          "path": "\\\\?\\C:\\Users\\a\\Pictures\\ref.png",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "device-namespace"
+          }
+        },
+        {
+          "name": "a device name is refused",
+          "path": "C:\\Users\\a\\Pictures\\NUL.png",
+          "action": "write",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "device-name"
+          }
+        },
+        {
+          "name": "an alternate data stream is refused",
+          "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports\\a.glb:Zone.Identifier",
+          "action": "write",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "stream"
+          }
+        },
+        {
+          "name": "writing to a directory is refused",
+          "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports",
+          "action": "write",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "is-directory"
+          }
+        },
+        {
+          "name": "reading a directory in a root is allowed",
+          "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports",
+          "action": "read",
+          "expect": {
+            "decision": "allow",
+            "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports",
+            "root": "data",
+            "minClass": "read"
+          }
+        },
+        {
+          "name": "a path that is a file used as a directory is not resolvable",
+          "path": "C:\\Users\\a\\Documents\\Tomni\\Blender\\exports\\exists.glb\\x.glb",
+          "action": "write",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "unresolvable"
+          }
+        },
+        {
+          "name": "a drive that does not exist is not resolvable",
+          "path": "Q:\\x.png",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "unresolvable"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Windows, fallback data folder nested in the userData zone",
+      "platform": "win32",
+      "roots": [
+        {
+          "kind": "data",
+          "path": "C:\\Users\\a\\AppData\\Roaming\\Tomni\\connectors\\blender\\data"
+        }
+      ],
+      "zones": [
+        "C:\\Windows",
+        "C:\\Program Files",
+        "C:\\Users\\a\\.ssh",
+        "C:\\Users\\a\\AppData\\Roaming\\Blender Foundation",
+        "C:\\Users\\a\\AppData\\Roaming\\Tomni"
+      ],
+      "fs": {
+        "dirs": [
+          "C:\\Users\\a\\AppData\\Roaming\\Tomni\\connectors\\blender\\data\\exports",
+          "C:\\Users\\a\\AppData\\Roaming\\Tomni\\connectors\\blender\\runtime"
+        ],
+        "files": [
+          "C:\\Users\\a\\AppData\\Roaming\\Tomni\\secrets.db",
+          "C:\\Users\\a\\AppData\\Roaming\\Tomni\\connectors\\blender\\runtime\\bridge.log"
+        ]
+      },
+      "cases": [
+        {
+          "name": "inside the fallback root is allowed",
+          "path": "C:\\Users\\a\\AppData\\Roaming\\Tomni\\connectors\\blender\\data\\exports\\a.glb",
+          "action": "write",
+          "expect": {
+            "decision": "allow",
+            "path": "C:\\Users\\a\\AppData\\Roaming\\Tomni\\connectors\\blender\\data\\exports\\a.glb",
+            "root": "data",
+            "minClass": "write"
+          }
+        },
+        {
+          "name": "the rest of userData stays a zone",
+          "path": "C:\\Users\\a\\AppData\\Roaming\\Tomni\\secrets.db",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "zone"
+          }
+        },
+        {
+          "name": "the runtime folder next to the data folder is never a root",
+          "path": "C:\\Users\\a\\AppData\\Roaming\\Tomni\\connectors\\blender\\runtime\\bridge.log",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "zone"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Windows, workspace set to the home folder",
+      "platform": "win32",
+      "roots": [
+        {
+          "kind": "workspace",
+          "path": "C:\\Users\\a"
+        }
+      ],
+      "zones": [
+        "C:\\Windows",
+        "C:\\Program Files",
+        "C:\\Users\\a\\.ssh",
+        "C:\\Users\\a\\AppData\\Roaming\\Blender Foundation",
+        "C:\\Users\\a\\AppData\\Roaming\\Tomni"
+      ],
+      "fs": {
+        "dirs": ["C:\\Users\\a\\code", "C:\\Users\\a\\.ssh"],
+        "files": ["C:\\Users\\a\\code\\x.png", "C:\\Users\\a\\.ssh\\id_rsa"]
+      },
+      "cases": [
+        {
+          "name": "ordinary files in the workspace are allowed",
+          "path": "C:\\Users\\a\\code\\x.png",
+          "action": "read",
+          "expect": {
+            "decision": "allow",
+            "path": "C:\\Users\\a\\code\\x.png",
+            "root": "workspace",
+            "minClass": "read"
+          }
+        },
+        {
+          "name": "a zone inside the workspace is still refused",
+          "path": "C:\\Users\\a\\.ssh\\id_rsa",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "zone"
+          }
+        }
+      ]
+    },
+    {
+      "name": "POSIX, data folder, case-sensitive",
+      "platform": "posix",
+      "roots": [
+        {
+          "kind": "data",
+          "path": "/home/a/Documents/Tomni/Blender"
+        }
+      ],
+      "zones": ["/etc", "/home/a/.ssh"],
+      "fs": {
+        "dirs": [
+          "/home/a/Documents/Tomni/Blender/exports",
+          "/home/a/Documents/Tomni/Blender/references",
+          "/home/a/Pictures",
+          "/etc",
+          "/home/a/.ssh",
+          "/mnt/other"
+        ],
+        "files": [
+          "/home/a/Documents/Tomni/Blender/exports/exists.glb",
+          "/home/a/Pictures/ref.png",
+          "/etc/passwd",
+          "/home/a/.ssh/id_rsa"
+        ],
+        "links": {
+          "/home/a/Documents/Tomni/Blender/references/escape": "/mnt/other",
+          "/home/a/Pictures/inlink": "/home/a/Documents/Tomni/Blender/exports"
+        }
+      },
+      "cases": [
+        {
+          "name": "new file in the data folder",
+          "path": "/home/a/Documents/Tomni/Blender/exports/new.glb",
+          "action": "write",
+          "expect": {
+            "decision": "allow",
+            "path": "/home/a/Documents/Tomni/Blender/exports/new.glb",
+            "root": "data",
+            "minClass": "write"
+          }
+        },
+        {
+          "name": "overwrite in the data folder is destructive",
+          "path": "/home/a/Documents/Tomni/Blender/exports/exists.glb",
+          "action": "write",
+          "expect": {
+            "decision": "allow",
+            "path": "/home/a/Documents/Tomni/Blender/exports/exists.glb",
+            "root": "data",
+            "minClass": "destructive"
+          }
+        },
+        {
+          "name": "a different case is a different folder on POSIX",
+          "path": "/home/a/documents/tomni/blender/exports/x.glb",
+          "action": "write",
+          "expect": {
+            "decision": "ask",
+            "path": "/home/a/documents/tomni/blender/exports/x.glb",
+            "action": "write",
+            "minClass": "write"
+          }
+        },
+        {
+          "name": "outside every root asks",
+          "path": "/home/a/Pictures/ref.png",
+          "action": "read",
+          "expect": {
+            "decision": "ask",
+            "path": "/home/a/Pictures/ref.png",
+            "action": "read",
+            "minClass": "read"
+          }
+        },
+        {
+          "name": "a symlink out of the data folder is refused",
+          "path": "/home/a/Documents/Tomni/Blender/references/escape/x.png",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "link-escape"
+          }
+        },
+        {
+          "name": "a symlink into the data folder is allowed as the real path",
+          "path": "/home/a/Pictures/inlink/exists.glb",
+          "action": "read",
+          "expect": {
+            "decision": "allow",
+            "path": "/home/a/Documents/Tomni/Blender/exports/exists.glb",
+            "root": "data",
+            "minClass": "read"
+          }
+        },
+        {
+          "name": "Blender-relative double slash is refused",
+          "path": "//home/a/x.png",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "blender-relative"
+          }
+        },
+        {
+          "name": "system folders are zones",
+          "path": "/etc/passwd",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "zone"
+          }
+        },
+        {
+          "name": "credential folders are zones",
+          "path": "/home/a/.ssh/id_rsa",
+          "action": "read",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "zone"
+          }
+        },
+        {
+          "name": "shell scripts are refused",
+          "path": "/home/a/Documents/Tomni/Blender/exports/x.sh",
+          "action": "write",
+          "expect": {
+            "decision": "deny",
+            "code": "PATH_DENIED",
+            "reason": "script-extension"
+          }
+        }
+      ]
+    }
+  ]
+}

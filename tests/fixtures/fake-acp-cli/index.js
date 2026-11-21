@@ -73,7 +73,11 @@ function handleRequest(message) {
       });
       break;
         case 'session/new': {
-      if (scenario === 'auth-required') {
+             if (scenario === 'reject-session-mcp' && params?.mcpServers?.length) {
+         sendError(id, -32603, 'ACP bridge mode does not support per-session MCP servers.');
+         break;
+       }
+       if (scenario === 'auth-required') {
         sendError(id, -32000, 'Gemini API key is missing or not configured');
         break;
       }
@@ -81,7 +85,14 @@ function handleRequest(message) {
       sendResponse(id, {
         sessionId: `fake-session-${sessionCounter}`,
         modes: null,
-                configOptions: [],
+                        configOptions: scenario === 'config-model' ? [{
+          id: 'model', name: 'Model', category: 'model', type: 'select',
+          currentValue: 'fake-model-1',
+          options: [
+            { value: 'fake-model-1', name: 'Fake Model' },
+            { value: 'fake-model-2', name: 'Fake Alternate' },
+          ],
+        }] : [],
                 ...(scenario === 'degraded' || scenario === 'idle-commands'
           ? {}
           : {
@@ -91,7 +102,7 @@ function handleRequest(message) {
               ],
             }),
         models:
-          scenario === 'degraded'
+                    scenario === 'degraded' || scenario === 'config-model'
             ? null
             : {
                 currentModelId: 'fake-model-1',
@@ -118,7 +129,7 @@ function handleRequest(message) {
       promptCounter += 1;
       const sessionId = params?.sessionId || 'unknown';
       const promptText = Array.isArray(params?.prompt) && params.prompt[0]?.text ? params.prompt[0].text : 'unknown';
-      if (scenario === 'retry' && promptCounter === 1) {
+      if ((scenario === 'retry' && promptCounter === 1) || scenario === 'always-retry') {
         sendError(id, -32000, 'server busy status 503');
         break;
       }
@@ -145,9 +156,29 @@ function handleRequest(message) {
       }
       break;
     }
+        case 'session/set_model':
+      if (scenario === 'reject-model' || scenario === 'config-model') {
+        sendError(id, -32602, 'Unknown CLI model');
+        break;
+      }
+      sendResponse(id, {});
+      break;
+        case 'session/set_config_option':
+      if (scenario === 'config-model' && (params?.configId !== 'model' ||
+        !['fake-model-1', 'fake-model-2'].includes(params?.value))) {
+        sendError(id, -32602, 'Unknown native model config option');
+        break;
+      }
+      sendResponse(id, { configOptions: [{
+        id: 'model', name: 'Model', category: 'model', type: 'select',
+        currentValue: params?.value ?? 'fake-model-1',
+        options: [
+          { value: 'fake-model-1', name: 'Fake Model' },
+          { value: 'fake-model-2', name: 'Fake Alternate' },
+        ],
+      }] });
+      break;
     case 'session/set_mode':
-    case 'session/set_model':
-    case 'session/set_config_option':
       sendResponse(id, {});
       break;
     default:

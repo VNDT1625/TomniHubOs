@@ -36,7 +36,7 @@ describe('parseHooksConfig', () => {
     expect(a?.form).toBe('shell');
     expect(a?.args).toBeUndefined();
     expect(a?.matcher).toBeUndefined();
-    expect(a?.timeoutSec).toBe(30);
+    expect(a?.timeoutSec).toBe(4);
     expect(parseHooksConfig(wrap('PreToolUse', { type: 'command', command: 'x' })).handlers[0]?.timeoutSec).toBe(60);
     expect(parseHooksConfig(wrap('SessionEnd', { type: 'command', command: 'x' })).handlers[0]?.timeoutSec).toBe(1.5);
   });

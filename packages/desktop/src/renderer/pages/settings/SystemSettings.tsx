@@ -9,6 +9,7 @@ import { useLocation } from 'react-router-dom';
 import SystemModalContent from '@/renderer/components/settings/SettingsModal/contents/SystemModalContent';
 import AboutModalContent from '@/renderer/components/settings/SettingsModal/contents/AboutModalContent';
 import SettingsPageWrapper from './components/SettingsPageWrapper';
+import DefaultFileAppsSettings from './DefaultFileAppsSettings';
 
 const SystemSettings: React.FC = () => {
   const location = useLocation();
@@ -16,7 +17,7 @@ const SystemSettings: React.FC = () => {
 
   return (
     <SettingsPageWrapper contentClassName={isAboutPage ? 'max-w-640px' : undefined}>
-      {isAboutPage ? <AboutModalContent /> : <SystemModalContent />}
+      {isAboutPage ? <AboutModalContent /> : <><SystemModalContent /><DefaultFileAppsSettings /></>}
     </SettingsPageWrapper>
   );
 };

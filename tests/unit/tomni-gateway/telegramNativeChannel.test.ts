@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -51,7 +51,7 @@ describe('native Telegram channel', () => {
           return telegramResponse([
             {
               update_id: 10,
-              message: { chat: { id: 99 }, from: { id: 42, first_name: 'Ada' }, text: '/start' },
+              message: { chat: { id: 42 }, from: { id: 42, first_name: 'Ada' }, text: '/start' },
             },
           ]);
         }
@@ -82,12 +82,72 @@ describe('native Telegram channel', () => {
     expect(pairings[0]).toMatchObject({ platformUserId: '42', display_name: 'Ada' });
     expect(await readFile(path.join(directory, 'telegram.json'), 'utf8')).not.toContain(TOKEN);
 
-    await service.approve(pairings[0].code);
+        const challenge = await service.approve(pairings[0].code);
+    expect(challenge.verificationCode).toMatch(/^\d{6}$/u);
+    expect(userAuthorized).not.toHaveBeenCalled();
+        expect(await service.authorizedUsers()).toHaveLength(0);
+    expect(await service.pendingVerificationRequests()).toEqual([
+      { platformUserId: '42', display_name: 'Ada', expiresAt: challenge.expiresAt },
+    ]);
+    expect(await service.revealVerification('42')).toEqual(challenge);
+    await expect(service.revealVerification('99')).rejects.toThrow(/hết hạn/u);
+    expect(await readFile(path.join(directory, 'telegram.json'), 'utf8'))
+      .not.toContain(challenge.verificationCode);
+        const internal = service as unknown as { handleUpdate: (update: unknown) => Promise<void> };
+    await internal.handleUpdate({
+      update_id: 19,
+      message: { chat: { id: 42 }, from: { id: 42, first_name: 'Ada' }, text: '000000', message_id: 49 },
+    });
+    expect(await service.authorizedUsers()).toHaveLength(0);
+    await internal.handleUpdate({
+      update_id: 20,
+      message: { chat: { id: 42 }, from: { id: 42, first_name: 'Ada' }, text: challenge.verificationCode, message_id: 50 },
+    });
     expect(userAuthorized).toHaveBeenCalledWith(
       expect.objectContaining({ platformUserId: '42', platformType: 'telegram' })
     );
-    expect(await service.authorizedUsers()).toHaveLength(1);
+        expect(await service.authorizedUsers()).toHaveLength(1);
+    expect(await service.pendingVerificationRequests()).toHaveLength(0);
+    await expect(service.revealVerification('42')).rejects.toThrow(/hết hạn/u);
     await service.disable();
+  });
+
+    it('recovers an approved OTP after renderer close and rotates its hash after Main restart', async () => {
+    directory = await mkdtemp(path.join(os.tmpdir(), 'tomni-telegram-'));
+    const statePath = path.join(directory, 'telegram.json');
+    await writeFile(statePath, JSON.stringify({
+      version: 1, enabled: false, secretHandle: 'secret://telegram', offset: 0,
+      pairings: [{ code: '654321', platformUserId: '42', platformType: 'telegram', display_name: 'Ada',
+        requestedAt: Date.now(), expiresAt: Date.now() + 60_000 }], users: [], sessions: [],
+    }));
+    const deps = {
+      statePath,
+      vault: { resolve: vi.fn(async () => ({ token: TOKEN })) } as unknown as SecretVault,
+      conversations: {} as never,
+      events: { pairingRequested: vi.fn(), userAuthorized: vi.fn(), statusChanged: vi.fn() },
+      fetchImpl: vi.fn(async () => telegramResponse({ message_id: 1 })) as typeof fetch,
+      readSettings: vi.fn(async () => ({})),
+      isExternalAuthorityGranted: () => true,
+    };
+    const first = new TelegramChannelService(deps);
+    const original = await first.approve('654321');
+    expect(await first.revealVerification('42')).toEqual(original);
+    expect(await readFile(statePath, 'utf8')).not.toContain(original.verificationCode);
+
+    const restarted = new TelegramChannelService(deps);
+    const replacement = await restarted.revealVerification('42');
+    expect(replacement.expiresAt).toBe(original.expiresAt);
+    expect(replacement.verificationCode).toMatch(/^\d{6}$/u);
+    expect(await restarted.revealVerification('42')).toEqual(replacement);
+    const state = JSON.parse(await readFile(statePath, 'utf8'));
+    expect(state.pendingVerifications[0]).toMatchObject({ attempts: 0, expiresAt: original.expiresAt });
+    expect(JSON.stringify(state)).not.toContain(replacement.verificationCode);
+
+    const internal = restarted as unknown as { handleUpdate: (update: unknown) => Promise<void> };
+    await internal.handleUpdate({ update_id: 1,
+      message: { chat: { id: 42 }, from: { id: 42, first_name: 'Ada' }, text: replacement.verificationCode, message_id: 1 } });
+    expect(await restarted.authorizedUsers()).toHaveLength(1);
+    expect(await restarted.pendingVerificationRequests()).toHaveLength(0);
   });
 
   it('fails closed when Telegram rejects the token', async () => {

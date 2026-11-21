@@ -53,7 +53,29 @@ import {
 } from '@process/integrations/connections/wiring/startAgainApproval';
 import { INSTALL_APPROVAL_CHANNELS } from '@/common/types/platform/packageConnections';
 import { createInstallApprovalBroker } from './installApprovalBroker';
+import {
+  createServiceNotifier,
+  packageUpdateEvent,
+  type InternalEvent,
+} from '@process/system/hubActivity/notifications/internalNotificationSources';
 import { registerLauncherBridge, launchInstalledApplication } from './launcherBridge';
+import { registerConnectorBridge } from '@process/connectors/connectorBridge';
+import { BLENDER_DATA_FOLDER_CONFIG_KEY } from '@/common/integrations/connectors/blenderDataFolder';
+import type { DataRootPorts } from '@process/connectors/blender/policy/dataRoots';
+import { registerBlenderDataFolderBridge } from '@process/connectors/blender/settings/dataFolderBridge';
+import { createBlenderDataRootPorts } from '@process/connectors/blender/settings/dataFolderPorts';
+import { createBlenderDataFolderService } from '@process/connectors/blender/settings/dataFolderService';
+import { ProcessConfig } from '@process/utils/initStorage';
+import { createNodeConnectPorts } from '@process/connectors/connect/nodePorts';
+import { createPairingService, createPairingKeyStore, createPackagePairingVault, createLoopbackTransport } from '@process/connectors/blender/pairing';
+import { probeAddonIdentity } from '@process/connectors/connect/identity';
+import { createConnectService } from '@process/connectors/connect/service';
+import { createConnectorToolGate, setConnectorToolGate } from '@process/connectors/gate';
+import { createConnectorSetup, createVersionedFolderCandidates } from '@process/connectors/setup';
+import { createConnectorToolIndex } from '@process/connectors/toolIndex';
+import { connectorAnnotationCache } from '@process/connectors/toolClass';
+import { readInside } from '@process/integrations/connections/core/registry';
+import { getRuntimeProbe } from '@process/integrations/connections/core/runtimeProbe';
 import { createNativeInstalledAppProbe } from '@process/integrations/runtime/installedAppProbe';
 import { createLauncherBindings } from '@process/integrations/runtime/launcherBindings';
 
@@ -138,6 +160,13 @@ const packageNameOf = async (packageId: string): Promise<string | undefined> => 
 
 /** How long the start-again question waits for the main window to load before it gives up for this app run. */
 const START_AGAIN_WINDOW_WAIT_MS = 10 * 60_000;
+
+/** Service errors and package updates go through the Notification Hub's own source mechanism (`ingest`). */
+const notifyHub = (event: InternalEvent): void => {
+  void import('@process/system/hubActivity/notifications/notificationHubBridge')
+    .then((module) => module.getNotificationHub()?.ingest(event))
+    .catch((): undefined => undefined);
+};
 const START_AGAIN_WINDOW_POLL_MS = 500;
 
 /** The main window once it exists and has finished loading; undefined when that does not happen within the wait. */
@@ -265,6 +294,7 @@ export const registerDesktopPackageConnections = (options: Options): (() => void
     })
   );
 
+  const unsubscribeServices = options.runtime?.services.subscribe(createServiceNotifier(notifyHub));
   const disposeRepoStore = registerRepoStoreBridge({
     ipcMain,
     verifySender: trusted,
@@ -335,7 +365,7 @@ export const registerDesktopPackageConnections = (options: Options): (() => void
         import('@process/integrations/repoSources/gitRemote'),
         import('@process/extensions/package-manager/packageBridge'),
       ]);
-      return checkSourceUpdate(
+      const outcome = await checkSourceUpdate(
         {
           packages: packageBridge.getPackageManagerService(),
           loadInstalled: packageBridge.getConnectionRuntime().loadPackage,
@@ -343,6 +373,11 @@ export const registerDesktopPackageConnections = (options: Options): (() => void
         },
         packageId
       );
+      // The Notification Hub learns of an update only because the person asked for this check (no periodic polling).
+      if (outcome.status === 'update-available') {
+        notifyHub(packageUpdateEvent({ packageId, title: packageId, remoteCommit: outcome.remoteCommit }));
+      }
+      return outcome;
     },
   });
 
@@ -370,6 +405,153 @@ export const registerDesktopPackageConnections = (options: Options): (() => void
     openExternal: (url) => shell.openExternal(url),
     launch: launchInstalledApplication,
   });
+
+  // Connectors (docs/platform/connectors-design.md C4, C8): one Main-owned gate for connector tool calls, and the
+  // read-only setup status. The gate is installed here and read by the agent runtime's permission seam.
+  const connectorGate = createConnectorToolGate(
+    createConnectorToolIndex({
+      catalogServers: async () => {
+        const { getMcpRegistry } = await import('@process/resources/mcpRegistry/mcpRegistryBridge');
+        return (await getMcpRegistry().list()).map((server) => ({ id: server.id, name: server.name }));
+      },
+      enabledMcp: async () =>
+        (await options.registry.enabledOfKind('mcp')).map((entry) => ({
+          packageId: entry.packageId,
+          key: entry.key,
+          connection: entry.connection,
+          ...(entry.context.trust === undefined ? {} : { trust: entry.context.trust }),
+        })),
+      annotations: connectorAnnotationCache,
+    })
+  );
+  setConnectorToolGate(connectorGate);
+  const connectorSetup = createConnectorSetup({
+    loadPackage: async (packageId) =>
+      (await import('@process/extensions/package-manager/packageBridge')).getConnectionRuntime().loadPackage(packageId),
+    isEnabled: async (packageId, key) =>
+      (await options.registry.view(packageId)).some((view) => view.key === key && view.state.enabled),
+    probe: launcherProbe,
+    linkedExecutable: (packageId, launcherId) => launcherBindings.get(packageId, launcherId),
+    commandExists: async (command) => (await getRuntimeProbe().programProbe(command)).ok === true,
+    readPackageFile: (loaded, relativePath) => readInside(loaded.packageDirectory, relativePath),
+    moreCandidates: createVersionedFolderCandidates(process.env, process.platform, 'Blender Foundation'),
+  });
+    // Tomny Blender Support is optional: keys are created only in the approved Connect run.
+  // The package secret store retains the admin secret; the packaged MCP gets only its derived agent key.
+  const blenderPairing = createPairingService({
+    store: createPairingKeyStore(createPackagePairingVault('com.tomni.connector.blender')),
+    transport: createLoopbackTransport({ port: 9877 }),
+    initialRoots: async () => {
+      const current = await blenderDataFolder.resolution();
+      return current === undefined ? undefined : [{ kind: 'data' as const, path: current.status.path }];
+    },
+  });
+  // The Connect flow (section 4.4): environment check, then an automatic run for a plan the person confirmed in the
+
+  // renderer dialog. Receipts are content free (step, outcome, code), written to the same private journal.
+  const connectService = createConnectService({
+    inputs: connectorSetup.connectInputs,
+        ports: createNodeConnectPorts({
+      bridgeIdentity: async (port, signal) => {
+        if (port !== 9877) return probeAddonIdentity(port, signal);
+        try {
+          const current = await blenderDataFolder.resolution();
+          if (current === undefined) return { kind: 'no-answer' };
+          await blenderPairing.setRoots([{ kind: 'data', path: current.status.path }]);
+          return { kind: 'ours' };
+        } catch {
+          return { kind: 'not-ours' };
+        }
+      },
+    }),
+    pairing: blenderPairing.connectHook('com.tomni.connector.blender'),
+
+    audit: (event) => {
+      const next = tail.then(() =>
+        journal.append({
+          sessionId: `${event.packageId}:${event.connectionId}`,
+          requestId: `connector-connect:${event.step}`,
+          kind: 'custom',
+          visibility: 'private',
+          payload: {
+            origin: 'human-connector-connect',
+            runId: event.runId,
+            step: event.step,
+            outcome: event.outcome,
+            ...(event.code === undefined ? {} : { code: event.code }),
+          },
+        })
+      );
+      tail = next.catch((): undefined => undefined);
+    },
+  });
+  const disposeConnectorBridge = registerConnectorBridge({
+    ipcMain,
+    verifySender: trusted,
+    gate: connectorGate,
+    setup: connectorSetup,
+    connect: connectService,
+    reveal: (absolutePath) => shell.showItemInFolder(absolutePath),
+  });
+  // The folder the Blender agent works in (design 3.9, T21). Settings reads and changes it; the choice is validated
+  // here again, and the saved value is re-validated on every read.
+  let blenderDataPorts: Promise<DataRootPorts> | undefined;
+  const blenderDataFolder = createBlenderDataFolderService({
+    getPorts: () => {
+      blenderDataPorts ??= createBlenderDataRootPorts({
+        os: process.platform,
+        env: process.env,
+        homeDir: app.getPath('home'),
+        documentsDir: () => {
+          try {
+            return app.getPath('documents');
+          } catch {
+            return undefined;
+          }
+        },
+        userData: app.getPath('userData'),
+      });
+      return blenderDataPorts;
+    },
+    store: {
+      read: () => ProcessConfig.get(BLENDER_DATA_FOLDER_CONFIG_KEY),
+      write: async (value) => {
+        if (value === undefined) await ProcessConfig.remove(BLENDER_DATA_FOLDER_CONFIG_KEY);
+        else await ProcessConfig.set(BLENDER_DATA_FOLDER_CONFIG_KEY, value);
+      },
+    },
+  });
+    const detachBlenderRoots = blenderDataFolder.subscribe((resolution) => {
+    void blenderPairing.status().then((status) => {
+      if (status.paired) return blenderPairing.setRoots([{ kind: 'data', path: resolution.status.path }]);
+      return undefined;
+    }).catch((): undefined => undefined);
+  });
+  const disposeBlenderDataFolder = registerBlenderDataFolderBridge({
+    ipcMain,
+    verifySender: trusted,
+    service: blenderDataFolder,
+    audit: (record) => {
+      const next = tail.then(() =>
+        journal.append({
+          sessionId: 'connector:blender-data-folder',
+          requestId: `blender-data-folder:${record.operation}`,
+          kind: 'custom',
+          visibility: 'private',
+          payload: { origin: 'human-blender-data-folder', operation: record.operation, outcome: record.outcome },
+        })
+      );
+      tail = next.catch((): undefined => undefined);
+    },
+  });
+  const disposeConnectors = (): void => {
+        connectService.dispose();
+    detachBlenderRoots();
+    blenderPairing.dispose();
+
+    disposeConnectorBridge();
+    disposeBlenderDataFolder();
+  };
 
   const disposeConnectionsBridge = registerPackageConnectionsBridge({
     ipcMain,
@@ -512,9 +694,12 @@ export const registerDesktopPackageConnections = (options: Options): (() => void
     ipcMain.removeHandler(INSTALL_APPROVAL_CHANNELS.respond);
     ipcMain.removeHandler(INSTALL_APPROVAL_CHANNELS.pending);
     approvalBroker.dispose();
+    unsubscribeServices?.();
     disposeExtensionStrip();
     disposeLocalKeys();
     disposeConnectionsBridge();
+    disposeConnectors();
+    setConnectorToolGate(undefined);
     disposeLauncher();
     disposeRepoStore();
     disposeCliBridge();

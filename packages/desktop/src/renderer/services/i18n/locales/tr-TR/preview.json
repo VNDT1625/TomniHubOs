@@ -125,7 +125,9 @@
     "inspectElementEnable": "Öğe denetçisini etkinleştir",
     "inspectElementDisable": "Öğe denetçisini devre dışı bırak"
   },
-  "ppt": {
+    "ppt": {
+    "previousSlide": "Önceki slayt",
+    "nextSlide": "Sonraki slayt",
     "loading": "PPT önizlemesi başlatılıyor...",
     "installing": "Önizleme bileşeni yükleniyor...",
     "startFailed": "PPT önizlemesi başlatılamadı",

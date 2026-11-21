@@ -52,7 +52,7 @@ export type SystemEgressAuthority = Readonly<{
 const PACKAGED_UPDATE_HOST = 'github.com';
 const PACKAGED_UPDATE_PATH = '/VNDT1625/OmniAgent/releases/download/';
 const PACKAGED_STORE_CATALOG_HOST = 'github.com';
-const PACKAGED_STORE_CATALOG_PATH = '/VNDT1625/OmniAgent/releases/download/tomni-store-v1/catalog.json';
+const PACKAGED_STORE_CATALOG_PATH = '/VNDT1625/Tomny-Store/releases/download/tomni-store-v1/catalog.json';
 
 const parseHttpsDestination = (value: string | undefined): URL | undefined => {
   if (value === undefined || value.length === 0 || value.length > 2_048) return undefined;

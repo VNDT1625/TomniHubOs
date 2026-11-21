@@ -3,6 +3,8 @@
 **Dành cho:** agent nhận tiếp công việc. **Cập nhật:** 2026-10-09. **Trạng thái:** tổng hợp từ một chuỗi thảo luận dài với người dùng; mọi quyết định ở mục 2 đã được người dùng đồng ý. Mục 8 liệt kê những gì **chưa kiểm tra**: đừng coi chúng là sự thật.
 
 > **Cập nhật 2026-10-09:** thiết kế đầy đủ và danh sách task cho agent con nằm ở [repotopackage-design.md](repotopackage-design.md). Mục 5 và mục 7 của brief này đã được thay bằng tài liệu đó; chỗ nào khác nhau thì tài liệu đó thắng.
+>
+> **Cập nhật 2026-10-25 (PARTIAL):** các mục 3, 4 và 7 bên dưới mô tả trạng thái ngày 2026-10-09 và đã lỗi thời ở các điểm sau. Classifier nay hợp nhất nhiều detector và trả nhiều lát cắt, không còn "một archetype" duy nhất; adapter nay có nhiều loại kết nối cài và bật được qua host (`mcp`, `skill`, `command`, `agent`, `rules`, `knowledge`, `hook`, `extension`, `web-embed`, `service`, `cli`, `tool`, `launcher` cho app cài sẵn), không chỉ `skill` và `mcp`; bộ chạy hook và hồ sơ duyệt web cho extension đã có. Chưa có e2e trên Electron thật và chưa kiểm trên máy sạch. Trạng thái chính xác nằm ở [repotopackage-design.md](repotopackage-design.md), mục 18.15.
 
 ## 0. Đọc trước khi làm gì
 
@@ -31,19 +33,19 @@
 
 ## 3. Luồng hoạt động
 
-`/repotopackage <url|thư mục>` → lấy nguồn và lọc tệp nhạy cảm → đọc các tệp nhỏ quyết định (package.json, pyproject.toml, requirements.txt, `.env.example`, compose) và quét biến môi trường trong mã → **classifier** trả `archetype` + `connections` + `openItems` → **packager** ghi `source/` + `adapter/adapter.json`, ký, ghi, đọc lại và xác minh → **chatRunner / turn** cài những kết nối Hub chạy được (skill vào kho skill, MCP vào danh mục MCP ở trạng thái tắt) và in báo cáo.
+`/repotopackage <url|thư mục>` → lấy nguồn và lọc tệp nhạy cảm → đọc các tệp nhỏ quyết định (package.json, pyproject.toml, requirements.txt, `.env.example`, compose) và quét biến môi trường trong mã → **classifier** (nay hợp nhất kết quả nhiều detector, nên một repo có thể ra nhiều kết nối; `archetype` chỉ còn là nhãn hiển thị) trả `connections` + `openItems` → **packager** ghi `source/` + `adapter/adapter.json`, ký, ghi, đọc lại và xác minh → **chatRunner / turn** đăng ký gói với mức tin cậy `local-built` và cài qua sổ đăng ký kết nối; mọi kết nối mặc định tắt, skill chỉ được nhập sau khi người dùng bật (T2.1), MCP vào danh mục MCP ở trạng thái tắt; sau đó in báo cáo. (Cập nhật 2026-10-25.)
 
 ## 4. Đã làm (chưa commit)
 
 | Tệp                                                    | Vai trò                                                                                                                                                                                                                                                      |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `packages/desktop/src/common/packages/adapter.ts`      | Schema `adapter.json` (ghi chặt), `readAdapterDocument` (đọc rộng, không ném lỗi), `openItems`, `adapterFromManifest` cho gói cũ, danh sách kết nối cài được (`mcp`, `skill`)                                                                                |
+| `packages/desktop/src/common/packages/adapter.ts`      | Schema `adapter.json` (ghi chặt), `readAdapterDocument` (đọc rộng, không ném lỗi), `openItems`, `adapterFromManifest` cho gói cũ, danh sách kết nối cài được (ngày 2026-10-09 chỉ `mcp`, `skill`; nay schema ở `common/packages/adapter/` và các host trong `process/integrations/connections/hosts/` phủ nhiều loại hơn)                                                                                |
 | `.../common/packages/serviceDetector.ts`               | Nhận Next.js, Nuxt, Astro, SvelteKit, Vite, CRA, Angular, Vue CLI, Streamlit, Gradio, Flask, FastAPI từ nhiều thư mục; sinh lệnh cài/chạy từ khuôn mẫu; đoán cổng; biến môi trường từ `.env.example` và mã (`scanEnvironmentUsage`); `findUnclaimedProjects` |
 | `.../common/packages/repoClassifier.ts`                | `connections`, loại `agent-skill` và `web-service-app`, `openItemsFor`, sửa lỗi gán nhầm `unsupported-native` cho repo có tệp C++ do Flutter sinh                                                                                                            |
 | `.../repoPackaging/packager.ts`                        | Bố cục `source/` + `adapter/` cho `mcp-tool-server`, `agent-skill`, `web-service-app`; đọc tệp dịch vụ và quét biến môi trường; thêm `needs-runtime`                                                                                                         |
 | `.../repoPackaging/skillInstall.ts`                    | Giải nén thư mục skill khỏi `.tomny`; `orderSkillRoots` (bản ngoài cùng thắng)                                                                                                                                                                               |
 | `.../repoPackaging/{chatRunner,report,types,index}.ts` | Truyền kết nối, báo cáo (lệnh sẽ chạy, biến cần điền, việc còn mở)                                                                                                                                                                                           |
-| `.../nativeConversation/repoPackagingTurn.ts`          | Cài skill (bỏ trùng tên), đề nghị MCP                                                                                                                                                                                                                        |
+| `.../nativeConversation/repoPackagingTurn.ts`          | Sau build: đăng ký gói `local-built` và cài qua sổ đăng ký kết nối (không còn nhập skill trực tiếp; skill do host nhập khi người dùng bật). Ghi 2026-10-25; mô tả 2026-10-09 là "cài skill, đề nghị MCP"                                                                                                                                                                                                                        |
 | Test                                                   | `tests/unit/package-manager/adapter.test.ts`, `adapter.compat.test.ts`, `repoPackaging/{skill,services,mcp}.test.ts`                                                                                                                                         |
 
 **Kiểm tra (2026-10-09):** 226 test pass trong 11 tệp (adapter, adapter.compat, repoPackaging/\*, repoToPackageTurn), gồm test cho `openItems`. `tsc` và `oxlint` không báo lỗi mới ở các tệp này. Lần chạy toàn bộ `tests/unit/package-manager` và `tests/unit/chat` (886 test pass) diễn ra **trước** khi thêm `openItems`; chưa chạy lại toàn bộ sau đó.
@@ -70,7 +72,7 @@ Xem [extension-model.md](extension-model.md) (do subagent viết từ bản tóm
 
 ## 7. Hook (chưa có tài liệu; hướng đã bàn, **chưa chốt hết**)
 
-> Đã thay bằng mục 11 (bộ chạy hook) của [repotopackage-design.md](repotopackage-design.md).
+> Đã thay bằng mục 11 (bộ chạy hook) của [repotopackage-design.md](repotopackage-design.md). Cập nhật 2026-10-25: bộ chạy hook (`process/integrations/hooks/hookRunner.ts`) và stage `builtin:user-hooks` đã có; câu "chưa thấy mốc PreToolUse/PostToolUse/SessionStart" và "chưa đối chiếu tài liệu Claude Code" dưới đây đã lỗi thời (thiết kế đã đối chiếu tài liệu chính thức ngày 2026-10-09).
 
 Hook kiểu Claude Code (lệnh chạy khi có sự kiện). Tomny đã có hệ stage gắn vào mốc (`packages/desktop/src/common/types/pipeline.ts`): mốc `pre_query`, `retrieve`, `pre_model`, `post_model`; quyết định `continue|rewrite|block|skip|direct_action`; vai trò `guard|standard`; metadata stage đã có `packageId`. Đề xuất: **"Command hook" là một stage tích hợp**, mỗi hook là một bản sao với `config` `{event, command, args, timeoutMs}`; `UserPromptSubmit` ≈ `pre_query`, `Stop` ≈ `post_model`. Chưa thấy mốc `PreToolUse`/`PostToolUse`/`SessionStart` trong pipeline.
 

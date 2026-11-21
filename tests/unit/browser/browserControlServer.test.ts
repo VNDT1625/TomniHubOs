@@ -110,6 +110,63 @@ const delegationCases: DelegationCase[] = [
   },
 ];
 
+describe('browserControlServer open-YouTube command', () => {
+  it('calls the real MCP browser_open handler and returns a navigated tab for YouTube', async () => {
+    const loadURL = vi.fn(async () => undefined);
+    const createTab = vi.fn(() => 'youtube-tab');
+    const listTabs = vi.fn(() => [{
+      id: 'youtube-tab', url: 'https://www.youtube.com/', title: 'YouTube',
+    }]);
+    const client = await connect(undefined, {
+      viewManager: { loadURL, createTab, listTabs } as never,
+    });
+    const result = await client.callTool({ name: 'browser_open',
+      arguments: { url: 'https://www.youtube.com/' } });
+    expect(result.isError).not.toBe(true);
+    expect(createTab).toHaveBeenCalledOnce();
+    expect(loadURL).toHaveBeenCalledExactlyOnceWith('youtube-tab', 'https://www.youtube.com/');
+    expect(textOf(result)).toContain('"tabId":"youtube-tab"');
+    expect(textOf(result)).toContain('YouTube');
+    await client.close();
+  });
+});
+
+describe('browserControlServer external browser handoff', () => {
+  it('is not advertised without a Main-owned approval callback', async () => {
+    const client = await connect();
+    expect((await client.listTools()).tools.some((tool) => tool.name === 'browser_open_external')).toBe(false);
+    await client.close();
+  });
+
+  it('requests separate approval per URL and reports refusal', async () => {
+    const openExternalUrl = vi.fn().mockResolvedValueOnce('denied').mockResolvedValueOnce('opened');
+    const client = await connect(undefined, { openExternalUrl });
+    const first = await client.callTool({ name: 'browser_open_external', arguments: { url: 'https://example.com/a' } });
+    const second = await client.callTool({ name: 'browser_open_external', arguments: { url: 'https://example.com/b' } });
+    expect(textOf(first)).toContain('"status":"denied"');
+    expect(textOf(second)).toContain('"status":"opened"');
+    expect(openExternalUrl).toHaveBeenNthCalledWith(1, 'https://example.com/a');
+    expect(openExternalUrl).toHaveBeenNthCalledWith(2, 'https://example.com/b');
+    await client.close();
+  });
+
+  it.each([
+    'file:///C:/secret.txt',
+    'javascript:alert(1)',
+    'https://alice:password@example.com/',
+    'https://example.com/#fragment',
+    'http://example.com/',
+        ' https://example.com/',
+  ])('refuses unsafe external handoff: %s', async (url) => {
+    const openExternalUrl = vi.fn();
+    const client = await connect(undefined, { openExternalUrl });
+    const result = await client.callTool({ name: 'browser_open_external', arguments: { url } });
+    expect(result.isError).toBe(true);
+    expect(openExternalUrl).not.toHaveBeenCalled();
+    await client.close();
+  });
+});
+
 describe('browserControlServer Quick Test tools', () => {
   it('keeps Quick Test tools hidden when the lifecycle is not injected', async () => {
     const client = await connect();

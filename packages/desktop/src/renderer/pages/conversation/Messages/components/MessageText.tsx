@@ -6,6 +6,8 @@
 
 import type { IMessageText } from '@/common/chat/chatLib';
 import { TOMNY_FILES_MARKER } from '@/common/config/constants';
+import { extractGeneratedMediaReferences } from '@/common/chat/mediaGeneration';
+import { GeneratedMediaResult } from './mediaGeneration/MediaGenerationCard';
 import { useConversationContextSafe } from '@/renderer/hooks/context/ConversationContext';
 import { useLayoutContext } from '@/renderer/hooks/context/LayoutContext';
 import { iconColors } from '@/renderer/styles/colors';
@@ -56,6 +58,9 @@ import { getAgentLogo } from '@/renderer/utils/model/agentLogo';
 import TeammateMessageAvatar from './TeammateMessageAvatar';
 
 const CODE_STYLE = { marginTop: 4, marginBlock: 4 };
+// User messages longer than these bounds collapse in the list; the full text stays in the message.
+const USER_MESSAGE_COLLAPSE_LINES = 12;
+const USER_MESSAGE_COLLAPSE_CHARS = 1200;
 
 const parseFileMarker = (content: string) => {
   const markerIndex = content.indexOf(TOMNY_FILES_MARKER);
@@ -351,12 +356,16 @@ const MessageText: React.FC<{ message: IMessageText }> = ({ message }) => {
   const [showCopyAlert, setShowCopyAlert] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editContent, setEditContent] = useState(text);
+  const [userTextExpanded, setUserTextExpanded] = useState(false);
   const updateMessageList = useUpdateMessageList();
 
   const isUserMessage = message.position === 'right';
   const isTeammateMessage = message.position === 'left' && message.content.teammateMessage === true;
   const isCanonicalOverride = message.content?.canonicalOverride === true;
   const shouldRenderPlainText = isUserMessage;
+  const isLongUserMessage =
+    isUserMessage &&
+    (text.split('\n').length > USER_MESSAGE_COLLAPSE_LINES || text.length > USER_MESSAGE_COLLAPSE_CHARS);
   const conversationContext = useConversationContextSafe();
   const layout = useLayoutContext();
   const isMobile = layout?.isMobile ?? false;
@@ -372,7 +381,15 @@ const MessageText: React.FC<{ message: IMessageText }> = ({ message }) => {
     () => (isUserMessage ? null : parseStepProgress(renderedText)),
     [isUserMessage, renderedText]
   );
-  const displayText = build0Input?.text ?? renderedText;
+      const displayText = build0Input?.text ?? renderedText;
+  const mediaResults = useMemo(() => {
+    if (isUserMessage) return [];
+    // Markdown image links already render inline; do not render those images twice.
+    return extractGeneratedMediaReferences(renderedText).filter((item) =>
+      item.kind !== 'image' || !renderedText.includes('](' + item.source + ')')
+      || !renderedText.includes('![')
+    );
+  }, [isUserMessage, renderedText]);
   const { data, json } = useFormatContent(displayText);
 
   const resolvedFiles = useMemo(
@@ -406,8 +423,8 @@ const MessageText: React.FC<{ message: IMessageText }> = ({ message }) => {
     };
   }, [extractedThinking, message.id, message.msg_id, message.conversation_id, message.created_at]);
 
-  // Skip empty content to avoid rendering an empty DOM node.
-  if (!text.trim() && !extractedThinking) {
+  // An Agent may return only [[TOMNY_FILES]] and file paths, without any prose.
+  if (!text.trim() && !extractedThinking && files.length === 0 && mediaResults.length === 0) {
     return null;
   }
 
@@ -510,12 +527,12 @@ const MessageText: React.FC<{ message: IMessageText }> = ({ message }) => {
           <div className={classNames('mt-6px', { 'self-end': isUserMessage })}>
             {resolvedFiles.length === 1 ? (
               <div className='flex items-center'>
-                <FilePreview path={resolvedFiles[0]} onRemove={() => undefined} readonly />
+                <FilePreview path={resolvedFiles[0]} workspace={conversationContext?.workspace} onRemove={() => undefined} readonly />
               </div>
             ) : (
               <HorizontalFileList>
                 {resolvedFiles.map((path) => (
-                  <FilePreview key={path} path={path} onRemove={() => undefined} readonly />
+                  <FilePreview key={path} path={path} workspace={conversationContext?.workspace} onRemove={() => undefined} readonly />
                 ))}
               </HorizontalFileList>
             )}
@@ -570,9 +587,29 @@ const MessageText: React.FC<{ message: IMessageText }> = ({ message }) => {
             >
               {/* Use CollapsibleContent for JSON content. */}
               {shouldRenderPlainText ? (
-                <div className='whitespace-pre-wrap break-words' data-testid='message-text-content'>
-                  {text}
-                </div>
+                <>
+                  <div
+                    className={classNames('whitespace-pre-wrap break-words', {
+                      'message-user-text--collapsed': isLongUserMessage && !userTextExpanded,
+                    })}
+                    data-testid='message-text-content'
+                  >
+                    {text}
+                  </div>
+                  {isLongUserMessage && (
+                    <button
+                      type='button'
+                      className='message-user-text-toggle'
+                      data-testid='message-user-text-toggle'
+                      aria-expanded={userTextExpanded}
+                      onClick={() => setUserTextExpanded((expanded) => !expanded)}
+                    >
+                      {userTextExpanded
+                        ? t('messages.userMessage.collapse', { defaultValue: 'Thu gọn' })
+                        : t('messages.userMessage.expand', { defaultValue: 'Hiện thêm' })}
+                    </button>
+                  )}
+                </>
               ) : json ? (
                 <CollapsibleContent maxHeight={200} defaultCollapsed={true}>
                   <div data-testid='message-text-content'>
@@ -589,6 +626,13 @@ const MessageText: React.FC<{ message: IMessageText }> = ({ message }) => {
               {build0Input ? <Build0StructuredInput request={build0Input.request} /> : null}
             </div>
           )
+        )}
+                         {mediaResults.length > 0 && !isEditing && (
+                     <div className='tomni-media-results'>
+                         {mediaResults.map((item) => (
+                             <GeneratedMediaResult key={item.source} item={item} workspace={conversationContext?.workspace} />
+                         ))}
+          </div>
         )}
         {/* Hover-revealed copy/edit + timestamp row. Mobile has no hover affordance,
             so we drop the row entirely; system-level long-press still copies. */}

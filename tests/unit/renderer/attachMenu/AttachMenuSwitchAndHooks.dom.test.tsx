@@ -84,13 +84,14 @@ describe('HookMenuList (Hook column)', () => {
     const group = screen.getByTestId('attach-hook-group-pkg-a');
     expect(within(group).getByText('Package A')).toBeTruthy();
     expect(within(group).getByText('2 hook')).toBeTruthy();
-    expect(screen.getByTestId('attach-hook-h1')).toHaveTextContent('PostToolUse · Bash');
+    // Plugin hooks are collapsed by default; standalone hooks stay as individual rows.
+    expect(screen.queryByTestId('attach-hook-h1')).toBeNull();
     expect(screen.getByTestId('attach-hook-h3')).toHaveTextContent('bash mine.sh');
 
     const header = within(group).getByRole('button', { name: /Package A/u });
     await user.click(header);
-    expect(screen.queryByTestId('attach-hook-h1')).toBeNull();
+    expect(screen.getByTestId('attach-hook-h1')).toHaveTextContent('PostToolUse · Bash');
     await user.click(header);
-    expect(screen.getByTestId('attach-hook-h1')).toBeTruthy();
+    expect(screen.queryByTestId('attach-hook-h1')).toBeNull();
   });
 });

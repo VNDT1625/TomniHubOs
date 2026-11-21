@@ -35,6 +35,36 @@ describe('buildActiveApps', () => {
     expect(row.groups[0].sessions[0].open).toEqual({ kind: 'conversation', id: '1' });
   });
 
+  it('separates Telegram by user, never by workspace; Chat stays grouped by workspace', () => {
+    const rows = build({
+      chats: [
+        chat('c1', NOW - 1, '/work/project'),
+        { ...chat('t1', NOW, '/work/project'), source: 'telegram', name: 'Mở Chrome', telegramUserName: 'Ada' },
+        { ...chat('t2', NOW - 2, '/work/another'), source: 'telegram', name: 'Đọc tài liệu', telegramUserName: 'Ada' },
+        { ...chat('t3', NOW - 3, '/work/project'), source: 'telegram', name: 'Viết code', telegramUserName: 'Ben' },
+      ],
+    });
+    const byId = Object.fromEntries(rows.map((row) => [row.appId, row]));
+    expect(byId.chat.title).toBe('Chat');
+    expect(byId.chat.groups.map((item) => item.name)).toEqual(['project']);
+    expect(byId.chat.groups[0].sessions.map((item) => item.title)).toEqual(['Chat c1']);
+    expect(byId.telegram.title).toBe('Telegram');
+    expect(byId.telegram.count).toBe(3);
+    expect(byId.telegram.groups.map((item) => item.name)).toEqual(['Ada', 'Ben']);
+    expect(byId.telegram.groups[0].sessions.map((item) => item.title)).toEqual(['Mở Chrome', 'Đọc tài liệu']);
+    expect(byId.telegram.groups[0].sessions[0].open).toEqual({ kind: 'conversation', id: 't1' });
+  });
+
+  it('shows real @username rather than the generic user label, with id fallback for older chats', () => {
+    const rows = build({ chats: [
+      { ...chat('tg-handle', NOW, '/work'), source: 'telegram', telegramUserName: '@real_handle', telegramUserId: '42' },
+      { ...chat('tg-legacy', NOW - 1, '/work'), source: 'telegram', telegramUserId: '123' },
+    ] });
+    const telegram = rows.find((row) => row.appId === 'telegram');
+    expect(telegram?.groups.map((group) => group.name)).toEqual(['@real_handle', 'Telegram #123']);
+    expect(telegram?.groups.every((group) => group.name !== 'Người dùng')).toBe(true);
+  });
+
   it('treats equivalent workspace path spellings as one group', () => {
     const [row] = build({ chats: [chat('1', NOW - 1, 'C:\\Work\\Blog\\'), chat('2', NOW - 2, 'c:/work/blog')] });
     expect(row.groups).toHaveLength(1);
@@ -89,7 +119,7 @@ describe('buildActiveApps', () => {
     expect(row.groups[0].sessions[0].display).toBe('dormant');
   });
 
-  it('groups package sessions by their group and opens them by app and session id', () => {
+  it('lists app sessions directly under app name and opens by app and session id', () => {
     const [row] = build({
       apps: [
         pkg('com.acme.board', NOW, [
@@ -98,7 +128,8 @@ describe('buildActiveApps', () => {
         ]),
       ],
     });
-    expect(row.groups.map((group) => group.name)).toEqual(['Boards', undefined]);
+    expect(row.groups.map((group) => group.name)).toEqual([undefined]);
+    expect(row.groups[0].sessions.map((item) => item.title)).toEqual(['X', 'Y']);
     expect(row.groups[0].sessions[0].open).toEqual({ kind: 'package', appId: 'com.acme.board', sessionId: 'x' });
     expect(row.title).toBe('com.acme.board');
   });

@@ -4,6 +4,7 @@ import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 
 import type { CoreMcpServer } from '@process/experimentalCore/adapters/coreAdapter';
 import type { IResourceCoordinator } from '@process/resource/resourceCoordinator';
+
 import { createWorkflowMcpServer, BUILTIN_WORKFLOW_NAME } from './server';
 import { createWorkflowToolDispatcher } from './dispatcher';
 import { createWorkflowResultStore, type WorkflowResultStore } from './resultDelivery';
@@ -19,7 +20,7 @@ export type WorkflowHostOptions = Readonly<{
   patterns: readonly string[];
   coordinator: Pick<IResourceCoordinator, 'requestLease' | 'releaseLease'>;
   resultStore?: WorkflowResultStore;
-  mailbox?: WorkflowMailbox;
+    mailbox?: WorkflowMailbox;
   authorize: (tool: string, input: Record<string, unknown>) => Promise<boolean>;
   onStep?: (event: {
     tool: string;
@@ -108,7 +109,7 @@ export const startWorkflowMcpHost = async (options: WorkflowHostOptions): Promis
         mailbox,
         owner: { processKind: 'main', serviceId: 'workflow', taskId: options.requestId },
         invoke: (tool, input, signal) => dispatcher.invoke(tool, input, signal),
-        describe: (tool) => dispatcher.describe(tool),
+                describe: (tool) => dispatcher.describe(tool),
         authorize: options.authorize,
         onStep: options.onStep,
         signal: options.signal,

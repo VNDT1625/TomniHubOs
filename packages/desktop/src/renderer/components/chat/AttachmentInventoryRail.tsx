@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 type AttachmentInventoryRailProps = {
   references: readonly SemanticAttachmentReference[];
   onRemoveReference: (reference: SemanticAttachmentReference) => void;
-  quickViews?: Readonly<Record<string, () => Promise<AttachmentQuickViewResult>>>;
+    quickViews?: Readonly<Record<string, (offset?: number, search?: string, copyAll?: boolean) => Promise<AttachmentQuickViewResult>>>;
   expanded?: boolean;
 };
 
@@ -97,8 +97,11 @@ const AttachmentInventoryRail: React.FC<AttachmentInventoryRailProps> = ({
 
   const scheduleQuickViewClose = useCallback(() => {
     cancelClose();
-    closeTimerRef.current = window.setTimeout(dismissQuickView, 180);
-  }, [cancelClose, dismissQuickView]);
+        // Interactive PDF, slides and video need time for the pointer to reach the popup.
+        const interactive = quickView && ['text', 'document', 'office-page', 'video'].includes(quickView.kind);
+    const delay = interactive ? 850 : 180;
+    closeTimerRef.current = window.setTimeout(dismissQuickView, delay);
+  }, [cancelClose, dismissQuickView, quickView]);
 
   if (!references.length) return null;
 
@@ -152,7 +155,11 @@ const AttachmentInventoryRail: React.FC<AttachmentInventoryRailProps> = ({
           label={activeLabel}
           anchor={document.querySelector<HTMLElement>('.hub-composer .guid-input-card-shell')}
           result={quickView}
-          loading={loadingQuickView}
+                    loading={loadingQuickView}
+                    onLoadMore={quickViews[activePath] ? (offset) => quickViews[activePath](offset) : undefined}
+                    onSearchAll={quickViews[activePath] ? (query) => quickViews[activePath](0, query) : undefined}
+          onCopyAll={quickViews[activePath] ? () => quickViews[activePath](0, undefined, true) : undefined}
+          storageKey={activePath}
           onMouseEnter={cancelClose}
           onMouseLeave={scheduleQuickViewClose}
           onFocus={cancelClose}

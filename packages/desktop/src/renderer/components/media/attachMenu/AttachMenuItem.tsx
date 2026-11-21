@@ -6,7 +6,11 @@
 
 import React from 'react';
 
-/** One row in an attach or tools menu. Shared by the chat "+" menu and the Home action row. */
+/**
+ * One row in an attach or tools menu. Shared by the chat "+" menu and the Home action row. A row with a click action is
+ * keyboard reachable (Tab to focus, Enter or Space to run) and is exposed as a menu item; `ariaHasPopup` marks rows that
+ * open a submenu column.
+ */
 export const MenuItem: React.FC<{
   icon: React.ReactNode;
   label: React.ReactNode;
@@ -17,10 +21,34 @@ export const MenuItem: React.FC<{
   title?: string;
   active?: boolean;
   testId?: string;
-}> = ({ icon, label, description, suffix, onClick, className = '', title, active = false, testId }) => (
+  ariaHasPopup?: boolean;
+}> = ({
+  icon,
+  label,
+  description,
+  suffix,
+  onClick,
+  className = '',
+  title,
+  active = false,
+  testId,
+  ariaHasPopup = false,
+}) => (
   <div
+    role={onClick === undefined ? undefined : 'menuitem'}
+    tabIndex={onClick === undefined ? undefined : 0}
+    aria-haspopup={ariaHasPopup ? 'menu' : undefined}
     className={`attach-menu__item flex items-center gap-10px px-12px py-9px rounded-8px cursor-pointer text-14px text-t-primary select-none ${active ? 'attach-menu__item--active' : ''} ${className}`}
     onClick={onClick}
+    onKeyDown={
+      onClick === undefined
+        ? undefined
+        : (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            onClick();
+          }
+    }
     title={title}
     data-testid={testId}
   >

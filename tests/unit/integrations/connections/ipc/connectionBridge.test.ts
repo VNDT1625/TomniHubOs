@@ -104,6 +104,7 @@ const setup = async (options: { confirm?: boolean } = {}) => {
     list: vi.fn(() => []),
     start: vi.fn(async () => ({})),
     stop: vi.fn(async () => undefined),
+    logs: vi.fn((): { stream: 'stdout' | 'stderr'; text: string; at: number }[] => []),
   };
   const packageConfirm = vi.fn(async () => ({ approved: options.confirm ?? true, autoStart: false }));
   const dispose = registerPackageConnectionsBridge({
@@ -418,4 +419,51 @@ describe('package connections IPC', () => {
     expect(await t.call('servicesStop', ref)).toEqual({ ok: true, data: [] });
     expect(await t.call('servicesStop', { ...ref, extra: 1 })).toEqual({ ok: false, error: 'INVALID_REQUEST' });
   });
+
+  it('passes the launcher kind through, maps an unsupported Docker to UNSUPPORTED, and bounds the log it returns', async () => {
+    const t = await setup();
+    const ref = { packageId: PACKAGE_ID, connectionId: 'stack', kind: 'launcher' };
+    expect(await t.call('servicesStart', ref)).toEqual({ ok: true, data: [] });
+    expect(t.servicesStub.start).toHaveBeenLastCalledWith(ref);
+    expect(await t.call('servicesStop', { ...ref, kind: 'bogus' })).toEqual({ ok: false, error: 'INVALID_REQUEST' });
+    t.servicesStub.start.mockRejectedValueOnce(
+      Object.assign(new Error('no docker'), { name: 'PackageServiceError', code: 'UNSUPPORTED' })
+    );
+    expect(await t.call('servicesStart', ref)).toEqual({ ok: false, error: 'UNSUPPORTED' });
+
+    const lines = Array.from({ length: 300 }, (_unused, index) => ({
+      stream: 'stdout' as const,
+      text: `${index}:${'x'.repeat(900)}`,
+      at: index,
+    }));
+    t.servicesStub.logs.mockReturnValueOnce(lines);
+    const result = await t.call('servicesLogs', { ...ref, serviceId: 'compose' });
+    const data = result.data as { stream: string; text: string; at: number }[];
+    expect(result.ok).toBe(true);
+    expect(data).toHaveLength(200);
+    expect(data[0]?.at).toBe(100);
+    expect(data.every((line) => line.text.length <= 500)).toBe(true);
+    expect(t.servicesStub.logs).toHaveBeenLastCalledWith(ref, 'compose');
+  });
+
+  it('refuses a log request with a path, an odd program id or a foreign sender, and touches nothing', async () => {
+    const t = await setup();
+    const ref = { packageId: PACKAGE_ID, connectionId: 'stack', serviceId: 'compose' };
+    for (const bad of [
+      { ...ref, serviceId: '../x' },
+      { ...ref, serviceId: '' },
+      { ...ref, path: 'C:/secret' },
+      { ...ref, packageId: 'Bad Id' },
+    ]) {
+      expect(await t.call('servicesLogs', bad)).toEqual({ ok: false, error: 'INVALID_REQUEST' });
+    }
+    expect(await t.call('servicesLogs', ref, BAD)).toEqual({ ok: false, error: 'DENIED' });
+    expect(await t.call('servicesStart', { packageId: PACKAGE_ID, connectionId: 'stack' }, BAD)).toEqual({
+      ok: false,
+      error: 'DENIED',
+    });
+    expect(t.servicesStub.logs).not.toHaveBeenCalled();
+    expect(t.servicesStub.start).not.toHaveBeenCalled();
+  });
+
 });

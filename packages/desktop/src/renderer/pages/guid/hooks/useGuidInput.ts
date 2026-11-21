@@ -24,6 +24,7 @@ export type GuidInputResult = {
   attachmentReferences: SemanticAttachmentReference[];
   attachmentQuickViewIds: Readonly<Record<string, string>>;
   workspaceQuickViewRequests: Readonly<Record<string, Readonly<{ sessionId: string; relativePath: string }>>>;
+      attachmentCaret: number;
   setAttachmentCaret: (caret: number) => void;
   removeAttachmentReference: (referenceId: string) => void;
   workspaceReferences: WorkspaceReferenceAttachment[];
@@ -73,7 +74,7 @@ export const useGuidInput = ({ locationState }: UseGuidInputOptions): GuidInputR
   const [workspaceQuickViewRequests, setWorkspaceQuickViewRequests] = useState<
     Readonly<Record<string, Readonly<{ sessionId: string; relativePath: string }>>>
   >({});
-  const [, setAttachmentCaret] = useState(0);
+      const [attachmentCaret, setAttachmentCaret] = useState(0);
   const attachmentCaretRef = useRef(0);
   const [workspaceReferences, setWorkspaceReferences] = useState<WorkspaceReferenceAttachment[]>([]);
   const [dir, setDir] = useState<string>('');
@@ -131,8 +132,17 @@ export const useGuidInput = ({ locationState }: UseGuidInputOptions): GuidInputR
     [insertSemanticReferencesAtCaret]
   );
 
-  const handleFilesPasted = useCallback(
+      const handleFilesPasted = useCallback(
     (pastedFiles: FileMetadata[]) => {
+      // Clipboard images are staged and admitted by Main. Preserve the opaque
+      // preview IDs alongside the file paths, just like native picker results.
+      setAttachmentQuickViewIds((previous) => {
+        const next = { ...previous };
+        for (const file of pastedFiles) {
+          if (file.attachmentId) next[file.path] = file.attachmentId;
+        }
+        return next;
+      });
       addFileReferences(pastedFiles.map((file) => file.path));
     },
     [addFileReferences]
@@ -252,7 +262,8 @@ export const useGuidInput = ({ locationState }: UseGuidInputOptions): GuidInputR
     setFiles,
     attachmentReferences,
     attachmentQuickViewIds,
-    workspaceQuickViewRequests,
+            workspaceQuickViewRequests,
+    attachmentCaret,
     setAttachmentCaret: setCurrentAttachmentCaret,
     removeAttachmentReference,
     workspaceReferences,

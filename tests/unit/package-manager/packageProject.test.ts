@@ -10,7 +10,8 @@ import { buildPackageProject } from '../../../scripts/package-apps/packageProjec
 
 import { loadPublishCatalog, mergePublishCatalog } from '../../../scripts/package-apps/publishCatalog';
 import {
-  assertPublicStoreVisibility,
+    assertPublicStoreVisibility,
+  assertPublicReleaseRepository,
   assertPublishCatalogUnchanged,
   assertStorePublisherAuthorized,
   computePublishCatalogIdentity,
@@ -397,7 +398,10 @@ describe('Store publish catalog safety', () => {
   it('rejects a private target and publishers that the authenticated repository writer does not own', () => {
     const publisherOwners = parseStorePublisherOwners(JSON.stringify({ 'com.example': 'release-bot' }));
 
-    expect(() => assertPublicStoreVisibility('private')).toThrow(/not supported/i);
+        expect(() => assertPublicStoreVisibility('private')).toThrow(/not supported/i);
+    expect(() => assertPublicReleaseRepository('private')).toThrow(/must be PUBLIC/i);
+    expect(() => assertPublicReleaseRepository('internal')).toThrow(/must be PUBLIC/i);
+    expect(() => assertPublicReleaseRepository('PUBLIC\n')).not.toThrow();
     expect(() =>
       assertStorePublisherAuthorized(
         { publisherId: 'com.example' },

@@ -6,7 +6,7 @@
 
 import { useAcpModelInfo } from '@/renderer/hooks/agent/useAcpModelInfo';
 import { useLayoutContext } from '@/renderer/hooks/context/LayoutContext';
-import { getModelDisplayLabel } from '@/renderer/utils/model/agentLogo';
+
 import { iconColors } from '@/renderer/styles/colors';
 import { Button, Dropdown, Menu, Tooltip } from '@arco-design/web-react';
 import { Brain, Down } from '@icon-park/react';
@@ -35,34 +35,22 @@ const AcpModelSelector: React.FC<{
   const isMobileHeaderCompact = Boolean(layout?.isMobile);
   const { model_info, canSwitch, selectModel } = useAcpModelInfo({ conversation_id, backend, initialModelId });
 
-  const defaultModelLabel = t('common.defaultModel');
-  const autoModelLabel = `${t('guid.hubHome.status.automatic', { defaultValue: 'Tự động (Auto)' })} (Laya Decision)`;
-  const isAutoModel =
-    model_info?.current_model_id === 'auto' || (!model_info?.current_model_id && initialModelId === 'auto');
-  const rawDisplayLabel = isAutoModel
-    ? autoModelLabel
-    : (model_info?.current_model_id &&
-        model_info.available_models.find((m) => m.id === model_info.current_model_id)?.label) ||
-      model_info?.current_model_label ||
-      model_info?.current_model_id ||
-      '';
-  const display_label = getModelDisplayLabel({
-    selected_value: model_info?.current_model_id,
-    selectedLabel: rawDisplayLabel,
-    defaultModelLabel,
-    fallbackLabel: t('conversation.welcome.useCliModel'),
-  });
+    // Display only native CLI model information. "Auto (Laya Decision)" is an
+  // app-level routing option, not a model universally supported by ACP agents.
+  const rawDisplayLabel =
+    (model_info?.current_model_id &&
+      model_info.available_models.find((m) => m.id === model_info.current_model_id)?.label) ||
+    model_info?.current_model_label ||
+    model_info?.current_model_id ||
+    '';
+    const display_label = rawDisplayLabel || t('conversation.welcome.useCliModel');
   const tooltipContent = display_label;
 
   const renderLogo = () => <Brain theme='outline' size='14' fill={iconColors.secondary} className='shrink-0' />;
 
   if (!model_info) {
-    const isAutoFallback = initialModelId === 'auto' || backend === 'tomny';
-    return (
-      <Tooltip
-        content={isAutoFallback ? autoModelLabel : t('conversation.welcome.modelSwitchNotSupported')}
-        position='top'
-      >
+            return (
+      <Tooltip content={t('conversation.welcome.modelSwitchNotSupported')} position='top'>
         <Button
           className='sendbox-model-btn header-model-btn agent-mode-compact-pill'
           shape='round'
@@ -71,10 +59,7 @@ const AcpModelSelector: React.FC<{
         >
           <span className='flex items-center gap-6px min-w-0 leading-none'>
             {renderLogo()}
-            {isAutoFallback && <div className='w-6px h-6px rounded-full shrink-0 bg-blue-500 mr-2px' />}
-            <MarqueePillLabel>
-              {isAutoFallback ? autoModelLabel : t('conversation.welcome.useCliModel')}
-            </MarqueePillLabel>
+                                    <MarqueePillLabel>{t('conversation.welcome.useCliModel')}</MarqueePillLabel>
           </span>
         </Button>
       </Tooltip>
@@ -106,13 +91,7 @@ const AcpModelSelector: React.FC<{
       // Desktop: leave default container so click events reach Menu.Item normally.
       {...(isMobileHeaderCompact ? { getPopupContainer: () => document.body } : {})}
       droplist={
-        <Menu selectedKeys={isAutoModel ? ['auto'] : [model_info.current_model_id || '']}>
-          <Menu.Item key='auto' className={isAutoModel ? 'bg-2!' : ''} onClick={() => selectModel('auto')}>
-            <div className='flex items-center gap-8px w-full font-medium'>
-              <div className='w-6px h-6px rounded-full shrink-0 bg-blue-500' />
-              <span>{autoModelLabel}</span>
-            </div>
-          </Menu.Item>
+                <Menu selectedKeys={model_info.current_model_id ? [model_info.current_model_id] : []}>
           {model_info.available_models.map((model) => (
             <Menu.Item
               key={model.id}

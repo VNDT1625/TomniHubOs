@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export type SessionDrawerTab = 'save' | 'context' | 'secret';
+export type SessionDrawerTab = 'save' | 'context' | 'secret' | 'plan';
 
 export type InitialContextPreviewData = {
   model?: string;

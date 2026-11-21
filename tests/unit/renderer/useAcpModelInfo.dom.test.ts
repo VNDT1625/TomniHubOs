@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IResponseMessage } from '@/common/adapter/ipcBridge';
 import type { AcpModelInfo } from '@/common/types/platform/acpTypes';
@@ -14,17 +14,23 @@ const {
   getModelInvokeMock,
   setModelInvokeMock,
   conversationUpdateInvokeMock,
-  configServiceSetMock,
+    configServiceSetMock,
+    messageErrorMock,
+  messageInfoMock,
   responseStreamHandlerRef,
 } = vi.hoisted(() => ({
   getModelInvokeMock: vi.fn(),
   setModelInvokeMock: vi.fn(),
   conversationUpdateInvokeMock: vi.fn(),
-  configServiceSetMock: vi.fn(),
+    configServiceSetMock: vi.fn(),
+    messageErrorMock: vi.fn(),
+  messageInfoMock: vi.fn(),
   responseStreamHandlerRef: {
     current: undefined as ((message: IResponseMessage) => void) | undefined,
   },
 }));
+
+vi.mock('@arco-design/web-react', () => ({ Message: { error: messageErrorMock, info: messageInfoMock } }));
 
 vi.mock('@/common', () => ({
   ipcBridge: {
@@ -143,6 +149,34 @@ describe('useAcpModelInfo', () => {
     });
   });
 
+    it('does not persist an ACP model switch that the connected CLI rejected', async () => {
+    getModelInvokeMock.mockResolvedValue({ model_info: buildModelInfo() });
+    setModelInvokeMock.mockRejectedValue(new Error('Unsupported CLI model'));
+
+    const { result } = renderHook(() =>
+      useAcpModelInfo({ conversation_id: 'conv-1', backend: 'claude' })
+    );
+    await waitFor(() => expect(result.current.canSwitch).toBe(true));
+
+    result.current.selectModel('opus-4');
+    await waitFor(() => expect(setModelInvokeMock).toHaveBeenCalledOnce());
+        await waitFor(() => expect(result.current.model_info?.current_model_id).toBe('sonnet-4'));
+    await waitFor(() => expect(messageErrorMock).toHaveBeenCalledOnce());
+    expect(configServiceSetMock).not.toHaveBeenCalled();
+    expect(conversationUpdateInvokeMock).not.toHaveBeenCalled();
+  });
+
+  it('does not send model IDs that the connected CLI did not advertise', async () => {
+    getModelInvokeMock.mockResolvedValue({ model_info: buildModelInfo() });
+    const { result } = renderHook(() => useAcpModelInfo({ conversation_id: 'conv-1', backend: 'claude' }));
+    await waitFor(() => expect(result.current.canSwitch).toBe(true));
+
+        act(() => result.current.selectModel('model-from-another-provider'));
+    expect(messageErrorMock).toHaveBeenCalledOnce();
+    expect(setModelInvokeMock).not.toHaveBeenCalled();
+    expect(conversationUpdateInvokeMock).not.toHaveBeenCalled();
+  });
+
   it('does not let initialModelId override backend current_model_id from acp_model_info stream', async () => {
     getModelInvokeMock.mockResolvedValue({ model_info: buildModelInfo({ current_model_id: 'opus-4' }) });
 
@@ -154,11 +188,13 @@ describe('useAcpModelInfo', () => {
       expect(responseStreamHandlerRef.current).toBeTypeOf('function');
     });
 
-    responseStreamHandlerRef.current?.({
-      type: 'acp_model_info',
-      conversation_id: 'conv-1',
-      data: buildModelInfo({ current_model_id: 'opus-4' }),
-    } as unknown as IResponseMessage);
+        act(() => {
+      responseStreamHandlerRef.current?.({
+        type: 'acp_model_info',
+        conversation_id: 'conv-1',
+        data: buildModelInfo({ current_model_id: 'opus-4' }),
+      } as unknown as IResponseMessage);
+    });
 
     await waitFor(() => {
       expect(result.current.model_info?.current_model_id).toBe('opus-4');

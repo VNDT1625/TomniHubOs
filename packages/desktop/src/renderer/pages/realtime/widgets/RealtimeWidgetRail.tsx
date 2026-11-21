@@ -5,6 +5,7 @@ import { Plus, Settings2, ChevronDown, ChevronRight, ArrowUp, ArrowDown, X, Rota
 import type { RealtimeCity, RealtimeSource } from '@/common/types/platform/realtimeContent';
 import { refreshRealtime, useRealtimeSource } from '../services/realtimeClient';
 import { weatherGroupOf } from '../services/weatherCodes';
+import { PackageRealtimeWidgets } from './PackageRealtimeWidgets';
 import {
   WIDGET_CATALOG,
   readWidgetSettings,
@@ -201,6 +202,7 @@ export const RealtimeWidgetRail: React.FC = () => {
           onMove={(step) => update(moveWidget(settings, id, step))}
         />
       ))}
+      <PackageRealtimeWidgets editing={editing} city={settings.city} />
       {settings.widgets.length === 0 && <p className='realtime-widget-empty'>{t('news.hub.custom.noWidgets')}</p>}
       {!editing && missing.length > 0 && (
         <button className='realtime-rail-add' type='button' onClick={() => setEditing(true)}>

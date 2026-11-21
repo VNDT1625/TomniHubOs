@@ -20,6 +20,9 @@ import useSWR from 'swr';
 import { useSettingsViewMode } from '../../settingsViewContext';
 import DevSettings from './DevSettings';
 import BackgroundServicesPanel from './BackgroundServicesPanel';
+import LocalVoicePanel from './LocalVoicePanel';
+import BlenderDataFolderPanel from './BlenderDataFolderPanel';
+import DefaultWorkspacePanel from './DefaultWorkspacePanel';
 import DirInputItem from './DirInputItem';
 import PreferenceRow from './PreferenceRow';
 import StorageCenter from './StorageCenter';
@@ -390,7 +393,10 @@ const SystemModalContent: React.FC = () => {
             </Form>
           </div>
 
-                    {isDesktop && <BackgroundServicesPanel />}
+          {isDesktop && <DefaultWorkspacePanel />}
+          {isDesktop && <BlenderDataFolderPanel />}
+          {isDesktop && <BackgroundServicesPanel />}
+          {isDesktop && <LocalVoicePanel />}
           <StorageCenter isDesktop={isDesktop} />
 
 

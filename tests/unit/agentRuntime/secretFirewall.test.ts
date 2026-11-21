@@ -3,6 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { redactSecretText } from '@process/agentRuntime/agentMesh/security';
 
 describe('Secret Firewall', () => {
+  it('stays linear on unterminated quoted fields with many backslashes', () => {
+    const input = `{"note": "${'\\'.repeat(60)}x`;
+    const started = Date.now();
+    expect(redactSecretText(input).redacted).toBe(false);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
   it('redacts dotenv assignments selected by high-confidence key names', () => {
     const plaintext = 'plain-secret-value';
     const result = redactSecretText(`export PAYMENTS_API_KEY="${plaintext}"\nSAFE_MODE=true`);

@@ -790,7 +790,7 @@ describe('remote package catalog', () => {
     const { entry, publicKey, privateKey } = signedEntry();
     const catalog = signedCatalog(entry, privateKey);
     const cachePath = path.join(root, 'catalog.json');
-    const pinnedCatalog = 'https://github.com/VNDT1625/OmniAgent/releases/download/tomni-store-v1/catalog.json';
+    const pinnedCatalog = 'https://github.com/VNDT1625/Tomny-Store/releases/download/tomni-store-v1/catalog.json';
     const initial = createRemotePackageCatalogLoader({
       url: pinnedCatalog,
       cachePath,
@@ -815,7 +815,7 @@ describe('remote package catalog', () => {
 
     const invalidFetch = vi.fn<typeof fetch>();
     const invalid = createRemotePackageCatalogLoader({
-      url: 'https://user:secret@github.com/VNDT1625/OmniAgent/releases/download/tomni-store-v1/catalog.json',
+      url: 'https://user:secret@github.com/VNDT1625/Tomny-Store/releases/download/tomni-store-v1/catalog.json',
       cachePath,
       fallbackCatalog: [],
       trustedKeys: { 'store-test': publicKey },
@@ -834,7 +834,7 @@ describe('remote package catalog', () => {
     forged.packages[0]!.artifactUrl = 'https://attacker.example/replaced.tomny';
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(forged), { status: 200 }));
     const load = createRemotePackageCatalogLoader({
-      url: 'https://github.com/VNDT1625/OmniAgent/releases/download/tomni-store-v1/catalog.json',
+      url: 'https://github.com/VNDT1625/Tomny-Store/releases/download/tomni-store-v1/catalog.json',
       cachePath: path.join(root, 'catalog.json'),
       fallbackCatalog: [],
       trustedKeys: { 'store-test': publicKey },
@@ -845,8 +845,51 @@ describe('remote package catalog', () => {
     await expect(load()).rejects.toThrow(/catalog signature/i);
     expect(fetcher).toHaveBeenCalledWith(
       expect.any(URL),
-      expect.objectContaining({ redirect: 'error', cache: 'no-store' })
+      expect.objectContaining({ redirect: 'manual', cache: 'no-store' })
     );
+  });
+
+    it('accepts only the pinned GitHub release to GitHub CDN catalog handoff before signature verification', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tomny-catalog-test-'));
+    roots.push(root);
+    const { entry, publicKey, privateKey } = signedEntry();
+    const catalog = signedCatalog(entry, privateKey);
+    const pinned = 'https://github.com/VNDT1625/Tomny-Store/releases/download/tomni-store-v1/catalog.json';
+    const cdn = 'https://release-assets.githubusercontent.com/github-production-release-asset/1/catalog?token=opaque';
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: cdn } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(catalog), { status: 200 }));
+    const load = createRemotePackageCatalogLoader({
+      url: pinned,
+      cachePath: path.join(root, 'catalog.json'),
+      fallbackCatalog: [],
+      trustedKeys: { 'store-test': publicKey },
+      fetcher,
+      isPackaged: true,
+    });
+    expect(await load()).toHaveLength(1);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls[1]?.[0].toString()).toBe(cdn);
+    expect(fetcher.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ redirect: 'error' }));
+  });
+
+  it('rejects a pinned GitHub catalog redirect to arbitrary destination before fetching it', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tomny-catalog-test-'));
+    roots.push(root);
+    const { publicKey } = signedEntry();
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, {
+      status: 302, headers: { location: 'https://attacker.example/catalog.json' },
+    }));
+    const load = createRemotePackageCatalogLoader({
+      url: 'https://github.com/VNDT1625/Tomny-Store/releases/download/tomni-store-v1/catalog.json',
+      cachePath: path.join(root, 'catalog.json'),
+      fallbackCatalog: [],
+      trustedKeys: { 'store-test': publicKey },
+      fetcher,
+      isPackaged: true,
+    });
+    await expect(load()).rejects.toThrow(/redirect was rejected/);
+    expect(fetcher).toHaveBeenCalledOnce();
   });
 
   it('rejects a redirect response even when a fetch implementation ignores redirect error mode', async () => {
@@ -857,7 +900,7 @@ describe('remote package catalog', () => {
     Object.defineProperty(response, 'redirected', { value: true });
     Object.defineProperty(response, 'url', { value: 'https://attacker.example/catalog.json' });
     const load = createRemotePackageCatalogLoader({
-      url: 'https://github.com/VNDT1625/OmniAgent/releases/download/tomni-store-v1/catalog.json',
+      url: 'https://github.com/VNDT1625/Tomny-Store/releases/download/tomni-store-v1/catalog.json',
       cachePath: path.join(root, 'catalog.json'),
       fallbackCatalog: [],
       trustedKeys: { 'store-test': publicKey },
@@ -1235,6 +1278,56 @@ describe('remote package catalog', () => {
     });
 
     expect((await load())[0]?.manifest.version).toBe('1.0.0');
+  });
+
+    it('accepts a remotely signed exact same-version fallback artifact and retains its download proof', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tomny-catalog-same-version-test-'));
+    roots.push(root);
+    const { entry, publicKey, privateKey } = signedEntry({
+      id: 'com.tomni.document-studio',
+      publisherId: 'com.tomni',
+    });
+    const fallbackEntry: PackageCatalogEntry = { ...entry, trust: 'signed-first-party' };
+    const signedRemoteEntry: PackageCatalogEntry = { ...entry, trust: 'signed-first-party' };
+    const loader = createRemotePackageCatalogLoader({
+      url: 'https://store.example/catalog.json',
+      cachePath: path.join(root, 'catalog-cache.json'),
+            fallbackCatalog: [fallbackEntry],
+      trustedKeys: { 'store-test': publicKey },
+      signingPolicies: { 'store-test': { publicKey, publisherId: 'com.tomni', trust: 'signed-first-party' } },
+      fetcher: vi.fn<typeof fetch>().mockResolvedValue(
+        new Response(JSON.stringify(signedCatalog(signedRemoteEntry, privateKey)), { status: 200 })
+      ),
+    });
+    const accepted = (await loader())[0]!;
+    expect(accepted).not.toBe(fallbackEntry);
+    expect(verifiedRemoteStoreArtifactBindingFor(accepted)?.artifactUrl).toBe(entry.artifactUrl);
+  });
+
+  it('does not grant download proof to a changed URL for a same-version fallback', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tomny-catalog-same-version-change-test-'));
+    roots.push(root);
+    const { entry, publicKey, privateKey } = signedEntry({
+      id: 'com.tomni.document-studio',
+      publisherId: 'com.tomni',
+    });
+    const fallbackEntry: PackageCatalogEntry = { ...entry, trust: 'signed-first-party' };
+    const changedUrlEntry: PackageCatalogEntry = {
+      ...entry,
+      artifactUrl: 'https://attacker.example/changed-1.0.0.tomny',
+    };
+    const loader = createRemotePackageCatalogLoader({
+      url: 'https://store.example/catalog.json',
+      cachePath: path.join(root, 'catalog-cache.json'),
+            fallbackCatalog: [fallbackEntry],
+      trustedKeys: { 'store-test': publicKey },
+      signingPolicies: { 'store-test': { publicKey, publisherId: 'com.tomni', trust: 'signed-first-party' } },
+      fetcher: vi.fn<typeof fetch>().mockResolvedValue(
+        new Response(JSON.stringify(signedCatalog(changedUrlEntry, privateKey)), { status: 200 })
+      ),
+    });
+    expect(await loader()).toEqual([fallbackEntry]);
+    expect(verifiedRemoteStoreArtifactBindingFor(fallbackEntry)).toBeUndefined();
   });
 
   it('lets a signed exact-artifact revocation override a same-version fallback without allowing replacement', async () => {

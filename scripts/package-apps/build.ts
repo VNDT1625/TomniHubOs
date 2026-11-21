@@ -23,7 +23,7 @@ import { loadPackageSigningKey, type PackageSigningKey } from './signing';
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const OUTPUT_ROOT = path.resolve(process.env.TOMNI_PACKAGE_OUTPUT_ROOT ?? path.join(REPO_ROOT, 'store-artifacts'));
 const BUILD_ROOT = path.join(OUTPUT_ROOT, '.package-build');
-const RELEASE_BASE_URL = 'https://github.com/VNDT1625/tomni-hub-agent-os/releases/download/tomni-store-v1';
+const RELEASE_BASE_URL = 'https://github.com/VNDT1625/Tomny-Store/releases/download/tomni-store-v1';
 /** First-party apps track the desktop release line, which starts at the clean 0.0.0 baseline. */
 const FIRST_PARTY_ENGINE_RANGE = '>=0.0.0';
 
@@ -141,7 +141,7 @@ const definitions: PackageDefinition[] = [
     ],
   },
   {
-    id: 'com.tomni.company',
+            id: 'com.tomni.company',
     entry: 'packages/package-apps/company/src/renderer/company/CompanyPage.tsx',
     name: 'Company',
     description: 'A signed multi-agent company workspace installed as a package.',
@@ -162,7 +162,7 @@ const definitions: PackageDefinition[] = [
     ],
   },
   {
-    id: 'com.tomni.knowledge',
+            id: 'com.tomni.knowledge',
     entry: 'packages/package-apps/knowledge/src/renderer/knowledge/RealtimeKnowledgePage.tsx',
     name: 'Knowledge',
     description: 'A signed realtime knowledge inspector installed as a package.',
@@ -184,7 +184,7 @@ const definitions: PackageDefinition[] = [
   },
 
   {
-    id: 'com.tomni.pet',
+            id: 'com.tomni.pet',
     entry: 'packages/package-apps/pet/src/renderer/PetPage.tsx',
     name: 'Pet',
     description: 'A signed desktop companion controls package.',
@@ -220,7 +220,7 @@ const definitions: PackageDefinition[] = [
     ],
   },
   {
-    id: 'com.tomni.design-studio',
+            id: 'com.tomni.design-studio',
     entry: 'packages/package-apps/design/src/renderer/index.tsx',
     runtimeEntry: 'packages/package-apps/design/src/process/viuMcpProcess.ts',
     runtimeOutput: 'runtime/design-viu-v1.cjs',
@@ -373,7 +373,7 @@ const definitions: PackageDefinition[] = [
     ],
   },
   {
-    id: 'com.tomni.studio',
+            id: 'com.tomni.studio',
     entry: 'packages/desktop/src/renderer/package-apps/studio.tsx',
     name: 'Studio',
     description: 'A production suite for documents, UI design, media creation and automation.',
@@ -689,7 +689,8 @@ const buildPackage = async (
       signature: { ...unsignedManifest.artifact!.signature, value: signature },
     },
   };
-  const artifactFormat = definition.artifactFormat ?? 'json-bundle';
+    // Production assets are portable .tomny ZIPs. Keep legacy JSON dev fixtures unchanged.
+  const artifactFormat = signingKey.production ? 'tomny-zip' : (definition.artifactFormat ?? 'json-bundle');
   const artifactName = artifactNameFor(manifest, signingKey.production, artifactFormat);
   if (artifactFormat === 'tomny-zip') {
     const archive = new JSZip();

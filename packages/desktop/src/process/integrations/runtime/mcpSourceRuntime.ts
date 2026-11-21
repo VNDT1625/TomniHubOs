@@ -4,6 +4,13 @@
  * Setup is performed once for each exact package version/recipe, never during check or describe.
  * A source folder is copied to a writable runtime folder first, and setup and the server run only there, so the
  * signed package folder is never written (setup output rule, see artifactSecurity SETUP_OUTPUT_RULE_VERSION).
+ *
+ * A connector (`connection.connector` present, signed package only, checked by the host) is stricter: it runs a node
+ * script and nothing else, with no `cwd` and no setup. The whole `source/` folder is hashed from the sealed package
+ * (a link, junction, odd entry or missing folder refuses), that digest becomes part of the copy's identity, the copy
+ * is hashed again right after it is made and before every reuse, and nothing but a byte-identical copy ever runs
+ * (docs/platform/blender-full-control-design.md T3). `node_modules` is copied like any other folder, because it is
+ * covered by the digest too.
  */
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -14,6 +21,7 @@ import { promisify } from 'node:util';
 import type { IMcpServerTransportStdio } from '@/common/config/storage';
 import { minimalBaseEnv } from '@process/integrations/runtime/repoProcessNodePorts';
 import { resolveCwdInsidePackage } from '@process/integrations/runtime/repoProcessCwd';
+import { hashDirectoryTree, hashPackageDirectory } from '../connections/hosts/exec/sourceTree';
 import type { ConnectionOf, HostContext } from '../connections/core/types';
 
 const execute = promisify(execFile);
@@ -23,6 +31,8 @@ type SourceMcp = ConnectionOf<'mcp'> & {
   cwd?: string;
   setup?: string[][];
 };
+/** A connector is a connection that declares connector metadata; the host has already required a signed package. */
+const isConnector = (connection: SourceMcp): boolean => (connection as { connector?: unknown }).connector !== undefined;
 const NODE_SCRIPT = /\.(?:mjs|cjs|js)$/iu;
 const PY_SCRIPT = /\.py$/iu;
 
@@ -141,12 +151,12 @@ const PACKAGE_ID_SEGMENT = /^[a-z0-9][a-z0-9._-]*$/u;
  * Copies a source folder of a sealed package into a writable runtime folder. Symbolic links are refused, and a
  * `node_modules` directly under the folder is never copied: setup rebuilds it in the copy (setup output rule).
  */
-const copySourceTree = async (from: string, to: string): Promise<void> => {
+const copySourceTree = async (from: string, to: string, keepNodeModules = false): Promise<void> => {
   let copied = 0;
   const visit = async (source: string, target: string, top: boolean): Promise<void> => {
     await mkdir(target, { recursive: true });
     for (const entry of await readdir(source, { withFileTypes: true })) {
-      if (top && entry.name === 'node_modules') continue;
+      if (top && !keepNodeModules && entry.name === 'node_modules') continue;
       if (entry.isSymbolicLink()) throw new Error('The MCP source folder contains a symbolic link.');
       const sourcePath = path.join(source, entry.name);
       const targetPath = path.join(target, entry.name);
@@ -199,10 +209,20 @@ export const createSourceMcpRuntime = (deps: SourceMcpRuntimeDeps): SourceMcpRun
     }
     return { cwd, args };
   };
+  /** Digest of the sealed `source/` folder of a connector; refuses anything but a node script with no cwd or setup. */
+  const verifiedConnectorTree = async (context: HostContext, connection: SourceMcp): Promise<string> => {
+    if (connection.command !== 'node' || connection.cwd !== undefined || (connection.setup?.length ?? 0) > 0) {
+      throw new Error('A connector may only run a node script from source/, with no working folder or setup.');
+    }
+    const tree = await hashPackageDirectory(context.packageDirectory, 'source');
+    if (tree.ok === false) throw new Error(tree.reason);
+    return tree.digest;
+  };
   const check = async (context: HostContext, connection: SourceMcp) => {
     try {
       if (!['node', 'python', 'bun'].includes(connection.command))
         return { ok: false as const, reason: 'Unsupported source interpreter.' };
+      if (isConnector(connection)) await verifiedConnectorTree(context, connection);
       await resolveEntry(context, connection);
       if ((connection.setup?.length ?? 0) > MAX_SETUP_COMMANDS) throw new Error('Too many setup steps.');
       for (const argv of connection.setup ?? []) programOf(argv, nodeExecutable);
@@ -215,7 +235,15 @@ export const createSourceMcpRuntime = (deps: SourceMcpRuntimeDeps): SourceMcpRun
    * Makes the runnable copy of the source folder (once per recipe), runs the approved setup inside that copy, and
    * records the marker only after both succeed. A copy that is missing or unmarked is rebuilt from the sealed folder.
    */
-  const ensureRuntime = (root: string, marker: string, digest: string, source: string, connection: SourceMcp) => {
+  const ensureRuntime = (
+    root: string,
+    marker: string,
+    digest: string,
+    source: string,
+    connection: SourceMcp,
+    /** Digest of the sealed folder when the server is a connector: the copy must equal it, byte for byte. */
+    expectedTree?: string
+  ) => {
     const pending = building.get(root);
     if (pending) return pending;
     const build = (async (): Promise<void> => {
@@ -225,9 +253,21 @@ export const createSourceMcpRuntime = (deps: SourceMcpRuntimeDeps): SourceMcpRun
       } catch {
         ready = false;
       }
+      if (ready && expectedTree !== undefined) {
+        // A copy that was edited after it was made (or no longer matches the sealed folder) is rebuilt, never run.
+        const copy = await hashDirectoryTree(root);
+        ready = copy.ok && copy.digest === expectedTree;
+      }
       if (ready) return;
       await rm(root, { recursive: true, force: true });
-      await copySourceTree(source, root);
+      await copySourceTree(source, root, expectedTree !== undefined);
+      if (expectedTree !== undefined) {
+        const copy = await hashDirectoryTree(root);
+        if (!copy.ok || copy.digest !== expectedTree) {
+          await rm(root, { recursive: true, force: true });
+          throw new Error('The MCP source folder changed while it was copied.');
+        }
+      }
       for (const argv of connection.setup ?? []) {
         const program = programOf(argv, nodeExecutable);
         const env = minimalBaseEnv();
@@ -246,6 +286,8 @@ export const createSourceMcpRuntime = (deps: SourceMcpRuntimeDeps): SourceMcpRun
   };
   const prepare = async (context: HostContext, connection: SourceMcp): Promise<IMcpServerTransportStdio> => {
     if (!PACKAGE_ID_SEGMENT.test(context.packageId)) throw new Error('The MCP source package id is not safe.');
+    // A connector's whole sealed folder is hashed first; the digest names the copy and is checked again after copying.
+    const sealedTree = isConnector(connection) ? await verifiedConnectorTree(context, connection) : undefined;
     // `source` is the sealed folder, checked by resolveEntry; the server runs only from the copy made below.
     const { cwd: sealedCwd, args: sealedArgs } = await resolveEntry(context, connection);
     const recipe = JSON.stringify({
@@ -255,11 +297,12 @@ export const createSourceMcpRuntime = (deps: SourceMcpRuntimeDeps): SourceMcpRun
       setup: connection.setup ?? [],
       args: connection.args,
       command: connection.command,
+      ...(sealedTree === undefined ? {} : { tree: sealedTree }),
     });
     const digest = createHash('sha256').update(recipe).digest('hex');
     const root = path.join(deps.runtimeDirectory, context.packageId, digest);
     const marker = path.join(deps.markerDirectory, digest + '.done');
-    await ensureRuntime(root, marker, digest, sealedCwd, connection);
+    await ensureRuntime(root, marker, digest, sealedCwd, connection, sealedTree);
     const index = entryArgIndex(connection);
     const args = [...sealedArgs];
     if (index !== undefined) {

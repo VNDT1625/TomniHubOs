@@ -1,5 +1,55 @@
 {
-  "pipeline": {
+  "securityConfirm": {
+    "title": "보내기 전에 확인",
+    "reason": {
+      "financial_transfer": "메시지에 은행 또는 결제 정보가 있습니다.",
+      "secret_egress_third_party": "메시지의 비밀 값이 외부 서비스로 전송됩니다.",
+      "destructive_action": "메시지가 삭제 또는 되돌릴 수 없는 작업을 요청합니다.",
+      "injection_paraphrase": "메시지가 어시스턴트의 지시를 무시하도록 시도할 수 있습니다."
+    },
+    "hint": "실제 값은 여기에 표시되지 않습니다. 가려진 내용만 보입니다.",
+    "previewLabel": "보낼 메시지",
+    "selectHint": "메시지에서 글자를 선택해 비밀로 가릴 부분을 더 추가할 수 있습니다.",
+    "markSelection": "선택 부분을 비밀로 가리기",
+    "invalidSelection": "이 부분은 가릴 수 없습니다. 일반 텍스트만 선택하세요.",
+    "pendingChip": "추가 부분 {{index}}",
+    "removePending": "추가 부분 {{index}} 제거",
+    "secretChip": "{{label}} · {{type}}",
+    "choice": {
+      "sendMasked": "가린 내용 보내기",
+      "editSpans": "추가 부분을 가리고 보내기",
+      "cancel": "보내기 취소"
+    },
+    "close": "닫기",
+    "type": {
+      "password": "비밀번호",
+      "api_key": "API 키",
+      "token": "토큰",
+      "bank_account": "계좌번호",
+      "id_number": "신분증 번호",
+      "phone": "전화번호",
+      "private_key": "개인 키",
+      "connection_string": "연결 문자열",
+      "other": "기타"
+    },
+    "errors": {
+      "denied": "이 창에서는 메시지를 확인할 수 없습니다. 메시지가 전송되지 않았습니다.",
+      "invalidRequest": "잘못된 선택입니다. 다시 시도하세요.",
+      "noPending": "확인 시간이 지났거나 이미 처리되었습니다. 메시지가 전송되지 않았습니다.",
+      "reviewFailed": "가린 내용을 다시 검사할 수 없습니다. 메시지가 전송되지 않았습니다.",
+      "resumeFailed": "확인 후 전송에 실패했습니다. 내용이 입력창으로 돌아왔습니다.",
+      "pendingOther": "이전 메시지가 아직 확인을 기다리고 있습니다.",
+      "unavailable": "확인할 메시지를 찾을 수 없습니다. 메시지가 전송되지 않았습니다."
+    },
+    "expired": "5분 동안 선택이 없어 메시지가 취소되었습니다. 내용은 입력창에 남아 있습니다."
+  },
+  "securityNotice": {
+    "masked": "{{count}}개 부분 가림 · 보기 또는 편집",
+    "lowEntropy": "코드의 짧은 값 {{count}}개는 그대로 두었습니다",
+    "dropped": "확인할 수 없는 문맥 일부를 제외했습니다"
+  },
+  
+"pipeline": {
     "title": "채팅 파이프라인",
     "button": "파이프라인",
     "buttonTooltip": "채팅 파이프라인: 활성 단계 {{count}}개",
@@ -611,6 +661,23 @@
     "skillCount": "{{count}}개 스킬",
     "viewSkill": "보기",
     "back": "뒤로",
+    "addConnector": "커넥터 추가",
+    "addFilesOrPhotos": "파일 또는 사진 추가",
+
+    "characterLabel": "캐릭터",
+    "characterNone": "캐릭터 사용 안 함",
+    "characterCreate": "캐릭터 만들기",
+    "characterEmpty": "아직 캐릭터가 없습니다",
+    "addFolder": "폴더 추가",
+    "browsePlugins": "플러그인 둘러보기",
+    "connectors": "커넥터",
+    "connectorsEmpty": "아직 커넥터가 없습니다",
+    "manageConnectors": "커넥터 관리",
+    "managePlugins": "플러그인 관리",
+    "pluginNoItems": "이 플러그인에는 스킬, 훅, 커넥터가 없습니다",
+    "pluginSwitch": "플러그인 켜기/끄기",
+    "pluginsEmpty": "설치된 플러그인이 없습니다",
+    "slashCommands": "슬래시 명령",
     "skillSourcePackage": "패키지: {{name}}",
     "skillSourceStandalone": "사용자 추가 또는 기본 제공",
     "skillDocNotFound": "이 스킬 파일은 더 이상 사용할 수 없습니다.",

@@ -6,7 +6,7 @@
 
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AcpCoreAdapter, parseAcpCommands } from '@process/experimentalCore/adapters/acpCoreAdapter';
+import { AcpCoreAdapter, acpHandshakeTimeoutMs, acpSessionMcpServers, parseAcpCommands } from '@process/experimentalCore/adapters/acpCoreAdapter';
 import { evaluateAcpCompatibility } from '@process/experimentalCore/adapters/acpCompatibility';
 import type { CoreAdapterEvent, CoreRunInput, DetectedCoreTarget } from '@process/experimentalCore/adapters';
 import { CORE_ADAPTER_DEFINITIONS, detectCoreTargets } from '@process/experimentalCore/coreRegistry';
@@ -50,6 +50,88 @@ afterEach(async () => {
 });
 
 describe('declared ACP target acceptance', () => {
+  it('allows slow OpenClaw Gateway-backed ACP startup without delaying other ACP agents', () => {
+    expect(acpHandshakeTimeoutMs({ id: 'openclaw' })).toBe(45_000);
+    expect(acpHandshakeTimeoutMs({ id: 'opencode' })).toBe(15_000);
+    expect(acpHandshakeTimeoutMs({ id: 'claude' })).toBe(15_000);
+  });
+
+
+    it('runs OpenClaw ACP against a bridge rejecting session MCP while leaving other ACP behavior unchanged', async () => {
+    const openclawDefinition = acpDefinitions.find((entry) => entry.id === 'openclaw');
+    expect(openclawDefinition).toBeDefined();
+    const adapter = createAdapter();
+    const events: CoreAdapterEvent[] = [];
+    const target = fixtureTarget(openclawDefinition!, 'reject-session-mcp');
+    await expect(adapter.run({
+      ...runInput(target, events),
+      mcpServers: [{ name: 'tomny-mcp', transport: 'stdio', command: 'fake-mcp' }],
+    })).resolves.toBeUndefined();
+    expect(events.some((event) => event.type === 'delta' && event.text.includes('Fake response'))).toBe(true);
+  });
+
+  it('omits per-session MCP servers for OpenClaw ACP but preserves them for other ACP backends', () => {
+    const openclawDefinition = acpDefinitions.find((entry) => entry.id === 'openclaw');
+    const opencodeDefinition = acpDefinitions.find((entry) => entry.id === 'opencode');
+    expect(openclawDefinition).toBeDefined();
+    expect(opencodeDefinition).toBeDefined();
+    const mcpServers = [{ name: 'local-tools', transport: 'stdio' as const, command: 'fixture-mcp' }];
+    const openclaw = { ...runInput(fixtureTarget(openclawDefinition!), []), mcpServers };
+    const opencode = { ...runInput(fixtureTarget(opencodeDefinition!), []), mcpServers };
+    expect(acpSessionMcpServers(openclaw)).toEqual([]);
+    expect(acpSessionMcpServers(opencode)).toEqual([expect.objectContaining({ name: 'local-tools', command: 'fixture-mcp' })]);
+  });
+
+    it.runIf(process.env.TOMNY_REAL_OPENCODE_MODEL_SMOKE === '1')(
+    'probes installed OpenCode models through its actual ACP handshake without prompting',
+    async () => {
+      const target = (await detectCoreTargets(undefined, acpDefinitions.filter((item) => item.id === 'opencode')))[0];
+      expect(target?.available).toBe(true);
+      const adapter = createAdapter();
+      const models = await Promise.race([
+        adapter.listModels(target, process.cwd()),
+        new Promise<never>((_resolve, reject) =>
+          setTimeout(() => reject(new Error('OpenCode native ACP handshake timed out')), 12_000)
+        ),
+      ]);
+      console.info('[Real OpenCode ACP models]', JSON.stringify(models.slice(0, 16)));
+            expect(models.length).toBeGreaterThan(0);
+      expect(models.every((model) => model.modelId.length > 0)).toBe(true);
+    },
+    16_000
+  );
+      it('refreshes native ACP model catalog instead of using its cached result', async () => {
+    const adapter = createAdapter();
+    const target = fixtureTarget(acpDefinitions[0], 'config-model');
+    const first = await adapter.listModels(target, process.cwd());
+    const fresh = await adapter.listModels(target, process.cwd(), true);
+    expect(first).toEqual(fresh);
+    expect(fresh).toHaveLength(2);
+  });
+
+  it('reads stable ACP model config options and switches using session/set_config_option', async () => {
+    const adapter = createAdapter();
+    const target = fixtureTarget(acpDefinitions[0], 'config-model');
+    const discovered = await adapter.listModels(target, process.cwd());
+    expect(discovered).toEqual([
+      { key: 'fake-model-1', modelId: 'fake-model-1', label: 'Fake Model', isDefault: true },
+      { key: 'fake-model-2', modelId: 'fake-model-2', label: 'Fake Alternate', isDefault: false },
+    ]);
+    const events: CoreAdapterEvent[] = [];
+    await expect(adapter.run({ ...runInput(target, events), modelKey: 'fake-model-2' })).resolves.toBeUndefined();
+    expect(events.some((event) => event.type === 'delta' && event.text.includes('Fake response'))).toBe(true);
+  });
+
+  it('rejects unsupported values via ACP stable model config without using provider default', async () => {
+    const adapter = createAdapter();
+    const target = fixtureTarget(acpDefinitions[0], 'config-model');
+    const events: CoreAdapterEvent[] = [];
+    await expect(adapter.run({ ...runInput(target, events), modelKey: 'invalid-model' })).rejects.toThrow(
+      /CLI model is not configured or cannot be selected/u
+    );
+    expect(events.some((event) => event.type === 'delta' && event.text.includes('Fake response'))).toBe(false);
+  });
+
   it.runIf(process.env.TOMNY_REAL_ACP_SMOKE === '1')('probes installed ACP CLIs without issuing a model prompt', async () => {
     const adapter = createAdapter();
     const definitions = acpDefinitions.filter((item) => ['claude', 'gemini', 'opencode'].includes(item.id));
@@ -323,6 +405,36 @@ describe('declared ACP target acceptance', () => {
         .join('')
     ).toContain('Fake response to: hello fixture');
   });
+
+    it('reports an explicit model-switch failure instead of using the CLI default', async () => {
+    const adapter = createAdapter();
+    const target = fixtureTarget(acpDefinitions[0], 'reject-model');
+    const events: CoreAdapterEvent[] = [];
+
+    await expect(adapter.run({ ...runInput(target, events), modelKey: 'invalid-model' })).rejects.toThrow(
+      /CLI model is not configured or cannot be selected/u
+    );
+    expect(events.some((event) => event.type === 'delta' && event.text.includes('Fake response'))).toBe(false);
+    expect(events.some((event) => event.type === 'status' && event.text.includes('Retry'))).toBe(false);
+  });
+
+    it('treats a missing CLI credential as a terminal authentication error without retry', async () => {
+    const adapter = createAdapter();
+    const target = fixtureTarget(acpDefinitions[0], 'auth-required');
+    const events: CoreAdapterEvent[] = [];
+
+    await expect(adapter.run(runInput(target, events))).rejects.toThrow(/not configured/u);
+    expect(events.some((event) => event.type === 'status' && event.text.includes('Retry'))).toBe(false);
+  });
+
+  it('ends a persistently failing ACP turn instead of retrying indefinitely', async () => {
+    const adapter = createAdapter();
+    const target = fixtureTarget(acpDefinitions[0], 'always-retry');
+    const events: CoreAdapterEvent[] = [];
+
+    await expect(adapter.run(runInput(target, events))).rejects.toThrow(/server busy status 503/u);
+    expect(events.filter((event) => event.type === 'status' && event.text.includes('Retry'))).toHaveLength(2);
+  }, 15_000);
 
   it('accepts a capability-degraded ACP agent while exposing no guessed model', async () => {
     const adapter = createAdapter();

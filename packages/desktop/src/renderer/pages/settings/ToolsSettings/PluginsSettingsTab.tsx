@@ -14,6 +14,7 @@ import ToolsModalContent from '@/renderer/components/settings/SettingsModal/cont
 import SkillDocumentModal from '@/renderer/components/skills/SkillDocumentModal';
 import { isPackageListingInstalled } from '@/renderer/pages/hub/installedPackageApps';
 import { packageClient } from '@/renderer/pages/hub/packageClient';
+import { requestPackagePermissionUpdateConsent } from '@/renderer/pages/hub/StoreProductDetail/permissionConsent';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMcpServers } from '@/renderer/hooks/mcp';
@@ -22,6 +23,9 @@ import ExternalMcpGatewaySettings from './ExternalMcpGatewaySettings';
 import {
   CapabilityKindExplainer,
   HubPluginCard,
+  NeedsDownloadPluginCard,
+  QuarantinedPluginCard,
+  quarantineReasonKey,
   HubServerRow,
   matchesHubFilter,
   matchesHubQuery,
@@ -29,6 +33,10 @@ import {
   type HubPluginSkill,
   type HubTab,
 } from './CapabilityKindUi';
+
+/** Only plugin packages (an agent capsule with MCP servers, skills and hooks) belong in the plugin hub. */
+const isHubPlugin = (item: PackageListing): boolean =>
+  (item.installedManifest ?? item.manifest).type === 'agent-capsule';
 
 /** The skill fields the hub reads from the skill listing. */
 type HubSkill = { name: string; description?: string; source?: string; packageId?: string };
@@ -61,6 +69,8 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
   const [viewing, setViewing] = useState<{ name: string; packageId: string } | undefined>(undefined);
   const [revision, setRevision] = useState(0);
   const [packages, setPackages] = useState<PackageListing[]>([]);
+  /** Installed packages Tomny stopped (quarantined, a failed install, or files missing): listed, never enabled. */
+  const [unhealthy, setUnhealthy] = useState<PackageListing[]>([]);
   const [connectionsByPackage, setConnectionsByPackage] = useState<Record<string, PackageConnectionView[]>>({});
   const [skills, setSkills] = useState<HubSkill[]>([]);
   const [externalOpen, setExternalOpen] = useState(openExternal);
@@ -88,8 +98,15 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
   useEffect(() => {
     let cancelled = false;
     const load = async (): Promise<void> => {
-      const items = await packageClient.list({ installedOnly: true }).catch((): PackageListing[] => []);
-      const installed = items.filter((item) => isPackageListingInstalled(item));
+      const items = await packageClient
+        .list({ installedOnly: true, includeUnhealthy: true })
+        .catch((): PackageListing[] => []);
+      // Apps (for example Calculator and IDE) have their own launcher entries; only plugins are listed here.
+      const plugins = items.filter((item) => isHubPlugin(item));
+      const installed = plugins.filter((item) => isPackageListingInstalled(item));
+      const broken = plugins.filter(
+        (item) => item.state === 'quarantined' || item.state === 'failed' || item.state === 'needs-download'
+      );
       const [entries, listed] = await Promise.all([
         Promise.all(
           installed.map(async (item) => {
@@ -102,12 +119,14 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
       ]);
       if (cancelled) return;
       setPackages(installed);
+      setUnhealthy(broken);
       setConnectionsByPackage(Object.fromEntries(entries));
       setSkills(listed);
     };
     void load().catch(() => {
       if (!cancelled) {
         setPackages([]);
+        setUnhealthy([]);
         setConnectionsByPackage({});
         setSkills([]);
       }
@@ -174,6 +193,24 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
   };
 
   /** Removes a plugin after the person confirms. Main does the removal; the hub then reloads. */
+  /** Downloads a Store package again with the same permission consent and install call as the Store page. */
+  const redownloadPlugin = async (packageId: string): Promise<void> => {
+    setPendingKey('pkg:' + packageId);
+    try {
+      const permissionConsentId = await requestPackagePermissionUpdateConsent(packageId, t);
+      if (permissionConsentId === null) return;
+      await (permissionConsentId
+        ? packageClient.install(packageId, permissionConsentId)
+        : packageClient.install(packageId));
+      window.dispatchEvent(new CustomEvent('tomni-packages-changed'));
+    } catch (error) {
+      Message.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPendingKey(undefined);
+      setRevision((value) => value + 1);
+    }
+  };
+
   const removePlugin = (packageId: string, name: string): void => {
     Modal.confirm({
       title: t('settings.capabilitiesTab.removeConfirmTitle'),
@@ -221,7 +258,7 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
   };
   const tabCounts: Record<HubTab, number> = {
     available: builtinServers.length,
-    installed: packages.length,
+    installed: packages.length + unhealthy.length,
     custom: customServers.length,
   };
 
@@ -246,12 +283,42 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
   };
 
   const renderInstalled = (): React.ReactNode => {
-    if (packages.length === 0)
+    const visibleBroken = unhealthy.filter((item) => {
+      const manifest = item.installedManifest ?? item.manifest;
+      return matchesHubQuery(query, [manifest.name, manifest.description]) && matchesHubFilter(false, filter);
+    });
+    if (packages.length === 0 && unhealthy.length === 0)
       return <div className='capability-empty'>{t('settings.capabilitiesTab.packagesEmpty')}</div>;
-    if (visiblePackages.length === 0)
+    if (visiblePackages.length === 0 && visibleBroken.length === 0)
       return <div className='capability-empty'>{t('settings.capabilitiesTab.hubNoMatch')}</div>;
     return (
       <ul className='plugin-hub-list' data-testid='plugin-package-list'>
+        {visibleBroken.map((item) => {
+          const manifest = item.installedManifest ?? item.manifest;
+          if (item.state === 'needs-download') {
+            return (
+              <NeedsDownloadPluginCard
+                key={'needs-download-' + manifest.id}
+                packageId={manifest.id}
+                name={manifest.name}
+                description={manifest.description}
+                pending={pendingKey === 'pkg:' + manifest.id}
+                onDownload={() => void redownloadPlugin(manifest.id)}
+                onRemove={() => removePlugin(manifest.id, manifest.name)}
+              />
+            );
+          }
+          return (
+            <QuarantinedPluginCard
+              key={`broken-${manifest.id}`}
+              packageId={manifest.id}
+              name={manifest.name}
+              description={manifest.description}
+              reason={quarantineReasonKey(item.state === 'failed' ? 'failed' : 'quarantined', item.lastError)}
+              onRemove={() => removePlugin(manifest.id, manifest.name)}
+            />
+          );
+        })}
         {visiblePackages.map((item) => {
           const manifest = item.installedManifest ?? item.manifest;
           const connections = connectionsOf(manifest.id);

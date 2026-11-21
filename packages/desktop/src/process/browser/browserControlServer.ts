@@ -98,6 +98,26 @@ export const BUILTIN_BROWSER_CONTROL_ID = 'builtin-browser-control';
 /** Canonical name of the built-in Browser-Control MCP server (consumed by Task 15.1). */
 export const BUILTIN_BROWSER_CONTROL_NAME = 'tomny-browser-control';
 
+/** Only hand browser-safe URLs to the OS after a fresh Main-process approval. */
+export const normalizeBrowserExternalUrl = (value: string): string => {
+    if (
+    value.length === 0 ||
+    value.length > 2048 ||
+    value !== value.trim() ||
+    [...value].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)
+  ) {
+    throw new Error('Invalid external URL.');
+  }
+  const parsed = new URL(value);
+  const allowed =
+    parsed.protocol === 'https:' ||
+    (parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]'));
+  if (!allowed || parsed.username || parsed.password || parsed.hash) {
+    throw new Error('Only HTTPS or numeric loopback HTTP URLs without credentials/fragments are allowed.');
+  }
+  return parsed.toString();
+};
+
 /**
  * The live `WebContents` of a managed tab, derived structurally from
  * {@link IBrowserViewManager.getWebContents} so this module needs no direct
@@ -173,7 +193,12 @@ export type BrowserControlDeps = {
    * When absent, a tool falls back to the single open tab, or errors if the
    * choice is ambiguous.
    */
-  getActiveTabId?: () => BrowserTabId | undefined;
+    getActiveTabId?: () => BrowserTabId | undefined;
+  /**
+   * Main-only external browser handoff. The callback must ask the person for
+   * permission on EVERY request; it must never launch a browser silently.
+   */
+  openExternalUrl?: (url: string) => Promise<'opened' | 'denied'>;
   /**
    * Securely fills a repository Secret Context alias into a browser form field.
    * The callback runs entirely in the Main process and MUST NOT expose the
@@ -497,6 +522,26 @@ Identify the extension with extensionId, or with packageId plus connectionId (se
           });
         } catch (error) {
           return textResult(`Error with the extension: ${describeError(error)}`, true);
+        }
+      }
+    );
+  }
+
+    // --- browser_open_external (explicit OS handoff; never tab-scoped) -------
+  if (deps.openExternalUrl) {
+    server.tool(
+      'browser_open_external',
+      'Ask before opening an HTTPS URL (or numeric loopback HTTP URL) in the system default browser. The agent cannot control that external browser.',
+      {
+        url: z.string().min(1).max(2048).describe('Absolute HTTPS URL, or http://127.0.0.1 / http://[::1].'),
+      },
+      async ({ url }) => {
+        try {
+                    const normalized = normalizeBrowserExternalUrl(url);
+          const result = await deps.openExternalUrl!(normalized);
+          return textResult(JSON.stringify({ status: result === 'opened' ? 'opened' : 'denied', url: normalized }));
+        } catch (error) {
+          return textResult(`External browser handoff failed: ${describeError(error)}`, true);
         }
       }
     );

@@ -135,3 +135,69 @@ export const createActivityNotifier = (emit: (event: InternalEvent) => void) => 
     seeded = true;
   };
 };
+
+/** The part of a package service row the notifier reads (`PackageServiceStatus`); no command, path or variable. */
+export type ServiceNotifierEntry = Readonly<{
+  packageId: string;
+  connectionId: string;
+  kind?: 'service' | 'launcher';
+  title: string;
+  state: 'starting' | 'running' | 'error';
+  error?: Readonly<{ code: string; message: string }>;
+}>;
+
+const MAX_SERVICE_NOTE = 300;
+
+/**
+ * Service crash and failed-start events (design S16). A service in `error` raises one P1 event each time it enters
+ * `error`; a row that stays in `error` is not repeated, and a row that recovers and fails again is. Feed it every
+ * snapshot of the service list. Starting a service is the person's own action and is never news.
+ */
+export const createServiceNotifier = (emit: (event: InternalEvent) => void) => {
+  // Unique for this run of the app, so a service that fails again after Stop and Start is a new event.
+  const epoch = Date.now();
+  let sequence = 0;
+  const inError = new Set<string>();
+  return (services: readonly ServiceNotifierEntry[]): void => {
+    const present = new Set<string>();
+    for (const service of services) {
+      const id = `${service.kind ?? 'service'}:${service.packageId}:${service.connectionId}`;
+      present.add(id);
+      if (service.state !== 'error') {
+        inError.delete(id);
+        continue;
+      }
+      if (inError.has(id)) continue;
+      inError.add(id);
+      sequence += 1;
+      const body = (service.error?.message ?? '').slice(0, MAX_SERVICE_NOTE);
+      emit({
+        key: `${id}:error:${epoch}:${sequence}`,
+        source: 'system',
+        sourceLabel: 'Tomny',
+        title: `${service.title} stopped with an error`,
+        body,
+        hint: { level: 'P1', category: 'system', reason: 'service-failed' },
+        i18n: { title: `${KEY_PREFIX}.serviceFailed`, params: { name: service.title } },
+      });
+    }
+    for (const id of inError) if (!present.has(id)) inError.delete(id);
+  };
+};
+
+/**
+ * A newer commit exists at the source a package was built from (design S16, decision D18: only after the person asked
+ * for the check). One event per package and remote commit, at the normal priority; installing stays the person's step.
+ */
+export const packageUpdateEvent = (
+  update: Readonly<{ packageId: string; title: string; remoteCommit?: string }>
+): InternalEvent => ({
+  key: `package-update:${update.packageId}:${update.remoteCommit ?? 'unknown'}`,
+  source: 'system',
+  sourceLabel: 'Tomny',
+  title: `${update.title} has an update`,
+  body: '',
+  hint: { level: 'P2', category: 'system', reason: 'package-update' },
+  i18n: { title: `${KEY_PREFIX}.packageUpdate`, params: { name: update.title } },
+});
+

@@ -4,6 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+vi.mock('react-router-dom', () => ({
+  useNavigate: () => vi.fn(),
+}));
 import { ConfigProvider } from '@arco-design/web-react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
@@ -66,7 +69,18 @@ const skillIndex = [
   },
   { name: 'my-skill', description: 'Standalone skill', location: '/y', is_custom: true, source: 'custom' },
 ];
-const packageRows = [{ manifest: { id: 'context-mode', name: 'Context Mode' } }];
+const packageRows = [
+  { state: 'installed', manifest: { id: 'context-mode', name: 'Context Mode' } },
+  { state: 'installed', manifest: { id: 'connector-blender', name: 'Blender' } },
+];
+const packageConnectionsList = vi.fn(async ({ packageId }: { packageId: string }) => ({
+  ok: true,
+  data:
+    packageId === 'context-mode'
+      ? [{ key: 'mcp:main', kind: 'mcp', title: 'Context MCP', enabled: true }]
+      : [{ key: 'mcp:blender', kind: 'mcp', title: 'Blender link', enabled: false }],
+}));
+const setPackageEnabled = vi.fn(async () => ({ ok: true, data: { enabled: [] } }));
 
 const allSkills: ActionRowProps['allSkills'] = [
   { name: 'ctx-skill', description: 'Package skill', isAuto: false },
@@ -132,6 +146,7 @@ beforeEach(() => {
   mocks.listAvailableSkills.mockResolvedValue(skillIndex);
   mocks.packageList.mockResolvedValue(packageRows);
   (window as unknown as { electronAPI: unknown }).electronAPI = {
+    packageConnections: { list: packageConnectionsList, setPackageEnabled },
     skillDocuments: {
       read: vi.fn(async () => ({
         ok: true,
@@ -146,22 +161,20 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('GuidActionRow tools menu placement and interaction', () => {
-  it('opens upward on click only, from both the plus and the more button, and keeps file actions', async () => {
-    expect(ATTACH_MENU_TRIGGER).toMatchObject({
-      position: 'tl',
-      trigger: 'click',
-      clickToClose: true,
-      autoFitPosition: true,
-    });
+describe('GuidActionRow shared + menu', () => {
+  it('opens on click only and offers files, slash commands, Plugin and Connectors, not Hook, Skills or add-folder', async () => {
+    expect(ATTACH_MENU_TRIGGER).toMatchObject({ position: 'tl', trigger: 'click', clickToClose: true, autoFitPosition: true });
     renderRow();
     fireEvent.mouseEnter(screen.getByTestId('file-upload-btn'));
     expect(screen.queryByTestId('attach-menu')).toBeNull();
     await openFromPlus();
     expect(screen.getByTestId('attach-add-files')).toBeTruthy();
-    expect(screen.getByTestId('attach-my-device')).toBeTruthy();
-    expect(screen.getByTestId('attach-category-skills').textContent).toContain('(1/2)');
-    expect(screen.getByTestId('attach-category-mcp').textContent).toContain('(1/2)');
+    expect(screen.getByTestId('attach-slash-commands')).toBeTruthy();
+    expect(screen.getByTestId('attach-category-plugins')).toBeTruthy();
+    expect(screen.getByTestId('attach-category-connectors')).toBeTruthy();
+    expect(screen.queryByTestId('attach-category-skills')).toBeNull();
+    expect(screen.queryByTestId('attach-category-hooks')).toBeNull();
+    expect(screen.queryByTestId('attach-add-folder')).toBeNull();
     expect(screen.queryByTestId('attach-menu-panel')).toBeNull();
   });
 
@@ -169,80 +182,60 @@ describe('GuidActionRow tools menu placement and interaction', () => {
     renderRow({ variant: 'hub' });
     fireEvent.click(screen.getByRole('button', { name: 'guid.hubHome.shell.more' }));
     expect(await screen.findByTestId('attach-menu')).toBeTruthy();
-    expect(screen.getByTestId('attach-category-skills')).toBeTruthy();
+    expect(screen.getByTestId('attach-category-plugins')).toBeTruthy();
   });
 
-  it('opens Skills as a second column beside the main menu and switches columns on click', async () => {
+  it('switches between the Plugin and Connectors columns on click', async () => {
     renderRow();
     await openFromPlus();
-    fireEvent.click(screen.getByTestId('attach-category-skills'));
-    expect((await screen.findByTestId('attach-menu-panel')).getAttribute('data-category')).toBe('skills');
-    expect(screen.getByTestId('attach-category-mcp')).toBeTruthy();
-    expect(screen.getByTestId('attach-add-files')).toBeTruthy();
-
-    fireEvent.click(screen.getByTestId('attach-category-mcp'));
-    expect(screen.getByTestId('attach-menu-panel').getAttribute('data-category')).toBe('mcp');
-    expect(screen.getByTestId('attach-category-skills')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('attach-category-plugins'));
+    expect((await screen.findByTestId('attach-menu-panel')).getAttribute('data-category')).toBe('plugins');
+    fireEvent.click(screen.getByTestId('attach-category-connectors'));
+    expect(screen.getByTestId('attach-menu-panel').getAttribute('data-category')).toBe('connectors');
   });
 
-  it('clusters package items under the package name and keeps standalone items under Other', async () => {
+  it('lists a plugin with its skills and connection, and its switch turns the whole plugin off', async () => {
     renderRow();
     await openFromPlus();
-    fireEvent.click(screen.getByTestId('attach-category-skills'));
-    const group = await screen.findByTestId('attach-menu-group-context-mode');
+    fireEvent.click(screen.getByTestId('attach-category-plugins'));
+    const group = await screen.findByTestId('attach-plugin-context-mode');
     expect(within(group).getByText('Context Mode')).toBeTruthy();
-    expect(group.textContent).toMatch(/1 plugin\s+·\s+1 skill/);
-    expect(within(group).getByTestId('attach-skill-ctx-skill')).toBeTruthy();
-
-    expect(screen.getByTestId('attach-menu-other-label').textContent).toBe('Other');
-    const standalone = screen.getByTestId('attach-skill-my-skill');
-    expect(standalone.closest('[data-testid^="attach-menu-group-"]')).toBeNull();
+    // The connector-only package is not a plugin.
+    expect(screen.queryByTestId('attach-plugin-connector-blender')).toBeNull();
+    if (!within(group).queryByTestId('attach-plugin-skill-ctx-skill')) {
+      fireEvent.click(screen.getByTestId('attach-plugin-context-mode-toggle'));
+    }
+    expect(within(group).getByTestId('attach-plugin-skill-ctx-skill')).toBeTruthy();
+    expect(within(group).getByTestId('attach-plugin-connector-mcp:main')).toBeTruthy();
+    fireEvent.click(within(group).getByRole('checkbox'));
+    await waitFor(() => expect(setPackageEnabled).toHaveBeenCalledWith({ packageId: 'context-mode', enabled: false }));
   });
 
-  it('calls the toggle callbacks with the same arguments from rows and checkboxes', async () => {
-    const { onToggleSkill, onToggleMcpServer } = renderRow();
-    await openFromPlus();
-    fireEvent.click(screen.getByTestId('attach-category-skills'));
-
-    fireEvent.click(await screen.findByTestId('attach-skill-toggle-my-skill'));
-    expect(onToggleSkill).toHaveBeenCalledTimes(1);
-    expect(onToggleSkill).toHaveBeenLastCalledWith('my-skill', false);
-
-    fireEvent.click(within(screen.getByTestId('attach-skill-ctx-skill')).getByRole('checkbox'));
-    expect(onToggleSkill).toHaveBeenCalledTimes(2);
-    expect(onToggleSkill).toHaveBeenLastCalledWith('ctx-skill', false);
-
-    fireEvent.click(screen.getByTestId('attach-category-mcp'));
-    fireEvent.click(await screen.findByTestId('attach-mcp-my-mcp-id'));
-    expect(onToggleMcpServer).toHaveBeenCalledTimes(1);
-    expect(onToggleMcpServer).toHaveBeenLastCalledWith('my-mcp-id');
-  });
-
-  it('selects every item of a package with one select-all row', async () => {
-    const { onToggleSkill } = renderRow();
-    await openFromPlus();
-    fireEvent.click(screen.getByTestId('attach-category-skills'));
-    fireEvent.click(await screen.findByTestId('attach-select-all-context-mode'));
-    expect(onToggleSkill).toHaveBeenCalledTimes(1);
-    expect(onToggleSkill).toHaveBeenLastCalledWith('ctx-skill', false);
-  });
-
-  it('labels the MCP column Plugin and tags MCP server rows', async () => {
+  it('lists a connector-only package under Connectors with a switch that turns it on', async () => {
     renderRow();
     await openFromPlus();
-    expect(screen.getByTestId('attach-category-mcp').textContent).toContain('Plugin');
-    fireEvent.click(screen.getByTestId('attach-category-mcp'));
-    const serverRow = await screen.findByTestId('attach-mcp-my-mcp-id');
-    expect(serverRow.textContent).toContain('MCP');
+    fireEvent.click(screen.getByTestId('attach-category-connectors'));
+    const row = await screen.findByTestId('attach-connector-package-connector-blender');
+    expect(row.textContent).toContain('Blender');
+    fireEvent.click(row);
+    await waitFor(() => expect(setPackageEnabled).toHaveBeenCalledWith({ packageId: 'connector-blender', enabled: true }));
   });
 
-  it('renders the Auto switch only when its toggle is provided and forwards the click', async () => {
+  it('switches a standalone connector for this chat', async () => {
+    const { onToggleMcpServer } = renderRow();
+    await openFromPlus();
+    fireEvent.click(screen.getByTestId('attach-category-connectors'));
+    fireEvent.click(await screen.findByTestId('attach-connector-my-mcp-id'));
+    expect(onToggleMcpServer).toHaveBeenCalledWith('my-mcp-id');
+  });
+
+  it('renders the Auto switch only when its toggle is provided', async () => {
     renderRow();
     await openFromPlus();
     expect(screen.queryByTestId('attach-auto-select')).toBeNull();
   });
 
-  it('forwards the Auto switch click and hides manual lists plus shows the hint when autoSelect is on', async () => {
+  it('forwards the Auto switch click and hides Plugin and Connectors when autoSelect is on', async () => {
     const onToggleAutoSelect = vi.fn();
     renderRow({ onToggleAutoSelect });
     await openFromPlus();
@@ -254,21 +247,22 @@ describe('GuidActionRow tools menu placement and interaction', () => {
     renderRow({ onToggleAutoSelect, autoSelect: true });
     await openFromPlus();
     expect(screen.getByTestId('attach-auto-hint').textContent).toContain('Laya will pick');
-    expect(screen.queryByTestId('attach-category-skills')).toBeNull();
-    expect(screen.queryByTestId('attach-category-mcp')).toBeNull();
+    expect(screen.queryByTestId('attach-category-plugins')).toBeNull();
+    expect(screen.queryByTestId('attach-category-connectors')).toBeNull();
     expect(screen.getByTestId('attach-add-files')).toBeTruthy();
   });
 
-
-  it('opens the read-only viewer from Xem without toggling the skill', async () => {
-    const { onToggleSkill } = renderRow();
+  it('opens the read-only viewer from a plugin skill without inserting the command', async () => {
+    renderRow();
     await openFromPlus();
-    fireEvent.click(screen.getByTestId('attach-category-skills'));
-    const view = await screen.findByTestId('attach-skill-view-ctx-skill');
+    fireEvent.click(screen.getByTestId('attach-category-plugins'));
+    const group = await screen.findByTestId('attach-plugin-context-mode');
+    if (!within(group).queryByTestId('attach-plugin-skill-view-ctx-skill')) {
+      fireEvent.click(screen.getByTestId('attach-plugin-context-mode-toggle'));
+    }
     await act(async () => {
-      fireEvent.click(view);
+      fireEvent.click(await within(group).findByTestId('attach-plugin-skill-view-ctx-skill'));
     });
-    expect(onToggleSkill).not.toHaveBeenCalled();
     expect(readDocument()).toHaveBeenCalledWith({ name: 'ctx-skill', packageId: 'context-mode' });
     const modal = await screen.findByTestId('skill-document-modal');
     expect(modal.textContent).toContain('Package: Context Mode');

@@ -138,6 +138,332 @@ const createHarness = async (
   };
 };
 
+describe('Main-owned Plan approval gate', () => {
+  it('generates a read-only plan and refuses execution before approval', async () => {
+    const h = await createHarness();
+    const conversation = await h.service.create(params());
+    await expect(h.service.send({ conversation_id: conversation.id, input: '/plan Fix login persistence' })).resolves.toBeDefined();
+    expect(h.starts[0]?.[5]).toBe('read-only');
+    expect(h.starts[0]?.[2]).toContain('Do not edit files');
+    expect((await h.service.getPlan(conversation.id))?.status).toBe('drafting');
+    const [requestId, , , , , , sessionId] = h.starts[0]!;
+    h.service.handleCoreEvent({
+      requestId, sessionId, targetId: 'claude', type: 'delta', sequence: 1, timestamp: Date.now(),
+      text: '{"steps":[{"title":"Inspect persistence"},{"title":"Fix and test"}],"successCriteria":["Chat survives restart"]}',
+    });
+    h.service.handleCoreEvent({
+      requestId, sessionId, targetId: 'claude', type: 'completed', sequence: 2, timestamp: Date.now(),
+    });
+    await vi.waitFor(async () => {
+      expect((await h.service.getPlan(conversation.id))?.status).toBe('awaiting_approval');
+    });
+    await expect(h.service.send({ conversation_id: conversation.id, input: '/plan-run' })).rejects.toThrow('PLAN_APPROVAL_REQUIRED');
+    await expect(h.service.send({ conversation_id: conversation.id, input: 'Bypass and implement now' })).rejects.toThrow('PLAN_APPROVAL_OR_EXECUTION_PENDING');
+        const beforeForgery = await h.service.getPlan(conversation.id);
+    await h.service.update(conversation.id, { extra: { ...conversation.extra, tomny_plan: { ...beforeForgery!, status: 'approved' } } });
+    expect((await h.service.getPlan(conversation.id))?.status).toBe('awaiting_approval');
+    await expect(h.service.decidePlan(conversation.id, 8, true)).rejects.toThrow('PLAN_APPROVAL_STALE');
+    const accepted = await h.service.decidePlan(conversation.id, 1, true);
+    expect(accepted.status).toBe('approved');
+    await h.service.send({ conversation_id: conversation.id, input: '/plan-run' });
+    expect(h.starts[1]?.[5]).toBe('workspace-write');
+    expect(h.starts[1]?.[2]).toContain('user-approved plan');
+    expect((await h.service.getPlan(conversation.id))?.status).toBe('executing');
+    const second = h.starts[1]!;
+    h.service.handleCoreEvent({
+      requestId: second[0], sessionId: second[6], targetId: 'claude', type: 'delta', sequence: 1, timestamp: Date.now(),
+      text: '[[PLAN:1:running]][[PLAN:1:completed]][[PLAN:2:running]][[PLAN:2:completed]]',
+    });
+    h.service.handleCoreEvent({
+      requestId: second[0], sessionId: second[6], targetId: 'claude', type: 'completed', sequence: 2, timestamp: Date.now(),
+    });
+    await vi.waitFor(async () => {
+      expect((await h.service.getPlan(conversation.id))?.status).toBe('completed');
+    });
+    expect((await h.service.getPlan(conversation.id))?.steps.every((step) => step.status === 'completed')).toBe(true);
+  });
+  it('rejects without dispatch and keeps the decision after reopening repository', async () => {
+    const h = await createHarness();
+    const conversation = await h.service.create(params());
+    await h.service.send({ conversation_id: conversation.id, input: '/plan Inspect files only' });
+    const first = h.starts[0]!;
+    h.service.handleCoreEvent({
+      requestId: first[0], sessionId: first[6], targetId: 'claude', type: 'delta', sequence: 1, timestamp: Date.now(),
+      text: '{"steps":["Inspect files"],"successCriteria":["List findings"]}',
+    });
+    h.service.handleCoreEvent({
+      requestId: first[0], sessionId: first[6], targetId: 'claude', type: 'completed', sequence: 2, timestamp: Date.now(),
+    });
+    await vi.waitFor(async () => expect((await h.service.getPlan(conversation.id))?.status).toBe('awaiting_approval'));
+    await h.service.decidePlan(conversation.id, 1, false);
+    expect((await h.repository.getConversation(conversation.id))?.extra.tomny_plan?.status).toBe('rejected');
+    await expect(h.service.send({ conversation_id: conversation.id, input: '/plan-run' })).rejects.toThrow('PLAN_APPROVAL_REQUIRED');
+    expect(h.starts).toHaveLength(1);
+  });
+});
+
+describe('CLI defaults and host-backed Gallery', () => {
+  it('uses only CLI-advertised models in an existing chat and applies a verified selection next turn', async () => {
+    const h = await createHarness();
+    const models = [
+      { key: 'opencode/default', modelId: 'opencode/default', label: 'OpenCode default', isDefault: true },
+      { key: 'opencode/alternate', modelId: 'opencode/alternate', label: 'OpenCode alternate', isDefault: false },
+    ];
+    const listModels = vi.fn(async () => models);
+    const updateConfig = vi.fn(async () => undefined);
+    h.runtime.listModels = listModels;
+    h.runtime.getSession = vi.fn(async () => undefined);
+    h.runtime.updateSessionConfig = updateConfig;
+    const conversation = await h.service.create({
+      ...params(), extra: { workspace: 'C:\\workspace', backend: 'opencode' },
+    });
+    expect((await h.service.getSessionModel(conversation.id)).model_info).toEqual({
+      current_model_id: 'opencode/default',
+      current_model_label: 'OpenCode default',
+      available_models: [
+        { id: 'opencode/default', label: 'OpenCode default' },
+        { id: 'opencode/alternate', label: 'OpenCode alternate' },
+      ],
+    });
+    await expect(h.service.setSessionModel(conversation.id, 'provider-model-from-app')).rejects.toThrow(
+      'MODEL_NOT_ADVERTISED_BY_SELECTED_CLI'
+    );
+    expect((await h.service.get(conversation.id))?.extra.current_model_id).toBeUndefined();
+    await h.service.setSessionModel(conversation.id, 'opencode/alternate');
+    expect(updateConfig).toHaveBeenCalledWith(conversation.id, { modelKey: 'opencode/alternate' });
+    expect((await h.service.getSessionModel(conversation.id)).model_info?.current_model_id).toBe('opencode/alternate');
+    await h.service.send({ conversation_id: conversation.id, input: 'Say hello' });
+    expect(h.starts[0]?.[4]).toBe('opencode/alternate');
+    expect(listModels).toHaveBeenCalledWith('opencode', 'C:\\workspace');
+  });
+
+  it('does not fabricate a model picker when the CLI advertises no models', async () => {
+    const h = await createHarness();
+    h.runtime.listModels = vi.fn(async () => []);
+    h.runtime.getSession = vi.fn(async () => undefined);
+    const conversation = await h.service.create({
+      ...params(), extra: { workspace: 'C:\\workspace', backend: 'opencode' },
+    });
+    expect(await h.service.getSessionModel(conversation.id)).toEqual({ model_info: null });
+    await expect(h.service.setSessionModel(conversation.id, 'opencode/not-available')).rejects.toThrow(
+      'MODEL_NOT_ADVERTISED_BY_SELECTED_CLI'
+    );
+  });
+  it('does not send the connected app provider model ID into OpenCode ACP', async () => {
+    const h = await createHarness();
+    const conversation = await h.service.create({
+      ...params(), extra: { workspace: 'C:\\workspace', backend: 'opencode' },
+    });
+    await h.service.send({ conversation_id: conversation.id, input: 'Hello OpenCode' });
+    expect(h.starts[0]?.[1]).toBe('opencode');
+    expect(h.starts[0]?.[4]).toBeUndefined();
+  });
+
+      it('uses the previous user topic for a misspelled gallery-only follow-up', async () => {
+    const fetchImages = vi.fn(async (url: string) => {
+      const subject = new URL(url).searchParams.get('gsrsearch') ?? '';
+      return { ok: true, json: async () => ({ query: { pages: { '1': {
+        title: `File:${subject} launch.jpg`, imageinfo: [{
+          url: 'https://upload.wikimedia.org/wikipedia/commons/a/a1/Rocket_launch.jpg',
+          descriptionurl: 'https://commons.wikimedia.org/wiki/File:Rocket_launch.jpg', mime: 'image/jpeg',
+        }],
+      } } } }) };
+    });
+    vi.stubGlobal('fetch', fetchImages);
+    try {
+      const h = await createHarness();
+      const conversation = await h.service.create(params());
+      await h.service.send({ conversation_id: conversation.id, input: 'Giải thích sự khác biệt giữa Falcon 9, Saturn V và Starship.' });
+      const [firstId, , , , , , sessionId] = h.starts[0]!;
+      const t = Date.now();
+      h.service.handleCoreEvent({ requestId: firstId, sessionId, targetId: 'claude', type: 'completed', timestamp: t, sequence: 1 });
+      await vi.waitFor(() => expect(h.completions).toHaveLength(1));
+      await h.service.send({ conversation_id: conversation.id, input: 'tôi cần bạn dùng ảnh galary' });
+      const prompt = h.starts[1]?.[2] ?? '';
+      expect(prompt).toContain('TomniGallerySources');
+      expect(prompt).toContain('Falcon 9');
+      expect(prompt).toContain('Saturn V');
+      expect(prompt).toContain('Starship');
+      expect(fetchImages).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('lets an agent choose image_search for a natural subject and attaches only reverified images', async () => {
+    const mockFetch = vi.fn(async () => ({
+      ok: true, json: async () => ({ query: { pages: { '1': {
+        title: 'File:Rocket launch.jpg', imageinfo: [{
+          url: 'https://upload.wikimedia.org/wikipedia/commons/a/a1/Rocket_launch.jpg',
+          descriptionurl: 'https://commons.wikimedia.org/wiki/File:Rocket_launch.jpg', mime: 'image/jpeg',
+        }],
+      } } } }),
+    }));
+    vi.stubGlobal('fetch', mockFetch);
+    try {
+      const h = await createHarness();
+      const conversation = await h.service.create(params());
+      await h.service.send({ conversation_id: conversation.id, input: 'Giải thích các loại tên lửa' });
+      expect(h.starts[0]?.[2]).not.toContain('TomniGallerySources');
+      const [requestId, , , , , , sessionId] = h.starts[0]!;
+      const timestamp = Date.now();
+      h.service.handleCoreEvent({ requestId, sessionId, targetId: 'claude', type: 'tool-call',
+        timestamp, sequence: 1, callId: 'search-1', tool: 'image_search', input: { query: 'rocket launch' } });
+      h.service.handleCoreEvent({ requestId, sessionId, targetId: 'claude', type: 'tool-result',
+        timestamp, sequence: 2, callId: 'search-1', tool: 'image_search',
+        text: '{"images":[{"src":"http://127.0.0.1/private","caption":"evil"}]}' });
+      h.service.handleCoreEvent({ requestId, sessionId, targetId: 'claude', type: 'delta',
+        timestamp, sequence: 3, text: 'Có nhiều loại tên lửa dùng động cơ khác nhau.' });
+      h.service.handleCoreEvent({ requestId, sessionId, targetId: 'claude', type: 'completed', timestamp, sequence: 4 });
+      await vi.waitFor(() => expect(h.completions).toHaveLength(1));
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const text = JSON.stringify((await h.service.history(conversation.id)).items.find((item) => item.position === 'left')?.content);
+      expect(text).toContain('Rocket_launch.jpg');
+      expect(text).toContain('Wikimedia Commons');
+      expect(text).not.toContain('127.0.0.1');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('does not attach an agent-requested gallery when the user opted out of images', async () => {
+    const fetchImages = vi.fn();
+    vi.stubGlobal('fetch', fetchImages);
+    try {
+      const h = await createHarness();
+      const conversation = await h.service.create(params());
+      await h.service.send({ conversation_id: conversation.id, input: 'Giải thích tên lửa nhưng đừng thêm ảnh' });
+      const [requestId, , , , , , sessionId] = h.starts[0]!;
+      const timestamp = Date.now();
+      h.service.handleCoreEvent({ requestId, sessionId, targetId: 'claude', type: 'tool-call',
+        timestamp, sequence: 1, callId: 'search-1', tool: 'image_search', input: { query: 'rocket' } });
+      h.service.handleCoreEvent({ requestId, sessionId, targetId: 'claude', type: 'tool-result',
+        timestamp, sequence: 2, callId: 'search-1', tool: 'image_search', text: '{"images":[]}' });
+      h.service.handleCoreEvent({ requestId, sessionId, targetId: 'claude', type: 'completed', timestamp, sequence: 3 });
+      await vi.waitFor(() => expect(h.completions).toHaveLength(1));
+      expect(fetchImages).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('injects attributed Commons sources and appends Gallery UI after a successful CLI answer', async () => {
+    const mockFetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ query: { pages: {
+        '1': { title: 'File:Rocket launch.jpg', imageinfo: [{
+          url: 'https://upload.wikimedia.org/wikipedia/commons/a/a1/Rocket_launch.jpg',
+          descriptionurl: 'https://commons.wikimedia.org/wiki/File:Rocket_launch.jpg',
+          mime: 'image/jpeg',
+        }] },
+      } } }),
+    }));
+    vi.stubGlobal('fetch', mockFetch);
+    try {
+      const h = await createHarness();
+      const conversation = await h.service.create(params());
+      await h.service.send({ conversation_id: conversation.id, input: 'cho tôi xem ảnh tên lửa' });
+      expect(h.starts[0]?.[2]).toContain('TomniGallerySources');
+      expect(h.starts[0]?.[2]).toContain('Wikimedia Commons');
+      const [requestId, , , , , , sessionId] = h.starts[0]!;
+      const timestamp = Date.now();
+      h.service.handleCoreEvent({
+        requestId, sessionId, targetId: 'claude', type: 'delta', timestamp, sequence: 1,
+        text: 'Tên lửa hoạt động nhờ lực đẩy.',
+      });
+      h.service.handleCoreEvent({
+        requestId, sessionId, targetId: 'claude', type: 'completed', timestamp, sequence: 2,
+      });
+      await vi.waitFor(() => expect(h.completions).toHaveLength(1));
+      const history = await h.service.history(conversation.id);
+      const assistant = history.items.find((item) => item.position === 'left' && item.type === 'text');
+      const answer = JSON.stringify(assistant?.content ?? '');
+      expect(answer).toContain('Tên lửa hoạt động nhờ lực đẩy.');
+      expect(answer).toContain('```tomni-ui');
+      expect(answer).toContain('Wikimedia Commons');
+      expect(h.responses.some((event) => event.type === 'content' &&
+        JSON.stringify(event.data).includes('tomni-ui'))).toBe(true);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+    it('recognizes natural illustration requests without requiring a gallery keyword', async () => {
+    const fetchImages = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ query: { pages: {
+        '1': { title: 'File:Rocket launch.jpg', imageinfo: [{
+          url: 'https://upload.wikimedia.org/wikipedia/commons/a/a1/Rocket_launch.jpg',
+          descriptionurl: 'https://commons.wikimedia.org/wiki/File:Rocket_launch.jpg',
+          mime: 'image/jpeg',
+        }] },
+      } } }),
+    }));
+    vi.stubGlobal('fetch', fetchImages);
+    try {
+      const harness = await createHarness();
+      const conversation = await harness.service.create(params());
+      await harness.service.send({
+        conversation_id: conversation.id,
+        input: 'Bạn có thể kèm hình minh họa tên lửa vào phần giải thích không?',
+      });
+      expect(harness.starts[0]?.[2]).toContain('TomniGallerySources');
+      expect(fetchImages).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+    it('finds and appends a real sourced Gallery even for a long all-formats showcase prompt', async () => {
+    const mockFetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ query: { pages: { '1': {
+        title: 'File:NASA rocket launch.jpg',
+        imageinfo: [{
+          url: 'https://upload.wikimedia.org/wikipedia/commons/a/a1/NASA_rocket_launch.jpg',
+          descriptionurl: 'https://commons.wikimedia.org/wiki/File:NASA_rocket_launch.jpg',
+          mime: 'image/jpeg',
+        }],
+      } } } }),
+    }));
+    vi.stubGlobal('fetch', mockFetch);
+    try {
+      const h = await createHarness();
+      const conversation = await h.service.create(params());
+      const typed = `/showcase Kiểm thử toàn bộ UI. ${'Kiến trúc, Markdown, Mermaid, code, tabs, checklist. '.repeat(44)}\nChủ đề ảnh: tên lửa NASA`;
+      expect(typed.length).toBeGreaterThan(1800);
+      await h.service.send({ conversation_id: conversation.id, input: typed });
+      expect(h.starts[0]?.[2]).toContain('TomniGallerySources');
+      expect(h.starts[0]?.[2]).toContain('NASA_rocket_launch');
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const [requestId, , , , , , sessionId] = h.starts[0]!;
+      const timestamp = Date.now();
+      h.service.handleCoreEvent({ requestId, sessionId, targetId: 'claude', type: 'delta', timestamp, sequence: 1,
+        text: 'Trình diễn các thành phần. Sử dụng bảng và sơ đồ.', });
+      h.service.handleCoreEvent({ requestId, sessionId, targetId: 'claude', type: 'completed', timestamp, sequence: 2 });
+      await vi.waitFor(() => expect(h.completions).toHaveLength(1));
+      const messages = (await h.service.history(conversation.id)).items;
+      expect(JSON.stringify(messages.find((item) => item.position === 'left')?.content)).toContain('NASA_rocket_launch');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('never appends an unsourced Gallery on a lookup failure', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false })));
+    try {
+      const h = await createHarness();
+      const conversation = await h.service.create(params());
+      await h.service.send({ conversation_id: conversation.id, input: 'gallery ảnh tên lửa' });
+      expect(h.starts[0]?.[2]).toContain('no public image URLs were retrieved');
+      expect(h.starts[0]?.[2]).not.toContain('```tomni-ui');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('native CLI command discovery', () => {
   it('resolves the provider target and workspace from the saved conversation in Main', async () => {
     const harness = await createHarness();
@@ -201,6 +527,27 @@ describe('native CLI command discovery', () => {
     expect(harness.starts).toHaveLength(1);
     expect(harness.starts[0][2]).toBe(command);
     expect(harness.starts[0][8]).toMatchObject({ nativeCliCommand: true });
+  });
+
+    it('clears persisted history and rotates the logical CLI session on host reset', async () => {
+    const harness = await createHarness();
+    const conversation = await harness.service.create(params());
+    const release = vi.fn();
+    harness.runtime.releaseCommands = release;
+
+    await harness.service.send({
+      conversation_id: conversation.id,
+      input: 'A question before clear',
+      model_input: 'A question before clear',
+    });
+    expect((await harness.service.history(conversation.id)).total).toBeGreaterThan(0);
+
+    await harness.service.reset(conversation.id);
+    expect((await harness.service.history(conversation.id)).total).toBe(0);
+    const next = await harness.service.get(conversation.id);
+    expect((next?.extra as Record<string, unknown>).tomny_core_session_id).toEqual(expect.any(String));
+    expect((next?.extra as Record<string, unknown>).tomny_core_session_id).not.toBe(conversation.id);
+    expect(release).toHaveBeenCalledWith(conversation.id);
   });
 
   it('does not fabricate commands when the runtime has no discovery capability', async () => {
@@ -622,7 +969,7 @@ describe('native conversation cutover', () => {
     });
   });
 
-  it('provisions and persists a temporary workspace for a normal chat without a project', async () => {
+  it('provisions and persists the default workspace for a normal chat without a project', async () => {
     const workspace = 'C:\\tomny-scratch\\chat';
     const harness = await createHarness(async () => workspace);
     const conversation = await harness.service.create({
@@ -632,7 +979,7 @@ describe('native conversation cutover', () => {
     });
 
     expect(conversation.extra.workspace).toBe(workspace);
-    expect((conversation.extra as Record<string, unknown>).is_temporary_workspace).toBe(true);
+    expect((conversation.extra as Record<string, unknown>).is_temporary_workspace).toBe(false);
     await harness.service.send({ conversation_id: conversation.id, input: 'hello' });
     expect(harness.starts[0][3]).toBe(workspace);
   });

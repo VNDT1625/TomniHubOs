@@ -24,6 +24,13 @@ vi.mock('@/renderer/services/secretSetsClient', () => ({
   },
 }));
 // Arco's imperative Message needs ReactDOM.render, which React 19 no longer has; the panel only toasts a result.
+// The placeholder table reads its own bridge. These tests have no placeholder rows, so the client returns an empty listing.
+vi.mock('@/renderer/pages/guid/HubHome/memory/sessionPlaceholders/placeholderClient', () => ({
+  listSessionPlaceholders: vi.fn(async () => ({ ok: true, data: { items: [] } })),
+  renameSessionPlaceholder: vi.fn(async () => ({ ok: true, data: undefined })),
+  forgetSessionPlaceholder: vi.fn(async () => ({ ok: true, data: true })),
+}));
+
 vi.mock('@arco-design/web-react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@arco-design/web-react')>();
   return { ...actual, Message: { ...actual.Message, success: vi.fn(), error: vi.fn(), warning: vi.fn() } };

@@ -16,7 +16,17 @@
 export const FILE_VIEWER_CHANNELS = {
   openFromExplorer: 'hub.fileViewer.open-from-explorer',
   read: 'hub.fileViewer.read',
-  openExternal: 'hub.fileViewer.open-external',
+    openExternal: 'hub.fileViewer.open-external',
+  prepareEditor: 'hub.fileViewer.prepare-editor',
+    consumeEditor: 'hub.fileViewer.consume-editor',
+  sessionOpen: 'hub.fileViewer.file-session.open',
+  sessionRead: 'hub.fileViewer.file-session.read',
+  sessionStage: 'hub.fileViewer.file-session.stage',
+  sessionCommit: 'hub.fileViewer.file-session.commit',
+    sessionClose: 'hub.fileViewer.file-session.close',
+  sessionAbort: 'hub.fileViewer.file-session.abort',
+  sessionStatus: 'hub.fileViewer.file-session.status',
+  sessionRenew: 'hub.fileViewer.file-session.renew',
 } as const;
 
 export const LIBRARY_CHANNELS = {
@@ -28,7 +38,8 @@ export const LIBRARY_CHANNELS = {
 } as const;
 
 /** Stable error codes; the renderer branches on these, never on message text. */
-export type HubFileErrorCode = 'INVALID_REQUEST' | 'DENIED' | 'NOT_FOUND' | 'IO_ERROR' | 'CANCELLED' | 'LIMIT_EXCEEDED';
+export type HubFileErrorCode = 'INVALID_REQUEST' | 'DENIED' | 'NOT_FOUND' | 'IO_ERROR' | 'CANCELLED' | 'LIMIT_EXCEEDED' |
+  'SESSION_EXPIRED' | 'CONFLICT' | 'REVOKED' | 'COMMIT_UNKNOWN';
 
 export type HubFileResult<T> = { ok: true; data: T } | { ok: false; code: HubFileErrorCode };
 
@@ -57,7 +68,29 @@ export type FileViewerNativeAPI = {
     relativePath: string;
   }): Promise<HubFileResult<{ viewId: string; name: string }>>;
   read(request: { ref: FileViewerRef }): Promise<HubFileResult<FileViewerDocument>>;
-  openExternal(request: { ref: FileViewerRef }): Promise<HubFileResult<null>>;
+    openExternal(request: { ref: FileViewerRef }): Promise<HubFileResult<null>>;
+  /** The first call only returns a one-use, short-lived opaque token. No path in the route. */
+  prepareEditor(request: { ref: FileViewerRef; packageId: string; moduleId: string }): Promise<HubFileResult<{ launchId: string }>>;
+  /** Only the trusted first-party package surface consumes the token to mount its existing path-based editor. */
+    consumeEditor(request: { launchId: string; packageId: string; moduleId: string }): Promise<HubFileResult<{ filePath: string }>>;
+  /** file-session@1: a one-use, host-issued editor launch opens a scoped, expiring file ref. */
+  sessionOpen?(request: { launchId: string; packageId: string; moduleId: string }): Promise<HubFileResult<{
+    sessionRef: string; name: string; revision: string; sizeBytes: number;
+    maxChunkBytes: number; expiresAt: number; mode: 'edit'; filePath?: string;
+  }>>;
+  sessionRead?(request: { sessionRef: string; offset: number; length: number }): Promise<HubFileResult<{
+    base64: string; bytesRead: number; eof: boolean; revision: string;
+  }>>;
+  sessionStage?(request: { sessionRef: string; offset: number; base64: string }): Promise<HubFileResult<{ stagedBytes: number }>>;
+    sessionCommit?(request: { sessionRef: string; expectedRevision: string; idempotencyKey?: string }): Promise<HubFileResult<{
+    receiptId: string; transactionId: string; revision: string; sizeBytes: number;
+  }>>;
+    sessionClose?(request: { sessionRef: string }): Promise<HubFileResult<null>>;
+  sessionAbort?(request: { sessionRef: string }): Promise<HubFileResult<null>>;
+  sessionStatus?(request: { sessionRef: string }): Promise<HubFileResult<{
+    revision: string; sizeBytes: number; stagedBytes: number; expiresAt: number;
+  }>>;
+  sessionRenew?(request: { sessionRef: string }): Promise<HubFileResult<{ expiresAt: number }>>;
 };
 
 /** One Library document. The Library stores where a file is, never a copy of it. */

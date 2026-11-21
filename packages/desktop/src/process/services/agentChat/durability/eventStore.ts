@@ -192,6 +192,9 @@ export class JsonlDurableEventStore extends MemoryDurableEventStore {
     let previousHash = GENESIS_HASH;
     const lines = content.split(/\r?\n/);
     for (let index = 0; index < lines.length; index += 1) {
+      // Parsing a multi-megabyte journal in one synchronous run blocked the main thread for ~0.8 s at startup
+      // (2026-10-16). Yield every 500 lines; callers still await initialize().
+      if (index > 0 && index % 500 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
       const line = lines[index];
       if (!line.trim()) continue;
       let parsed: unknown;

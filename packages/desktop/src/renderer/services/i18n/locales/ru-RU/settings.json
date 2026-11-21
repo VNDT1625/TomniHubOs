@@ -1,4 +1,18 @@
 {
+    "externalImageProvider": {
+    "title": "External CLI image provider (custom)",
+    "description": "Let Tomni CLI delegate image requests to a supervised external CLI and receive the verified image file.",
+    "agent": "CLI agent",
+    "auto": "Automatic (first available CLI)",
+    "unavailable": "unavailable",
+    "return": "Automatically pass the generated image to Tomni CLI",
+    "fallback": "Try a second available CLI when image generation fails",
+    "notice": "Only valid local images inside the active workspace are accepted. External agents must already have image tools and permission to write the image. The legacy Image MCP remains disabled.",
+    "save": "Save image provider",
+    "saved": "Image provider settings saved",
+    "saveFailed": "Could not save image provider settings",
+    "refresh": "Refresh agents"
+  },
   "assistantAgentMd": "agent.md",
   "assistantPluginTitle": "Плагин",
   "assistantPluginHint": "MCP-серверы и инструменты пакетов, которые этот ассистент использует в чатах.",
@@ -241,6 +255,48 @@
   "cacheDir": "Папка кэша",
   "workDir": "Рабочая папка",
   "logDir": "Папка логов",
+  "defaultWorkspace": {
+    "title": "Рабочая область по умолчанию",
+    "desc": "Новые чаты без выбранной рабочей области начинаются здесь. Каждый чат сохраняет область, с которой был создан.",
+    "builtin": "встроенная",
+    "choose": "Выбрать папку",
+    "reset": "Сбросить",
+    "updateFailed": "Не удалось обновить рабочую область по умолчанию.",
+    "rememberedMissing": "Рабочая область “{{name}}” больше недоступна. Новые чаты теперь используют рабочую область по умолчанию.",
+    "rememberedMissingUnnamed": "Последняя использованная рабочая область больше недоступна. Новые чаты теперь используют рабочую область по умолчанию.",
+    "configuredMissing": "Папка рабочей области по умолчанию в настройках отсутствует. Новые чаты используют встроенную рабочую область, пока вы не выберете другую."
+  },
+  "blenderData": {
+    "title": "Папка данных Blender",
+    "desc": "Папка, которую агент Blender может читать и в которую может писать. Экспортированные файлы, референсные изображения, контрольные точки и рендеры хранятся в подпапках здесь. Всё, что находится вне этой папки и текущего рабочего пространства, каждый раз требует вашего подтверждения.",
+    "choose": "Выбрать папку",
+    "reset": "Сбросить на значение по умолчанию",
+    "source": {
+      "default": "По умолчанию",
+      "custom": "Своя",
+      "fallback": "Резервная"
+    },
+    "notice": {
+      "configuredInvalid": "Выбранную вами папку больше нельзя использовать, поэтому используется папка по умолчанию. Выберите другую папку, чтобы заменить её.",
+      "defaultUnavailable": "Не удалось создать папку по умолчанию в «Документах», поэтому Tomni использует папку в собственных данных. При желании выберите другую папку."
+    },
+    "moved": "Файлы в «{{path}}» не перемещены и не удалены. Скопируйте их сами, если хотите, чтобы они были в новой папке.",
+    "loadFailed": "Не удалось прочитать настройку папки данных Blender.",
+    "error": {
+      "DRIVE_ROOT": "Выберите папку, а не весь диск.",
+      "FAILED": "Не удалось обновить папку данных Blender.",
+      "INVALID_PATH": "Это не допустимый путь к папке.",
+      "LAYOUT_FAILED": "Tomni не смог создать там подпапки.",
+      "NETWORK_PATH": "Сетевые папки и специальные пути устройств не допускаются.",
+      "NOT_A_DIRECTORY": "Это файл, а не папка.",
+      "NOT_ABSOLUTE": "Выберите полный путь к папке, а не относительный.",
+      "NOT_FOUND": "Такой папки не существует.",
+      "NOT_WRITABLE": "Tomni не может писать в эту папку.",
+      "PROTECTED_LOCATION": "Эта папка является системной, папкой Tomni, Blender или учётной записи либо содержит такую папку. Выберите другую.",
+      "TOO_LONG": "Путь слишком длинный. Выберите более короткий.",
+      "UNRESOLVABLE": "Tomni не смог безопасно прочитать эту папку."
+    }
+  },
   "dirNotConfigured": "Не настроено",
   "cacheClean": "Очистка кэша",
   "clean": "Очистить",
@@ -670,6 +726,7 @@
   "imageGenUnsupportedTooltip": "Модели gpt-image-* / dall-e-* / Imagen / FLUX используют другой API и пока не поддерживаются.",
   "imageGenerationGuide": "Руководство по настройке модели изображений",
   "noAvailable": "Нет доступных моделей изображений, настройте сначала.",
+  "externalMcpDuplicateDomain": "Этот домен уже используется подключением «{{name}}» на этом устройстве. Два подключения с одним доменом могут конфликтовать.",
   "mcpSettings": "Настройка инструментов MCP",
   "mcpServerList": "Серверы MCP",
   "mcpStatus": "Статус",
@@ -1188,6 +1245,7 @@
       "workspace": "Хуки из .claude/settings.json проекта. Они выключены, пока вы не разрешите эту рабочую область и не одобрите каждый хук."
     },
     "sourceEmpty": "Здесь нет хуков.",
+    "unknownPluginGroup": "Хуки плагина (плагин не определён)",
     "status": {
       "ready": "Включён",
       "needs-approval": "Нужно одобрение",
@@ -1333,6 +1391,28 @@
     }
   },
   "capabilitiesTab": {
+    "connectorsEnabled": "Enabled (pairing not rechecked)",
+    "connectorsNeedsSetup": "Setup required",
+    "connectorsAvailable": "Ready to connect",
+    "connectorsReconnect": "Reconnect",
+    "connectorsConnect": "Connect",
+    "connectorsManage": "Manage",
+    "connectorsNotPublished": "Tomny Blender Support is not available in the signed Store catalog yet. This app cannot install it automatically.",
+    "connectorsNotTrusted": "This connector package is not trusted, compatible, or has been revoked.",
+    "connectorsDisabled": "Could not enable the Blender support package. Review its permissions in the Store.",
+    "connectorsInstallTitle": "Connect Blender",
+    "connectorsInstallDescription": "Tomny will install verified Blender support (30 tools) from the Store. Setup of the Blender add-on and local access needs your approval.",
+    "connectorsPublisher": "Publisher: {{publisher}}",
+    "connectorsInstallContinue": "Install and continue",
+    "connectorsActionFailed": "Connection failed: {{code}}",
+    "connectorsGrantTitle": "Allow Blender tools",
+    "connectorsGrantHint": "Review the signed connector actions below. Approving allows Tomny to use Blender tools; further write and destructive operations still need their own permission.",
+    "connectors": "Подключения",
+    "connectorsDescription": "Подключайте установленные приложения и сервисы к Tomny. Разрешения и сопряжение обрабатывает приложение для ПК.",
+    "connectorsEmpty": "Нет установленных пакетов подключения. Для Blender установите Tomny Blender Support.",
+    "connectorsOpenStore": "Открыть магазин",
+    "connectorsUnavailable": "Не удалось загрузить подключения. Откройте страницу в приложении Tomny для ПК.",
+    "connectorsCount": "Подключений: {{count}}",
 
     "assistants": "Ассистенты",
     "hooks": "Хуки",
@@ -1371,6 +1451,19 @@
     "hubEmptyCustom": "Своих серверов MCP пока нет. Добавьте ниже.",
     "hubCustomHint": "Ваши серверы MCP. Серверы плагинов показаны во вкладке «Установлено».",
     "hubAutoStartCaption": "Снова включится при открытии Tomny, если подтверждение ещё действует.",
+    "needsDownloadAction": "Загрузить снова из Store",
+    "needsDownloadBadge": "Нужна загрузка",
+    "needsDownloadReason": "Файлы пакета отсутствуют на этом устройстве.",
+    
+"quarantinedBadge": "В карантине",
+    "quarantinedHint": "Tomny остановил этот плагин, потому что его файлы больше не совпадают с подписанным содержимым. Удалите его, чтобы убрать повреждённую копию.",
+    "quarantineReasonPayload": "Содержимое плагина изменилось после подписи.",
+    "quarantineReasonRevoked": "Магазин отозвал этот плагин.",
+    "quarantineReasonFailed": "Последняя установка не завершилась.",
+    "quarantineReasonCore": "Базовый плагин нужно восстановить, прежде чем он сможет работать.",
+    "quarantineReasonGeneric": "Плагин сейчас не может работать.",
+    "quarantineRemove": "Удалить",
+
     "hubDetails": "Подробнее",
     "hubCollapse": "Свернуть",
     "hubEnableAria": "Включить или выключить {{name}}",

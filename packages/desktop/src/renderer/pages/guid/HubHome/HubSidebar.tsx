@@ -15,6 +15,7 @@ import type { HubActivityStatus } from '@/common/types/agent/hubActivity';
 import type { HubAppDefinition } from './catalog';
 import { useCompanyTree } from './company/useCompanyTree';
 import { ActiveSessions } from './ActiveSessions';
+import { PackageServicesActive } from './services/PackageServicesActive';
 import { buildActiveApps, type ActiveOpenTarget } from './activeSessionsModel';
 import { resizeSidebarSections, type SidebarSectionHeights, type SidebarSplitter } from './sidebarSectionSizing';
 import { MIN_SIDEBAR_PINS, orderSidebarEntries } from './sidebarPins';
@@ -358,6 +359,15 @@ export const HubSidebar: React.FC<HubSidebarProps> = ({
           id: conversation.id,
           name: conversation.name,
           workspace: conversation.extra?.workspace,
+          source: conversation.source,
+          telegramUserId: typeof conversation.extra?.telegram_user_id === 'string'
+            ? conversation.extra.telegram_user_id
+            : undefined,
+          telegramUserName: typeof conversation.extra?.telegram_user_name === 'string'
+            ? conversation.extra.telegram_user_name
+            : conversation.source === 'telegram' && conversation.name.startsWith('Telegram · ')
+              ? conversation.name.slice('Telegram · '.length)
+              : undefined,
           activityAt: getActivityTime(conversation),
         })),
         liveStatus,
@@ -625,6 +635,7 @@ export const HubSidebar: React.FC<HubSidebarProps> = ({
                 onCloseSession={onCloseSession}
               />
             )}
+            {mode === 'workspace' && <PackageServicesActive />}
           </div>
         </div>
       </div>

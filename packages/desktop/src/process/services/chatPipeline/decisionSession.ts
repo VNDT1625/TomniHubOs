@@ -22,7 +22,26 @@ const MAX_ERROR_CHARS = 200;
  * How long one model call may run. It belongs to the call, not to the stage that happened to start it: a stage
  * has its own short deadline and gives up on waiting, but the call keeps going so the next stage can use it.
  */
-export const DEFAULT_CALL_DEADLINE_MS = 3_000;
+export const DEFAULT_CALL_DEADLINE_MS = 8_000;
+const MAX_CALL_DEADLINE_MS = 10_000;
+
+/**
+ * The model reads at most this many characters of a text. The sidecar answers one request at a time, so the cost of
+ * a call must not grow with the prompt. The deterministic guards still scan the whole text (linear-time checks).
+ */
+export const ANALYSIS_MAX_CHARS = 1_024;
+const ANALYSIS_TAIL_CHARS = 256;
+
+/** Opening and ending of a long text, never more than ANALYSIS_MAX_CHARS. */
+export const boundAnalysisText = (text: string): string => {
+  if (text.length <= ANALYSIS_MAX_CHARS) return text;
+  const head = text.slice(0, ANALYSIS_MAX_CHARS - ANALYSIS_TAIL_CHARS - 3);
+  return `${head}\n…\n${text.slice(-ANALYSIS_TAIL_CHARS)}`;
+};
+
+/** Wait budget for one call, scaled with the bounded text it reads and capped so a hung sidecar cannot stall a send. */
+export const analysisDeadlineMs = (boundedChars: number): number =>
+  Math.min(MAX_CALL_DEADLINE_MS, DEFAULT_CALL_DEADLINE_MS + Math.ceil(boundedChars / 512) * 250);
 
 export type DecisionAnswers = Readonly<Record<string, LayaAnswer>>;
 
@@ -47,7 +66,7 @@ export type DecisionSessionOptions = Readonly<{
   signal?: AbortSignal;
   bindingId?: string;
   stateKey?: string;
-  callDeadlineMs?: number;
+  callDeadlineMs?: number | ((boundedChars: number) => number);
 }>;
 
 /**
@@ -81,6 +100,22 @@ type PendingCall = {
   tasks: Set<DecisionTaskId>;
   callId: string;
 };
+
+/** A promise that stays pending until `reject` is called, used to end a wait at a deadline. */
+const pendingRejection = (): { promise: Promise<never>; reject: (error: Error) => void } => {
+  let rejectPromise: (error: Error) => void = () => undefined;
+  const promise = new Promise<never>((_resolve, reject) => {
+    rejectPromise = reject;
+  });
+  return { promise, reject: (error) => rejectPromise(error) };
+};
+
+/**
+ * Ends the wait when the call's own budget runs out, even if the model ignores its signal. Run cancellation still
+ * reaches a cooperative model through its signal. A model that settles later caches its answer for the next stage.
+ */
+const untilCallDeadline = <T>(work: Promise<T>, atDeadline: Promise<never>): Promise<T> =>
+  Promise.race([work, atDeadline]);
 
 const classifyFailure = (error: unknown, abortedBy: 'timeout' | 'cancelled' | undefined): ModelCallErrorCode => {
   if (abortedBy === 'timeout') return 'timeout';
@@ -119,22 +154,66 @@ const waitUntilAborted = <T>(promise: Promise<T>, signal?: AbortSignal): Promise
  * one-off session over the stage's own predictor. Returns `undefined` (after a warning) when no model is
  * available or the call fails, so the stage can use its deterministic fallback.
  */
+/** Why the shared model gave no answer. The stage then uses its deterministic checks; this is not a verdict. */
+export type AnalysisDegradedReason = 'timeout' | 'unavailable' | 'failed';
+
+export type StageAnalysis =
+  | Readonly<{ answers: DecisionAnswers; degraded?: undefined }>
+  | Readonly<{ answers?: undefined; degraded: AnalysisDegradedReason }>;
+
+/** A quick failure (for example a rejected request) may be retried once; slower failures are not. */
+const FAST_FAILURE_RETRY_MS = 1_000;
+
+const degradedReasonOf = (error: unknown): AnalysisDegradedReason => {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/DECISION_STAGE_ABORTED|LAYA_CALL_DEADLINE|timed out|aborted/iu.test(message)) return 'timeout';
+  if (/DECISION_MODEL_UNAVAILABLE|still starting|not ready/iu.test(message)) return 'unavailable';
+  return 'failed';
+};
+
+/**
+ * Answers for one task, or the reason the model could not answer. Never throws for an unavailable or slow model:
+ * a timeout is an infrastructure outcome, so the caller decides how to continue (deterministic fallback).
+ */
+export const analyzeForStageDetailed = async (
+  input: Pick<ChatStageInput, 'decision' | 'signal' | 'stageId'>,
+  predictor: LayaPredictor | undefined,
+  taskId: DecisionTaskId,
+  text: string
+): Promise<StageAnalysis> => {
+  const session =
+    input.decision ??
+    (predictor ? createDecisionSession({ predictor, plannedTasks: [taskId], signal: input.signal }) : undefined);
+  if (!session) return { degraded: 'unavailable' };
+  const startedAt = Date.now();
+  let lastError: unknown;
+  let degraded: AnalysisDegradedReason = 'failed';
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      return { answers: await session.analyze(taskId, text, input.stageId, input.signal) };
+    } catch (error) {
+      lastError = error;
+      degraded = degradedReasonOf(error);
+      // Retry once, only after a quick failure. A timeout is never retried: the sidecar answers one request at a time,
+      // so a second request would queue behind the one that is still running.
+      const retriable =
+        degraded === 'failed' && Date.now() - startedAt < FAST_FAILURE_RETRY_MS && !input.signal?.aborted;
+      if (!retriable) break;
+    }
+  }
+  console.warn(`[DecisionSession] ${taskId} analysis degraded (${degraded}), using deterministic fallback:`, lastError);
+  return { degraded };
+};
+
+/** Answers for one task, or `undefined` when the model did not answer (see analyzeForStageDetailed). */
 export const analyzeForStage = async (
   input: Pick<ChatStageInput, 'decision' | 'signal' | 'stageId'>,
   predictor: LayaPredictor | undefined,
   taskId: DecisionTaskId,
   text: string
 ): Promise<DecisionAnswers | undefined> => {
-  const session =
-    input.decision ??
-    (predictor ? createDecisionSession({ predictor, plannedTasks: [taskId], signal: input.signal }) : undefined);
-  if (!session) return undefined;
-  try {
-    return await session.analyze(taskId, text, input.stageId, input.signal);
-  } catch (error) {
-    console.warn(`[DecisionSession] ${taskId} analysis failed, using fallback:`, error);
-    return undefined;
-  }
+  return (await analyzeForStageDetailed(input, predictor, taskId, text)).answers;
 };
 
 export const createDecisionSession = (options: DecisionSessionOptions = {}): DecisionSession => {
@@ -143,7 +222,11 @@ export const createDecisionSession = (options: DecisionSessionOptions = {}): Dec
   const planned = [...new Set(options.plannedTasks ?? [])];
   const analyses = new Map<string, CachedAnalysis>();
   const pendingByKey = new Map<string, PendingCall>();
-  const callDeadlineMs = options.callDeadlineMs ?? DEFAULT_CALL_DEADLINE_MS;
+  const callDeadlineFor = (boundedChars: number): number => {
+    const configured = options.callDeadlineMs;
+    if (typeof configured === 'function') return configured(boundedChars);
+    return configured ?? analysisDeadlineMs(boundedChars);
+  };
   const aliases = new Map<string, string>();
   const traces: PipelineModelCallTrace[] = [];
   let sequence = 0;
@@ -234,10 +317,17 @@ export const createDecisionSession = (options: DecisionSessionOptions = {}): Dec
 
     const controller = new AbortController();
     let abortedBy: 'timeout' | 'cancelled' | undefined;
-    const timer = setTimeout(() => {
-      abortedBy = 'timeout';
-      controller.abort(new Error('LAYA_CALL_DEADLINE'));
-    }, callDeadlineMs);
+    // Rejects when the call's own budget runs out; the model may ignore its signal, so this race ends the wait.
+    const deadline = pendingRejection();
+    const atDeadline = deadline.promise;
+    const timer = setTimeout(
+      () => {
+        abortedBy = 'timeout';
+        controller.abort(new Error('LAYA_CALL_DEADLINE'));
+        deadline.reject(new Error('LAYA_CALL_DEADLINE'));
+      },
+      callDeadlineFor(boundAnalysisText(text).length)
+    );
     const onRunAbort = (): void => {
       abortedBy = 'cancelled';
       controller.abort(new Error('LAYA_RUN_CANCELLED'));
@@ -256,7 +346,10 @@ export const createDecisionSession = (options: DecisionSessionOptions = {}): Dec
 
     const promise = (async (): Promise<void> => {
       try {
-        const result = await options.predictor!({ [stateKey]: text }, questions, controller.signal);
+        const result = await untilCallDeadline(
+          options.predictor!({ [stateKey]: boundAnalysisText(text) }, questions, controller.signal),
+          atDeadline
+        );
         const raw = result?.answers;
         if (!raw) throw new Error('LAYA_PREDICTION_MALFORMED');
         const entry = analyses.get(key) ?? { answers: {}, tasks: new Set<DecisionTaskId>(), callId };

@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { attachmentReferenceToken, type SemanticAttachmentReference } from '@/common/chat/semanticAttachmentReference';
+import type { AttachmentQuickView } from '@/common/chat/attachmentQuickView';
 import GuidInputCard from '@/renderer/pages/guid/components/GuidInputCard';
 
 vi.mock('react-i18next', () => ({
@@ -33,7 +34,8 @@ const reference: SemanticAttachmentReference = {
   source: 'file',
 };
 
-const renderCard = () =>
+const renderCard = (preview: () => Promise<AttachmentQuickView> =
+  async () => ({ kind: 'text', content: 'safe inline excerpt', truncated: false })) =>
   render(
     <GuidInputCard
       variant='hub'
@@ -58,7 +60,7 @@ const renderCard = () =>
       files={['/tmp/notes.txt']}
       attachmentReferences={[reference]}
       quickViews={{
-        '/tmp/notes.txt': async () => ({ kind: 'text', content: 'safe inline excerpt', truncated: false }),
+                '/tmp/notes.txt': preview,
       }}
       onRemoveFile={vi.fn()}
       actionRow={null}
@@ -88,6 +90,17 @@ describe('GuidInputCard inline attachment quick view', () => {
         actionRow={null} workspaceDir='' onSelectWorkspace={vi.fn()} onClearWorkspace={vi.fn()} />
     );
     expect(screen.queryByText('safe inline excerpt')).toBeNull();
+  });
+
+    it('shows the Main-issued pasted-image thumbnail when hovering the inline chip', async () => {
+    const dataUrl = 'data:image/jpeg;base64,ZmFrZQ==';
+    renderCard(async () => ({ kind: 'image', dataUrl, width: 640, height: 480 }));
+    fireEvent.mouseOver(screen.getByRole('button', { name: 'Remove notes.txt' }).parentElement!);
+    const view = await screen.findByRole('status', { name: 'Quick view for notes.txt' });
+    const image = view.querySelector('img');
+    expect(image).not.toBeNull();
+    expect(image?.getAttribute('src')).toBe(dataUrl);
+    expect(image?.getAttribute('width')).toBe('640');
   });
 
   it('shows the Main-bounded quick view when hovering a semantic inline token', async () => {

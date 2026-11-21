@@ -15,7 +15,8 @@ vi.mock('react-i18next', () => ({
         'common.attachmentQuickView.hideAttachments': 'Hide attachments (' + values?.count + ')',
         'common.attachmentQuickView.remove': 'Remove ' + values?.label,
         'common.attachmentQuickView.label': 'Quick view for ' + values?.label,
-        'common.attachmentQuickView.loading': 'Loading preview…',
+                'common.attachmentQuickView.loading': 'Loading preview…',
+        'common.attachmentQuickView.loadMore': 'Show more',
         'common.attachmentQuickView.unsupported': 'This file type cannot be previewed here.',
         'common.attachmentQuickView.directory': 'Folders cannot be previewed here.',
         'common.attachmentQuickView.too-large': 'This file is too large for a quick view.',
@@ -83,6 +84,24 @@ describe('AttachmentInventoryRail', () => {
 
     expect(await screen.findByText('safe excerpt')).toBeDefined();
     expect(loadQuickView).toHaveBeenCalledTimes(1);
+  });
+
+    it('loads the next Markdown chunk through its existing Main-issued quick-view request', async () => {
+    const md = { ...reference, label: 'notes.md' };
+    const load = vi.fn(async (offset?: number): Promise<AttachmentQuickView> =>
+      offset === undefined
+        ? { kind: 'text', content: '# First', truncated: true, nextOffset: 7 }
+        : { kind: 'text', content: '\n\n**Next**', truncated: false }
+    );
+    render(<AttachmentInventoryRail references={[md]} onRemoveReference={vi.fn()}
+      quickViews={{ [md.attachmentKey]: load }} />);
+    reveal();
+    fireEvent.mouseEnter(screen.getByText((_, element) => element?.textContent === '▣ notes.md'));
+    const showMore = await screen.findByRole('button', { name: 'Show more' });
+    fireEvent.click(showMore);
+    expect(await screen.findByText('Next')).toBeDefined();
+    expect(load).toHaveBeenNthCalledWith(1);
+    expect(load).toHaveBeenNthCalledWith(2, 7);
   });
 
   it('renders the quick view outside the clipped inventory container', async () => {
@@ -192,11 +211,67 @@ describe('AttachmentInventoryRail', () => {
       reveal();
       fireEvent.mouseEnter(screen.getByText((_, element) => element?.textContent === '▣ before.png'));
       const preview = await screen.findByRole('status', { name: 'Quick view for before.png' });
-      expect(preview.style.left).toBe('122px');
-      expect(preview.style.bottom).toBe(`${window.innerHeight - 450 + 8}px`);
+      expect(preview.style.left).toBe('140px');
+                  expect(preview.style.bottom).toBe(`${window.innerHeight - 450 + 8}px`);
+      expect(preview.style.width).toBe('540px');
     } finally {
       parent.remove();
     }
+  });
+
+        it('sizes the Markdown Quick View relative to the composer, growing upward with independent scrolling', async () => {
+    const anchor = document.createElement('div');
+    anchor.className = 'guid-input-card-shell';
+    const parent = document.createElement('div');
+    parent.className = 'hub-composer';
+    parent.append(anchor);
+    document.body.append(parent);
+    Object.defineProperty(anchor, 'getBoundingClientRect', {
+      value: () => ({ left: 80, top: 740, width: 980 }),
+    });
+    const markdownReference = { ...reference, label: 'README.md', attachmentKey: '/tmp/README.md' };
+    try {
+      render(<AttachmentInventoryRail references={[markdownReference]} onRemoveReference={vi.fn()}
+        quickViews={{ '/tmp/README.md': async () => ({
+          kind: 'text', content: '# Markdown quick view', truncated: false,
+        }) }} />);
+      reveal();
+      fireEvent.mouseEnter(screen.getByText((_, element) => element?.textContent === '▣ README.md'));
+      const preview = await screen.findByRole('status', { name: 'Quick view for README.md' });
+      expect(preview.style.width).toBe('882px');
+      expect(preview.style.left).toBe('129px');
+      expect(preview.style.height).toBe(`${Math.min(700, window.innerHeight * 0.82, 716)}px`);
+      expect(preview.querySelector('.attachment-quick-view__body')).toBeDefined();
+    } finally {
+      parent.remove();
+    }
+  });
+
+  it('renders Markdown with chat-like semantics without loading embedded files or remote URLs', async () => {
+    const markdownReference = { ...reference, label: 'README.md', attachmentKey: '/tmp/README.md' };
+    render(<AttachmentInventoryRail references={[markdownReference]} onRemoveReference={vi.fn()}
+      quickViews={{ '/tmp/README.md': async () => ({ kind: 'text', truncated: false,
+        content: '# Project\n\n**Highlighted** text\n\n- Item\n\n[external](https://example.com)\n\n![remote](https://example.com/pixel.png)\n\n```ts\nconst answer = 42;\n```' }) }} />);
+    reveal();
+    fireEvent.mouseEnter(screen.getByText((_, element) => element?.textContent === '▣ README.md'));
+    expect(await screen.findByRole('heading', { name: 'Project' })).toBeDefined();
+    const quickView = screen.getByRole('status', { name: 'Quick view for README.md' });
+    expect(quickView.querySelector('strong')?.textContent).toBe('Highlighted');
+    expect(quickView.querySelector('li')?.textContent).toBe('Item');
+    expect(quickView.querySelector('pre')?.textContent).toContain('const answer = 42;');
+    expect(quickView.querySelector('a, img, iframe')).toBeNull();
+    expect(quickView.textContent).toContain('external');
+    expect(quickView.textContent).toContain('remote');
+  });
+
+  it('keeps ordinary text as text rather than interpreting Markdown headings', async () => {
+    const textReference = { ...reference, label: 'log.txt', attachmentKey: '/tmp/log.txt' };
+    render(<AttachmentInventoryRail references={[textReference]} onRemoveReference={vi.fn()}
+      quickViews={{ '/tmp/log.txt': async () => ({ kind: 'text', content: '# Not a heading', truncated: false }) }} />);
+    reveal();
+    fireEvent.mouseEnter(screen.getByText((_, element) => element?.textContent === '▣ log.txt'));
+    expect(await screen.findByText('# Not a heading')).toBeDefined();
+    expect(screen.queryByRole('heading')).toBeNull();
   });
 
   it('removes only the selected attachment from the inventory', () => {

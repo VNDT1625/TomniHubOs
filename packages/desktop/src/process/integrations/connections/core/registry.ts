@@ -204,7 +204,7 @@ const shortError = (error: unknown): string => {
 };
 
 /** Reads a file below `root`, refusing traversal and anything that resolves outside it (symlinks, junctions). */
-const readInside = async (root: string, relativePath: string): Promise<Buffer> => {
+export const readInside = async (root: string, relativePath: string): Promise<Buffer> => {
   if (
     relativePath === '' ||
     relativePath.includes('\\') ||

@@ -219,6 +219,60 @@ describe('HubActivityRegistry', () => {
 });
 
 describe('conversation activity source', () => {
+  it('uses Chat › workspace › chat title for native chats, not a folder as the chat name', async () => {
+    const registry = new HubActivityRegistry();
+    const bus = createBus();
+    const port = createPort();
+    port.get.mockResolvedValue({ name: 'Mở Chrome', source: 'tomny', extra: { workspace: 'C:/work/MyProject' } } as never);
+    attachConversationActivity(registry, bus.subscribe, port);
+    bus.response({ type: 'user_content', conversation_id: 'native-one', data: { content: 'Mở Chrome' } });
+    await vi.waitFor(() => expect(registry.get('agent', 'native-one')?.title)
+      .toBe('Chat › MyProject › Mở Chrome'));
+    registry.dispose();
+  });
+
+  it('uses app name › chat title when a package app owns the conversation', async () => {
+    const registry = new HubActivityRegistry();
+    const bus = createBus();
+    const port = createPort();
+    port.get.mockResolvedValue({
+      name: 'Sửa mã nguồn', source: 'tomny', extra: { workspace: 'C:/work/project', app_name: 'IDE' },
+    } as never);
+    attachConversationActivity(registry, bus.subscribe, port);
+    bus.response({ type: 'user_content', conversation_id: 'app-one', data: { content: 'Sửa mã nguồn' } });
+    await vi.waitFor(() => expect(registry.get('agent', 'app-one')?.title)
+      .toBe('IDE › Sửa mã nguồn'));
+    registry.dispose();
+  });
+
+  it('labels a Telegram Active agent as Telegram › Telegram user › chat title', async () => {
+    const registry = new HubActivityRegistry();
+    const bus = createBus();
+    const port = createPort();
+    port.get.mockResolvedValue({
+      name: 'Dự án Chrome',
+      source: 'telegram',
+      extra: { workspace: 'C:/work/reports', telegram_user_name: 'Người dùng A' },
+    } as never);
+    attachConversationActivity(registry, bus.subscribe, port);
+    bus.response({ type: 'user_content', conversation_id: 'telegram-conv', data: { content: 'Mở Chrome' } });
+    await vi.waitFor(() => expect(registry.get('agent', 'telegram-conv')?.title)
+      .toBe('Telegram › Người dùng A › Dự án Chrome'));
+    registry.dispose();
+  });
+
+  it('preserves the user label for legacy Telegram conversations', async () => {
+    const registry = new HubActivityRegistry();
+    const bus = createBus();
+    const port = createPort();
+    port.get.mockResolvedValue({ name: 'Telegram · Ada', source: 'telegram', extra: { workspace: 'C:/work' } } as never);
+    attachConversationActivity(registry, bus.subscribe, port);
+    bus.response({ type: 'user_content', conversation_id: 'tg-old', data: { content: 'Hello' } });
+    await vi.waitFor(() => expect(registry.get('agent', 'tg-old')?.title)
+      .toBe('Telegram › Ada › Cuộc trò chuyện'));
+    registry.dispose();
+  });
+
   it('sends redacted tool inputs, outputs and measured latency to the private trace instead of grid persistence', () => {
     const registry = new HubActivityRegistry();
     const bus = createBus();
@@ -273,7 +327,7 @@ describe('conversation activity source', () => {
     attachConversationActivity(registry, bus.subscribe, port);
 
     bus.response({ type: 'user_content', conversation_id: 'c1', msg_id: 'm', data: { content: 'Tóm tắt báo cáo' } });
-    await vi.waitFor(() => expect(registry.get('agent', 'c1')?.title).toBe('Báo cáo Q3'));
+    await vi.waitFor(() => expect(registry.get('agent', 'c1')?.title).toBe('Chat › reports › Báo cáo Q3'));
     expect(registry.get('agent', 'c1')).toMatchObject({
       task: 'Tóm tắt báo cáo',
       workspace: 'C:/work/reports',

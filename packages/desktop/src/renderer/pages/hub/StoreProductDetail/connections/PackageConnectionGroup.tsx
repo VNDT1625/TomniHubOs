@@ -7,6 +7,7 @@ import { Button, Checkbox, Switch, Tag } from '@arco-design/web-react';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import type { PackageConnectionStatus, PackageConnectionView } from '@/common/types/platform/packageConnections';
+import { PackageServiceControls } from './PackageServiceControls';
 import { kindLabel, type ConnectionGroup } from './packageConnectionGroups';
 
 const K = 'guid.hubHome.connections.';
@@ -23,6 +24,7 @@ export type ConnectionRowActions = Readonly<{
 }>;
 
 type Props = Readonly<{
+  packageId: string;
   group: ConnectionGroup;
   open: boolean;
   onToggle: () => void;
@@ -36,7 +38,12 @@ const statusColor = (status: PackageConnectionStatus): string | undefined => {
   return undefined;
 };
 
-export const PackageConnectionGroup: React.FC<Props> = ({ group, open, onToggle, actions }) => {
+/** A launcher that Main starts itself (source or Docker Compose) is run like a service, not opened as an installed app. */
+const runsLikeService = (item: PackageConnectionView): boolean =>
+  item.kind === 'service' || (item.kind === 'launcher' && (item.launch === 'source' || item.launch === 'compose'));
+const isInstalledApp = (item: PackageConnectionView): boolean => item.kind === 'launcher' && !runsLikeService(item);
+
+export const PackageConnectionGroup: React.FC<Props> = ({ packageId, group, open, onToggle, actions }) => {
   const { t } = useTranslation();
   const anyBusy = actions.busy !== undefined;
   const bodyId = `package-group-${group.kind}-body`;
@@ -80,6 +87,7 @@ export const PackageConnectionGroup: React.FC<Props> = ({ group, open, onToggle,
           {item.reason && <p role='status'>{item.reason}</p>}
           {item.lastError && <p role='alert'>{item.lastError}</p>}
           {item.group && <small>{t(K + 'alternative', { group: item.group })}</small>}
+          {runsLikeService(item) ? <PackageServiceControls packageId={packageId} item={item} locked={anyBusy} /> : null}
           <div>
             <Checkbox
               checked={item.autoStart === true}
@@ -101,7 +109,7 @@ export const PackageConnectionGroup: React.FC<Props> = ({ group, open, onToggle,
           ) : null}
         </div>
         <div className='hub-package-connection-actions'>
-          {item.kind === 'launcher' && item.status === 'needs-input' ? (
+          {isInstalledApp(item) && item.status === 'needs-input' ? (
             <>
               <Button
                 size='small'
@@ -116,7 +124,7 @@ export const PackageConnectionGroup: React.FC<Props> = ({ group, open, onToggle,
               </Button>
             </>
           ) : null}
-          {item.kind === 'launcher' && item.enabled ? (
+          {isInstalledApp(item) && item.enabled ? (
             <Button
               type='primary'
               size='small'

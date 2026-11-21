@@ -10,6 +10,7 @@ import type { HubActivityStatus } from '@/common/types/agent/hubActivity';
 /** Chat shows its most recent conversations; the rest stay reachable from the chat history itself. */
 export const MAX_ACTIVE_CHATS = 30;
 export const CHAT_APP_ID = 'chat';
+export const TELEGRAM_APP_ID = 'telegram';
 
 export type ActiveOpenTarget =
   | { kind: 'conversation'; id: string }
@@ -38,7 +39,15 @@ export type ActiveAppRow = {
   canCreate: boolean;
 };
 
-export type ActiveChat = { id: string; name: string; workspace?: string; activityAt: number };
+export type ActiveChat = {
+  id: string;
+  name: string;
+  workspace?: string;
+  source?: string;
+  telegramUserName?: string;
+  telegramUserId?: string;
+  activityAt: number;
+};
 
 type BuildInput = {
   apps: readonly LiveSessionApp[];
@@ -84,8 +93,11 @@ const group = <T>(
   return [...named.values(), ...(loose.length > 0 ? [{ items: loose }] : [])];
 };
 
-const buildChatRow = (input: BuildInput): { row: ActiveAppRow; recency: number } | undefined => {
-  const chats = [...input.chats].toSorted((left, right) => right.activityAt - left.activityAt).slice(0, MAX_ACTIVE_CHATS);
+const buildChatRow = (input: BuildInput, kind: 'chat' | 'telegram'): { row: ActiveAppRow; recency: number } | undefined => {
+  const chats = input.chats
+    .filter((chat) => (chat.source === TELEGRAM_APP_ID) === (kind === TELEGRAM_APP_ID))
+    .toSorted((left, right) => right.activityAt - left.activityAt)
+    .slice(0, MAX_ACTIVE_CHATS);
   if (chats.length === 0) return undefined;
   const sessionOf = (chat: ActiveChat): ActiveSessionRow & { status: LiveSessionStatus; activityAt: number } => {
     const live = input.liveStatus?.get(chat.id);
@@ -104,14 +116,20 @@ const buildChatRow = (input: BuildInput): { row: ActiveAppRow; recency: number }
   const sessions = chats.map((chat) => ({ chat, session: sessionOf(chat) }));
   const groups = group(
     sessions,
-    ({ chat }) => (chat.workspace ? workspaceKey(chat.workspace) : undefined),
-    ({ chat }) => input.workspaceLabel(chat.workspace ?? '')
+    ({ chat }) => kind === TELEGRAM_APP_ID
+      ? (chat.telegramUserName?.trim().toLocaleLowerCase() || chat.telegramUserId || 'unknown-user')
+      : (chat.workspace ? workspaceKey(chat.workspace) : undefined),
+    ({ chat }) => kind === TELEGRAM_APP_ID
+      ? (chat.telegramUserName?.trim() || (chat.telegramUserId ? `Telegram #${chat.telegramUserId}` : 'Tài khoản Telegram'))
+      : input.workspaceLabel(chat.workspace ?? '')
   );
-  const label = input.labelFor(CHAT_APP_ID);
+  const label = kind === TELEGRAM_APP_ID
+    ? { title: 'Telegram', icon: 'telegram' }
+    : input.labelFor(CHAT_APP_ID);
   return {
     recency: chats[0].activityAt,
     row: {
-      appId: CHAT_APP_ID,
+      appId: kind,
       ...label,
       display:
         aggregateDisplay(
@@ -141,11 +159,9 @@ const buildChatRow = (input: BuildInput): { row: ActiveAppRow; recency: number }
 
 const buildPackageRow = (app: LiveSessionApp, input: BuildInput): { row: ActiveAppRow; recency: number } | undefined => {
   if (app.sessions.length === 0) return undefined;
-  const groups = group(
-    app.sessions,
-    (session) => session.group,
-    (session) => session.group ?? ''
-  );
+  // Package apps are the parent in Active; their sessions are direct children,
+  // unlike Chat (workspace) and Telegram (speaker) which need an intermediate level.
+  const groups = [{ items: app.sessions }];
   const label = input.labelFor(app.appId);
   return {
     recency: app.updatedAt,
@@ -173,8 +189,9 @@ const buildPackageRow = (app: LiveSessionApp, input: BuildInput): { row: ActiveA
 /** The sidebar "Active" rows: apps that hold at least one session, newest activity first. */
 export const buildActiveApps = (input: BuildInput): ActiveAppRow[] => {
   const rows = [
-    buildChatRow(input),
-    ...input.apps.filter((app) => app.appId !== CHAT_APP_ID).map((app) => buildPackageRow(app, input)),
+    buildChatRow(input, CHAT_APP_ID),
+    buildChatRow(input, TELEGRAM_APP_ID),
+    ...input.apps.filter((app) => app.appId !== CHAT_APP_ID && app.appId !== TELEGRAM_APP_ID).map((app) => buildPackageRow(app, input)),
   ].filter((entry): entry is { row: ActiveAppRow; recency: number } => entry !== undefined);
   return rows.toSorted((left, right) => right.recency - left.recency).map((entry) => entry.row);
 };

@@ -1,4 +1,18 @@
 {
+    "externalImageProvider": {
+    "title": "External CLI image provider (custom)",
+    "description": "Let Tomni CLI delegate image requests to a supervised external CLI and receive the verified image file.",
+    "agent": "CLI agent",
+    "auto": "Automatic (first available CLI)",
+    "unavailable": "unavailable",
+    "return": "Automatically pass the generated image to Tomni CLI",
+    "fallback": "Try a second available CLI when image generation fails",
+    "notice": "Only valid local images inside the active workspace are accepted. External agents must already have image tools and permission to write the image. The legacy Image MCP remains disabled.",
+    "save": "Save image provider",
+    "saved": "Image provider settings saved",
+    "saveFailed": "Could not save image provider settings",
+    "refresh": "Refresh agents"
+  },
   "assistantAgentMd": "agent.md",
   "assistantPluginTitle": "プラグイン",
   "assistantPluginHint": "このアシスタントがチャットで使う MCP サーバーとパッケージのツールです。",
@@ -241,6 +255,48 @@
   "cacheDir": "キャッシュディレクトリ",
   "workDir": "作業ディレクトリ",
   "logDir": "ログディレクトリ",
+  "defaultWorkspace": {
+    "title": "既定のワークスペース",
+    "desc": "ワークスペースを選ばない新しいチャットはここから始まります。各チャットは作成時のワークスペースを保持します。",
+    "builtin": "組み込み",
+    "choose": "フォルダーを選択",
+    "reset": "リセット",
+    "updateFailed": "既定のワークスペースを更新できませんでした。",
+    "rememberedMissing": "ワークスペース「{{name}}」は利用できなくなりました。新しいチャットは既定のワークスペースを使います。",
+    "rememberedMissingUnnamed": "最後に使ったワークスペースは利用できなくなりました。新しいチャットは既定のワークスペースを使います。",
+    "configuredMissing": "設定の既定ワークスペースのフォルダーが見つかりません。別のフォルダーを選ぶまで、新しいチャットは組み込みのワークスペースを使います。"
+  },
+  "blenderData": {
+    "title": "Blender データフォルダー",
+    "desc": "Blender エージェントが読み書きできるフォルダーです。書き出したファイル、参照画像、チェックポイント、レンダー画像はここのサブフォルダーに保存されます。このフォルダーと現在のワークスペースの外にあるものは、毎回あなたの承認が必要です。",
+    "choose": "フォルダーを選択",
+    "reset": "既定に戻す",
+    "source": {
+      "default": "既定",
+      "custom": "カスタム",
+      "fallback": "代替"
+    },
+    "notice": {
+      "configuredInvalid": "選択したフォルダーは使用できなくなったため、既定のフォルダーを使用しています。置き換えるには別のフォルダーを選択してください。",
+      "defaultUnavailable": "ドキュメント内に既定のフォルダーを作成できなかったため、Tomni は自身のデータ内のフォルダーを使用しています。必要なら別のフォルダーを選択してください。"
+    },
+    "moved": "「{{path}}」内のファイルは移動も削除もされていません。新しいフォルダーに置きたい場合は自分でコピーしてください。",
+    "loadFailed": "Blender データフォルダーの設定を読み取れませんでした。",
+    "error": {
+      "DRIVE_ROOT": "ドライブ全体ではなく、フォルダーを選択してください。",
+      "FAILED": "Blender データフォルダーを更新できませんでした。",
+      "INVALID_PATH": "有効なフォルダーのパスではありません。",
+      "LAYOUT_FAILED": "Tomni はそこにサブフォルダーを作成できませんでした。",
+      "NETWORK_PATH": "ネットワークフォルダーと特殊なデバイスパスは使用できません。",
+      "NOT_A_DIRECTORY": "これはフォルダーではなくファイルです。",
+      "NOT_ABSOLUTE": "相対パスではなく、完全なフォルダーのパスを選択してください。",
+      "NOT_FOUND": "そのフォルダーは存在しません。",
+      "NOT_WRITABLE": "Tomni はそのフォルダーに書き込めません。",
+      "PROTECTED_LOCATION": "そのフォルダーは、システム、Tomni、Blender、またはアカウントのフォルダーか、それを含んでいます。別のフォルダーを選択してください。",
+      "TOO_LONG": "パスが長すぎます。もっと短いパスを選択してください。",
+      "UNRESOLVABLE": "Tomni はそのフォルダーを安全に読み取れませんでした。"
+    }
+  },
   "dirNotConfigured": "まだ設定されていません",
   "cacheClean": "Cache Cleanup",
   "clean": "Clean",
@@ -499,6 +555,7 @@
       "workspace": "プロジェクトの .claude/settings.json にあるフックです。そのワークスペースを許可し、各フックを承認するまでオフのままです。"
     },
     "sourceEmpty": "ここにフックはありません。",
+    "unknownPluginGroup": "プラグインのフック（プラグイン不明）",
     "status": {
       "ready": "オン",
       "needs-approval": "承認が必要",
@@ -644,6 +701,28 @@
     }
   },
   "capabilitiesTab": {
+    "connectorsEnabled": "Enabled (pairing not rechecked)",
+    "connectorsNeedsSetup": "Setup required",
+    "connectorsAvailable": "Ready to connect",
+    "connectorsReconnect": "Reconnect",
+    "connectorsConnect": "Connect",
+    "connectorsManage": "Manage",
+    "connectorsNotPublished": "Tomny Blender Support is not available in the signed Store catalog yet. This app cannot install it automatically.",
+    "connectorsNotTrusted": "This connector package is not trusted, compatible, or has been revoked.",
+    "connectorsDisabled": "Could not enable the Blender support package. Review its permissions in the Store.",
+    "connectorsInstallTitle": "Connect Blender",
+    "connectorsInstallDescription": "Tomny will install verified Blender support (30 tools) from the Store. Setup of the Blender add-on and local access needs your approval.",
+    "connectorsPublisher": "Publisher: {{publisher}}",
+    "connectorsInstallContinue": "Install and continue",
+    "connectorsActionFailed": "Connection failed: {{code}}",
+    "connectorsGrantTitle": "Allow Blender tools",
+    "connectorsGrantHint": "Review the signed connector actions below. Approving allows Tomny to use Blender tools; further write and destructive operations still need their own permission.",
+    "connectors": "コネクター",
+    "connectorsDescription": "インストール済みのアプリやサービスをTomnyに接続します。承認とペアリングはデスクトップアプリが処理します。",
+    "connectorsEmpty": "コネクターパッケージがありません。Blenderを接続するにはTomny Blender Supportをインストールしてください。",
+    "connectorsOpenStore": "ストアを見る",
+    "connectorsUnavailable": "デスクトップのコネクターを読み込めません。Tomnyデスクトップアプリで開いてください。",
+    "connectorsCount": "{{count}} 件の接続",
 
     "assistants": "アシスタント",
     "hooks": "フック",
@@ -682,6 +761,19 @@
     "hubEmptyCustom": "カスタム MCP サーバーはまだありません。下から追加できます。",
     "hubCustomHint": "自分で追加した MCP サーバーです。プラグインのサーバーは「インストール済み」に表示されます。",
     "hubAutoStartCaption": "Tomny の起動時に、承認がまだ有効であれば再びオンになります。",
+    "needsDownloadAction": "ストアから再ダウンロード",
+    "needsDownloadBadge": "再ダウンロードが必要",
+    "needsDownloadReason": "このデバイスにパッケージのファイルがありません。",
+    
+"quarantinedBadge": "隔離中",
+    "quarantinedHint": "ファイルが署名時の内容と一致しなくなったため、Tomny はこのプラグインを停止しました。削除すると壊れたコピーを消去できます。",
+    "quarantineReasonPayload": "署名後にプラグインの内容が変更されました。",
+    "quarantineReasonRevoked": "ストアによってこのプラグインは取り消されました。",
+    "quarantineReasonFailed": "前回のインストールは完了しませんでした。",
+    "quarantineReasonCore": "コアプラグインは実行前に修復が必要です。",
+    "quarantineReasonGeneric": "現在このプラグインは実行できません。",
+    "quarantineRemove": "削除",
+
     "hubDetails": "詳細",
     "hubCollapse": "閉じる",
     "hubEnableAria": "{{name}} のオン／オフ",
@@ -893,6 +985,7 @@
   "imageGenUnsupportedTooltip": "gpt-image-* / dall-e-* / Imagen / FLUX などのモデルは別の API を使用するため、現在はサポートされていません。",
   "imageGenerationGuide": "画像モデル設定ガイド",
   "noAvailable": "利用可能な画像モデルがありません。先に設定してください。",
+  "externalMcpDuplicateDomain": "このドメインはこのデバイス上の「{{name}}」で既に使われています。1つのドメインを共有する接続は競合する可能性があります。",
   "mcpSettings": "MCPツール設定",
   "mcpServerList": "MCP サーバー",
   "mcpStatus": "ステータス",

@@ -280,7 +280,7 @@ const getRichUiCssText = (): string => {
   for (const sheet of document.styleSheets) {
     try {
       for (const rule of sheet.cssRules) {
-        if (/^\.tomni-(?:rich-ui|html-live|md-)|^@keyframes tomni-rich-ui-|^@media \(prefers-reduced-motion: reduce\)/.test(rule.cssText.trimStart())) rules.push(rule.cssText);
+        if (/^\.tomni-(?:rich-ui|adaptive|markdown-table|scene|knowledge|html-live|md-|mermaid-)|^@keyframes tomni-rich-ui-|^@media \(prefers-reduced-motion: reduce\)|^@container tomni-chat /.test(rule.cssText.trimStart())) rules.push(rule.cssText);
       }
     } catch {
       // Ignore cross-origin stylesheets; only local trusted app CSS may be copied.
@@ -359,9 +359,9 @@ const ShadowView = ({ children }: { children: React.ReactNode }) => {
     // Listen to custom CSS update events
     const handleCustomCssUpdate = (e: CustomEvent) => {
       if (e.detail?.customCss !== undefined) {
-        const css = e.detail.customCss || '';
+        const updatedCss = e.detail.customCss || '';
         // Use unified utility to auto-add !important
-        const processedCss = addImportantToAll(css);
+        const processedCss = addImportantToAll(updatedCss);
         setCustomCss(processedCss);
       }
     };

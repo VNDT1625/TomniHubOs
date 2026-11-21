@@ -50,6 +50,17 @@ async function createTempFile(
 
 type PasteHandler = (event: React.ClipboardEvent | ClipboardEvent) => Promise<boolean>;
 
+/** Clipboard images may exist only as DataTransferItems (files is empty in some browsers). */
+export const clipboardFiles = (data: Pick<DataTransfer, 'files' | 'items'> | null | undefined): File[] => {
+  if (!data) return [];
+  const files = Array.from(data.files ?? []);
+  if (files.length) return files;
+  return Array.from(data.items ?? [])
+    .filter((item) => item.kind === 'file')
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => file !== null);
+};
+
 /**
  * Per-SendBox counter used to assign stable names to clipboard images. The
  * hook owns one instance and passes it into `handlePaste`, so sequence
@@ -167,15 +178,16 @@ class PasteServiceClass {
   ): Promise<boolean> {
     // 立即事件冒泡,避免全局监听器重复处理
     event.stopPropagation();
-    const clipboardText = event.clipboardData?.getData('text');
-    const files = event.clipboardData?.files;
+            const clipboardText = event.clipboardData?.getData('text');
+    const files = clipboardFiles(event.clipboardData);
     // If caller passes an empty array, treat it as "allow all file types"
     const allowAll = !supportedExts || supportedExts.length === 0;
 
     // 优先检查是否有文件，如果有文件则忽略文本（避免粘贴文件时同时插入文件名）
-    if (files && files.length > 0) {
+                if (files.length > 0) {
       // 处理文件，跳过文本处理
       const fileList: FileMetadata[] = [];
+      let firstUploadError: unknown;
       const usedFileNames = new Set<string>();
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
@@ -183,7 +195,29 @@ class PasteServiceClass {
 
         // 检查是否有文件路径 (Electron 环境下 File 对象会有额外的 path 属性)
 
-        if (!file_path && file.type.startsWith('image/')) {
+                        if (!file_path && file.type.startsWith('image/')) {
+          // Electron stages clipboard bytes in a dedicated Main-owned temporary
+          // location; WebUI retains its existing HTTP upload pipeline.
+          const nativeStage = typeof window !== 'undefined' ? window.electronAPI?.clipboardImage?.stage : undefined;
+          if (nativeStage) {
+            try {
+                                          // Some Electron clipboard File objects cannot expose arrayBuffer.
+              // Main can still read the exact OS clipboard image directly.
+              let bytes: Uint8Array | undefined;
+              try {
+                bytes = new Uint8Array(await file.arrayBuffer());
+              } catch {
+                bytes = undefined;
+              }
+              const staged = await nativeStage(bytes);
+              if (!staged) throw new Error('CLIPBOARD_IMAGE_UNAVAILABLE');
+              fileList.push(staged);
+            } catch (error) {
+              firstUploadError ??= error;
+              console.error('Failed to stage clipboard image:', error);
+            }
+            continue;
+          }
           // 剪贴板图片，需要检查是否支持该类型
           const fileExt = getFileExtension(file.name) || getExtensionFromMimeType(file.type);
 
@@ -237,6 +271,7 @@ class PasteServiceClass {
               if (error instanceof Error && error.message === 'FILE_TOO_LARGE') {
                 throw error;
               }
+                            firstUploadError ??= error;
               console.error('创建临时文件失败:', error);
             }
           } else {
@@ -304,6 +339,7 @@ class PasteServiceClass {
               if (error instanceof Error && error.message === 'FILE_TOO_LARGE') {
                 throw error;
               }
+                            firstUploadError ??= error;
               console.error('创建临时文件失败:', error);
             }
           } else {
@@ -313,14 +349,27 @@ class PasteServiceClass {
       }
 
       // 处理完文件后，总是返回 true（阻止文本插入）
-      if (fileList.length > 0) {
+            if (fileList.length > 0) {
         onFilesAdded(fileList);
+      } else if (firstUploadError) {
+        // Do not silently swallow a failed screenshot/image upload.
+        throw firstUploadError;
       }
       return true; // 阻止默认行为，不插入文件名文本
     }
 
+        // Native Electron clipboard images may have no DataTransferItem at all.
+    if (files.length === 0 && !clipboardText && typeof window !== 'undefined' &&
+        window.electronAPI?.clipboardImage?.stage) {
+      const staged = await window.electronAPI.clipboardImage.stage();
+      if (staged) {
+        onFilesAdded([staged]);
+        return true;
+      }
+    }
+
     // 处理纯文本粘贴（只在没有文件时）
-    if (clipboardText && (!files || files.length === 0)) {
+    if (clipboardText && files.length === 0) {
       // 在 iOS 上, 让 Safari 自己处理纯文本粘贴, 以避免粘贴菜单/键盘抖动问题
       const isIOS = typeof navigator !== 'undefined' && /iP(hone|ad|od)/.test(navigator.userAgent);
       if (isIOS) {

@@ -338,6 +338,8 @@ export type IdeServerDeps = {
    * external host can echo back the session id issued by `omni_bootstrap_session`.
    */
   toolGuard?: ToolGuard;
+    /** Gateway-only lifecycle hook. The gateway sanitizes all arguments/results before persisting. */
+  onToolActivity?: (sessionId: string, tool: string, args: unknown) => { done: (failed: boolean, result?: unknown) => void } | undefined;
   /** Optional process runner for standalone rescue commands. */
   terminal?: TerminalAgentService;
   /** Optional Git helper for standalone rescue commands. */
@@ -1438,7 +1440,22 @@ export const createIdeServer = (deps: IdeServerDeps): McpServer => {
       const wrappedHandler: ToolHandler = async (args) => {
         const verdict = guardFn(name, args);
         if (verdict.allow === false) return textResult(verdict.reason, true);
-        return handler(args);
+                const tracking = typeof args.sessionId === 'string' ? deps.onToolActivity?.(args.sessionId, name, args) : undefined;
+        let failed = true;
+        let output: unknown;
+        try {
+                    const result = await handler(args);
+          output = result;
+          failed = Boolean(
+            result &&
+            typeof result === 'object' &&
+            'isError' in result &&
+            (result as { isError?: unknown }).isError === true
+          );
+          return result;
+        } finally {
+                    tracking?.done(failed, output);
+        }
       };
       return originalTool(name, description, augmented, wrappedHandler);
     };

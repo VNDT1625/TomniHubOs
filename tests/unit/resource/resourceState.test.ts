@@ -12,6 +12,7 @@ const maxConcurrent = {
   transcription: 1,
   docConvert: 1,
   semanticIndex: 1,
+  workflowTool: 2,
 };
 
 const createState = (): ResourceState => ({

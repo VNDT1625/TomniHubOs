@@ -6,7 +6,7 @@
 
 import type { PackageCatalogEntry, PackageSigningKeyPolicy } from './types';
 
-const RELEASE_BASE_URL = 'https://github.com/VNDT1625/tomni-hub-agent-os/releases/download/tomni-store-v1';
+const RELEASE_BASE_URL = 'https://github.com/VNDT1625/Tomny-Store/releases/download/tomni-store-v1';
 
 export const DEFAULT_PACKAGE_CATALOG_URL = RELEASE_BASE_URL + '/catalog.json';
 const STUDIO_ARTIFACT_URL = `${RELEASE_BASE_URL}/com.tomni.studio-1.0.0.tomni-package.json`;
@@ -19,8 +19,10 @@ const CALCULATOR_ARTIFACT_URL = `${RELEASE_BASE_URL}/com.tomni.calculator-1.0.0.
 export const FIRST_PARTY_PACKAGE_TRUSTED_KEYS: Readonly<Record<string, string>> = {
   'tomni-store-2026-01':
     '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAfXiwnPqWjZppEgDhGsvk8dZAGKrLuWOglARI0jO+Lls=\n-----END PUBLIC KEY-----\n',
-  'tomni-store-2026-02':
+    'tomni-store-2026-02':
     '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAi/hVs+0e8IpjBByOHNww44vumyggLsOLn4p7stxqRTI=\n-----END PUBLIC KEY-----\n',
+  'tomni-store-2026-10':
+    '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEASb1kUuXgQwwGdipgEpOGdmJgsC92PdhzzRVGMauHYx4=\n-----END PUBLIC KEY-----\n',
 };
 
 export const FIRST_PARTY_PACKAGE_SIGNING_POLICIES: Readonly<Record<string, PackageSigningKeyPolicy>> = {
@@ -29,8 +31,13 @@ export const FIRST_PARTY_PACKAGE_SIGNING_POLICIES: Readonly<Record<string, Packa
     publisherId: 'com.tomni',
     trust: 'signed-first-party',
   },
-  'tomni-store-2026-02': {
+    'tomni-store-2026-02': {
     publicKey: FIRST_PARTY_PACKAGE_TRUSTED_KEYS['tomni-store-2026-02']!,
+    publisherId: 'com.tomni',
+    trust: 'signed-first-party',
+  },
+  'tomni-store-2026-10': {
+    publicKey: FIRST_PARTY_PACKAGE_TRUSTED_KEYS['tomni-store-2026-10']!,
     publisherId: 'com.tomni',
     trust: 'signed-first-party',
   },

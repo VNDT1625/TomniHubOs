@@ -88,10 +88,22 @@ export const DEFAULT_HOOK_TIMEOUT_SEC = 60;
 /** Total budget for all SessionEnd hooks, in seconds (the app is closing; never hold shutdown). */
 export const SESSION_END_BUDGET_SEC = 1.5;
 
+/**
+ * UserPromptSubmit runs on the send path: the user's message waits for it. Its budget stays under the chat pipeline's
+ * 5 s stage cap, so a slow or hung hook fails open with a warning instead of delaying the send.
+ */
+export const PROMPT_SUBMIT_BUDGET_SEC = 4;
+
+/**
+ * PreToolUse runs before every tool call and the agent waits for it, so its enforced budget is 5 s. A hook that runs
+ * longer is stopped and the tool proceeds under the normal permission rules (fail open). PostToolUse is not waited on.
+ */
+export const PRE_TOOL_USE_BUDGET_SEC = 5;
+
 /** Default timeout per event, in seconds. */
 export const DEFAULT_TIMEOUT_BY_EVENT: Readonly<Record<HookEventName, number>> = {
   SessionStart: DEFAULT_HOOK_TIMEOUT_SEC,
-  UserPromptSubmit: 30,
+  UserPromptSubmit: PROMPT_SUBMIT_BUDGET_SEC,
   PreToolUse: DEFAULT_HOOK_TIMEOUT_SEC,
   PostToolUse: DEFAULT_HOOK_TIMEOUT_SEC,
   PostToolUseFailure: DEFAULT_HOOK_TIMEOUT_SEC,
@@ -110,5 +122,7 @@ export const defaultTimeoutSec = (event: KnownHookEventName): number =>
  */
 export const effectiveTimeoutSec = (event: KnownHookEventName, requestedSec: number | undefined): number => {
   const base = requestedSec !== undefined && Number.isFinite(requestedSec) ? requestedSec : defaultTimeoutSec(event);
+  if (event === 'UserPromptSubmit') return Math.min(base, PROMPT_SUBMIT_BUDGET_SEC);
+  if (event === 'PreToolUse') return Math.min(base, PRE_TOOL_USE_BUDGET_SEC);
   return event === 'SessionEnd' ? Math.min(base, SESSION_END_BUDGET_SEC) : base;
 };

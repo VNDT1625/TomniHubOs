@@ -151,7 +151,8 @@ const defaultHosts = (
   }>
 ): readonly AnyConnectionHost[] => [
   createMcpHost(),
-  createLauncherHost(),
+  // Source and compose applications start on the person's Start (same control as services), never with the Hub.
+  createLauncherHost({ control: service.control }),
   // Registers the package's hooks in the Hub hook registry; the registry (not the host) decides when one runs.
   createHookHost({ enabledHooks }),
   createExtensionHost({ onLoadError: onExtensionLoadError }),
@@ -474,7 +475,7 @@ export const createConnectionRuntime = (deps: ConnectionRuntimeDeps): Connection
         const task =
           event.state === 'installed'
             ? registry.syncPackage(event.id)
-            : event.state === 'quarantined'
+            : event.state === 'quarantined' || event.state === 'needs-download'
               ? registry.removePackage(event.id)
               : event.state === 'available'
                 ? registry

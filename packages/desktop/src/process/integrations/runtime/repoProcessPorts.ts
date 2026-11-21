@@ -21,6 +21,7 @@ export type RepoProcessErrorCode =
   | 'EXITED_BEFORE_READY'
   | 'RESTART_LIMIT'
   | 'SERVICE_LIMIT'
+  | 'RUNTIME_UNSUPPORTED'
   | 'ABORTED';
 
 /** Stable, user-facing failure of the process runtime. `message` never carries a secret value. */

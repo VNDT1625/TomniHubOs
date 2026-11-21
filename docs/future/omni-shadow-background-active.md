@@ -1,0 +1,38 @@
+# Omni Shadow — Chạy nền và quan sát Active
+
+> Mức độ: đã triển khai mã nguồn và kiểm thử unit; chưa nghiệm thu thao tác qua desktop Windows thực tế.
+
+## Lệnh
+
+- `bun run omni:shadow`: khởi chạy (hoặc tái sử dụng nếu có) Omni MCP Gateway ở chế độ Rescue + external tunnel, rồi khởi chạy Tomny desktop với `TOMNY_START_IN_TRAY=1`. Lệnh trả quyền điều khiển terminal ngay.
+- `bun run omni:shadow:status` (hoặc `bun run omni:shadow status`): trạng thái process của Gateway và desktop *do Shadow khởi chạy*. Nếu desktop đã chạy từ trước ngoài Shadow, trạng thái launcher có thể báo không tìm thấy.
+- `bun run omni:shadow stop`: kiểm tra quyền sở hữu tiến trình và hướng dẫn Quit; **không cưỡng ép dừng**.
+- `bun run omni:shadow stop --force` (Windows): dừng cây tiến trình launcher Desktop *chỉ khi Shadow của phiên mới ghi nhận chính nó đã khởi chạy*. Lệnh có thể ngắt Agent và làm mất việc chưa lưu. Gateway không bị dừng. File trạng thái từ các bản Shadow cũ không ghi cờ sở hữu, vì vậy lệnh sẽ từ chối và cần thoát qua Task Manager lần đầu.
+- `bun run omni:monitor`: mở **dashboard trình duyệt nội bộ** (127.0.0.1, địa chỉ ngẫu nhiên có token truy cập chỉ trong lần chạy). Ba cột Session → lịch sử tool → input/output được che, có tìm kiếm và tự cập nhật mỗi 1,5 giây. Các tab Traffic (Telegram) và Desktop có cùng kiểu click, không cần phím tắt. `bun run omni:monitor --terminal` dùng giao diện terminal cũ; `bun run omni:monitor --once` in snapshot dạng văn bản. Chỉ chạy Rescue thì phần MCP vẫn hoạt động; tab Traffic và Desktop cần Desktop chạy. Dashboard chỉ đọc dữ liệu, không cung cấp API thực thi tool.
+- `bun run omni:rescue`: lệnh cũ, chỉ chạy Rescue Gateway. Không thay đổi tương thích.
+- `node scripts/omni-shadow.cjs --dry-run`: xem kế hoạch khởi chạy, không khởi động tiến trình nào.
+
+## Vòng đời và quyền sở hữu
+
+Shadow **không** tạo thêm Agent Engine hay scheduler; mọi luồng Telegram, MCP, Agent trong desktop tiếp tục thuộc tiến trình Electron hiện hữu. Gateway độc lập phục vụ ChatGPT từ xa. Shadow lưu PID launcher trong `.omni-sidecar/omni-shadow.json`, log trong `.tomni/logs/omni-shadow-*.log`. Không in token trong log Gateway của Shadow.
+
+Desktop được chạy ẩn lúc khởi động nếu khay hệ thống được tạo thành công. Nếu không tạo được khay, Electron hiển thị cửa sổ thay vì biến mất. Nếu desktop đã đang mở từ một quá trình khác, nên bật Close to Tray trong Settings và bấm X; Shadow không ép đóng phiên đang có.
+
+Mở lại từ biểu tượng Tomny trong khay Windows. **Chuột phải biểu tượng Tomny → Quit / Thoát** để đóng Desktop (mục Quit nằm gần đầu menu); khay có menu ngay từ lúc tạo, kể cả khi truy vấn cuộc trò chuyện gần đây chưa hoàn thành. Chọn Quit đánh dấu ứng dụng đang thoát, tránh bị cơ chế Close to Tray ẩn cửa sổ thêm lần nữa. Nếu đang sử dụng một bản cũ mà menu không hiện, có thể đóng riêng tiến trình Tomny trong Windows Task Manager, sau đó khởi động lại bản có sửa lỗi. Gateway độc lập không bị dừng bởi thao tác Quit trên desktop; tắt Gateway bằng lệnh quản lý MCP hiện có khi thật sự muốn dừng. Kiểm thử menu và nhánh Quit là CURRENT qua unit; thao tác chuột phải trên Windows thực tế vẫn PARTIAL cho tới nghiệm thu.
+
+## Omni Monitor — Active
+
+Monitor đọc snapshot **chỉ cục bộ** `.omni-sidecar/omni-active-activity.json` được xuất từ `HubActivityRegistry` và `LiveSessionRegistry` ngay trong desktop. Bảng gồm nguồn (Chat, Telegram hoặc app), tên phiên, trạng thái, bước hiện tại và thời gian. Cập nhật khi trạng thái thay đổi và heartbeat 10 giây; không có công cụ điều khiển hay cách sửa dữ liệu từ terminal. Snapshot không ghi prompt/task, đường dẫn workspace, lệnh đầu vào/đầu ra hoặc thông tin xác thực. Nếu không khởi chạy desktop, phần MCP vẫn có thể sử dụng độc lập và bảng Active báo không có dữ liệu.
+
+Lưu ý: bảng Active trong terminal phản ánh *hoạt động và các phiên được các registry báo cáo*; chưa sao chép toàn bộ UI Sidebar, như đổi tên, nhóm thư mục, quyền thao tác hay lịch sử chat cũ chưa được ghi trong registry. Với nguồn Agent có tiêu đề dạng `Chat › workspace › chat` hoặc `Telegram › user › chat`, Monitor giữ nhãn nhóm ở cột SOURCE và phần còn lại trong cột CHAT / SESSION.
+
+## Monitor Traffic và phản hồi voice tức thời
+
+- **CURRENT (code/unit):** Sau khi Telegram nhận update voice, bot lập tức bắt đầu gửi trạng thái tiếp nhận mà không chờ phản hồi mạng trước khi vòng `getUpdates` tiếp tục. Việc tải âm thanh, STT và Agent nằm trong hàng đợi per-chat. Phản hồi đầu tiên vẫn phụ thuộc mạng Telegram; không cam kết độ trễ tuyệt đối. Bot API được ràng buộc timeout: 15 giây cho lệnh thông thường, 40 giây cho long-poll; timeout không tự thực thi lại lệnh có tác động.
+- **CURRENT (code/unit):** Khi chạy từ `omni:shadow`, Desktop ghi snapshot Traffic (tối đa 100 sự kiện) ở `.omni-sidecar/omni-traffic.json` (mode 0600). Input/output của luồng Telegram chỉ là metadata cho phép (tên lệnh, loại bước, số byte, thời gian, lỗi), không ghi transcript, token, OTP, file_id hay voice. **Gateway Rescue độc lập** có thêm lịch sử từng MCP session ở `.omni-sidecar/omni-gateway-activity.json`: tối đa 80 lượt tool/session, gồm ID, tên tool, RUNNING/DONE/FAILED, thời gian, bản xem trước tham số đã chọn và đoạn output đã qua secret firewall (mỗi đoạn bị giới hạn độ dài). Không lưu raw request/response. Dashboard web mặc định mở Sessions, hiển thị lịch sử và chi tiết theo ba cột có thể click và tìm kiếm. Terminal cũ vẫn hỗ trợ Enter/click, j/k/b/s/t/m/q thông qua `--terminal`. Workflow child IDE calls dùng cùng hook ghi lịch sử. Lịch sử này hiện chỉ giữ khi Gateway còn chạy, chưa khôi phục lượt cũ trước khi nâng cấp hoặc sau khi restart Gateway. **Sau khi cập nhật code phải khởi động lại MCP Gateway/Rescue thật sự** (chỉ chạy lại `omni:shadow` để attach Gateway cũ sẽ không áp dụng hook mới), rồi mới mở `bun run omni:monitor` và chạy tool mới để có dữ liệu. Dashboard nhận biết snapshot Gateway cũ thiếu trường `history`: thay vì ghi sai `0 lượt tool`, nó hiển thị `completedCalls` thực tế, các tool đang chạy và `lastTool` nếu có, kèm cảnh báo thiếu lịch sử chi tiết. Không tự động stop/restart Gateway có Agent đang thực thi; người dùng cần chờ các Agent kết thúc trước khi restart theo lệnh quản lý sidecar (`node scripts/omni-mcp-sidecar.cjs stop`, rồi `bun run omni:rescue`). Các lượt tool của Gateway cũ không có input/output từng lệnh nên không thể dựng lại chính xác.
+- **CURRENT (code/unit):** Event ở trạng thái `running` lâu hơn 60 giây được đánh dấu **SUSPECT** (cảnh báo có thể bị kẹt, không kết luận chắc chắn). Chỉ nhóm tin nhắn do Bot tạo và theo dõi `message_id` mới được dọn; Monitor ghi `progress.cleanup` thành công/thất bại và số tin đã xử lý. Bấm Sửa phiên âm bắt đầu dọn các tin STT cũ trước khi gửi hướng dẫn sửa.
+- **PARTIAL (production):** Chưa kiểm thử Telegram Bot và tương tác chuột Windows trên runtime Shadow đang chạy. Desktop cũ phải Quit hoàn toàn rồi khởi chạy lại để bật recorder. `omni:monitor --once` vẫn xem snapshot không tương tác; một số terminal không hỗ trợ mouse reporting, dùng j/k. Lượt Agent ghi `conversation.turn` từ lúc gửi tới khi có câu trả lời hoặc lỗi; nếu hơn 60 giây hiện SUSPECT. Không lưu raw input/output; chỉ lưu các trường input đã chọn và đoạn output ngắn đã che bí mật. Nếu cần raw audit đầy đủ, phải có sự đồng ý riêng và cơ chế bảo quản an toàn. Snapshot không thể chứa lịch sử trước khi Gateway được restart sau khi nâng cấp.
+
+## Kiểm thử
+
+Chạy `bunx vitest run tests/unit/omni-gateway/omniActiveMonitor.test.ts tests/unit/omni-gateway/omniSessionMonitor.test.ts tests/unit/ide/omniMcpSidecar.test.ts`. Kiểm tra dry-run và status trước khi khởi chạy nền thật để tránh xung đột với app đã mở.

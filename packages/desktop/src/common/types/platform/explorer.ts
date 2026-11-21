@@ -89,8 +89,11 @@ export type ExplorerNativeAPI = {
   list(request: { sessionId: string; relativePath: string }): Promise<ExplorerResult<ExplorerListing>>;
   action(request: ExplorerActionRequest): Promise<ExplorerResult<ExplorerActionOutcome>>;
   close(request: { sessionId: string }): Promise<ExplorerResult<null>>;
-  quickView(request: {
+    quickView(request: {
     sessionId: string;
     relativePath: string;
+        offset?: number;
+        search?: string;
+    copyAll?: boolean;
   }): Promise<ExplorerResult<import('@/common/chat/attachmentQuickView').AttachmentQuickView>>;
 };

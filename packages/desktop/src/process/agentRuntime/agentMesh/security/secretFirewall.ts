@@ -200,7 +200,7 @@ const addStructuredCandidate = (
 };
 
 const collectQuotedStructuredValues = (input: string, candidates: Candidate[]): void => {
-  const quotedField = /(["'])([A-Za-z_][A-Za-z0-9_.-]{0,127})\1(\s*:\s*)(["'])((?:\\.|[^\r\n])*?)\4/g;
+  const quotedField = /(["'])([A-Za-z_][A-Za-z0-9_.-]{0,127})\1(\s*:\s*)(["'])((?:\\.|(?!\4)[^\\\r\n])*)\4/g;
   for (const match of input.matchAll(quotedField)) {
     const [full, keyQuote, key, separator, valueQuote, value] = match;
     if (match.index === undefined || !full || value === undefined) continue;

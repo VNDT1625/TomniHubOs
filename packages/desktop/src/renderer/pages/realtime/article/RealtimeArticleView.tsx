@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { NewsArticle } from '../services/types';
 import { ArticleFollowUpInput } from './ArticleFollowUpInput';
+import { RealtimeTranslationToolbar, TranslatedNewsText } from '../RealtimeTranslation';
 
 type Props = {
   article: NewsArticle;
@@ -61,10 +62,17 @@ export const RealtimeArticleView: React.FC<Props> = ({
         <div className='realtime-metadata'>
           {article.category} · {article.publishedAt ?? ''}
         </div>
-        <h1>{article.title}</h1>
-        <p className='realtime-reader-lead'>{article.excerpt}</p>
+        <RealtimeTranslationToolbar />
+        <h1>
+          <TranslatedNewsText original={article.title} />
+        </h1>
+        <p className='realtime-reader-lead'>
+          <TranslatedNewsText original={article.excerpt} />
+        </p>
         {(article.body.length ? article.body : remote.paragraphs).map((paragraph, index) => (
-          <p key={index}>{paragraph}</p>
+          <React.Fragment key={index}>
+            <TranslatedNewsText tag='p' original={paragraph} />
+          </React.Fragment>
         ))}
         {!article.isDemo && article.body.length === 0 && remote.status === 'loading' && (
           <p role='status'>{t('news.hub.custom.loadingArticle')}</p>
@@ -75,7 +83,11 @@ export const RealtimeArticleView: React.FC<Props> = ({
           </p>
         )}
         <p className='realtime-warning'>
-          {article.isDemo ? t('news.hub.articleDisclaimer') : t('news.hub.custom.newsDescription')}
+          {article.isDemo
+            ? t('news.hub.articleDisclaimer')
+            : article.sources.length > 1
+              ? t('news.hub.custom.relatedReportsDisclaimer')
+              : t('news.hub.custom.newsDescription')}
         </p>
         <h2>{t('news.allSources')}</h2>
         <div className='realtime-sources'>

@@ -32,6 +32,9 @@ import {
 import type { DbAgentService } from '@package-apps/ide/process/mcp/ideServer';
 import { OmniGatewayAddressInUseError } from './omniGatewayHost';
 import { createOmniGatewayRuntime } from './omniGatewayRuntime';
+import { resolveGatewayWorkspaceRoot } from '@package-apps/ide/process/workspace/gatewayWorkspaceSync';
+import { createOmniBlenderMainBridge } from './omniBlenderMain';
+
 import { nextGatewayKeychainRetryDelay } from './omniGatewayStartupRetry';
 import { createOmniSecurityStore, type IOmniSecurityStore } from './auth/omniGatewaySecurityStore';
 import { createOmniOAuthStore, type OmniOAuthStore } from './auth/omniGatewayOAuthStore';
@@ -232,7 +235,9 @@ export const getOmniGatewayLatestProgress = (): OmniGatewayProgressEvent | undef
 const gatewayRuntime = createOmniGatewayRuntime({
   loadSecurityState: () => security().load(),
   oauth,
+    buildBlenderBridge: createOmniBlenderMainBridge,
   buildIdeDeps: () => ({
+
     ide: getIdeMcpService(),
     quickTest: getQuickTestRunner(),
 
@@ -305,11 +310,16 @@ const defaultWorkspacePath = (): string => process.env.TOMNI_WORKSPACE || proces
 const readConfig = async (): Promise<OmniGatewayConfig> => {
   // ProcessConfig is loosely typed for unregistered keys; coerce defensively.
   const raw = (await ProcessConfig.get(OMNI_GATEWAY_CONFIG_KEY as never)) as unknown;
-  const cfg = (raw && typeof raw === 'object' ? (raw as Partial<OmniGatewayConfig>) : {}) as Partial<OmniGatewayConfig>;
+        const cfg = (raw && typeof raw === 'object' ? (raw as Partial<OmniGatewayConfig>) : {}) as Partial<OmniGatewayConfig>;
+  const configuredDefault = await ProcessConfig.get('workspace.defaultPath');
   return {
     enabled: cfg.enabled === true,
     port: typeof cfg.port === 'number' && cfg.port >= 1024 && cfg.port <= 65535 ? cfg.port : OMNI_GATEWAY_DEFAULT_PORT,
-    rootPath: typeof cfg.rootPath === 'string' && cfg.rootPath.length > 0 ? cfg.rootPath : defaultWorkspacePath(),
+                rootPath: resolveGatewayWorkspaceRoot({
+      gatewayRoot: cfg.rootPath,
+      defaultRoot: configuredDefault,
+      fallbackRoot: defaultWorkspacePath(),
+    }),
     allowDangerous: cfg.allowDangerous === true,
     tokenCreatedAt: typeof cfg.tokenCreatedAt === 'number' ? cfg.tokenCreatedAt : undefined,
     tokenLastRotatedAt: typeof cfg.tokenLastRotatedAt === 'number' ? cfg.tokenLastRotatedAt : undefined,

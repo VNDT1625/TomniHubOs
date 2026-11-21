@@ -4,51 +4,61 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { IConversationMcpStatus, IConversationMcpStatusKind } from '@/common/config/storage';
+import type { IConversationMcpStatus, IMcpServer } from '@/common/config/storage';
 import { ipcBridge } from '@/common';
 import { mcpService } from '@/common/adapter/ipcBridge';
 import { Button, Message, Trigger } from '@arco-design/web-react';
-import { Down, FolderOpen, Lightning, Link, Paperclip, Plus, Right, Shield } from '@icon-park/react';
+import { Close, Code, Paperclip, Plus, Puzzle, Right, Robot, Shield, UploadOne } from '@icon-park/react';
 import { useConversationContextSafe } from '@/renderer/hooks/context/ConversationContext';
 import { iconColors } from '@/renderer/styles/colors';
 import { isElectronDesktop } from '@/renderer/utils/platform';
 import { FileService } from '@/renderer/services/FileService';
 import type { FileMetadata } from '@/renderer/services/FileService';
 import { SkillDocumentModal } from '@/renderer/components/skills/SkillDocumentModal';
+import type { AssistantPickerButtonProps } from '@/renderer/components/agent/AssistantPickerButton';
 import {
   ATTACH_MENU_TRIGGER,
-  buildAttachMenuModel,
   packageIdOfMcp,
-  pendingPluginEntries,
-  type AttachCategory,
-  type AttachMcpEntry,
-  type AttachPackageGroup,
   type AttachSkillEntry,
   type SkillViewerTarget,
 } from '@/renderer/components/media/attachMenu/attachMenuModel';
 import { MenuItem } from '@/renderer/components/media/attachMenu/AttachMenuItem';
 import { AutoSelectRow } from '@/renderer/components/media/attachMenu/AutoSelectRow';
-import { HookMenuList, useActiveHookRows } from '@/renderer/components/media/attachMenu/HookColumn';
-import { PluginGroup } from '@/renderer/components/media/attachMenu/PluginGroup';
+import { ConnectorsMenuPanel } from '@/renderer/components/media/attachMenu/ConnectorsMenuPanel';
+import { PluginsMenuPanel } from '@/renderer/components/media/attachMenu/PluginsMenuPanel';
 import {
   useEnableInstalledPlugin,
-  useInstalledPlugins,
+  useInstalledPackages,
 } from '@/renderer/components/media/attachMenu/useInstalledPlugins';
 import { emitter } from '@/renderer/utils/emitter';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 
-interface FileAttachButtonProps {
+/**
+ * The one "+" menu of every send box (home and chat detail). Groups: characters, plugins and connectors; the Auto row
+ * sits at the bottom. Skills and hooks appear only inside their plugin. Connectors are switchable for this chat when
+ * `mcpServers` is given (home); otherwise they show the conversation's read-only status (chat detail).
+ */
+export type FileAttachButtonProps = {
   openFileSelector: () => void;
   onLocalFilesAdded?: (files: FileMetadata[]) => void;
-  loadedSkills?: string[];
+  /** Conversation connection statuses (chat detail). Used when `mcpServers` is not given. */
   loadedMcpStatuses?: IConversationMcpStatus[];
+  /** Every MCP server known to the app (home). Makes the standalone connectors switchable per chat. */
+  mcpServers?: IMcpServer[];
+  selectedMcpServerIds?: string[];
+  onToggleMcpServer?: (serverId: string) => void;
   /** Auto mode: when true the manual lists are hidden. The switch row renders only when the toggle is provided. */
   autoSelect?: boolean;
   onToggleAutoSelect?: () => void;
-}
+  /** Character picker of the send box. The "Character" row renders only when it is provided. */
+  assistantPicker?: AssistantPickerButtonProps;
+  /** Replaces the default round "+" button as the menu trigger. */
+  trigger?: React.ReactElement;
+  onVisibleChange?: (visible: boolean) => void;
+};
 
 /** Shared attach-menu model; re-exported so existing imports of this module keep working. */
 export {
@@ -57,11 +67,11 @@ export {
   packageIdOfMcp,
 } from '@/renderer/components/media/attachMenu/attachMenuModel';
 
-const MCP_STATUS_CLASS_NAME: Record<IConversationMcpStatusKind, string> = {
-  loaded: 'text-[var(--color-success-6)]',
-  failed: 'text-[var(--color-danger-6)]',
-  unsupported: 'text-[var(--color-warning-6)]',
-};
+/** A second column that opens beside the main menu. */
+type ChatCategory = 'characters' | 'plugins' | 'connectors';
+
+const TOOLS_SETTINGS_PATH = '/settings/capabilities?tab=tools';
+const STORE_PATH = '/store';
 
 const buildLoadedMcpStatuses = (
   statuses?: IConversationMcpStatus[],
@@ -81,101 +91,107 @@ const buildLoadedMcpStatuses = (
 const FileAttachButton: React.FC<FileAttachButtonProps> = ({
   openFileSelector,
   onLocalFilesAdded,
-  loadedSkills,
   loadedMcpStatuses,
+  mcpServers,
+  selectedMcpServerIds = [],
+  onToggleMcpServer,
   autoSelect = false,
   onToggleAutoSelect,
+  assistantPicker,
+  trigger,
+  onVisibleChange,
 }) => {
   const conversationContext = useConversationContextSafe();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [uploading, setUploading] = useState(false);
   const [open, setOpen] = useState(false);
-  const [category, setCategory] = useState<AttachCategory | undefined>(undefined);
-  const [collapsedPackages, setCollapsedPackages] = useState<ReadonlySet<string>>(() => new Set());
+  const [category, setCategory] = useState<ChatCategory | undefined>(undefined);
   const [viewer, setViewer] = useState<SkillViewerTarget | undefined>(undefined);
-
-  const skillNames = loadedSkills ?? conversationContext?.loadedSkills ?? [];
-  const mcpStatuses = buildLoadedMcpStatuses(
-    loadedMcpStatuses ?? conversationContext?.loadedMcpStatuses,
-    conversationContext?.loadedMcpServers
-  );
-  const hasSkills = skillNames.length > 0;
-  const hookRows = useActiveHookRows();
-  const installedPlugins = useInstalledPlugins();
+  const installedPackages = useInstalledPackages();
   const enablePlugin = useEnableInstalledPlugin();
+  const isDesktop = isElectronDesktop();
 
-  const { data: skillIndex } = useSWR(hasSkills ? 'skills-index' : null, () =>
-    ipcBridge.fs.listAvailableSkills.invoke()
+  const { data: skillIndex } = useSWR('attach-menu-skills-index', () => ipcBridge.fs.listAvailableSkills.invoke());
+  const { data: fetchedServers } = useSWR(mcpServers ? null : 'attach-menu-mcp-servers', () =>
+    mcpService.listServers.invoke()
   );
-  const { data: mcpServers, mutate: refreshMcpServers } = useSWR(
-    mcpStatuses.length > 0 || installedPlugins.length > 0 ? 'attach-menu-mcp-servers' : null,
-    () => mcpService.listServers.invoke()
+  const servers: IMcpServer[] = mcpServers ?? fetchedServers ?? [];
+
+  // Home: every server is a row and the selection decides which are on. Chat: the conversation's statuses, read-only.
+  const selectable = mcpServers !== undefined && onToggleMcpServer !== undefined;
+  const statusRows = useMemo<IConversationMcpStatus[]>(
+    () =>
+      mcpServers
+        ? mcpServers.map((server) => ({ id: server.id, name: server.name, status: 'loaded' }))
+        : buildLoadedMcpStatuses(loadedMcpStatuses ?? conversationContext?.loadedMcpStatuses, conversationContext?.loadedMcpServers),
+    [mcpServers, loadedMcpStatuses, conversationContext?.loadedMcpStatuses, conversationContext?.loadedMcpServers]
   );
+  // Connectors that belong to no plugin; the ones inside a plugin are listed under that plugin.
+  const standaloneConnectors = statusRows.filter((item) => packageIdOfMcp(item, servers) === undefined);
+  const liveRows = selectable ? statusRows.filter((row) => selectedMcpServerIds.includes(row.id)) : statusRows;
+
+  // Every skill of an installed plugin, loaded or not: the Plugin group lists them inside each plugin.
+  const pluginSkills = (skillIndex ?? []).flatMap((skill): AttachSkillEntry[] =>
+    skill.packageId ? [{ name: skill.name, description: skill.description || undefined, packageId: skill.packageId }] : []
+  );
+
+  // A package with an MCP connection and no skills or hooks is a connector; the rest that carry skills, hooks or an MCP
+  // connection are plugins. Packages with none of these (apps, launchers only) are in neither list.
+  const { pluginPackages, connectorPackages } = useMemo(() => {
+    const plugins: typeof installedPackages = [];
+    const connectors: typeof installedPackages = [];
+    for (const pkg of installedPackages) {
+      const hasMcp = pkg.connections.some((c) => c.kind === 'mcp');
+      const hasHook = pkg.connections.some((c) => c.kind === 'hook');
+      const hasSkill = pluginSkills.some((s) => s.packageId === pkg.packageId);
+      if (hasMcp && !hasHook && !hasSkill) connectors.push(pkg);
+      else if (hasMcp || hasHook || hasSkill) plugins.push(pkg);
+    }
+    return { pluginPackages: plugins, connectorPackages: connectors };
+  }, [installedPackages, pluginSkills]);
+
+  const closeMenu = useCallback(() => {
+    setOpen(false);
+    setCategory(undefined);
+    onVisibleChange?.(false);
+  }, [onVisibleChange]);
+
+  const handleVisibleChange = useCallback(
+    (visible: boolean) => {
+      setOpen(visible);
+      if (!visible) setCategory(undefined);
+      onVisibleChange?.(visible);
+    },
+    [onVisibleChange]
+  );
+
+  // Opening the menu focuses its first item so the arrow keys work straight away.
   useEffect(() => {
-    const refresh = () => {
-      void refreshMcpServers();
-    };
-    window.addEventListener('tomni-packages-changed', refresh);
-    return () => window.removeEventListener('tomni-packages-changed', refresh);
-  }, [refreshMcpServers]);
+    if (!open) return;
+    const timer = window.setTimeout(() => {
+      menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [open]);
 
-  // An installed plugin whose server is not in the catalog is off (or not yet loaded). It is listed as a pending entry,
-  // exactly as in the Home menu. Nothing is listed until the catalog has loaded, so an on plugin never shows as off.
-  const catalogIds = new Set([...(mcpServers ?? []).map((server) => server.id), ...mcpStatuses.map((item) => item.id)]);
-  const mcpEntries: AttachMcpEntry[] = [
-    ...mcpStatuses.map((item) => ({ item, packageId: packageIdOfMcp(item, mcpServers) })),
-    ...(mcpServers === undefined ? [] : pendingPluginEntries(installedPlugins, catalogIds)),
-  ];
-  const hasPlugins = mcpEntries.length > 0;
-
-  const { data: packageRows } = useSWR(hasSkills || hasPlugins ? 'attach-menu-packages' : null, () =>
-    ipcBridge.packagePlatform.list.invoke(undefined)
+  const handleSkillClick = useCallback(
+    (name: string) => {
+      closeMenu();
+      emitter.emit('sendbox.fill', `/${name} `);
+    },
+    [closeMenu]
   );
 
-  const skillByName = new Map((skillIndex ?? []).map((skill) => [skill.name, skill] as const));
-  const packageNames = new Map((packageRows ?? []).map((row) => [row.manifest.id, row.manifest.name] as const));
-  const model = buildAttachMenuModel(
-    mcpEntries,
-    skillNames.map((name) => {
-      const indexed = skillByName.get(name);
-      return { name, description: indexed?.description, packageId: indexed?.packageId };
-    }),
-    packageNames
+  const navigateFromMenu = useCallback(
+    (path: string) => {
+      closeMenu();
+      void navigate(path);
+    },
+    [closeMenu, navigate]
   );
-
-  const handleSkillClick = useCallback((name: string) => {
-    setOpen(false);
-    setCategory(undefined);
-    emitter.emit('sendbox.fill', `/${name} `);
-  }, []);
-
-  const handleVisibleChange = useCallback((visible: boolean) => {
-    setOpen(visible);
-    if (!visible) setCategory(undefined);
-  }, []);
-
-  const handleOpenMcpSettings = useCallback(() => {
-    setOpen(false);
-    setCategory(undefined);
-    void navigate('/settings/capabilities?tab=tools');
-  }, [navigate]);
-
-  const togglePackageGroup = useCallback((packageId: string) => {
-    setCollapsedPackages((current) => {
-      const next = new Set(current);
-      if (next.has(packageId)) next.delete(packageId);
-      else next.add(packageId);
-      return next;
-    });
-  }, []);
-
-  const openViewer = useCallback((target: SkillViewerTarget) => {
-    setOpen(false);
-    setCategory(undefined);
-    setViewer(target);
-  }, []);
 
   const handleLocalFileChange = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -195,260 +211,228 @@ const FileAttachButton: React.FC<FileAttachButtonProps> = ({
     [conversationContext?.conversation_id, onLocalFilesAdded, t]
   );
 
-  const isDesktop = isElectronDesktop();
-  const plusIcon = <Plus theme='outline' size='14' strokeWidth={2} fill={iconColors.primary} />;
+  /** Moves focus to the next or previous item of the column that has focus. */
+  const moveFocus = (delta: 1 | -1): void => {
+    const root = menuRef.current;
+    if (!root) return;
+    const active = document.activeElement;
+    const inPanel = active instanceof HTMLElement && active.closest('.attach-menu__panel') !== null;
+    const items = [...root.querySelectorAll<HTMLElement>(`${inPanel ? '.attach-menu__panel' : '.attach-menu__main'} [role="menuitem"]`)];
+    if (items.length === 0) return;
+    const index = items.indexOf(active as HTMLElement);
+    const nextIndex = index < 0 ? (delta > 0 ? 0 : items.length - 1) : (index + delta + items.length) % items.length;
+    items[nextIndex]?.focus();
+  };
 
-  if (isDesktop && !hasSkills && !hasPlugins && hookRows.length === 0 && !onToggleAutoSelect) {
-    return (
-      <Button
-        type='secondary'
-        shape='circle'
-        icon={plusIcon}
-        onClick={openFileSelector}
-        data-testid='tomnyagentic-attach-folder-btn'
-      />
-    );
-  }
-
-  const pluginOffLabel = t('guid.hubHome.connections.status.off', { defaultValue: 'Off' });
-  const mcpTagText = t('conversation.attachMenu.mcpTag', { defaultValue: 'MCP' });
-  const pluginLabel = t('conversation.attachMenu.pluginLabel', { defaultValue: 'Plugin' });
-  const pluginCountLabel = (count: number) =>
-    t('conversation.attachMenu.pluginCount', { count, defaultValue: '{{count}} plugin' });
-  const skillLabel = (count: number) =>
-    t('conversation.attachMenu.skillCount', { count, defaultValue: '{{count}} skill' });
-
-  const renderMcpRow = (entry: AttachMcpEntry) => {
-    const { item } = entry;
-    if (entry.pending) {
-      return (
-        <MenuItem
-          key={`mcp-${item.id}-pending`}
-          icon={<Shield theme='outline' size={15} strokeWidth={2.5} />}
-          label={
-            <>
-              {item.name} <span className='attach-menu__tag'>{pluginOffLabel}</span>
-            </>
-          }
-          onClick={() => {
-            if (entry.packageId !== undefined) void enablePlugin(entry.packageId);
-          }}
-          testId={`attach-mcp-${item.id}`}
-        />
-      );
+  const handleMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    switch (event.key) {
+      case 'Escape':
+        event.stopPropagation();
+        closeMenu();
+        break;
+      case 'ArrowDown':
+        event.preventDefault();
+        moveFocus(1);
+        break;
+      case 'ArrowUp':
+        event.preventDefault();
+        moveFocus(-1);
+        break;
+      case 'ArrowRight': {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active.hasAttribute('aria-haspopup')) {
+          event.preventDefault();
+          active.click();
+        }
+        break;
+      }
+      case 'ArrowLeft':
+        if (category !== undefined) {
+          event.preventDefault();
+          setCategory(undefined);
+        }
+        break;
+      default:
+        break;
     }
-    return (
-      <MenuItem
-        key={`mcp-${item.id}-${item.status}`}
-        icon={<Shield theme='outline' size={15} strokeWidth={2.5} />}
-        label={
-          <>
-            {item.name} <span className='attach-menu__tag'>{mcpTagText}</span>
-          </>
-        }
-        suffix={
-          item.status === 'loaded' ? undefined : (
-            <span className={`text-12px leading-none ${MCP_STATUS_CLASS_NAME[item.status]}`}>
-              {t(`conversation.mcp.status.${item.status}` as const)}
-            </span>
-          )
-        }
-        className='cursor-default'
-        title={item.reason}
-        testId={`attach-mcp-${item.id}`}
-      />
-    );
   };
 
-  const nameOf = (packageId: string): string => packageNames.get(packageId) ?? packageId;
+  const plusIcon = <Plus theme='outline' size='14' strokeWidth={2} fill={iconColors.primary} />;
+  const chevron = <Right theme='outline' size={12} strokeWidth={3} style={{ color: '#c9cdd4' }} />;
 
-  const renderSkillRow = (entry: AttachSkillEntry) => (
-    <div key={`skill-${entry.name}`} className='attach-menu__skill-row' data-testid={`attach-skill-${entry.name}`}>
-      <MenuItem
-        icon={<Lightning theme='outline' size={15} strokeWidth={2.5} />}
-        label={entry.name}
-        description={entry.description || undefined}
-        onClick={() => handleSkillClick(entry.name)}
-        title={entry.name}
-        className='attach-menu__skill-main'
-      />
-      <Button
-        type='text'
-        size='mini'
-        className='attach-menu__view'
-        data-testid={`attach-skill-view-${entry.name}`}
-        onClick={(event) => {
-          event.stopPropagation();
-          openViewer({
-            name: entry.name,
-            packageId: entry.packageId,
-            packageName: entry.packageId === undefined ? undefined : nameOf(entry.packageId),
-          });
-        }}
-      >
-        {t('conversation.attachMenu.viewSkill', { defaultValue: 'Xem' })}
-      </Button>
-    </div>
-  );
-
-  const renderPackageGroup = (group: AttachPackageGroup) => {
-    const collapsed = collapsedPackages.has(group.packageId);
-    const rows = group.mcp.map((entry) => renderMcpRow(entry));
-    return (
-      <div
-        key={`group-${group.packageId}`}
-        className='attach-menu__group'
-        data-testid={`attach-menu-group-${group.packageId}`}
-      >
-        <button
-          type='button'
-          className='attach-menu__group-header'
-          aria-expanded={!collapsed}
-          data-testid={`attach-menu-group-toggle-${group.packageId}`}
-          onClick={() => togglePackageGroup(group.packageId)}
-        >
-          <span className='attach-menu__group-name'>{group.name}</span>
-          <span className='attach-menu__group-counts'>
-            {`${pluginCountLabel(group.mcp.length)}  ·  ${skillLabel(group.skills.length)}`}
-          </span>
-          {collapsed ? (
-            <Right theme='outline' size={12} strokeWidth={3} />
-          ) : (
-            <Down theme='outline' size={12} strokeWidth={3} />
-          )}
-        </button>
-        {collapsed ? null : <div className='attach-menu__group-body'>{rows}</div>}
-      </div>
-    );
-  };
-
-  // Skills of one plugin: one collapsed row per plugin. Loaded skills here are click-to-insert, so there is no checkbox.
-  const renderSkillPluginGroup = (group: AttachPackageGroup) => (
-    <PluginGroup
-      key={`group-${group.packageId}`}
-      groupKey={`skills:${group.packageId}`}
-      testId={`attach-menu-group-${group.packageId}`}
-      name={group.name}
-      countLabel={skillLabel(group.skills.length)}
-    >
-      {group.skills.map((entry) => renderSkillRow(entry))}
-    </PluginGroup>
-  );
-
-  const renderPanel = (): React.ReactNode => {
-    if (category === undefined) return null;
-    if (category === 'hooks') return <HookMenuList hooks={hookRows} packageNames={packageNames} />;
-    const standalone =
-      category === 'mcp'
-        ? model.standalone.mcp.map((entry) => renderMcpRow(entry))
-        : model.standalone.skills.map((entry) => renderSkillRow(entry));
-    const groups = model.packages.filter((group) =>
-      category === 'mcp' ? group.mcp.length > 0 : group.skills.length > 0
-    );
+  /** Character list of the send box picker. Picking a row or an action closes the menu. */
+  const renderCharactersPanel = (picker: AssistantPickerButtonProps): React.ReactNode => {
+    const choose = (action: () => void) => {
+      closeMenu();
+      action();
+    };
+    const visible = picker.assistants.filter((assistant) => assistant.enabled !== false);
     return (
       <>
-        <div className='attach-menu__panel-scroll'>
-          {standalone}
-          {groups.map((group) => (category === 'skills' ? renderSkillPluginGroup(group) : renderPackageGroup(group)))}
-        </div>
-        {category === 'mcp' ? (
-          <div className='attach-menu__panel-footer'>
-            <div className='text-12px leading-16px text-t-secondary whitespace-normal break-words'>
-              {t('conversation.mcp.managementHint', {
-                defaultValue:
-                  'If an MCP looks abnormal, it is usually caused by the MCP JSON configuration. Go to Tools settings and test it there.',
-              })}
+        <div className='attach-menu__panel-scroll' data-testid='attach-characters-list'>
+          {visible.length === 0 ? (
+            <div className='attach-menu__note'>
+              {t('conversation.attachMenu.characterEmpty', { defaultValue: 'No characters yet' })}
             </div>
-            <Button
-              type='text'
-              size='mini'
-              className='mt-6px h-auto! px-0! text-12px! inline-flex! items-center! gap-4px!'
-              data-testid='attach-open-mcp-settings'
-              onClick={handleOpenMcpSettings}
-            >
-              <span className='leading-none'>
-                {t('conversation.mcp.openSettings', {
-                  defaultValue: 'Open Tools settings',
-                })}
-              </span>
-              <span className='inline-flex h-12px w-12px flex-shrink-0 items-center justify-center'>
-                <Right theme='outline' size={12} strokeWidth={3} className='block' />
-              </span>
-            </Button>
-          </div>
-        ) : null}
+          ) : (
+            visible.map((assistant) => (
+              <MenuItem
+                key={`character-${assistant.id}`}
+                icon={<Robot theme='outline' size={15} strokeWidth={2.5} />}
+                label={assistant.name_i18n?.[picker.localeKey] || assistant.name}
+                description={assistant.description_i18n?.[picker.localeKey] || assistant.description || undefined}
+                active={assistant.id === picker.selectedAssistantId}
+                onClick={() => choose(() => picker.onSelectAssistant(assistant.id))}
+                testId={`attach-character-${assistant.id}`}
+              />
+            ))
+          )}
+        </div>
+        <div className='attach-menu__panel-footer'>
+          <div className='attach-menu__divider' />
+          <MenuItem
+            icon={<Close theme='outline' size={15} strokeWidth={2.5} />}
+            label={t('conversation.attachMenu.characterNone', { defaultValue: 'No character' })}
+            onClick={() => choose(picker.onClearAssistant)}
+            testId='attach-character-none'
+          />
+          <MenuItem
+            icon={<Plus theme='outline' size={15} strokeWidth={2.5} />}
+            label={t('conversation.attachMenu.characterCreate', { defaultValue: 'Create character' })}
+            onClick={() => choose(picker.onCreateAssistant)}
+            testId='attach-character-create'
+          />
+        </div>
       </>
     );
   };
 
-  const menu = (
-    <div className='attach-menu' onClick={(e) => e.stopPropagation()} data-testid='attach-menu'>
-      <div className='attach-menu__main'>
-        {onToggleAutoSelect ? <AutoSelectRow autoSelect={autoSelect} onToggleAutoSelect={onToggleAutoSelect} /> : null}
-        {/* Loaded items stay above file actions so the session snapshot is visible */}
-        {!autoSelect && (hasPlugins || hasSkills || hookRows.length > 0) && (
-          <>
-            {hasPlugins && (
-              <div className='px-6px'>
-                <MenuItem
-                  icon={<Shield theme='outline' size={15} strokeWidth={2.5} />}
-                  label={`${pluginLabel} · ${mcpEntries.length}`}
-                  suffix={<Right theme='outline' size={12} strokeWidth={3} style={{ color: '#c9cdd4' }} />}
-                  active={category === 'mcp'}
-                  onClick={() => setCategory('mcp')}
-                  testId='attach-category-mcp'
-                />
-              </div>
-            )}
-            {hasSkills && (
-              <div className='px-6px'>
-                <MenuItem
-                  icon={<Lightning theme='outline' size={15} strokeWidth={2.5} />}
-                  label={`${t('conversation.skills.loaded', { defaultValue: 'Loaded Skills' })} · ${skillNames.length}`}
-                  suffix={<Right theme='outline' size={12} strokeWidth={3} style={{ color: '#c9cdd4' }} />}
-                  active={category === 'skills'}
-                  onClick={() => setCategory('skills')}
-                  testId='attach-category-skills'
-                />
-              </div>
-            )}
-            <div className='px-6px'>
-              <MenuItem
-                icon={<Link theme='outline' size={15} strokeWidth={2.5} />}
-                label={`${t('conversation.attachMenu.hookLabel', { defaultValue: 'Hook' })} · ${hookRows.length}`}
-                suffix={<Right theme='outline' size={12} strokeWidth={3} style={{ color: '#c9cdd4' }} />}
-                active={category === 'hooks'}
-                onClick={() => setCategory('hooks')}
-                testId='attach-category-hooks'
-              />
-            </div>
-            <div className='attach-menu__divider' />
-          </>
-        )}
+  const renderPanel = (): React.ReactNode => {
+    if (category === 'connectors') {
+      return (
+        <ConnectorsMenuPanel
+          packageConnectors={connectorPackages.map((pkg) => ({ packageId: pkg.packageId, name: pkg.name, enabled: pkg.enabled }))}
+          onTogglePackage={(packageId, enabled) => void enablePlugin(packageId, enabled)}
+          connectors={standaloneConnectors}
+          selectedIds={selectable ? selectedMcpServerIds : undefined}
+          onToggle={selectable ? onToggleMcpServer : undefined}
+          onManage={() => navigateFromMenu(TOOLS_SETTINGS_PATH)}
+          onAdd={() => navigateFromMenu(TOOLS_SETTINGS_PATH)}
+        />
+      );
+    }
+    if (category === 'plugins') {
+      return (
+        <PluginsMenuPanel
+          packages={pluginPackages}
+          skills={pluginSkills}
+          statuses={liveRows}
+          onToggle={(packageId, enabled) => void enablePlugin(packageId, enabled)}
+          onPickSkill={handleSkillClick}
+          onViewSkill={(target: SkillViewerTarget) => {
+            closeMenu();
+            setViewer(target);
+          }}
+          onManage={() => navigateFromMenu(TOOLS_SETTINGS_PATH)}
+          onBrowse={() => navigateFromMenu(STORE_PATH)}
+        />
+      );
+    }
+    if (category === 'characters' && assistantPicker) return renderCharactersPanel(assistantPicker);
+    return null;
+  };
 
-        {/* 文件操作最常用，在最下（离 + 最近） */}
+  const menu = (
+    <div
+      className='attach-menu'
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={handleMenuKeyDown}
+      ref={menuRef}
+      data-testid='attach-menu'
+    >
+      <div className='attach-menu__main'>
         <div className='px-6px'>
+          <MenuItem
+            icon={<Paperclip theme='outline' size={15} strokeWidth={2.5} />}
+            label={t('conversation.attachMenu.addFilesOrPhotos', { defaultValue: 'Add files or photos' })}
+            onClick={() => {
+              openFileSelector();
+              closeMenu();
+            }}
+            testId='attach-add-files'
+          />
           {!isDesktop && (
             <MenuItem
-              icon={<FolderOpen theme='outline' size={15} strokeWidth={2.5} />}
+              icon={<UploadOne theme='outline' size={15} strokeWidth={2.5} />}
               label={t('common.fileAttach.myDevice', { defaultValue: 'Upload from device' })}
               onClick={() => {
                 fileInputRef.current?.click();
-                setOpen(false);
+                closeMenu();
               }}
+              testId='attach-my-device'
             />
           )}
           <MenuItem
-            icon={<Paperclip theme='outline' size={15} strokeWidth={2.5} />}
-            label={t('common.fileAttach.addFiles', { defaultValue: 'Add files' })}
+            icon={<Code theme='outline' size={15} strokeWidth={2.5} />}
+            label={t('conversation.attachMenu.slashCommands', { defaultValue: 'Slash commands' })}
             onClick={() => {
-              openFileSelector();
-              setOpen(false);
+              closeMenu();
+              emitter.emit('sendbox.fill', '/');
             }}
+            testId='attach-slash-commands'
           />
         </div>
+        {assistantPicker ? (
+          <>
+            <div className='attach-menu__divider' />
+            <div className='px-6px' onMouseEnter={() => setCategory('characters')}>
+              <MenuItem
+                icon={<Robot theme='outline' size={15} strokeWidth={2.5} />}
+                label={t('conversation.attachMenu.characterLabel', { defaultValue: 'Character' })}
+                suffix={chevron}
+                active={category === 'characters'}
+                ariaHasPopup
+                onClick={() => setCategory('characters')}
+                testId='attach-category-characters'
+              />
+            </div>
+          </>
+        ) : null}
+        {!autoSelect && (
+          <>
+            <div className='attach-menu__divider' />
+            <div className='px-6px' onMouseEnter={() => setCategory('plugins')}>
+              <MenuItem
+                icon={<Puzzle theme='outline' size={15} strokeWidth={2.5} />}
+                label={t('conversation.attachMenu.pluginLabel', { defaultValue: 'Plugin' })}
+                suffix={chevron}
+                active={category === 'plugins'}
+                ariaHasPopup
+                onClick={() => setCategory('plugins')}
+                testId='attach-category-plugins'
+              />
+            </div>
+            <div className='px-6px' onMouseEnter={() => setCategory('connectors')}>
+              <MenuItem
+                icon={<Shield theme='outline' size={15} strokeWidth={2.5} />}
+                label={t('conversation.attachMenu.connectors', { defaultValue: 'Connectors' })}
+                suffix={chevron}
+                active={category === 'connectors'}
+                ariaHasPopup
+                onClick={() => setCategory('connectors')}
+                testId='attach-category-connectors'
+              />
+            </div>
+          </>
+        )}
+        {onToggleAutoSelect ? (
+          <>
+            <div className='attach-menu__divider' />
+            <AutoSelectRow autoSelect={autoSelect} onToggleAutoSelect={onToggleAutoSelect} />
+          </>
+        ) : null}
       </div>
-      {category !== undefined && !autoSelect ? (
+      {category !== undefined ? (
         <div className='attach-menu__panel' data-testid='attach-menu-panel' data-category={category}>
           {renderPanel()}
         </div>
@@ -456,17 +440,21 @@ const FileAttachButton: React.FC<FileAttachButtonProps> = ({
     </div>
   );
 
+  const defaultTrigger = (
+    <Button
+      type='secondary'
+      shape='circle'
+      icon={plusIcon}
+      loading={uploading}
+      disabled={uploading}
+      data-testid='tomnyagentic-attach-folder-btn'
+    />
+  );
+
   return (
     <>
       <Trigger popup={() => menu} {...ATTACH_MENU_TRIGGER} popupVisible={open} onVisibleChange={handleVisibleChange}>
-        <Button
-          type='secondary'
-          shape='circle'
-          icon={plusIcon}
-          loading={uploading}
-          disabled={uploading}
-          data-testid='tomnyagentic-attach-folder-btn'
-        />
+        {trigger ?? defaultTrigger}
       </Trigger>
       <input
         ref={fileInputRef}

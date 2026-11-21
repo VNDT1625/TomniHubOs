@@ -24,11 +24,11 @@ export async function savePreferredMode(agentKey: string, mode: string): Promise
 }
 
 /** Save preferred model ID to the agent's acp.config key */
-export async function savePreferredModelId(agentKey: string, model_id: string): Promise<void> {
+export async function savePreferredModelId(agentKey: string, model_id: string | null): Promise<void> {
   try {
     const config = configService.get('acp.config');
     const backendConfig = config?.[agentKey as string] || {};
-    await configService.set('acp.config', { ...config, [agentKey]: { ...backendConfig, preferredModelId: model_id } });
+    await configService.set('acp.config', { ...config, [agentKey]: { ...backendConfig, preferredModelId: model_id ?? undefined } });
   } catch {
     /* silent */
   }

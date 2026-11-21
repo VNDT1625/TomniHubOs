@@ -132,7 +132,7 @@ describe('omniGatewayDebugBridge', () => {
     expect(body.mcpEndpoint).toBe('https://tunnel.test/ide/mcp');
   });
 
-  it('GET /debug/omni/bootstrap issues a session and lists the same allowlist as the MCP plane', async () => {
+  it('GET /debug/omni/bootstrap issues a session with compact guide and no project rules or tool catalog', async () => {
     const { bridge, tokenStore } = setup();
     const t = tokenStore.mintDebugToken(60_000);
     const r = makeRes();
@@ -141,19 +141,15 @@ describe('omniGatewayDebugBridge', () => {
     const body = r.getJson() as {
       ok: boolean;
       sessionId: string;
-      tools: Array<{ name: string; dangerous?: boolean }>;
+      guide: { rules: string[] };
       mcpEndpoint: string;
     };
     expect(body.ok).toBe(true);
     expect(body.sessionId).toBeTruthy();
-    // Common read tool present.
-    const names = body.tools.map((tool) => tool.name);
-    expect(names).toContain('ide_search');
-    // The full IDE allowlist is advertised (including ide_command); whether
-    // it can actually be invoked still depends on the allowDangerous flag
-    // enforced inside the MCP profile guard — the debug bootstrap response
-    // just mirrors that policy, not a separate gate.
-    expect(names).toContain('ide_command');
+    expect(body.guide.rules.length).toBeGreaterThan(3);
+    expect('tools' in body).toBe(false);
+    expect('activeGuide' in body).toBe(false);
+    expect(JSON.stringify(body).length).toBeLessThan(1_500);
   });
 
   it('GET /debug/omni/search delegates to ide.search', async () => {

@@ -18,6 +18,8 @@
 
 Dependencies: A1 -> A2; after frozen contracts A2, B1/B2/B3 and T1/T2 may proceed in parallel with independent evaluator work. T2 + E1 + backend acceptance -> E2 -> I1. Any discovered shared-contract change returns to Integrator ownership and invalidates mismatched evaluations.
 
+Accuracy work items (`AP-*`) live in [accuracy-plan.md](accuracy-plan.md) and refine A2, T1, T2, E1, E2 and I1; they do not replace the atoms above.
+
 ## Ownership and parallel execution
 
 Before delegation, pin starting revision plus dirty-file hashes and reconcile existing user edits. Each atom gets an exact file allowlist, forbidden shared files, acceptance command/exit criteria, migration/rollback/kill behavior and commit ownership. No agent commits by default.

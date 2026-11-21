@@ -65,8 +65,8 @@ vi.mock('@/common', () => ({
 import PluginsSettingsTab from '@/renderer/pages/settings/ToolsSettings/PluginsSettingsTab';
 
 const PACKAGE = {
-  manifest: { id: 'com.x.context', name: 'Context Mode', description: 'Context tools' },
-  installedManifest: { id: 'com.x.context', name: 'Context Mode', description: 'Context tools' },
+  manifest: { id: 'com.x.context', name: 'Context Mode', description: 'Context tools', type: 'agent-capsule' },
+  installedManifest: { id: 'com.x.context', name: 'Context Mode', description: 'Context tools', type: 'agent-capsule' },
 };
 
 const packageServer = (id: string): IMcpServer =>

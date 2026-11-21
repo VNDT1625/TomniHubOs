@@ -8,6 +8,7 @@ import {
   type ExplorerServiceDeps,
 } from '@process/resources/explorer/explorerService';
 import type { ExplorerActionRequest, ExplorerSession } from '@/common/types/platform/explorer';
+import { setQuickViewMediaOrigin } from '@/process/resources/quickViewMediaStream';
 
 describe('human Explorer filesystem integration', () => {
   let fixture: string;
@@ -18,7 +19,8 @@ describe('human Explorer filesystem integration', () => {
   let receipts: ExplorerAuditReceipt[];
   let trashCount: number;
 
-  beforeEach(async () => {
+    beforeEach(async () => {
+    setQuickViewMediaOrigin('http://127.0.0.1:48111');
     fixture = await mkdtemp(path.join(os.tmpdir(), 'tomni-explorer-test-'));
     root = path.join(fixture, 'root');
     await mkdir(root);
@@ -66,6 +68,35 @@ describe('human Explorer filesystem integration', () => {
       truncated: false,
     });
     await expect(service.quickView(8, session.id, 'notes.txt')).rejects.toMatchObject({ code: 'DENIED' });
+  });
+
+    it('shares Main-bounded PDF/video previews with owner-validated Explorer sessions', async () => {
+    const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF');
+    const video = Buffer.from('00000018667479706d703432', 'hex');
+    await writeFile(path.join(root, 'report.pdf'), pdf);
+    await writeFile(path.join(root, 'clip.mp4'), video);
+        await expect(service.quickView(7, session.id, 'report.pdf')).resolves.toMatchObject({
+      kind: 'document', format: 'pdf', streamUrl: expect.stringMatching(/^http:\/\/127\.0\.0\.1:48111\/quick-view-media\//),
+    });
+        await expect(service.quickView(7, session.id, 'clip.mp4')).resolves.toMatchObject({
+      kind: 'video', mime: 'video/mp4', streamUrl: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/quick-view-media\//),
+    });
+    await expect(service.quickView(8, session.id, 'report.pdf')).rejects.toMatchObject({ code: 'DENIED' });
+  });
+
+    it('pages large Markdown only within the caller-owned Explorer session', async () => {
+    const text = '# Workspace notes\n' + 'đoạn tiếp theo 📖\n'.repeat(20_000);
+    await writeFile(path.join(root, 'large.md'), text);
+    const first = await service.quickView(7, session.id, 'large.md');
+    expect(first.kind).toBe('text');
+    if (first.kind !== 'text') throw new Error('Expected text preview');
+    expect(first.nextOffset).toBeGreaterThan(0);
+    const second = await service.quickView(7, session.id, 'large.md', first.nextOffset);
+    expect(second.kind).toBe('text');
+    if (second.kind !== 'text') throw new Error('Expected next text page');
+    expect(text.startsWith(first.content + second.content)).toBe(true);
+    await expect(service.quickView(8, session.id, 'large.md', first.nextOffset)).rejects.toMatchObject({ code: 'DENIED' });
+    await expect(service.quickView(7, session.id, 'large.md', -1)).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
   });
 
   it('returns metadata for Explorer folders instead of reading them', async () => {

@@ -6,20 +6,25 @@
 
 /**
  * Main-thread watchdog (diagnostics only). A worker thread expects a heartbeat from the Electron main thread every
- * 250 ms. When the last heartbeat is more than 2 s old, the worker attaches to the main thread's inspector, pauses it,
- * logs the top call frames with the block time, then resumes it. Each blocked stretch is reported once. Event-loop lag
- * above 500 ms is logged with the last breadcrumb (the tool, hook or permission step that ran most recently).
+ * 250 ms. When the last heartbeat is more than 2 s old, the worker writes a report DIRECTLY to a file and to its own
+ * stderr (fd 2), then asks the main thread's inspector to pause and dumps the top call frames. While the stall lasts it
+ * repeats the dump every 5 s. It never sends its report through the main thread, because that thread is the one that is
+ * blocked. Enabled in development, or with TOMNY_WATCHDOG=1 (TOMNY_WATCHDOG=0 disables it).
  *
- * Enabled in development, or with TOMNY_WATCHDOG=1 (TOMNY_WATCHDOG=0 disables it). Overhead is one message per 250 ms.
- * Limitation: a main thread blocked inside a native synchronous call can only be paused when that call returns, so the
- * report then names the JavaScript frames around it. The watchdog never throws and never blocks the caller.
+ * Limits: a main thread blocked inside a native synchronous call (for example Atomics.wait or a native addon) cannot
+ * be paused until that call returns. The report then says "pause not delivered" with the last step, memory and CPU
+ * of the process. The watchdog never throws and never blocks the caller.
  * Process boundary: Main-process module, no DOM APIs.
  */
 
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 
 export const WATCHDOG_HEARTBEAT_MS = 250;
 export const WATCHDOG_BLOCK_MS = 2_000;
+export const WATCHDOG_REPEAT_MS = 5_000;
+export const WATCHDOG_PAUSE_TIMEOUT_MS = 1_000;
 export const WATCHDOG_LAG_LOG_MS = 500;
 const MAX_FRAMES = 15;
 const MAX_BREADCRUMB_CHARS = 120;
@@ -60,75 +65,135 @@ export const shouldEnableWatchdog = (env: NodeJS.ProcessEnv, isPackaged: boolean
   return env.TOMNY_WATCHDOG === '1' || !isPackaged;
 };
 
+/** Daily report file in the app's logs folder, for example logs/watchdog-2026-10-16.log (local date). */
+export const watchdogReportPath = (userDataDirectory: string, now: Date = new Date()): string => {
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  return path.join(userDataDirectory, 'logs', `watchdog-${day}.log`);
+};
+
 /**
- * Worker body, run from a string so no separate bundle file is needed. It must stay self-contained (no outer
- * references). Messages in: {type:'beat', at, breadcrumb}. Messages out: {type:'blocked', ...} or {type:'unavailable'}.
+ * Worker body, run from a string so no separate bundle file is needed. It must stay self-contained. It writes its own
+ * report to `reportFile` and to fd 2 with synchronous calls. Messages in from the main thread: {type:'beat', at,
+ * breadcrumb}. It sends nothing back, so a blocked main thread cannot delay a report.
  */
 const WORKER_SOURCE = `
 const { parentPort, workerData } = require('node:worker_threads');
 const inspector = require('node:inspector');
-const { heartbeatMs, blockMs, maxFrames } = workerData;
+const fs = require('node:fs');
+const { reportFile, heartbeatMs, blockMs, repeatMs, pauseTimeoutMs, maxFrames } = workerData;
 let lastBeat = Date.now();
 let lastBreadcrumb = 'none';
-let reportedEpisode = -1;
+let episodeStart = 0;
+let lastDumpAt = 0;
 let pausing = false;
-let blockStartedAt = 0;
+let pauseTimer;
 let session;
+const write = (line) => {
+  const text = new Date().toISOString() + ' [Watchdog] ' + line + '\\n';
+  try { fs.appendFileSync(reportFile, text); } catch (error) { /* keep stderr below */ }
+  try { fs.writeSync(2, text); } catch (error) { /* nothing else can be done here */ }
+};
+const mb = (bytes) => Math.round(bytes / 1048576);
+const resourceLine = () => {
+  const memory = process.memoryUsage();
+  const cpu = process.cpuUsage();
+  return 'rss=' + mb(memory.rss) + 'MB heapUsed=' + mb(memory.heapUsed) + 'MB cpuUser=' + Math.round(cpu.user / 1000) + 'ms cpuSystem=' + Math.round(cpu.system / 1000) + 'ms';
+};
 try {
   session = new inspector.Session();
   session.connectToMainThread();
+  session.on('Debugger.paused', (event) => {
+    clearTimeout(pauseTimer);
+    pausing = false;
+    const raw = (event && event.params && event.params.callFrames) || [];
+    write('main thread paused ' + (Date.now() - episodeStart) + 'ms after its last heartbeat; last step: ' + lastBreadcrumb + '; ' + resourceLine());
+    for (const frame of raw.slice(0, maxFrames)) {
+      const line = (frame.location && frame.location.lineNumber) || 0;
+      const column = (frame.location && frame.location.columnNumber) || 0;
+      write('  at ' + (frame.functionName || '(anonymous)') + ' (' + (frame.url || 'native') + ':' + (line + 1) + ':' + (column + 1) + ')');
+    }
+    session.post('Debugger.resume');
+    session.post('Debugger.disable');
+    lastDumpAt = Date.now();
+  });
 } catch (error) {
   session = undefined;
-  parentPort.postMessage({ type: 'unavailable', message: String((error && error.message) || error) });
+  write('inspector unavailable in the watchdog worker: ' + String((error && error.message) || error));
 }
+const requestPause = () => {
+  if (!session) return;
+  pausing = true;
+  pauseTimer = setTimeout(() => {
+    if (!pausing) return;
+    pausing = false;
+    write('pause not delivered: probably blocked in native call (no JS pause within ' + pauseTimeoutMs + 'ms); last step: ' + lastBreadcrumb + '; ' + resourceLine());
+  }, pauseTimeoutMs);
+  session.post('Debugger.enable', () => session.post('Debugger.pause', (error) => {
+    if (!error) return;
+    clearTimeout(pauseTimer);
+    pausing = false;
+    write('pause rejected: ' + error.message + '; last step: ' + lastBreadcrumb + '; ' + resourceLine());
+  }));
+};
 parentPort.on('message', (message) => {
   if (message && message.type === 'beat' && typeof message.at === 'number') {
     lastBeat = message.at;
     lastBreadcrumb = typeof message.breadcrumb === 'string' ? message.breadcrumb : lastBreadcrumb;
   }
 });
-if (session) {
-  session.on('Debugger.paused', (event) => {
-    const raw = (event && event.params && event.params.callFrames) || [];
-    const frames = raw.slice(0, maxFrames).map((frame) => ({
-      functionName: frame.functionName || '',
-      url: frame.url || '',
-      line: ((frame.location && frame.location.lineNumber) || 0) + 1,
-      column: ((frame.location && frame.location.columnNumber) || 0) + 1,
-    }));
-    session.post('Debugger.resume');
-    session.post('Debugger.disable');
-    parentPort.postMessage({ type: 'blocked', blockedMs: Date.now() - blockStartedAt, breadcrumb: lastBreadcrumb, frames });
-    pausing = false;
-  });
-  setInterval(() => {
-    // One pause per blocked stretch: the episode is the last heartbeat seen before the stall.
-    if (pausing || reportedEpisode === lastBeat || Date.now() - lastBeat <= blockMs) return;
-    reportedEpisode = lastBeat;
-    pausing = true;
-    blockStartedAt = lastBeat;
-    session.post('Debugger.enable', () => session.post('Debugger.pause', (error) => { if (error) pausing = false; }));
-  }, heartbeatMs);
-}
+write('started: heartbeat ' + heartbeatMs + 'ms, block after ' + blockMs + 'ms, report file ' + reportFile);
+setInterval(() => {
+  const now = Date.now();
+  if (now - lastBeat <= blockMs) {
+    if (episodeStart) {
+      write('main thread responsive again after about ' + (lastBeat - episodeStart) + 'ms; last step: ' + lastBreadcrumb);
+      episodeStart = 0;
+    }
+    return;
+  }
+  if (pausing) return;
+  if (!episodeStart) {
+    episodeStart = lastBeat;
+    write('main thread not responding for ' + (now - lastBeat) + 'ms; last step: ' + lastBreadcrumb + '; ' + resourceLine());
+    requestPause();
+    lastDumpAt = now;
+    return;
+  }
+  if (now - lastDumpAt >= repeatMs) {
+    write('still blocked for ' + (now - episodeStart) + 'ms; last step: ' + lastBreadcrumb + '; ' + resourceLine());
+    requestPause();
+    lastDumpAt = now;
+  }
+}, heartbeatMs);
 `;
 
 const NOOP: MainThreadWatchdog = { stop: () => undefined };
 
 /**
- * Starts the watchdog when enabled. Returns a handle whose `stop` ends it. Failures are logged and swallowed, so
- * diagnostics can never stop the app from starting.
+ * Starts the watchdog when enabled. `reportFile` is where the worker writes its report (the directory is created).
+ * Returns a handle whose `stop` ends it. Failures are logged and swallowed, so diagnostics can never stop the app.
  */
 export const startMainThreadWatchdog = (options: {
   isPackaged: boolean;
+  reportFile: string;
   env?: NodeJS.ProcessEnv;
   warn?: (message: string) => void;
 }): MainThreadWatchdog => {
   const warn = options.warn ?? ((message: string): void => console.warn(message));
   try {
     if (!shouldEnableWatchdog(options.env ?? process.env, options.isPackaged)) return NOOP;
+    mkdirSync(path.dirname(options.reportFile), { recursive: true });
     const worker = new Worker(WORKER_SOURCE, {
       eval: true,
-      workerData: { heartbeatMs: WATCHDOG_HEARTBEAT_MS, blockMs: WATCHDOG_BLOCK_MS, maxFrames: MAX_FRAMES },
+      workerData: {
+        reportFile: options.reportFile,
+        heartbeatMs: WATCHDOG_HEARTBEAT_MS,
+        blockMs: WATCHDOG_BLOCK_MS,
+        repeatMs: WATCHDOG_REPEAT_MS,
+        pauseTimeoutMs: WATCHDOG_PAUSE_TIMEOUT_MS,
+        maxFrames: MAX_FRAMES,
+      },
     });
     worker.unref();
     let lastTickAt = Date.now();
@@ -143,26 +208,6 @@ export const startMainThreadWatchdog = (options: {
       worker.postMessage({ type: 'beat', at: now, breadcrumb });
     }, WATCHDOG_HEARTBEAT_MS);
     beat.unref();
-    worker.on('message', (message: unknown) => {
-      try {
-        const data = message as {
-          type?: unknown;
-          blockedMs?: unknown;
-          breadcrumb?: unknown;
-          frames?: unknown;
-          message?: unknown;
-        };
-        if (data.type === 'blocked') {
-          warn(`[Watchdog] main thread blocked ${String(data.blockedMs)}ms; last step: ${String(data.breadcrumb)}`);
-          const frames = Array.isArray(data.frames) ? (data.frames as WatchdogFrame[]) : [];
-          for (const line of formatFrames(frames)) warn(`[Watchdog] ${line.trimStart()}`);
-        } else if (data.type === 'unavailable') {
-          warn(`[Watchdog] inspector unavailable in worker; blocked-thread frames disabled: ${String(data.message)}`);
-        }
-      } catch {
-        // Diagnostics only: a malformed message is dropped.
-      }
-    });
     worker.on('error', (error: Error) => warn(`[Watchdog] worker failed: ${error.message}`));
     return {
       stop: () => {

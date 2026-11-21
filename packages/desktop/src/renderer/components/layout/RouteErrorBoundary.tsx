@@ -18,6 +18,7 @@
 
 import React from 'react';
 import { Button, Result } from '@arco-design/web-react';
+import { claimRouteImportReload } from './routeImportRecovery';
 
 type Props = {
   children: React.ReactNode;
@@ -39,6 +40,16 @@ class RouteErrorBoundary extends React.Component<Props, State> {
     // Surface to the console (forwarded to the main-process log) so the real
     // stack is recoverable even though the UI only shows a summary.
     console.error('[RouteErrorBoundary] A routed page crashed:', error, info.componentStack);
+    // Vite dev-server rebuilds and stale deployed chunks can reject React.lazy
+    // even when the route is valid. One bounded full reload gives the browser
+    // a fresh module graph; persistent errors still show the manual fallback.
+    try {
+      if (claimRouteImportReload(error, window.sessionStorage, Date.now())) {
+        window.location.reload();
+      }
+    } catch {
+      // Restricted storage or navigation must never hide the original error.
+    }
   }
 
   componentDidUpdate(prev: Props): void {

@@ -103,7 +103,64 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
+describe('MessageText long user messages', () => {
+  const userMessage = (content: string): IMessageText => ({
+    id: 'msg-long',
+    msg_id: 'msg-long',
+    conversation_id: 'conv-1',
+    type: 'text',
+    position: 'right',
+    createdAt: Date.now(),
+    content: { content },
+  });
+
+  it('does not add a toggle to a short user message', () => {
+    render(<MessageText message={userMessage('Xin chào\nTôi cần giúp')} />);
+
+    expect(screen.queryByTestId('message-user-text-toggle')).toBeNull();
+    expect(screen.getByTestId('message-text-content')).not.toHaveClass('message-user-text--collapsed');
+  });
+
+  it('collapses a 13-line user message and expands it from the toggle', () => {
+    const content = Array.from({ length: 13 }, (_, index) => `Mục ${index + 1}`).join('\n');
+    render(<MessageText message={userMessage(content)} />);
+
+    expect(screen.getByTestId('message-text-content')).toHaveClass('message-user-text--collapsed');
+    expect(screen.getByTestId('message-text-content').textContent).toBe(content);
+    const toggle = screen.getByTestId('message-user-text-toggle');
+    expect(toggle).toHaveTextContent('Hiện thêm');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(toggle);
+
+    expect(screen.getByTestId('message-text-content')).not.toHaveClass('message-user-text--collapsed');
+    expect(screen.getByTestId('message-user-text-toggle')).toHaveTextContent('Thu gọn');
+    expect(screen.getByTestId('message-user-text-toggle')).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('collapses a very long single paragraph by character count', () => {
+    render(<MessageText message={userMessage('a'.repeat(1500))} />);
+
+    expect(screen.getByTestId('message-text-content')).toHaveClass('message-user-text--collapsed');
+    expect(screen.getByTestId('message-user-text-toggle')).toBeInTheDocument();
+  });
+});
+
 describe('MessageText attachment paths', () => {
+  it('renders a file-only assistant reply without requiring a text caption', () => {
+    const message: IMessageText = {
+      id: 'gif-only', msg_id: 'gif-only', conversation_id: 'conv-1',
+      type: 'text', position: 'left', createdAt: Date.now(),
+      content: { content: '[[TOMNY_FILES]]\nartifacts/animation.gif' },
+    };
+    render(
+      <ConversationProvider value={{ conversationId: 'conv-1', workspace: '/workspace/demo', type: 'acp' }}>
+        <MessageText message={message} />
+      </ConversationProvider>
+    );
+    expect(screen.getByTestId('file-preview')).toHaveTextContent('/workspace/demo/artifacts/animation.gif');
+  });
+
   it('resolves relative attachment paths against the current workspace before previewing', () => {
     const message: IMessageText = {
       id: 'msg-1',

@@ -5,6 +5,7 @@
  */
 
 import semver from 'semver';
+import { avatarSkinSchema } from './avatarSkinContract';
 import { z } from 'zod';
 import type {
   AcquisitionGrant,
@@ -101,9 +102,25 @@ const packageMainContributionsSchema = z
       ids.add(entry.id);
     }
   });
+const fileExtensionSchema = z.string().regex(/^\.[a-z0-9][a-z0-9+_-]{0,15}$/);
+const fileHandlerSchema = z.object({
+  id: contributionId,
+  moduleId: contributionId,
+  apiVersion: z.literal(1),
+  types: z.array(z.object({
+    extensions: z.array(fileExtensionSchema).min(1).max(32).refine((items) => new Set(items).size === items.length),
+    mimeTypes: z.array(z.string().min(1).max(120)).max(16).optional(),
+    actions: z.array(z.enum(['view', 'edit', 'create'])).min(1).max(3)
+      .refine((items) => new Set(items).size === items.length),
+    fidelity: z.enum(['full', 'partial']),
+    maxBytes: z.number().int().positive().max(1024 * 1024 * 1024),
+  }).strict()).min(1).max(16),
+  rank: z.enum(['primary', 'alternate']).optional(),
+}).strict();
 const packageContributionsSchema = z
   .object({
     version: z.literal(1),
+    fileHandlers: z.array(fileHandlerSchema).max(32).optional(),
     apps: z
       .array(
         z
@@ -117,8 +134,24 @@ const packageContributionsSchema = z
           .strict()
       )
       // One Package App exposes one user-facing Surface. Additional modules
-      // remain internal contributions of that Surface, not extra applications.
+            // remain internal contributions of that Surface, not extra applications.
       .max(1)
+      .optional(),
+
+    // Declarative cards only; the source is mapped to the host's existing, approved Main provider.
+    realtimeWidgets: z
+      .array(
+                z
+          .object({
+            id: contributionId,
+            title: contributionTitle,
+            titleKey: contributionTitleKey,
+            source: z.enum(['weather', 'market', 'github', 'huggingface']),
+            order: contributionOrder,
+          })
+          .strict()
+      )
+      .max(8)
       .optional(),
 
     mcpServers: z
@@ -149,6 +182,23 @@ const packageContributionsSchema = z
           .strict()
       )
       .max(50)
+      .optional(),
+                    avatarSkins: z
+      .array(avatarSkinSchema)
+      .max(32)
+      .superRefine((skins, context) => {
+        const ids = new Set<string>();
+        for (const [index, skin] of skins.entries()) {
+          if (ids.has(skin.id)) {
+            context.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: [index, 'id'],
+              message: 'Duplicate avatar skin id',
+            });
+          }
+          ids.add(skin.id);
+        }
+      })
       .optional(),
     ide: z
       .object({
@@ -293,8 +343,35 @@ export const packageManifestSchema = z
   })
   .strict()
   .superRefine((manifest, context) => {
+            if (manifest.contributions?.avatarSkins?.length && manifest.type !== 'ui') {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['contributions', 'avatarSkins'],
+        message: 'Avatar skins require a UI package',
+      });
+    }
     if (manifest.type === 'app' && manifest.modules.length === 0) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['modules'], message: 'App packages need a module' });
+    }
+
+        for (const [index, handler] of (manifest.contributions?.fileHandlers ?? []).entries()) {
+      if (!manifest.modules.some((module) => module.id === handler.moduleId)) {
+        context.addIssue({ code: z.ZodIssueCode.custom,
+          path: ['contributions', 'fileHandlers', index, 'moduleId'], message: 'File handler module does not exist' });
+      }
+      if (!manifest.permissions.includes('workspace.read')) {
+        context.addIssue({ code: z.ZodIssueCode.custom,
+          path: ['contributions', 'fileHandlers', index], message: 'File handler requires workspace.read' });
+      }
+      if (handler.types.some((type) => type.actions.some((action) => action !== 'view')) &&
+          !manifest.permissions.includes('workspace.write')) {
+        context.addIssue({ code: z.ZodIssueCode.custom,
+          path: ['contributions', 'fileHandlers', index], message: 'Editing files requires workspace.write' });
+      }
+      if (manifest.contributions?.fileHandlers?.findIndex((item) => item.id === handler.id) !== index) {
+        context.addIssue({ code: z.ZodIssueCode.custom,
+          path: ['contributions', 'fileHandlers', index, 'id'], message: 'Duplicate file handler id' });
+      }
     }
 
     const moduleIds = new Set<string>();

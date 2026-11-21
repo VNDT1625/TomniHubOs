@@ -1,5 +1,12 @@
-import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import sharp from 'sharp';
+import JSZip from 'jszip';
+import { readQuickViewTextChunk } from './quickViewTextChunk';
+import { copyQuickViewTextFile } from './quickViewCopyAll';
+import { searchQuickViewText } from './quickViewTextSearch';
+import { grantQuickViewMediaStream } from './quickViewMediaStream';
+import { createQuickViewImage } from './quickViewImage';
+import { previewLargeOfficePage } from './quickViewOfficePages';
 import os from 'node:os';
 import path from 'node:path';
 import type { IDirOrFile, IFileMetadata, IWorkspaceFlatFile } from '@/common/adapter/ipcBridge';
@@ -50,9 +57,41 @@ const QUICK_VIEW_TEXT_EXTENSIONS = new Set([
   '.yml',
 ]);
 const QUICK_VIEW_IMAGE_EXTENSIONS = new Set(['.bmp', '.gif', '.jpeg', '.jpg', '.png', '.webp']);
-const QUICK_VIEW_MAX_BYTES = 256 * 1024;
-const QUICK_VIEW_MAX_IMAGE_BYTES = 2 * 1024 * 1024;
-const QUICK_VIEW_MAX_CHARS = 16_000;
+
+// Quick View never streams arbitrary native paths or launches Office executables.
+// Bounded base64 payloads are admitted only through Main-issued capabilities.
+
+const QUICK_VIEW_MAX_OFFICE_BYTES = 8 * 1024 * 1024;
+
+const OFFICE_MAX_ARCHIVE_ENTRIES = 1200;
+const OFFICE_MAX_UNCOMPRESSED_BYTES = 48 * 1024 * 1024;
+const QUICK_VIEW_VIDEO_MIME: Readonly<Record<string, 'video/mp4' | 'video/webm' | 'video/ogg'>> = {
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.ogv': 'video/ogg',
+};
+
+/** Reject oversized ZIP payloads before browser-side Office renderers inflate them. */
+const admittedOfficeBytes = async (data: Buffer, extension: '.docx' | '.pptx'): Promise<boolean> => {
+  if (data.length < 4 || data.subarray(0, 4).toString('hex') !== '504b0304') return false;
+  try {
+    const archive = await JSZip.loadAsync(data, { checkCRC32: false });
+    const entries = Object.values(archive.files);
+    if (entries.length > OFFICE_MAX_ARCHIVE_ENTRIES) return false;
+    let total = 0;
+        for (const entry of entries) {
+      if (entry.dir) continue;
+      // Only inspect archive metadata. Don't inflate untrusted document contents in Main.
+      const unpacked = (entry as typeof entry & { _data?: { uncompressedSize?: number } })._data?.uncompressedSize;
+      if (!Number.isSafeInteger(unpacked) || unpacked! < 0 || unpacked! > OFFICE_MAX_UNCOMPRESSED_BYTES) return false;
+      total += unpacked!;
+      if (total > OFFICE_MAX_UNCOMPRESSED_BYTES) return false;
+    }
+    return extension === '.docx'
+      ? !!archive.file('word/document.xml') && !!archive.file('[Content_Types].xml')
+      : !!archive.file('ppt/presentation.xml') && !!archive.file('[Content_Types].xml');
+  } catch {
+    return false;
+  }
+};
 const UNKNOWN_ATTACHMENT_QUICK_VIEW_CAPABILITY = 'Unknown attachment quick-view capability.';
 
 /**
@@ -161,7 +200,7 @@ export class NativeFileGateway {
     }
   }
   /** Bounded, non-executing attachment excerpt for hover quick views. */
-  async attachmentQuickView(attachmentId: string): Promise<AttachmentQuickView> {
+    async attachmentQuickView(attachmentId: string, offset = 0, search?: string, copyAll = false): Promise<AttachmentQuickView> {
     const target = this.attachmentQuickViewPaths.get(attachmentId);
     if (!target) throw new Error(UNKNOWN_ATTACHMENT_QUICK_VIEW_CAPABILITY);
     let details;
@@ -179,41 +218,72 @@ export class NativeFileGateway {
     if (details.isSymbolicLink()) {
       return { kind: 'metadata', name: path.basename(target), size: details.size, reason: 'unsupported' };
     }
-    const extension = path.extname(target).toLowerCase();
+        const extension = path.extname(target).toLowerCase();
+        if (copyAll) {
+      if (!details.isFile() || !QUICK_VIEW_TEXT_EXTENSIONS.has(extension)) throw new Error('Unsupported quick-view copy');
+      const { clipboard } = await import('electron');
+      const copied = await copyQuickViewTextFile(target, (text) => clipboard.writeText(text));
+      return { kind: 'copy-result', ...copied };
+    }
+    if (search !== undefined) {
+      if (!details.isFile() || !QUICK_VIEW_TEXT_EXTENSIONS.has(extension)) throw new Error('Unsupported quick-view search');
+      return searchQuickViewText(target, search);
+    }
     if (!details.isFile()) {
       return { kind: 'metadata', name: path.basename(target), size: details.size, reason: 'unsupported' };
     }
-    if (QUICK_VIEW_IMAGE_EXTENSIONS.has(extension)) {
-      if (details.size > QUICK_VIEW_MAX_IMAGE_BYTES) {
-        return { kind: 'metadata', name: path.basename(target), size: details.size, reason: 'too-large' };
-      }
-      const data = await readFile(target);
-      const metadata = await sharp(data, { animated: false }).metadata().catch((): undefined => undefined);
-      if (!metadata?.width || !metadata.height) {
+        if (offset !== 0 && !QUICK_VIEW_TEXT_EXTENSIONS.has(extension) && extension !== '.docx' && extension !== '.pptx') throw new Error('Invalid attachment quick-view offset.');
+        if (QUICK_VIEW_IMAGE_EXTENSIONS.has(extension)) {
+      return createQuickViewImage(target, details.size);
+    }
+            if (extension === '.pdf') {
+      const file = await open(target, 'r');
+      let header: Buffer;
+      try {
+        header = Buffer.alloc(5);
+        await file.read(header, 0, header.byteLength, 0);
+      } finally { await file.close(); }
+      if (header.toString('ascii') !== '%PDF-') {
         return { kind: 'metadata', name: path.basename(target), size: details.size, reason: 'unsupported' };
       }
-      return {
-        kind: 'image',
-        dataUrl: `data:${mimeFor(target)};base64,${data.toString('base64')}`,
-        width: metadata.width,
-        height: metadata.height,
-      };
+      return { kind: 'document', format: 'pdf',
+        streamUrl: grantQuickViewMediaStream(target, 'application/pdf', details) };
+    }
+        if (extension === '.docx' || extension === '.pptx') {
+      if (details.size > QUICK_VIEW_MAX_OFFICE_BYTES || offset !== 0) {
+        return previewLargeOfficePage(target, extension.slice(1) as 'docx' | 'pptx',
+          details.size, details.mtimeMs, offset);
+      }
+      const bytes = await readFile(target);
+      if (!await admittedOfficeBytes(bytes, extension)) {
+        return { kind: 'metadata', name: path.basename(target), size: details.size, reason: 'unsupported' };
+      }
+      return { kind: 'document', format: extension.slice(1) as 'docx' | 'pptx', base64: bytes.toString('base64') };
+    }
+    const videoMime = QUICK_VIEW_VIDEO_MIME[extension];
+        if (videoMime) {
+      // Inspect only the signature; video bytes are served by bounded native
+      // Range requests under a Main-issued capability, never sent via IPC.
+      const file = await open(target, 'r');
+      let head: Buffer;
+      try {
+        head = Buffer.alloc(16);
+        await file.read(head, 0, head.length, 0);
+      } finally {
+        await file.close();
+      }
+      const valid = videoMime === 'video/mp4'
+        ? head.subarray(4, 8).toString('ascii') === 'ftyp'
+        : videoMime === 'video/webm'
+          ? head.subarray(0, 4).toString('hex') === '1a45dfa3'
+          : head.subarray(0, 4).toString('ascii') === 'OggS';
+      if (!valid) return { kind: 'metadata', name: path.basename(target), size: details.size, reason: 'unsupported' };
+      return { kind: 'video', mime: videoMime, streamUrl: grantQuickViewMediaStream(target, videoMime, details) };
     }
     if (!QUICK_VIEW_TEXT_EXTENSIONS.has(extension)) {
       return { kind: 'metadata', name: path.basename(target), size: details.size, reason: 'unsupported' };
     }
-    if (details.size > QUICK_VIEW_MAX_BYTES) {
-      return { kind: 'metadata', name: path.basename(target), size: details.size, reason: 'too-large' };
-    }
-    const content = await readFile(target, 'utf8');
-    if (content.includes('\0')) {
-      return { kind: 'metadata', name: path.basename(target), size: details.size, reason: 'unsupported' };
-    }
-    return {
-      kind: 'text',
-      content: content.slice(0, QUICK_VIEW_MAX_CHARS),
-      truncated: content.length > QUICK_VIEW_MAX_CHARS,
-    };
+        return readQuickViewTextChunk(target, details.size, offset);
   }
   async readBase64(filePath: string): Promise<string | null> {
     try {

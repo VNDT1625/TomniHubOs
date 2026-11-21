@@ -24,6 +24,7 @@ export const PACKAGE_CONNECTIONS_CHANNELS = {
   servicesList: 'core.package-connections.services-list',
   servicesStart: 'core.package-connections.services-start',
   servicesStop: 'core.package-connections.services-stop',
+  servicesLogs: 'core.package-connections.services-logs',
 } as const;
 
 /** Stable error codes; the renderer branches on these, never on message text. */
@@ -74,6 +75,8 @@ export type PackageConnectionView = {
   description?: string;
   /** Extension format (chrome-mv3, chrome-mv2, userscript); only on extension connections. */
   format?: string;
+  /** How a `launcher` runs: an installed app the person opens, or an application Main starts from source or Docker. */
+  launch?: 'installed' | 'source' | 'compose';
   /** Plugin folder the connection came from, for grouping. */
   plugin?: string;
   /** Alternatives share a group: turning one on turns the others off. */
@@ -127,11 +130,28 @@ export type PackageRulesEntry = {
 export type PackageServiceEntry = {
   packageId: string;
   connectionId: string;
+  /** `service`, or a `launcher` that Main runs from source or Docker Compose. Absent means `service`. */
+  kind?: PackageServiceKind;
   title: string;
   state: 'starting' | 'running' | 'error';
+  /** The programs of the connection, by their declared id. The id is what `servicesLogs` asks for. */
+  programs?: PackageServiceProgram[];
   /** Short, already-redacted reason when the service is in error. */
   error?: string;
 };
+
+export type PackageServiceKind = 'service' | 'launcher';
+
+export type PackageServiceProgram = {
+  id: string;
+  state: 'starting' | 'waiting' | 'ready' | 'restarting' | 'error' | 'stopped';
+};
+
+/** One line of a program's output. Main already masked secrets; the list is the newest lines only. */
+export type PackageServiceLogLine = { stream: 'stdout' | 'stderr'; text: string; at: number };
+
+/** Which service connection a request names. Main derives everything else (folder, command, address). */
+export type PackageServiceRequest = { packageId: string; connectionId: string; kind?: PackageServiceKind };
 
 /**
  * In-app approval of the code-running connections of a package that was just installed (owner decision 2026-10-15).
@@ -203,14 +223,12 @@ export type PackageConnectionsNativeAPI = {
     workspace: string;
   }) => Promise<PackageConnectionResult<null>>;
   servicesList: (payload: Record<string, never>) => Promise<PackageConnectionResult<PackageServiceEntry[]>>;
-  servicesStart: (payload: {
-    packageId: string;
-    connectionId: string;
-  }) => Promise<PackageConnectionResult<PackageServiceEntry[]>>;
-  servicesStop: (payload: {
-    packageId: string;
-    connectionId: string;
-  }) => Promise<PackageConnectionResult<PackageServiceEntry[]>>;
+  servicesStart: (payload: PackageServiceRequest) => Promise<PackageConnectionResult<PackageServiceEntry[]>>;
+  servicesStop: (payload: PackageServiceRequest) => Promise<PackageConnectionResult<PackageServiceEntry[]>>;
+  /** The newest output lines of one program of a running service. */
+  servicesLogs: (
+    payload: PackageServiceRequest & { serviceId: string }
+  ) => Promise<PackageConnectionResult<PackageServiceLogLine[]>>;
   list: (payload: { packageId: string }) => Promise<PackageConnectionResult<PackageConnectionView[]>>;
   describe: (payload: {
     packageId: string;

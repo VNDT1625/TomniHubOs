@@ -1,9 +1,14 @@
 /* oxlint-disable no-await-in-loop -- side effects are ordered and bounded per sender session. */
 import { randomUUID } from 'node:crypto';
+import { readQuickViewTextChunk } from '@process/resources/quickViewTextChunk';
+import { copyQuickViewTextFile } from '@process/resources/quickViewCopyAll';
+import { searchQuickViewText } from '@process/resources/quickViewTextSearch';
+import { createQuickViewImage } from '@process/resources/quickViewImage';
 import { lstat, mkdir, open, opendir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import type { AttachmentQuickView } from '@/common/chat/attachmentQuickView';
+import { NativeFileGateway } from '@process/resources/nativeFileGateway';
 import type {
   ExplorerActionOutcome,
   ExplorerActionRequest,
@@ -93,9 +98,7 @@ const QUICK_VIEW_TEXT_EXTENSIONS = new Set([
   '.py', '.rs', '.text', '.toml', '.ts', '.tsx', '.txt', '.xml', '.yaml', '.yml',
 ]);
 const QUICK_VIEW_IMAGE_EXTENSIONS = new Set(['.bmp', '.gif', '.jpeg', '.jpg', '.png', '.webp']);
-const QUICK_VIEW_MAX_BYTES = 256 * 1024;
-const QUICK_VIEW_MAX_IMAGE_BYTES = 2 * 1024 * 1024;
-const QUICK_VIEW_MAX_CHARS = 16_000;
+
 const MIME_BY_EXTENSION: Record<string, string> = {
   '.bmp': 'image/bmp', '.gif': 'image/gif', '.jpeg': 'image/jpeg', '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp',
 };
@@ -239,43 +242,40 @@ export class ExplorerService {
     }
   }
 
-  async quickView(owner: number, sessionId: string, relativePath: string): Promise<AttachmentQuickView> {
+    async quickView(owner: number, sessionId: string, relativePath: string, offset = 0, search?: string, copyAll = false): Promise<AttachmentQuickView> {
     try {
       const session = this.session(owner, sessionId);
       const target = await resolveExisting(session.root, relativePath);
       if (target.info.isDirectory()) {
         return { kind: 'metadata', name: path.basename(target.path), size: 0, reason: 'directory' };
       }
-      const extension = path.extname(target.path).toLowerCase();
-      if (QUICK_VIEW_IMAGE_EXTENSIONS.has(extension)) {
-        if (target.info.size > QUICK_VIEW_MAX_IMAGE_BYTES) {
-          return { kind: 'metadata', name: path.basename(target.path), size: target.info.size, reason: 'too-large' };
-        }
-        const data = await readFile(target.path);
-        const metadata = await sharp(data, { animated: false })
-          .metadata()
-          .catch((): undefined => undefined);
-        if (!metadata?.width || !metadata.height) {
-          return { kind: 'metadata', name: path.basename(target.path), size: target.info.size, reason: 'unsupported' };
-        }
-        return {
-          kind: 'image',
-          dataUrl: `data:${mimeFor(target.path)};base64,${data.toString('base64')}`,
-          width: metadata.width,
-          height: metadata.height,
-        };
+                        const extension = path.extname(target.path).toLowerCase();
+            if (copyAll) {
+        if (!target.info.isFile() || !QUICK_VIEW_TEXT_EXTENSIONS.has(extension)) throw new ExplorerServiceError('INVALID_REQUEST');
+        const { clipboard } = await import('electron');
+        const copied = await copyQuickViewTextFile(target.path, (text) => clipboard.writeText(text));
+        return { kind: 'copy-result', ...copied };
+      }
+      if (search !== undefined) {
+        if (!QUICK_VIEW_TEXT_EXTENSIONS.has(extension)) throw new ExplorerServiceError('INVALID_REQUEST');
+        return searchQuickViewText(target.path, search);
+      }
+      if (offset !== 0 && !QUICK_VIEW_TEXT_EXTENSIONS.has(extension) && extension !== '.docx' && extension !== '.pptx') throw new ExplorerServiceError('INVALID_REQUEST');
+      if (['.pdf', '.docx', '.pptx', '.mp4', '.m4v', '.webm', '.ogv'].includes(extension)) {
+        // Explorer already verified the owner, canonical root and relative path.
+        // Delegate to the same Main-bounded document/media policy as native picker.
+        // The newly issued capability stays in Main; renderer receives only the result.
+        const gateway = new NativeFileGateway();
+        return gateway.attachmentQuickView(gateway.registerAttachmentQuickView(target.path).id, offset);
+      }
+            if (QUICK_VIEW_IMAGE_EXTENSIONS.has(extension)) {
+        return createQuickViewImage(target.path, target.info.size);
       }
       if (!QUICK_VIEW_TEXT_EXTENSIONS.has(extension)) {
         return { kind: 'metadata', name: path.basename(target.path), size: target.info.size, reason: 'unsupported' };
       }
-      if (target.info.size > QUICK_VIEW_MAX_BYTES) {
-        return { kind: 'metadata', name: path.basename(target.path), size: target.info.size, reason: 'too-large' };
-      }
-      const content = await readFile(target.path, 'utf8');
-      if (content.includes('\0')) {
-        return { kind: 'metadata', name: path.basename(target.path), size: target.info.size, reason: 'unsupported' };
-      }
-      return { kind: 'text', content: content.slice(0, QUICK_VIEW_MAX_CHARS), truncated: content.length > QUICK_VIEW_MAX_CHARS };
+            if (!Number.isSafeInteger(offset) || offset < 0 || offset > target.info.size) throw new ExplorerServiceError('INVALID_REQUEST');
+      return readQuickViewTextChunk(target.path, target.info.size, offset);
     } catch (error) {
       throw serviceError(error);
     }

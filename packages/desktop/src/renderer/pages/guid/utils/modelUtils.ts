@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { IProvider } from '@/common/config/storage';
+import type { IProvider, TProviderWithModel } from '@/common/config/storage';
+import { ROUTER9_REASONING_EFFORTS, TOMNI_GATEWAY_PROVIDER_ID, type Router9ReasoningEffort } from '@/common/router9';
 import { hasSpecificModelCapability } from '@/renderer/utils/model/modelCapabilities';
 
 /**
@@ -52,4 +53,28 @@ export const getAvailableModels = (provider: IProvider): string[] => {
  */
 export const hasAvailableModels = (provider: IProvider): boolean => {
   return getAvailableModels(provider).length > 0;
+};
+
+/**
+ * Effort overrides are model-specific, not a universal Gateway feature.
+ * Explicit catalog metadata takes priority; unknown model IDs retain Auto.
+ */
+export const getGuidReasoningEfforts = (
+  model?: Pick<TProviderWithModel, 'id' | 'use_model' | 'model_reasoning_efforts'>
+): Router9ReasoningEffort[] => {
+  if (!model || model.id !== TOMNI_GATEWAY_PROVIDER_ID || model.use_model === 'auto') return [];
+
+  const advertised = model.model_reasoning_efforts?.[model.use_model];
+  if (advertised !== undefined) {
+    return ROUTER9_REASONING_EFFORTS.filter((effort) => advertised.includes(effort));
+  }
+
+    // Conservative model-family defaults. Exact provider catalog levels take precedence.
+  // Claude Sonnet 4.6 supports low/medium/high/max on Anthropic's API; xhigh is
+  // intentionally excluded. The Gateway's virtual model suffix carries overrides.
+  const name = model.use_model.split('/').at(-1)?.replace(/\([^)]*\)$/, '').toLowerCase() ?? '';
+  if (/^(?:o1|o3|o4-mini)(?:$|[-.])/.test(name)) return ['low', 'medium', 'high'];
+    if (/^gpt-5(?:$|[-.])/.test(name)) return ['low', 'medium', 'high'];
+  if (/^claude-sonnet-4[-.]6(?:$|[-.])/.test(name)) return ['low', 'medium', 'high', 'max'];
+  return [];
 };

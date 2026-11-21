@@ -93,6 +93,20 @@ describe('conversation message page', () => {
     expect(message.content).not.toBe(compact.content);
   });
 
+    it('keeps long assistant answers intact in compact pages (no 4k truncation)', async () => {
+    const answer = 'Tên lửa '.repeat(650);
+    const message = textMessage('long-answer', 123, answer);
+    const compact = compactMessage(message);
+    expect(compact.content).toEqual({ content: answer });
+    expect(compact.content).not.toBe(message.content);
+    await repository.saveMessage(message);
+    const page = await readMessagePage(repository, {
+      conversationId: CONVERSATION,
+      contentMode: 'compact',
+    });
+    expect(page.items[0]?.content).toEqual({ content: answer });
+  });
+
   it('returns an unchanged reply while the revision matches, and changes after a save', async () => {
     await repository.saveMessage(textMessage('a', 1, 'first'));
     const first = await readMessagePage(repository, {

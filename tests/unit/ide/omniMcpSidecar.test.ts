@@ -138,10 +138,14 @@ describe('Omni MCP sidecar smoke checks', () => {
   it('does not advertise optional tools that are missing from the actual MCP registry', async () => {
     const client = await connectGatewayProfile({ ide: makeIdeService() });
     const registryNames = new Set((await client.listTools()).tools.map((tool) => tool.name));
-    const bootstrap = jsonText<{ tools: Array<{ name: string }> }>(
-      await client.callTool({ name: 'omni_bootstrap_session', arguments: {} })
+    const bootstrap = jsonText<{ sessionId: string }>(
+      await client.callTool({ name: 'omni_bootstrap_session', arguments: { clientName: 'Vitest', chatName: 'Omni MCP sidecar test' } })
     );
-    const advertisedNames = bootstrap.tools.map((tool) => tool.name);
+    expect(bootstrap.sessionId).toBeTruthy();
+    const list = jsonText<{ baseAllowlist: Array<{ name: string }>; dangerousTools: Array<{ name: string }> }>(
+      await client.callTool({ name: 'omni_list_tools', arguments: {} })
+    );
+    const advertisedNames = [...list.baseAllowlist, ...list.dangerousTools].map((tool) => tool.name);
 
     expect(advertisedNames).not.toContain('team_edit_file');
     expect(advertisedNames).not.toContain('team_write_file');
@@ -153,14 +157,14 @@ describe('Omni MCP sidecar smoke checks', () => {
     const client = await connectGatewayProfile({ ide: makeIdeService(), teamEdit });
     const listedTools = (await client.listTools()).tools as ListedTool[];
     const registryNames = new Set(listedTools.map((tool) => tool.name));
-    const bootstrap = jsonText<{ sessionId: string; tools: Array<{ name: string }> }>(
-      await client.callTool({ name: 'omni_bootstrap_session', arguments: {} })
+    const bootstrap = jsonText<{ sessionId: string }>(
+      await client.callTool({ name: 'omni_bootstrap_session', arguments: { clientName: 'Vitest', chatName: 'Omni MCP sidecar test' } })
     );
     const omniList = jsonText<{
       baseAllowlist: Array<{ name: string }>;
       dangerousTools: Array<{ name: string }>;
     }>(await client.callTool({ name: 'omni_list_tools', arguments: {} }));
-    const advertisedNames = bootstrap.tools.map((tool) => tool.name);
+    const advertisedNames = [...omniList.baseAllowlist, ...omniList.dangerousTools].map((tool) => tool.name);
     const listedNames = [...omniList.baseAllowlist, ...omniList.dangerousTools].map((tool) => tool.name);
 
     for (const name of [
@@ -216,7 +220,7 @@ describe('Omni MCP sidecar smoke checks', () => {
       await writeFile(artifactPath, '"new"', 'utf-8');
       const client = await connectGatewayProfile({ ide: makeIdeService(), teamEdit: makeTeamEdit() }, workspace);
       const bootstrap = jsonText<{ sessionId: string }>(
-        await client.callTool({ name: 'omni_bootstrap_session', arguments: {} })
+        await client.callTool({ name: 'omni_bootstrap_session', arguments: { clientName: 'Vitest', chatName: 'Omni MCP sidecar test' } })
       );
 
       const imported = jsonText<{ artifactId: string; preview: string }>(

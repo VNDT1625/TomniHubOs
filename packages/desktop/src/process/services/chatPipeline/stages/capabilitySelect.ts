@@ -232,6 +232,13 @@ export const selectCapabilities = async (input: {
 const PROTOCOL_LINE =
   'Protocol when a needed capability is missing, in order: 1) tools_search with a short query; 2) the plugin tool with action "map" to list every skill, plugin and hook with its id; 3) the plugin tool with action "connect" and that id for a plugin or hook, or skills_read with the skill name for a skill. Use the exact id or name from the map.';
 
+/**
+ * Used when a plugin is attached. Its tools are already loaded (eager), so the search ladder applies only to a
+ * capability the list above does not name. Attached plugins are never searched for.
+ */
+const ATTACHED_PROTOCOL_LINE =
+  'Attached plugins above are already loaded: call their tools directly, and do not call tools_search or the plugin tool to find them. Only for a capability not listed above, climb this ladder in order: 1) tools_search with a short query; 2) the plugin tool with action "map" to list every skill, plugin and hook with its id; 3) the plugin tool with action "connect" and that id for a plugin or hook, or skills_read with the skill name for a skill. Use the exact id or name from the map.';
+
 const clipText = (value: string, max: number): string => {
   const clean = value.replace(/\s+/g, ' ').trim();
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
@@ -269,7 +276,30 @@ export const renderCapabilityHint = (input: {
     `- plugins: ${input.plugins.length > 0 ? input.plugins.join(', ') : 'none'}`,
     ...skillLines,
     `- hooks relevant to this prompt: ${input.hooks}`,
-    PROTOCOL_LINE,
+    attached.length > 0 ? ATTACHED_PROTOCOL_LINE : PROTOCOL_LINE,
+  ].join('\n');
+};
+
+/**
+ * Whether a conversation's MCP snapshot holds the user's chat (+) attachments: only a plain chat in manual mode. Auto
+ * mode keeps its pool in the same snapshot, and other surfaces (IDE, Studio, company) write servers they own into it, so
+ * neither counts as an explicit attachment.
+ */
+export const snapshotHoldsChatAttachments = (extra: Record<string, unknown>): boolean => {
+  const surface = typeof extra.surface === 'string' && extra.surface.trim() ? extra.surface.trim() : 'chat';
+  return surface === 'chat' && readCapabilityMode(extra.capabilityMode) !== 'auto';
+};
+
+/**
+ * Context line for the MCP servers a manual chat attached through the (+) menu. They load with the run (eager), so
+ * their tools are already in the tool list and the model calls them directly. Empty names give no line.
+ */
+export const renderAttachedMcpHint = (serverNames: readonly string[]): string | undefined => {
+  if (serverNames.length === 0) return undefined;
+  return [
+    `Attached MCP servers of this conversation are already loaded: ${serverNames.map((name) => clipText(name, 80)).join(', ')}.`,
+    'Their tools are in your tool list: call them directly, and do not call tools_search or the plugin tool to find them.',
+    'Only for a capability not listed here, climb this ladder in order: 1) tools_search with a short query; 2) the plugin tool with action "map" to list every skill, plugin and hook with its id; 3) the plugin tool with action "connect" and that id for a plugin or hook, or skills_read with the skill name for a skill. Use the exact id or name from the map.',
   ].join('\n');
 };
 
@@ -368,24 +398,34 @@ const renderPackagePluginHint = (
 /**
  * The package plugins attached to one turn, or undefined when there are no enabled package plugins (then the send is
  * unchanged). A plugin whose last connection test failed is never attached and is named as not connected. A plugin not
- * yet tested is attached, because its connection is on. The rest are attached newest first, up to the limit; the ones
- * `alreadyAttachedIds` names (chosen by auto select) count first. Pure: the wiring gathers the entries.
+  * yet tested is attached, because its connection is on. Unrelated plugins are attached newest first, up to the limit;
+ * explicit chat attachments, auto-selected and task-named packages are prioritized even beyond it.
+ * Pure: the wiring gathers the entries.
  */
 export const buildPackageAttachmentTurn = (input: {
   entries: readonly PackagePluginEntry[];
   alreadyAttachedIds?: readonly string[];
+      /** Servers the user attached through the chat (+) menu. The limit never drops them. */
+  explicitIds?: readonly string[];
+  /** Installed toolsets explicitly named in the current request take priority over unrelated packages. */
+  requestedIds?: readonly string[];
   limit?: number;
 }): PackageAttachmentTurn | undefined => {
   if (input.entries.length === 0) return undefined;
   const limit = input.limit ?? PACKAGE_PLUGIN_ATTACH_LIMIT;
   const already = new Set(input.alreadyAttachedIds ?? []);
-  const newest = [...input.entries].toSorted(
+      const explicit = new Set(input.explicitIds ?? []);
+  const requested = new Set(input.requestedIds ?? []);
+    const newest = [...input.entries].toSorted(
     (left, right) => right.updatedAt - left.updatedAt || left.serverId.localeCompare(right.serverId)
   );
   const usable = newest.filter((entry) => entry.health !== 'failing');
-  const kept = usable.filter((entry) => already.has(entry.serverId));
+      // Explicit, request-relevant and auto-chosen servers win over the bounded unrelated pool.
+  const isChosen = (entry: PackagePluginEntry): boolean =>
+    explicit.has(entry.serverId) || requested.has(entry.serverId) || already.has(entry.serverId);
+  const kept = usable.filter(isChosen);
   const room = Math.max(0, limit - kept.length);
-  const fresh = usable.filter((entry) => !already.has(entry.serverId)).slice(0, room);
+  const fresh = usable.filter((entry) => !isChosen(entry)).slice(0, room);
   const picked = new Set([...kept, ...fresh].map((entry) => entry.serverId));
   const attached = newest.filter((entry) => picked.has(entry.serverId));
   const skipped = newest

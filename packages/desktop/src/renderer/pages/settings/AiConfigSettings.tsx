@@ -8,6 +8,7 @@ import React, { useState } from 'react';
 import { Card, Divider, InputNumber, Select, Slider, Switch } from '@arco-design/web-react';
 import { useTranslation } from 'react-i18next';
 import NotActiveNotice from './components/NotActiveNotice';
+import ExternalImageProviderSettings from './ExternalImageProviderSettings';
 import SettingsPageWrapper from './components/SettingsPageWrapper';
 
 /**
@@ -26,7 +27,8 @@ const AiConfigSettings: React.FC = () => {
 
   return (
     <SettingsPageWrapper contentClassName='max-w-960px'>
-      <div className='flex flex-col gap-20px'>
+            <div className='flex flex-col gap-20px'>
+        <ExternalImageProviderSettings />
         <NotActiveNotice detail={t('settings.notActive.aiConfig')} />
         <Card title={t('settings.aiConfigSettings.inferenceParamsTitle')} bordered className='rd-12px'>
           <div className='flex flex-col gap-16px'>

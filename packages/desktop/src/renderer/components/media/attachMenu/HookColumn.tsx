@@ -4,7 +4,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { HookSettingsRow } from '@/common/integrations/hooks/hookSettings';
+import {
+  UNKNOWN_PLUGIN_GROUP,
+  hookPluginGroupOf,
+  type HookSettingsRow,
+} from '@/common/integrations/hooks/hookSettings';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import useSWR from 'swr';
@@ -30,6 +34,19 @@ export const useActiveHookRows = (): HookSettingsRow[] => {
 
 type HookEntry = { hook: HookSettingsRow; packageId?: string };
 
+/** Plugin hooks belong to their plugin group; user and workspace hooks stay standalone. */
+const hookEntriesOf = (hooks: readonly HookSettingsRow[]): HookEntry[] =>
+  hooks.map((hook) => ({ hook, packageId: hookPluginGroupOf(hook) }));
+
+/**
+ * The count shown on the Hook row: standalone hooks plus one entry per plugin group, the same way skills are listed
+ * (a plugin is one entry, its members are inside it). Derived from the same grouping the column renders.
+ */
+export const countHookMenuEntries = (hooks: readonly HookSettingsRow[]): number => {
+  const { standalone, groups } = groupEntriesByPackage(hookEntriesOf(hooks), new Map());
+  return standalone.length + groups.length;
+};
+
 const commandLabel = (command: string): string => (command.length > 48 ? `${command.slice(0, 47)}...` : command);
 
 const HookRow: React.FC<{ hook: HookSettingsRow }> = ({ hook }) => {
@@ -47,20 +64,23 @@ const HookRow: React.FC<{ hook: HookSettingsRow }> = ({ hook }) => {
 };
 
 /**
- * The Hook column of the plus and tools menus. Lists the active hooks: package hooks grouped by package (one collapsed
- * row per plugin), user and workspace hooks under "Other". No checkboxes: the registry has no per-session switch, so the
- * note says where to change them.
+ * The Hook column of the plus and tools menus. Standalone hooks (user and workspace) are individual rows under "Other";
+ * every plugin's hooks sit inside one collapsed group row per plugin. No checkboxes: hooks follow their plugin, and
+ * the note says where to change them.
  */
 export const HookMenuList: React.FC<{ hooks: HookSettingsRow[]; packageNames: ReadonlyMap<string, string> }> = ({
   hooks,
   packageNames,
 }) => {
   const { t } = useTranslation();
-  const entries: HookEntry[] = hooks.map((hook) => ({
-    hook,
-    packageId: hook.source === 'package' ? hook.pluginId : undefined,
-  }));
-  const { standalone, groups } = groupEntriesByPackage(entries, packageNames);
+  const names = new Map<string, string>([
+    ...packageNames,
+    [
+      UNKNOWN_PLUGIN_GROUP,
+      t('settings.hooks.unknownPluginGroup', { defaultValue: 'Plugin hooks (plugin not identified)' }),
+    ],
+  ]);
+  const { standalone, groups } = groupEntriesByPackage(hookEntriesOf(hooks), names);
   const note = (
     <div className='attach-menu__note' data-testid='attach-hook-note'>
       {t('conversation.attachMenu.hookNote', {

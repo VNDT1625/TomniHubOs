@@ -46,7 +46,7 @@ vi.mock('@/renderer/components/media/attachMenu/HookColumn', async (importOrigin
 });
 
 import ToolsSelectMenu from '@/renderer/components/media/attachMenu/ToolsSelectMenu';
-import { HookMenuList } from '@/renderer/components/media/attachMenu/HookColumn';
+import { HookMenuList, countHookMenuEntries } from '@/renderer/components/media/attachMenu/HookColumn';
 import { PluginGroup, resetPluginGroupExpansion } from '@/renderer/components/media/attachMenu/PluginGroup';
 import { groupCheckState } from '@/renderer/components/media/attachMenu/attachMenuModel';
 
@@ -257,6 +257,16 @@ describe('plugin hook groups', () => {
     hook('u1', undefined, 'my own hook'),
   ];
 
+  /** A package hook whose row carries no plugin id. */
+  const orphan = {
+    id: 'p3',
+    source: 'package',
+    event: 'PreToolUse',
+    matcher: 'Bash',
+    command: 'orphan hook',
+    active: true,
+  } as unknown as HookSettingsRow;
+
   beforeEach(() => {
     resetPluginGroupExpansion();
   });
@@ -279,5 +289,22 @@ describe('plugin hook groups', () => {
     fireEvent.click(toggle);
     expect(screen.getByTestId('attach-hook-p1')).toBeTruthy();
     expect(screen.getByTestId('attach-hook-p2')).toBeTruthy();
+  });
+
+  it('never lists a package hook without a plugin id as a loose row', () => {
+    render(<HookMenuList hooks={[...hooks, orphan]} packageNames={new Map([['context-mode', 'Context Mode']])} />);
+
+    expect(screen.queryByTestId('attach-hook-p3')).toBeNull();
+    const unknownGroup = screen.getByTestId('attach-hook-group-unknown-plugin');
+    expect(unknownGroup.textContent).toContain('Plugin hooks (plugin not identified)');
+    fireEvent.click(screen.getByTestId('attach-hook-group-unknown-plugin-toggle'));
+    expect(screen.getByTestId('attach-hook-p3')).toBeTruthy();
+  });
+
+  it('counts standalone hooks plus one entry per plugin group', () => {
+    // u1 (standalone) + context-mode group (p1, p2) + unknown-plugin group (p3) = 3 entries
+    expect(countHookMenuEntries([...hooks, orphan])).toBe(3);
+    expect(countHookMenuEntries(hooks)).toBe(2);
+    expect(countHookMenuEntries([])).toBe(0);
   });
 });

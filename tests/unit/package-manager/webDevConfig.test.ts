@@ -5,7 +5,7 @@
  */
 
 import { readFile } from 'node:fs/promises';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PluginOption } from 'vite';
 import electronViteConfig from '../../../packages/desktop/electron.vite.config';
 
@@ -18,6 +18,7 @@ type ElectronConfig = { renderer?: RendererConfig };
 type ElectronConfigFactory = (env: { command: 'serve'; mode: string }) => ElectronConfig;
 
 const originalProxy = process.env.TOMNI_WEB_DEV_PROXY;
+const originalLocal = process.env.TOMNI_STORE_LOCAL_ARTIFACTS;
 
 const pluginNames = (plugins: PluginOption[] = []): string[] =>
   plugins.flatMap((plugin) => {
@@ -29,6 +30,8 @@ const pluginNames = (plugins: PluginOption[] = []): string[] =>
 afterEach(() => {
   if (originalProxy === undefined) delete process.env.TOMNI_WEB_DEV_PROXY;
   else process.env.TOMNI_WEB_DEV_PROXY = originalProxy;
+  if (originalLocal === undefined) delete process.env.TOMNI_STORE_LOCAL_ARTIFACTS;
+  else process.env.TOMNI_STORE_LOCAL_ARTIFACTS = originalLocal;
 });
 
 describe('Web renderer package API parity', () => {
@@ -47,6 +50,61 @@ describe('Web renderer package API parity', () => {
     });
 
     expect(pluginNames(config.renderer?.plugins)).not.toContain('vite-plugin-tomny-package-api');
+    expect(pluginNames(config.renderer?.plugins)).not.toContain('vite-plugin-tomny-blender-dev-artifact');
+  });
+
+  it('serves the fixed Blender development ZIP without exposing the web Package API', async () => {
+    delete process.env.TOMNI_WEB_DEV_PROXY;
+    process.env.TOMNI_STORE_LOCAL_ARTIFACTS = '1';
+    const config = (electronViteConfig as unknown as ElectronConfigFactory)({
+      command: 'serve',
+      mode: 'development',
+    });
+    expect(pluginNames(config.renderer?.plugins)).toContain('vite-plugin-tomny-blender-dev-artifact');
+    expect(pluginNames(config.renderer?.plugins)).not.toContain('vite-plugin-tomny-package-api');
+
+    const plugin = config.renderer?.plugins?.find(
+      (value) =>
+        !!value &&
+        !Array.isArray(value) &&
+        typeof value === 'object' &&
+        'name' in value &&
+        value.name === 'vite-plugin-tomny-blender-dev-artifact'
+    ) as unknown as { configureServer: (server: unknown) => void };
+    const middleware = vi.fn();
+    plugin.configureServer({ middlewares: { use: middleware } });
+    const handler = middleware.mock.calls[0]?.[0] as (
+      req: { url: string; method: string; headers: { host: string } },
+      res: { writeHead: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn> },
+      next: () => void
+    ) => void;
+    const url = '/api/packages/artifacts/com.tomni.connector.blender-0.1.0.dev.tomny';
+    const response = { writeHead: vi.fn(), end: vi.fn() };
+    const next = vi.fn();
+    handler({ url, method: 'GET', headers: { host: '127.0.0.1:5173' } }, response, next);
+    expect(response.writeHead).toHaveBeenCalledWith(
+      200,
+      expect.objectContaining({
+        'content-type': 'application/octet-stream',
+        'cache-control': 'no-store',
+      })
+    );
+    expect(response.end).toHaveBeenCalledWith(
+      await readFile('store-artifacts/com.tomni.connector.blender-0.1.0.dev.tomny')
+    );
+    expect(next).not.toHaveBeenCalled();
+    response.writeHead.mockClear();
+    response.end.mockClear();
+    handler({ url, method: 'GET', headers: { host: 'not-local:5173' } }, response, next);
+    expect(response.writeHead).toHaveBeenCalledWith(403);
+    response.writeHead.mockClear();
+    handler(
+      { url: '/api/packages/artifacts/other.tomny', method: 'GET', headers: { host: '127.0.0.1:5173' } },
+      response,
+      next
+    );
+    expect(next).toHaveBeenCalledOnce();
+    expect(response.writeHead).not.toHaveBeenCalled();
   });
 
   it('keeps the local Package API ahead of the backend proxy in dev:web', () => {

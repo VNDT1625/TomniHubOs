@@ -5,6 +5,7 @@
  */
 
 import type { ComponentType } from 'react';
+import type { PackageAvatarSkinContribution } from './avatarSkinContract';
 
 export type PackageType = 'app' | 'ui' | 'agent-capsule';
 export type PackageBundleKind = 'single' | 'suite';
@@ -110,7 +111,8 @@ export type PackageLifecycleState =
   | 'installed'
   | 'uninstalling'
   | 'failed'
-  | 'quarantined';
+  | 'quarantined'
+  | 'needs-download';
 
 export type PackageModuleRuntime = 'sandboxed-web' | 'trusted-react';
 
@@ -140,6 +142,15 @@ export type PackageSurfaceAiOperation = {
 export type PackageSurfaceAiAccessDeclaration = {
   schemaVersion: 1;
   operations: PackageSurfaceAiOperation[];
+};
+
+/** Data-only Realtime card. Uses an existing Main-governed source; never executes package UI or chooses network destinations. */
+export type PackageRealtimeWidgetContribution = {
+  id: string;
+  title: string;
+  titleKey?: string;
+  source: 'weather' | 'market' | 'github' | 'huggingface';
+  order?: number;
 };
 
 export type PackageAppContribution = {
@@ -210,12 +221,31 @@ export type PackageMcpServerContribution = {
   envKeys?: string[];
 };
 
+/** Signed declarative file handler. A declaration is not a filesystem grant. */
+export type PackageFileHandlerContribution = {
+  id: string;
+  moduleId: string;
+  apiVersion: 1;
+  types: Array<{
+    extensions: string[];
+    mimeTypes?: string[];
+    actions: Array<'view' | 'edit' | 'create'>;
+    fidelity: 'full' | 'partial';
+    maxBytes: number;
+  }>;
+  rank?: 'primary' | 'alternate';
+};
+
 export type PackageContributionContract = {
   version: 1;
-  apps?: PackageAppContribution[];
+  fileHandlers?: PackageFileHandlerContribution[];
+    apps?: PackageAppContribution[];
+  realtimeWidgets?: PackageRealtimeWidgetContribution[];
   mcpServers?: PackageMcpServerContribution[];
 
   themes?: PackageThemeContribution[];
+  /** Data-only Canvas skins; absence/uninstall always falls back to Core. */
+  avatarSkins?: PackageAvatarSkinContribution[];
   ide?: {
     hostApiVersion: string;
     activityGroups?: PackageIdeActivityGroupContribution[];
@@ -258,6 +288,7 @@ export type PackageContributionDiagnosticCode =
   | 'dependency-unavailable'
   | 'dependency-cycle'
   | 'payload-inconsistent'
+  | 'payload-missing'
   | 'core-repair-required'
   | 'host-api-incompatible'
   | 'contribution-collision'
@@ -401,6 +432,7 @@ export type PackageOperationFailureCode =
   | 'PACKAGE_DEPENDENCY_CYCLE'
   | 'PACKAGE_DEPENDENCY_QUARANTINED'
   | 'PACKAGE_PAYLOAD_INCONSISTENT'
+  | 'PACKAGE_PAYLOAD_MISSING'
   | 'PACKAGE_CORE_REPAIR_REQUIRED'
   | 'PACKAGE_OPERATION_FAILED';
 
@@ -499,7 +531,7 @@ export type InstalledPackageRecord = {
   previousProvenance?: PackageInstallProvenance;
   /** Signed review evidence bound to the retained previous artifact. */
   previousPublicationReview?: PackagePublicationReview;
-  state: Extract<PackageLifecycleState, 'installed' | 'failed' | 'quarantined'>;
+  state: Extract<PackageLifecycleState, 'installed' | 'failed' | 'quarantined' | 'needs-download'>;
   delivery: PackageDeliveryMode;
   enabled: boolean;
   installedAt: number;
@@ -539,6 +571,11 @@ export type PackageListing = {
 export type PackageListFilter = {
   type?: PackageType;
   installedOnly?: boolean;
+  /**
+   * With `installedOnly`, also lists non-core installed records that are quarantined, failed or awaiting a Store download, so the person can
+   * remove or reinstall them. Such a record is never enabled and never counts as installed for any other use.
+   */
+  includeUnhealthy?: boolean;
 };
 
 export type PackageSearchRequest = PackageListFilter & {
@@ -845,5 +882,5 @@ const ORDER_TRANSITIONS: Readonly<Record<CommerceOrderState, readonly CommerceOr
 };
 export const assertCommerceOrderTransition = (from: CommerceOrderState, to: CommerceOrderState): CommerceOrderState => {
   if (!ORDER_TRANSITIONS[from].includes(to)) throw new Error(`Invalid Store order transition: ${from} -> ${to}.`);
-  return to;
+    return to;
 };

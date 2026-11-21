@@ -4,7 +4,7 @@
  * backend.
  */
 import { randomUUID } from 'node:crypto';
-import type { IMcpServer, IMcpTool } from '@/common/config/storage';
+import type { IMcpServer, IMcpServerTransport, IMcpTool } from '@/common/config/storage';
 
 export type McpRegistryStore = {
   get(key: 'mcp.config'): Promise<IMcpServer[] | undefined>;
@@ -75,7 +75,25 @@ export class McpRegistry {
       ) {
         throw new Error(`MCP server "${nextName}" already exists.`);
       }
-      const next = { ...servers[index], ...data, name: nextName, updated_at: this.now() };
+                const transportChanged =
+
+        data.transport !== undefined && JSON.stringify(data.transport) !== JSON.stringify(servers[index].transport);
+      const next = {
+        ...servers[index],
+        ...data,
+        name: nextName,
+        ...(transportChanged
+                    ? {
+              tools: undefined,
+              last_test_status: undefined,
+              last_test_at: undefined,
+              last_connected: undefined,
+              last_test_error: undefined,
+            }
+
+          : {}),
+        updated_at: this.now(),
+      };
       servers[index] = next;
       return cloneServer(next);
     });
@@ -96,6 +114,33 @@ export class McpRegistry {
       const next = { ...servers[index], enabled: !servers[index].enabled, updated_at: this.now() };
       servers[index] = next;
       return cloneServer(next);
+    });
+  }
+
+    /** Persist a toolset's first-run Guide Map only if the very same approved launch is still enabled.
+   * This check is inside the registry write queue so uninstall/update cannot race a probe result.
+   */
+  recordDiscoveredTools(id: string, expectedTransport: IMcpServerTransport, tools: IMcpTool[]): Promise<boolean> {
+    return this.mutate((servers) => {
+      const index = servers.findIndex((server) => server.id === id);
+      if (index < 0) return false;
+      const server = servers[index];
+      if (!server.enabled || JSON.stringify(server.transport) !== JSON.stringify(expectedTransport)) return false;
+      const now = this.now();
+      servers[index] = {
+                ...server,
+        // Guide Map stores only names and purposes; ToolSearch loads full schemas later.
+        tools: tools.map(({ name, description }) => ({
+          name,
+          ...(description !== undefined ? { description } : {}),
+        })),
+        last_test_status: 'connected',
+        last_test_at: now,
+        last_connected: now,
+        last_test_error: undefined,
+        updated_at: now,
+      };
+      return true;
     });
   }
 

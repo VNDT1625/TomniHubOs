@@ -28,8 +28,8 @@ export class UserHooksStage implements IChatStage {
   public readonly phase = 'pre_query' as const;
   public readonly icon = 'Hook';
   public readonly defaultEnabled = true;
-  // UserPromptSubmit hooks default to 30 s; the stage waits slightly longer so a slow hook is not cut off.
-  public readonly defaultTimeoutMs = 32_000;
+  // The hook runner stops a UserPromptSubmit hook at PROMPT_SUBMIT_BUDGET_SEC (4 s); the stage waits a little longer.
+  public readonly defaultTimeoutMs = 4_500;
 
   public async execute(input: ChatStageInput): Promise<ChatStageOutput> {
     if (input.isDryRun) return { decision: 'continue' };

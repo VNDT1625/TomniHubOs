@@ -18,7 +18,7 @@ export const fileGatewayChannels = {
   imageBase64: bridge.buildProvider<string | null, { path: string; workspace?: string }>('native-fs.image-base64'),
   fetchRemoteImage: bridge.buildProvider<string, { url: string }>('native-fs.fetch-remote-image'),
   read: bridge.buildProvider<string | null, { path: string; workspace?: string }>('native-fs.read'),
-  attachmentQuickView: bridge.buildProvider<AttachmentQuickView, { attachment_id: string }>(
+    attachmentQuickView: bridge.buildProvider<AttachmentQuickView, { attachment_id: string; offset?: number; search?: string; copyAll?: boolean }>(
     'native-fs.attachment-quick-view'
   ),
   attachmentSelect: bridge.buildProvider<AttachmentQuickViewSelection[], Record<string, never>>(
@@ -36,13 +36,19 @@ export const fileGatewayChannels = {
   rename: bridge.buildProvider<{ new_path: string }, { path: string; new_name: string }>('native-fs.rename'),
 };
 
-export const registerFileGatewayBridge = (gateway = new NativeFileGateway()): void => {
+// The same Main-owned gateway serves picker and clipboard-issued capabilities.
+// Only Main may register a path; no renderer-facing generic registration exists.
+const sharedFileGateway = new NativeFileGateway();
+export const registerStagedClipboardQuickView = (stagedPreviewPath: string): string =>
+  sharedFileGateway.registerAttachmentQuickView(stagedPreviewPath).id;
+
+export const registerFileGatewayBridge = (gateway = sharedFileGateway): void => {
   fileGatewayChannels.getFilesByDir.provider((input) => gateway.getFilesByDir(input));
   fileGatewayChannels.listWorkspaceFiles.provider(({ root }) => gateway.listWorkspaceFiles(root));
   fileGatewayChannels.imageBase64.provider(({ path }) => gateway.imageDataUrl(path));
   fileGatewayChannels.fetchRemoteImage.provider(({ url }) => gateway.fetchRemoteImage(url));
   fileGatewayChannels.read.provider(({ path }) => gateway.readText(path));
-  fileGatewayChannels.attachmentQuickView.provider(({ attachment_id }) => gateway.attachmentQuickView(attachment_id));
+    fileGatewayChannels.attachmentQuickView.provider(({ attachment_id, offset, search, copyAll }) => gateway.attachmentQuickView(attachment_id, offset, search, copyAll));
   fileGatewayChannels.attachmentSelect.provider(async (_input) => {
     const selection = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'] });
     return selection.filePaths.map((filePath) => ({

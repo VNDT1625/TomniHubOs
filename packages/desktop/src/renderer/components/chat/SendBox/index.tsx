@@ -439,6 +439,15 @@ const SendBox: React.FC<{
 
   const builtinSlashCommands = useMemo<SlashCommandItem[]>(() => {
     const commands: SlashCommandItem[] = [];
+        if (conversationContext?.type === 'acp') {
+      commands.push({
+        name: 'clear',
+        description: t('conversation.cliCommands.clearDescription'),
+        kind: 'builtin',
+        source: 'builtin',
+        selectionBehavior: 'insert',
+      });
+    }
     if (enableBtw) {
       commands.push({
         name: 'btw',
@@ -521,6 +530,8 @@ const SendBox: React.FC<{
     const map = new Map<string, SlashCommandItem>();
         // Provider-native commands take priority when the CLI actually advertised the same name.
     for (const command of slash_commands) {
+            // /btw uses the existing dedicated side-question overlay where that capability is supported.
+      if (command.name === 'btw' && enableBtw) continue;
       if (command.source === 'acp' || command.source === 'codex') map.set(command.name, command);
     }
     for (const command of builtinSlashCommands) {
@@ -536,7 +547,7 @@ const SendBox: React.FC<{
       }
     }
     return Array.from(map.values());
-  }, [builtinSlashCommands, slash_commands]);
+    }, [builtinSlashCommands, slash_commands, enableBtw]);
 
   const slashController = useSlashCommandController({
     input,
@@ -1270,7 +1281,7 @@ const SendBox: React.FC<{
     }
         // Do not intercept a first-party command name when the provider advertised a native one.
     const nativeSlashName = /^\/([a-zA-Z0-9][a-zA-Z0-9_.:-]{0,79})(?=\s|$)/u.exec(input.trim())?.[1];
-    const providerOwnsSlash = Boolean(nativeSlashName && slash_commands.some(
+        const providerOwnsSlash = Boolean(nativeSlashName && !(enableBtw && nativeSlashName === 'btw') && slash_commands.some(
       (command) => (command.source === 'acp' || command.source === 'codex') && command.name === nativeSlashName
     ));
     // /guide points at a control in the app instead of sending a message.

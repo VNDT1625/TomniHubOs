@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "com.tomni.connector.blender",
+  "publisherId": "com.tomni",
+  "name": "Tomny Blender Support",
+  "description": "Optional downloadable package with 30 structured Blender tools, a locally authenticated Tomny Blender Bridge add-on, and guided Connect setup. No arbitrary Python scripts or telemetry.",
+  "type": "agent-capsule",
+  "bundleKind": "single",
+  "version": "0.1.0",
+  "engines": {
+    "tomni": ">=0.0.0"
+  },
+  "modules": [],
+  "permissions": [],
+  "dependencies": [],
+  "tags": [
+    "connector",
+    "blender",
+    "3d",
+    "mcp",
+    "support"
+  ]
+}

@@ -8,7 +8,7 @@ import { Close } from '@icon-park/react';
 import React, { useEffect, useState } from 'react';
 import { getFileExtension } from '@/renderer/services/FileService';
 import { ipcBridge } from '@/common';
-import { Image } from '@arco-design/web-react';
+import { Image, Modal } from '@arco-design/web-react';
 import fileIcon from '@/renderer/assets/icons/file-icon.svg';
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.svg']);
@@ -37,9 +37,10 @@ interface FilePreviewProps {
   path: string;
   onRemove: () => void;
   readonly?: boolean;
+  workspace?: string;
 }
 
-const FilePreview: React.FC<FilePreviewProps> = ({ path, onRemove, readonly = false }) => {
+const FilePreview: React.FC<FilePreviewProps> = ({ path, onRemove, readonly = false, workspace }) => {
   // Defensive check: ensure path is a string
   if (typeof path !== 'string') {
     console.error('[FilePreview] Invalid path type:', typeof path, path);
@@ -53,11 +54,63 @@ const FilePreview: React.FC<FilePreviewProps> = ({ path, onRemove, readonly = fa
   const fileExt = getFileExtension(path).toUpperCase().replace('.', '');
   const [imageUrl, setImageUrl] = useState<string>('');
   const [fileSize, setFileSize] = useState<string>('');
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [previewText, setPreviewText] = useState('');
+  const [previewError, setPreviewError] = useState('');
+
+  const ext = getFileExtension(path).toLowerCase();
+  const mediaMime: Record<string, string> = {
+    '.pdf': 'application/pdf',
+    '.mp4': 'video/mp4',
+    '.webm': 'video/webm',
+    '.mov': 'video/quicktime',
+    '.mp3': 'audio/mpeg',
+    '.wav': 'audio/wav',
+  };
+  const textPreview = new Set(['.txt', '.md', '.csv', '.json', '.log']);
+  const canPreview = Boolean(workspace) && (Boolean(mediaMime[ext]) || textPreview.has(ext));
+  const openPreview = async () => {
+    if (!readonly || !canPreview || !workspace) return;
+    setPreviewOpen(true);
+    setPreviewError('');
+    try {
+      const metadata = await ipcBridge.fs.getFileMetadata.invoke({ path, workspace });
+      const maxBytes = textPreview.has(ext) ? 2 * 1024 * 1024 : 25 * 1024 * 1024;
+      if (!metadata?.size || metadata.size > maxBytes) throw new Error('PREVIEW_SIZE');
+      if (textPreview.has(ext)) {
+        const content = await ipcBridge.fs.readFile.invoke({ path, workspace });
+        if (content === null) throw new Error('PREVIEW_MISSING');
+        setPreviewText(content);
+        return;
+      }
+      const base64 = await ipcBridge.fs.readFileBuffer.invoke({ path, workspace });
+      if (!base64 || base64.length > maxBytes * 1.4) throw new Error('PREVIEW_MISSING');
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      setPreviewUrl(URL.createObjectURL(new Blob([bytes], { type: mediaMime[ext] })));
+    } catch {
+      setPreviewError('Không thể xem trước tệp này trong Tomny.');
+    }
+  };
+  const closePreview = () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl('');
+    setPreviewText('');
+    setPreviewOpen(false);
+  };
+  useEffect(
+    () => () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    },
+    [previewUrl]
+  );
 
   useEffect(() => {
     // 获取文件大小
     ipcBridge.fs.getFileMetadata
-      .invoke({ path })
+      .invoke({ path, workspace })
       .then((metadata) => {
         setFileSize(formatFileSize(metadata.size));
       })
@@ -75,7 +128,7 @@ const FilePreview: React.FC<FilePreviewProps> = ({ path, onRemove, readonly = fa
 
       const loadImage = () => {
         ipcBridge.fs.getImageBase64
-          .invoke({ path })
+          .invoke({ path, workspace })
           .then((base64) => {
             if (cancelled) return;
             if (!base64) {
@@ -104,7 +157,7 @@ const FilePreview: React.FC<FilePreviewProps> = ({ path, onRemove, readonly = fa
     }
 
     return undefined;
-  }, [isImage, path]);
+  }, [isImage, path, workspace]);
 
   const handleRemove = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -142,6 +195,13 @@ const FilePreview: React.FC<FilePreviewProps> = ({ path, onRemove, readonly = fa
     <div className='relative inline-block mb-10px'>
       <div
         className='h-60px flex items-center gap-12px px-12px rd-8px bg-bg-2 border border-solid'
+        role={readonly && canPreview ? 'button' : undefined}
+        tabIndex={readonly && canPreview ? 0 : undefined}
+        onClick={() => void openPreview()}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') void openPreview();
+        }}
+        aria-label={readonly && canPreview ? `Xem trong Tomny: ${file_name}` : undefined}
         style={{ borderColor: 'var(--border-base)', boxShadow: '0 0 0 1px rgba(0,0,0,0.02)' }}
       >
         <div className='w-40px h-40px rd-8px flex items-center justify-center flex-shrink-0'>
@@ -162,6 +222,27 @@ const FilePreview: React.FC<FilePreviewProps> = ({ path, onRemove, readonly = fa
           <Close theme='filled' size='10' fill='#666' />
         </div>
       )}
+      <Modal
+        visible={previewOpen}
+        onCancel={closePreview}
+        onOk={closePreview}
+        title={file_name}
+        style={{ width: 'min(90vw, 1000px)' }}
+      >
+        {previewError && <div role='alert'>{previewError}</div>}
+        {!previewError && previewText && (
+          <pre className='max-h-70vh overflow-auto whitespace-pre-wrap'>{previewText}</pre>
+        )}
+        {!previewError && previewUrl && ext === '.pdf' && (
+          <iframe title={file_name} src={previewUrl} sandbox='' className='w-full h-70vh' />
+        )}
+        {!previewError && previewUrl && ['.mp4', '.webm', '.mov'].includes(ext) && (
+          <video src={previewUrl} controls className='w-full max-h-70vh' />
+        )}
+        {!previewError && previewUrl && ['.mp3', '.wav'].includes(ext) && (
+          <audio src={previewUrl} controls className='w-full' />
+        )}
+      </Modal>
     </div>
   );
 };

@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-type Props = { onSubmit: (question: string) => void };
-export const ArticleFollowUpInput: React.FC<Props> = ({ onSubmit }) => {
+type Props = { onSubmit: (question: string) => void; disabled?: boolean };
+export const ArticleFollowUpInput: React.FC<Props> = ({ onSubmit, disabled = false }) => {
   const { t } = useTranslation();
   const [value, setValue] = useState('');
   const submit = (): void => {
     const question = value.trim();
-    if (!question) return;
+    if (!question || disabled) return;
     onSubmit(question);
     setValue('');
   };
@@ -18,6 +18,8 @@ export const ArticleFollowUpInput: React.FC<Props> = ({ onSubmit }) => {
         placeholder={t('news.hub.askPlaceholder')}
         value={value}
         rows={2}
+        maxLength={1400}
+        disabled={disabled}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -26,7 +28,7 @@ export const ArticleFollowUpInput: React.FC<Props> = ({ onSubmit }) => {
           }
         }}
       />
-      <button type='button' className='realtime-primary-button' disabled={!value.trim()} onClick={submit}>
+      <button type='button' className='realtime-primary-button' disabled={disabled || !value.trim()} onClick={submit}>
         {t('news.hub.ask')} ↗
       </button>
     </div>

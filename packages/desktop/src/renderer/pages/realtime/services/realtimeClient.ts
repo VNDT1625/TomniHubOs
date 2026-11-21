@@ -3,9 +3,11 @@ import type {
   RealtimeCity,
   RealtimeMarketRange,
   RealtimeHuggingFaceKind,
+  RealtimeTrendingPeriod,
   RealtimeEntry,
   RealtimeReadResult,
   RealtimeSource,
+  RealtimeNewsSource,
 } from '@/common/types/platform/realtimeContent';
 
 export type RealtimeState = Readonly<{
@@ -27,8 +29,11 @@ const keyFor = (
   source: RealtimeSource,
   city?: RealtimeCity,
   range?: RealtimeMarketRange,
-  kind?: RealtimeHuggingFaceKind
-): string => `${source}:${city ?? ''}:${range ?? ''}:${kind ?? ''}`;
+  kind?: RealtimeHuggingFaceKind,
+  trend?: RealtimeTrendingPeriod,
+  newsSources?: readonly RealtimeNewsSource[]
+): string =>
+  `${source}:${city ?? ''}:${range ?? ''}:${kind ?? ''}:${trend ?? ''}:${newsSources ? JSON.stringify(newsSources) : ''}`;
 const entryFor = (key: string): CacheEntry => {
   let entry = records.get(key);
   if (!entry) {
@@ -47,9 +52,11 @@ export const refreshRealtime = (
   city?: RealtimeCity,
   force = false,
   range?: RealtimeMarketRange,
-  kind?: RealtimeHuggingFaceKind
+  kind?: RealtimeHuggingFaceKind,
+  trend?: RealtimeTrendingPeriod,
+  newsSources?: readonly RealtimeNewsSource[]
 ): Promise<void> => {
-  const entry = entryFor(keyFor(source, city, range, kind));
+  const entry = entryFor(keyFor(source, city, range, kind, trend, newsSources));
   if (entry.inflight) return entry.inflight;
   if (!force && entry.nextRefresh > Date.now()) return Promise.resolve();
   emit(entry, { ...entry.state, status: entry.state.items.length > 0 ? 'ready' : 'loading', error: undefined });
@@ -64,6 +71,8 @@ export const refreshRealtime = (
             ...(range ? { range } : {}),
             ...(force ? { force: true } : {}),
             ...(kind ? { kind } : {}),
+            ...(trend ? { trend } : {}),
+            ...(newsSources ? { newsSources } : {}),
           })
         : { ok: false, code: 'UNAVAILABLE' };
     } catch {
@@ -92,9 +101,12 @@ export const useRealtimeSource = (
   source: RealtimeSource,
   city?: RealtimeCity,
   range?: RealtimeMarketRange,
-  kind?: RealtimeHuggingFaceKind
+  kind?: RealtimeHuggingFaceKind,
+  trend?: RealtimeTrendingPeriod,
+  newsSources?: readonly RealtimeNewsSource[]
 ): RealtimeState => {
-  const key = keyFor(source, city, range, kind);
+  const configKey = newsSources ? JSON.stringify(newsSources) : '';
+  const key = keyFor(source, city, range, kind, trend, newsSources);
   const state = useSyncExternalStore(
     (notify) => {
       const entry = entryFor(key);
@@ -107,11 +119,11 @@ export const useRealtimeSource = (
     () => INITIAL
   );
   useEffect(() => {
-    void refreshRealtime(source, city, false, range, kind);
+    void refreshRealtime(source, city, false, range, kind, trend, newsSources);
     const interval = window.setInterval(() => {
-      void refreshRealtime(source, city, false, range, kind);
+      void refreshRealtime(source, city, false, range, kind, trend, newsSources);
     }, TTL);
     return () => window.clearInterval(interval);
-  }, [source, city, range, kind]);
+  }, [source, city, range, kind, trend, configKey]);
   return state;
 };

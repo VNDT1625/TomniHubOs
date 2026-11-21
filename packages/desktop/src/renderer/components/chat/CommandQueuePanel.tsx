@@ -11,7 +11,7 @@ import {
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Button, Dropdown, Menu, Typography } from '@arco-design/web-react';
-import { CornerDownRight, Delete, Drag, MoreOne } from '@icon-park/react';
+import { CornerDownRight, Delete, Drag, MoreOne, Send } from '@icon-park/react';
 import React, { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -53,6 +53,7 @@ type CommandQueuePanelProps = {
   onInteractionUnlock: () => void;
   onUpdate?: (commandId: string, input: string) => boolean;
   onEdit?: (item: ConversationCommandQueueItem) => void;
+  onSendNow?: (commandId: string) => void;
   onReorder: (activeCommandId: string, overCommandId: string) => void;
   onRemove: (commandId: string) => void;
   onClear: () => void;
@@ -74,6 +75,7 @@ type SortableQueueItemProps = {
   fileCountLabel: string | null;
   t: (key: string, options?: Record<string, unknown>) => string;
   onEdit?: (item: ConversationCommandQueueItem) => void;
+  onSendNow?: (commandId: string) => void;
   onRemove: (commandId: string) => void;
   onClear: () => void;
   onDragHandlePointerDown: (event: React.PointerEvent<HTMLButtonElement>) => void;
@@ -88,6 +90,7 @@ type QueueItemCardProps = {
   fileCountLabel: string | null;
   t: (key: string, options?: Record<string, unknown>) => string;
   onEdit?: (item: ConversationCommandQueueItem) => void;
+  onSendNow?: (commandId: string) => void;
   onRemove: (commandId: string) => void;
   onClear: () => void;
   onDragHandlePointerDown: (event: React.PointerEvent<HTMLButtonElement>) => void;
@@ -132,6 +135,7 @@ const QueueItemCard: React.FC<QueueItemCardProps> = ({
   fileCountLabel,
   t,
   onEdit,
+  onSendNow,
   onRemove,
   onClear,
   onDragHandlePointerDown,
@@ -212,6 +216,14 @@ const QueueItemCard: React.FC<QueueItemCardProps> = ({
         </div>
       </div>
       <div className='flex items-center gap-0.5 shrink-0'>
+        {onSendNow
+          ? renderQueueActionIconButton({
+              ariaLabel: t('conversation.commandQueue.sendNow', { defaultValue: 'Send now' }),
+              disabled: dragDisabled,
+              onClick: () => onSendNow(item.id),
+              icon: <Send theme='outline' size='14' strokeWidth={2.5} />,
+            })
+          : null}
         {renderQueueActionIconButton({
           ariaLabel: t('conversation.commandQueue.remove', { defaultValue: 'Remove' }),
           onClick: () => onRemove(item.id),
@@ -254,6 +266,7 @@ const SortableQueueItem: React.FC<SortableQueueItemProps> = ({
   fileCountLabel,
   t,
   onEdit,
+  onSendNow,
   onRemove,
   onClear,
   onDragHandlePointerDown,
@@ -282,6 +295,7 @@ const SortableQueueItem: React.FC<SortableQueueItemProps> = ({
         fileCountLabel={fileCountLabel}
         t={t}
         onEdit={onEdit}
+        onSendNow={onSendNow}
         onRemove={onRemove}
         onClear={onClear}
         onDragHandlePointerDown={onDragHandlePointerDown}
@@ -301,6 +315,7 @@ const CommandQueuePanel: React.FC<CommandQueuePanelProps> = ({
   onInteractionLock,
   onInteractionUnlock,
   onEdit,
+  onSendNow,
   onReorder,
   onRemove,
   onClear,
@@ -403,6 +418,7 @@ const CommandQueuePanel: React.FC<CommandQueuePanelProps> = ({
                     fileCountLabel={fileCountLabel}
                     t={t}
                     onEdit={onEdit}
+                    onSendNow={onSendNow}
                     onRemove={onRemove}
                     onClear={onClear}
                     onDragHandlePointerDown={(event) => {

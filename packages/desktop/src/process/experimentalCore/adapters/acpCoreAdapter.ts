@@ -40,6 +40,11 @@ type AcpPermissionHandler = {
 };
 
 const ACP_HANDSHAKE_TIMEOUT_MS = 15_000;
+const OPENCLAW_ACP_HANDSHAKE_TIMEOUT_MS = 45_000;
+
+/** OpenClaw's Gateway-backed bridge can require additional cold-start time under load. */
+export const acpHandshakeTimeoutMs = (target: Pick<DetectedCoreTarget, 'id'>): number =>
+  target.id === 'openclaw' ? OPENCLAW_ACP_HANDSHAKE_TIMEOUT_MS : ACP_HANDSHAKE_TIMEOUT_MS;
 const MAX_ACP_COMMAND_SESSIONS = 128;
 // One ACP catalog can contain thousands of installed skills; never mistake its first 128 items for the full list.
 const MAX_ACP_COMMAND_ITEMS = 2_048;
@@ -137,12 +142,47 @@ export const mapAcpSessionModels = (state?: SessionModelState | null): Experimen
     isDefault: model.modelId === state.currentModelId,
   })) ?? [];
 
+/** Stable ACP session/new model config (used by OpenCode instead of unstable models). */
+export const readAcpConfigModelOption = (value: unknown): {
+  configId: string; currentModelId?: string; models: ExperimentalCoreModel[];
+} | null => {
+  if (!Array.isArray(value)) return null;
+  const entry = value.find((raw: unknown) => {
+    if (!raw || typeof raw !== 'object') return false;
+    const option = raw as Record<string, unknown>;
+    return (option.id === 'model' || option.category === 'model') &&
+      option.type === 'select' && Array.isArray(option.options);
+  }) as Record<string, unknown> | undefined;
+  const configId = typeof entry?.id === 'string' ? entry.id.trim() : '';
+  if (!configId) return null;
+  const currentModelId = typeof entry?.currentValue === 'string' ? entry.currentValue
+    : typeof entry?.current_value === 'string' ? entry.current_value : undefined;
+  const models: ExperimentalCoreModel[] = [];
+  const seen = new Set<string>();
+  for (const raw of (entry.options as unknown[]).slice(0, 1024)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const option = raw as Record<string, unknown>;
+    const modelId = typeof option.value === 'string' ? option.value.trim() : '';
+    if (!modelId || modelId.length > 180 || seen.has(modelId)) continue;
+    seen.add(modelId);
+    models.push({
+      key: modelId, modelId,
+      label: typeof option.name === 'string' && option.name.trim() ? option.name.slice(0, 180) : modelId,
+      isDefault: modelId === currentModelId,
+    });
+  }
+  return { configId, currentModelId, models };
+};
+
 /** Keep an ACP turn logical while its provider/process is retried underneath. */
 export const runAcpWithRetry = async (input: CoreRunInput, operation: () => Promise<void>): Promise<void> =>
   withPersistentAgentRetry({
     signal: input.signal,
     operation,
-    agentLabel: input.target.name.trim() || 'ACP agent',
+        agentLabel: input.target.name.trim() || 'ACP agent',
+    // A broken CLI handshake or Antigravity process must reach a terminal error,
+    // not leave the conversation in an endless "thinking / retry" state.
+    maxAttempts: 3,
     onBeforeRetry: () => input.emit({ type: 'delta', text: '', mode: 'replace' }),
     onStatus: (status) => input.emit({ type: 'status', text: status.message }),
   });
@@ -167,10 +207,19 @@ export const acpMcpServers = (input: CoreRunInput) =>
     };
   });
 
+/**
+ * OpenClaw's ACP bridge rejects per-session MCP servers during session/new.
+ * It uses tools configured on its own Gateway/agent instead. Other ACP CLIs
+ * still receive the scoped per-conversation MCP catalog as before.
+ */
+export const acpSessionMcpServers = (input: CoreRunInput): ReturnType<typeof acpMcpServers> =>
+  input.target.id === 'openclaw' ? [] : acpMcpServers(input);
+
 /** Generic ACP stdio host shared by Claude, OpenCode, Cursor, Hermes and compatible CLIs. */
 export class AcpCoreAdapter implements CoreAdapter {
       public readonly protocol = 'acp' as const;
   private readonly modelCache = new Map<string, { models: ExperimentalCoreModel[]; expiresAt: number }>();
+  private readonly modelConfigBySession = new Map<string, { configId: string; currentModelId?: string }>();
       private readonly commandSessions = new Map<string, AcpCommandSession>();
   private readonly commandSessionsByProvider = new Map<string, string>();
   private readonly commandListeners = new Map<string, (value: CliCommandDiscovery) => void>();
@@ -181,14 +230,15 @@ export class AcpCoreAdapter implements CoreAdapter {
     private readonly runSessions = new Set<string>();
   private disposing = false;
 
-  public async listModels(target: DetectedCoreTarget, workspace?: string): Promise<ExperimentalCoreModel[]> {
-    const cached = this.modelCache.get(target.id);
-    if (cached && cached.expiresAt > Date.now()) return cached.models;
+    public async listModels(target: DetectedCoreTarget, workspace?: string, forceRefresh = false): Promise<ExperimentalCoreModel[]> {
+    const cacheKey = JSON.stringify([target.id, workspace?.trim() ?? '']);
+    const cached = this.modelCache.get(cacheKey);
+        if (!forceRefresh && cached && cached.expiresAt > Date.now()) return cached.models;
     if (!workspace?.trim()) return cached?.models ?? [];
     try {
       const runtime = await this.getProcess(target);
                   const created = await runtime.connection.newSession({ cwd: requireWorkspace(workspace), mcpServers: [] });
-                  const models = this.captureModels(target.id, created.models);
+                  const models = this.captureModels(target.id, workspace, created.models, created.configOptions);
       // Model inspection creates a different ACP session; never mix its catalog into a chat session.
       return models;
     } catch {
@@ -223,7 +273,7 @@ export class AcpCoreAdapter implements CoreAdapter {
             runtime.connection.newSession({ cwd: requireWorkspace(workspace), mcpServers: [] }),
             expired,
           ]);
-          this.captureModels(target.id, created.models);
+          this.captureModels(target.id, workspace, created.models, created.configOptions);
                     // A deleted or reset conversation must not be resurrected by a late ACP response.
           if ((this.commandGenerations.get(key) ?? 0) !== generation) {
             return { status: 'unavailable', commands: [] };
@@ -266,8 +316,12 @@ export class AcpCoreAdapter implements CoreAdapter {
     targetId: string, workspace: string, logicalSessionId: string, providerSessionId: string, initial: unknown
   ): CliCommandDiscovery {
     const key = JSON.stringify([targetId, workspace, logicalSessionId]);
-    const previous = this.commandSessions.get(key);
-            if (previous) this.commandSessionsByProvider.delete(JSON.stringify([targetId, previous.providerSessionId]));
+          const previous = this.commandSessions.get(key);
+      if (previous) {
+        const previousKey = JSON.stringify([targetId, previous.providerSessionId]);
+        this.commandSessionsByProvider.delete(previousKey);
+        this.modelConfigBySession.delete(previousKey);
+      }
     const providerKey = JSON.stringify([targetId, providerSessionId]);
     const pending = this.pendingCommandUpdates.get(providerKey);
     this.pendingCommandUpdates.delete(providerKey);
@@ -278,7 +332,11 @@ export class AcpCoreAdapter implements CoreAdapter {
     while (this.commandSessions.size > MAX_ACP_COMMAND_SESSIONS) {
       const oldestKey = this.commandSessions.keys().next().value as string;
       const oldest = this.commandSessions.get(oldestKey);
-                  if (oldest) this.commandSessionsByProvider.delete(JSON.stringify([oldest.targetId, oldest.providerSessionId]));
+                        if (oldest) {
+        const oldSessionKey = JSON.stringify([oldest.targetId, oldest.providerSessionId]);
+        this.commandSessionsByProvider.delete(oldSessionKey);
+        this.modelConfigBySession.delete(oldSessionKey);
+      }
             this.commandSessions.delete(oldestKey);
       this.runSessions.delete(oldestKey);
       this.commandListeners.delete(oldestKey);
@@ -313,7 +371,11 @@ export class AcpCoreAdapter implements CoreAdapter {
       const identity: unknown = JSON.parse(key);
       if (!Array.isArray(identity) || identity[2] !== logicalSessionId) continue;
       const session = this.commandSessions.get(key);
-      if (session) this.commandSessionsByProvider.delete(JSON.stringify([session.targetId, session.providerSessionId]));
+            if (session) {
+        const sessionKey = JSON.stringify([session.targetId, session.providerSessionId]);
+        this.commandSessionsByProvider.delete(sessionKey);
+        this.modelConfigBySession.delete(sessionKey);
+      }
             this.notifyCommands(key, { status: 'unavailable', commands: [] });
             this.commandSessions.delete(key);
       this.runSessions.delete(key);
@@ -342,26 +404,50 @@ export class AcpCoreAdapter implements CoreAdapter {
     const existing = input.persistentSession && this.runSessions.has(logicalKey)
       ? this.commandSessions.get(logicalKey)
       : undefined;
-    let providerSessionId = existing?.providerSessionId;
+        let providerSessionId = existing?.providerSessionId;
+    let currentProviderModelId: string | undefined;
     if (!providerSessionId) {
       input.emit({ type: 'status', text: `Starting ${input.target.name} ACP session...` });
-      const created = await runtime.connection.newSession({ cwd, mcpServers: acpMcpServers(input) });
-      this.captureModels(input.target.id, created.models);
+      const created = await runtime.connection.newSession({ cwd, mcpServers: acpSessionMcpServers(input) });
+            const configModel = readAcpConfigModelOption(created.configOptions);
+      currentProviderModelId = created.models?.currentModelId ?? configModel?.currentModelId;
+      this.captureModels(input.target.id, cwd, created.models, created.configOptions);
       providerSessionId = created.sessionId;
+      if (configModel) this.modelConfigBySession.set(JSON.stringify([input.target.id, providerSessionId]), {
+        configId: configModel.configId,
+        currentModelId: configModel.currentModelId,
+      });
       this.rememberCommands(
         input.target.id, cwd, input.sessionId, providerSessionId,
         (created as { availableCommands?: unknown }).availableCommands
       );
       if (input.persistentSession) this.runSessions.add(logicalKey);
     }
-    if (input.modelKey) {
+            const sessionConfigKey = JSON.stringify([input.target.id, providerSessionId]);
+    const sessionModelConfig = this.modelConfigBySession.get(sessionConfigKey);
+    if (input.modelKey && input.modelKey !== 'auto' &&
+      input.modelKey !== (sessionModelConfig?.currentModelId ?? currentProviderModelId)) {
       try {
-        await runtime.connection.unstable_setSessionModel({
-          sessionId: providerSessionId,
-          modelId: input.modelKey,
-        });
+        if (sessionModelConfig) {
+          // OpenCode advertises model via stable configOptions, not the older unstable models field.
+          await runtime.connection.setSessionConfigOption({
+            sessionId: providerSessionId,
+            configId: sessionModelConfig.configId,
+            value: input.modelKey,
+          });
+          this.modelConfigBySession.set(sessionConfigKey, { ...sessionModelConfig, currentModelId: input.modelKey });
+        } else {
+          await runtime.connection.unstable_setSessionModel({
+            sessionId: providerSessionId,
+            modelId: input.modelKey,
+          });
+        }
       } catch (error) {
-        console.warn(`[AcpCoreAdapter] setSessionModel failed or not supported for ${input.target.name}:`, error);
+        // Never send the prompt with a different/default model after an explicit choice failed.
+                this.runSessions.delete(logicalKey);
+        this.modelConfigBySession.delete(sessionConfigKey);
+        console.warn(`[AcpCoreAdapter] setSessionModel failed for ${input.target.name}:`, error);
+        throw new Error(`${input.target.name} CLI model is not configured or cannot be selected: ${input.modelKey}.`, { cause: error });
       }
     }
 
@@ -393,11 +479,15 @@ export class AcpCoreAdapter implements CoreAdapter {
     }
   }
 
-  private captureModels(targetId: string, state?: SessionModelState | null): ExperimentalCoreModel[] {
-    if (!state) return this.modelCache.get(targetId)?.models ?? [];
-    const models = mapAcpSessionModels(state);
-    this.modelCache.set(targetId, { models, expiresAt: Date.now() + 5 * 60_000 });
-    return models;
+  private captureModels(
+    targetId: string, workspace: string, state?: SessionModelState | null, configOptions?: unknown
+  ): ExperimentalCoreModel[] {
+    const cacheKey = JSON.stringify([targetId, workspace.trim()]);
+    const models = state?.availableModels?.length
+      ? mapAcpSessionModels(state)
+      : readAcpConfigModelOption(configOptions)?.models ?? [];
+    if (models.length) this.modelCache.set(cacheKey, { models, expiresAt: Date.now() + 5 * 60_000 });
+    return models.length ? models : this.modelCache.get(cacheKey)?.models ?? [];
   }
 
     public async dispose(): Promise<void> {
@@ -422,6 +512,8 @@ export class AcpCoreAdapter implements CoreAdapter {
         this.pendingCommandDiscovery.clear();
         this.commandGenerations.clear();
     this.runSessions.clear();
+    this.modelConfigBySession.clear();
+    this.modelCache.clear();
   }
 
   private getProcess(target: DetectedCoreTarget): Promise<AcpProcess> {
@@ -538,10 +630,11 @@ export class AcpCoreAdapter implements CoreAdapter {
       });
     });
     let timeout: NodeJS.Timeout | undefined;
+        const handshakeTimeoutMs = acpHandshakeTimeoutMs(target);
     const handshakeTimeout = new Promise<never>((_resolve, reject) => {
       timeout = setTimeout(
-        () => reject(new Error(formatSpawnLabel(target) + ' did not complete the ACP handshake within 15 seconds.')),
-        ACP_HANDSHAKE_TIMEOUT_MS
+        () => reject(new Error(`${formatSpawnLabel(target)} did not complete the ACP handshake within ${handshakeTimeoutMs / 1000} seconds.`)),
+        handshakeTimeoutMs
       );
     });
     try {

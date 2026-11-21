@@ -26,6 +26,7 @@ import RemoteImageView from './RemoteImageView';
 import CodeBlock from './CodeBlock';
 import { remarkRichText } from './remarkRichText';
 import ShadowView from './ShadowView';
+import AdaptiveMarkdownTable from './AdaptiveMarkdownTable';
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkBreaks, remarkRichText];
 
@@ -201,18 +202,11 @@ const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
             }}
           />
         ),
-        table: ({ node: _node, ...rest }: Record<string, unknown>) => (
-          <div style={{ overflowX: 'auto', maxWidth: '100%' }}>
-            <table
-              {...(rest as React.TableHTMLAttributes<HTMLTableElement>)}
-              style={{
-                ...(rest as { style?: React.CSSProperties }).style,
-                borderCollapse: 'collapse',
-                border: '1px solid var(--bg-3)',
-                minWidth: '100%',
-              }}
-            />
-          </div>
+                table: ({ node, ...rest }: Record<string, unknown>) => (
+          <AdaptiveMarkdownTable
+            {...(rest as React.TableHTMLAttributes<HTMLTableElement>)}
+            node={node as Parameters<typeof AdaptiveMarkdownTable>[0]['node']}
+          />
         ),
         td: ({ node: _node, ...rest }: Record<string, unknown>) => (
           <td

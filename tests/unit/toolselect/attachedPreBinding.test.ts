@@ -145,4 +145,25 @@ describe('the auto-select turn carries attached servers and skill descriptions',
     const hint = renderCapabilityHint({ skills: [], plugins: [], hooks: 0 });
     expect(hint.split('\n').find((line) => line.startsWith('Protocol'))).toContain('tools_search');
   });
+
+  it('an attached plugin is named as loaded, and the search ladder is not offered for it', async () => {
+    const turn = await resolveCapabilityTurn({
+      mode: 'auto',
+      request: 'what is my budget this month',
+      candidates: [plugin('context-mode', { attached: true })],
+      servers: [
+        {
+          id: 'context-mode',
+          name: 'context-mode',
+          transport: { type: 'stdio', command: 'npx', args: ['context-mode'] },
+        },
+      ],
+    });
+    const attachedLine = turn?.hint.split('\n').find((line) => line.startsWith('Attached plugins above'));
+    expect(attachedLine).toContain('already loaded');
+    expect(attachedLine).toContain('do not call tools_search or the plugin tool to find them');
+    expect(turn?.hint).not.toContain('Protocol when a needed capability is missing');
+    const plain = renderCapabilityHint({ skills: [], plugins: ['github'], hooks: 0 });
+    expect(plain).toContain('Protocol when a needed capability is missing');
+  });
 });

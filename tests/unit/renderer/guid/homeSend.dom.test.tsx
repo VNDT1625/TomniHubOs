@@ -22,6 +22,7 @@ const calls = vi.hoisted(() => ({
 vi.mock('@/common', () => ({
   ipcBridge: {
     conversation: { create: { invoke: calls.create }, get: { invoke: calls.get }, sendMessage: { invoke: calls.send } },
+    systemSettings: { rememberLastUsedWorkspace: { invoke: vi.fn().mockResolvedValue(undefined) } },
   },
 }));
 vi.mock('@/renderer/utils/emitter', () => ({ emitter: { emit: calls.emit } }));
@@ -52,7 +53,8 @@ const setup = (
   backend: string,
   preset = false,
   continueConversationId?: string,
-  semanticReferences: SemanticAttachmentReference[] = []
+  semanticReferences: SemanticAttachmentReference[] = [],
+  selectedMode = 'agent'
 ) => {
   const view = renderHook(() => {
     const [input, setInput] = useState('Read report');
@@ -83,7 +85,7 @@ const setup = (
       selectedAgentKey: backend,
       selectedAgentInfo: agentInfo,
       is_presetAgent: preset,
-      selectedMode: 'agent',
+      selectedMode,
       selectedAcpModel: null,
       currentAcpCachedModelInfo: null,
       current_model: {
@@ -173,6 +175,17 @@ describe('Home native send without leaving the live grid', () => {
       expect(view.result.current.dir).toBe('C:/Work/Project');
     }
   );
+
+  it.each([
+    { backend: 'tomny', mode: 'auto_edit' },
+    { backend: 'claude', mode: 'acceptEdits' },
+  ])('creates $backend with the permission mode chosen on Home ($mode)', async ({ backend, mode }) => {
+    const view = setup(backend, false, undefined, [], mode);
+    dispatch(view);
+    await settled(view);
+    const params = calls.create.mock.calls[0][0] as { extra: Record<string, unknown> };
+    expect(params.extra.session_mode).toBe(mode);
+  });
 
   it('treats a native file-import token as a sendable draft', async () => {
     const reference: SemanticAttachmentReference = {

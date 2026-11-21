@@ -1,32 +1,320 @@
 /**
- * First-login package chooser and cross-device reinstall prompt.
- * Never copies app data, secrets or local Repo-to-Package archives into the cloud.
+ * Account app library prompts after sign-in (docs/platform/store-app-sync-design.md sections 4.2 to 4.5, T10).
+ *
+ * - First login (no onboarding row): the five default apps chooser (4.4).
+ * - Suggest: account apps missing on this device, with a remembered decline (4.2).
+ * - Extras: a notice only. It never asks a question and never removes anything (4.3).
+ *
+ * No network calls happen here. The account list and the decline go through window.electronAPI.accountLibrary (Main
+ * owns the session). Local app records and the verified catalog come from the package IPC. A failed read shows
+ * nothing and is never treated as a brand-new account.
  */
 import type { PackageListing } from '@/common/packages';
+import type { LibraryRow } from '@/common/packages/libraryContract';
 import { Button, Checkbox, Message, Modal } from '@arco-design/web-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_ONBOARDING_APPS } from '../guid/HubHome/sidebarPins';
-import { flushCloudPackageOutbox, loadCloudPackageLibrary } from './cloudPackageLibrary';
 import { isAvailableSignedAppPackage, isPackageListingInstalled } from './installedPackageApps';
+import {
+  decideLibraryPrompt,
+  type LibraryDeviceApp,
+  type LibraryPromptDecision,
+} from './libraryPromptDecision';
 import { packageClient } from './packageClient';
 import { requestPackagePermissionUpdateConsent } from './StoreProductDetail/permissionConsent';
 
-type Option = { id: string; name: string; available: boolean };
-type Prompt = { kind: 'first-login' | 'restore'; options: Option[] };
-const deviceDecisionKey = (userId: string): string => `tomni.hub.package-restore-handled.${userId}`;
+type Option = Readonly<{ id: string; name: string; available: boolean; onDevice: boolean }>;
+type Prompt = Readonly<{ kind: 'first-login' | 'suggest'; options: readonly Option[] }>;
 
+/**
+ * Per-viewer convenience only: the first-login chooser is not shown again on this device after it is answered.
+ * The account onboarding row is the cross-device record; its write channel is not part of T7 yet.
+ */
+const firstLoginKey = (userId: string): string => `tomni.hub.package-restore-handled.${userId}`;
+
+const readFirstLoginHandled = (userId: string): boolean => {
+  try {
+    return window.localStorage.getItem(firstLoginKey(userId)) === '1';
+  } catch {
+    return false;
+  }
+};
+
+const markFirstLoginHandled = (userId: string): void => {
+  try {
+    window.localStorage.setItem(firstLoginKey(userId), '1');
+  } catch {
+    // storage can be unavailable: the chooser may then show again on the next login
+  }
+};
+
+/** Remembers declines on the account (4.2.5). Best effort: a failed decline only means the app is asked again. */
+const declineIds = async (packageIds: readonly string[]): Promise<void> => {
+  const bridge = window.electronAPI?.accountLibrary;
+  if (!bridge || packageIds.length === 0) return;
+  await bridge.decline({ packageIds }).catch((): undefined => undefined);
+};
+
+/** Local records for the decision. A needs-download record counts as present; a Store trust hint marks extras. */
+export const toLibraryDeviceApps = (listings: readonly PackageListing[]): LibraryDeviceApp[] =>
+  listings
+    .filter((listing) => listing.state === 'installed' || listing.state === 'needs-download')
+    .map((listing) => ({
+      packageId: listing.manifest.id,
+      fromStore:
+        listing.delivery === 'downloaded-package' &&
+        (listing.trust === 'signed-store' || listing.trust === 'signed-first-party'),
+    }));
+
+/** Turns the pure decision into the rows a prompt shows. Returns null when nothing should be asked. */
+export const buildLibraryPrompt = (
+  decision: LibraryPromptDecision,
+  availableIds: ReadonlySet<string>,
+  deviceIds: ReadonlySet<string>,
+): Prompt | null => {
+  if (decision.kind === 'none') return null;
+  if (decision.kind === 'suggest') {
+    return {
+      kind: 'suggest',
+      options: decision.missing.map((row: LibraryRow): Option => ({
+        id: row.packageId,
+        name: row.name,
+        available: true,
+        onDevice: false,
+      })),
+    };
+  }
+  return {
+    kind: 'first-login',
+    options: DEFAULT_ONBOARDING_APPS.map((app): Option => ({
+      id: app.id,
+      name: app.name,
+      available: availableIds.has(app.id),
+      onDevice: deviceIds.has(app.id),
+    })),
+  };
+};
+
+const defaultSelection = (options: readonly Option[]): string[] =>
+  options.filter((item) => item.available && !item.onDevice).map((item) => item.id);
+
+export const PackageRestoreOnboarding: React.FC<{ userId?: string; ready: boolean }> = ({ userId, ready }) => {
+  const { t } = useTranslation();
+  const [prompt, setPrompt] = useState<Prompt | null>(null);
+  const [selected, setSelected] = useState<readonly string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [installing, setInstalling] = useState<string>();
+  const [failed, setFailed] = useState<readonly string[]>([]);
+  const [extrasCount, setExtrasCount] = useState(0);
+  const [noticeOpen, setNoticeOpen] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    setPrompt(null);
+    setSelected([]);
+    setFailed([]);
+    setExtrasCount(0);
+    setNoticeOpen(true);
+    if (!userId || !ready) return () => { alive = false; };
+    void (async () => {
+      const bridge = window.electronAPI?.accountLibrary;
+      if (!bridge) return;
+      const [snapshot, listings] = await Promise.all([
+        bridge.snapshot().catch((): null => null),
+        packageClient.list().then(
+          (items) => ({ ok: true as const, items }),
+          () => ({ ok: false as const }),
+        ),
+      ]);
+      // Unreachable account list or local inventory: no prompt and no notice.
+      if (!alive || !snapshot?.ok || !listings.ok) return;
+      const deviceApps = toLibraryDeviceApps(listings.items);
+      const availableIds = new Set(
+        listings.items.filter(isAvailableSignedAppPackage).map((item) => item.manifest.id),
+      );
+      const deviceIds = new Set(deviceApps.map((app) => app.packageId));
+      const decision = decideLibraryPrompt({
+        onboarding: snapshot.data.onboarding,
+        rows: snapshot.data.rows,
+        deviceApps,
+        availableIds,
+        declinedIds: new Set(snapshot.data.declinedIds),
+      });
+      setExtrasCount(decision.extrasCount);
+      const next = buildLibraryPrompt(decision, availableIds, deviceIds);
+      if (!next || (next.kind === 'first-login' && readFirstLoginHandled(userId))) return;
+      setSelected(defaultSelection(next.options));
+      setPrompt(next);
+    })().catch(() => {
+      // A failed check shows nothing; the next sign-in asks again.
+    });
+    return () => { alive = false; };
+  }, [userId, ready]);
+
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+  const isFirstLogin = prompt?.kind === 'first-login';
+
+  /** "Không tải" or closing a suggest prompt declines every listed app; closing the chooser only remembers the answer. */
+  const notNow = (): void => {
+    if (!prompt) return;
+    if (prompt.kind === 'suggest') {
+      void declineIds(prompt.options.map((item) => item.id));
+    } else if (userId) {
+      markFirstLoginHandled(userId);
+    }
+    setPrompt(null);
+  };
+
+  const confirm = async (): Promise<void> => {
+    if (!prompt || busy) return;
+    setBusy(true);
+    setFailed([]);
+    setInstalling(undefined);
+    // Unchecked suggestions are declined at confirm time (4.2.5). Chooser items are not declined.
+    if (prompt.kind === 'suggest') {
+      await declineIds(prompt.options.filter((item) => !selectedSet.has(item.id)).map((item) => item.id));
+    }
+    const errors: string[] = [];
+    const retryIds: string[] = [];
+    for (const item of prompt.options) {
+      if (!selectedSet.has(item.id)) continue;
+      if (!item.available) {
+        retryIds.push(item.id);
+        errors.push(t('guid.hubHome.layout.unavailableInstallError', { name: item.name }));
+        continue;
+      }
+      try {
+        setInstalling(item.name);
+        // Permission dialogs are sequential; never show several grant challenges together.
+        // eslint-disable-next-line no-await-in-loop -- Permission dialogs and installs run one at a time.
+        const consentId = await requestPackagePermissionUpdateConsent(item.id, t);
+        if (consentId === null) {
+          retryIds.push(item.id);
+          errors.push(t('guid.hubHome.layout.installConsentCancelled', {
+            name: item.name,
+            defaultValue: `${item.name}: đã hủy duyệt quyền cài đặt.`,
+          }));
+          continue;
+        }
+        // Main performs the verified download and filesystem transaction.
+        // eslint-disable-next-line no-await-in-loop -- The signed installer is serialized for predictable recovery.
+        await packageClient.install(item.id, consentId ?? undefined);
+      } catch (error) {
+        // The install itself failed: the app stays out of the account list until a retry succeeds.
+        retryIds.push(item.id);
+        errors.push(t('guid.hubHome.layout.installAndOpenFailed', {
+          name: item.name,
+          reason: error instanceof Error ? error.message : t('guid.hubHome.layout.installUnknownError'),
+        }));
+        continue;
+      }
+      // Installed apps are enabled after the install succeeds (design 5.5). An enable failure keeps the app
+      // installed and disabled, is reported for this app only, and never retries the install.
+      try {
+        // eslint-disable-next-line no-await-in-loop -- Enable runs admission for one app at a time.
+        const listing = await packageClient.enable(item.id);
+        if (!listing.enabled) {
+          errors.push(t('guid.hubHome.layout.packageNotEnabled', { name: item.name }));
+        }
+      } catch {
+        errors.push(t('guid.hubHome.layout.packageNotEnabled', { name: item.name }));
+      }
+    }
+    setInstalling(undefined);
+    setBusy(false);
+    if (errors.length > 0) {
+      // Failed items stay in this prompt for this session only; completed installs are never repeated.
+      setSelected(retryIds);
+      setFailed(errors);
+      Message.warning(t('guid.hubHome.layout.someInstallFailed'));
+      return;
+    }
+    if (prompt.kind === 'first-login' && userId) markFirstLoginHandled(userId);
+    setPrompt(null);
+  };
+
+  return (
+    <>
+      <Modal
+        visible={prompt !== null}
+        unmountOnExit
+        closable={!busy}
+        maskClosable={false}
+        title={t(isFirstLogin ? 'guid.hubHome.layout.firstLoginTitle' : 'guid.hubHome.sync.suggestTitle')}
+        footer={null}
+        onCancel={() => { if (!busy) notNow(); }}
+        className='hub-package-onboarding'
+      >
+        <p className='hub-onboarding-description'>
+          {prompt?.kind === 'suggest'
+            ? t('guid.hubHome.sync.suggestDescription', { count: prompt.options.length })
+            : t('guid.hubHome.layout.firstLoginDescription')}
+        </p>
+        <div className='hub-onboarding-options' data-testid='hub-onboarding-options'>
+          {prompt?.options.map((item) => (
+            <label className='hub-onboarding-option' key={item.id}>
+              <Checkbox
+                checked={selectedSet.has(item.id)}
+                disabled={busy || !item.available || item.onDevice}
+                onChange={(checked) => setSelected((current) =>
+                  checked ? [...current.filter((id) => id !== item.id), item.id] : current.filter((id) => id !== item.id)
+                )}
+              />
+              <span>{item.name}</span>
+              {item.onDevice && <small>{t('guid.hubHome.layout.installedPackage')}</small>}
+              {!item.available && !item.onDevice && (
+                <small title={t('guid.hubHome.layout.packageUnavailableHint', { defaultValue: 'Chưa có package đã ký tương thích với phiên bản Tomny hiện tại' })}>
+                  {t('guid.hubHome.layout.packageUnavailable', { defaultValue: 'Chưa có bản tương thích' })}
+                </small>
+              )}
+            </label>
+          ))}
+        </div>
+        {failed.length > 0 && (
+          <div className='hub-onboarding-errors' role='alert'>
+            {failed.map((error) => <p key={error}>{error}</p>)}
+          </div>
+        )}
+        {installing && (
+          <p className='hub-onboarding-progress' role='status'>
+            {t('guid.hubHome.layout.installingPackage', { name: installing, defaultValue: `Đang cài đặt ${installing}…` })}
+          </p>
+        )}
+        <div className='hub-onboarding-actions'>
+          <Button disabled={busy} onClick={notNow}>
+            {t(isFirstLogin ? 'guid.hubHome.layout.skip' : 'guid.hubHome.sync.suggestDecline')}
+          </Button>
+          <Button type='primary' loading={busy} onClick={() => void confirm()}>
+            {t(isFirstLogin ? 'guid.hubHome.layout.installSelected' : 'guid.hubHome.sync.suggestConfirm')}
+          </Button>
+        </div>
+      </Modal>
+      {prompt === null && extrasCount > 0 && noticeOpen && (
+        <div className='hub-library-notice' role='status' data-testid='hub-library-extras-notice'>
+          <span>{t('guid.hubHome.sync.extrasNotice', { count: extrasCount })}</span>
+          <Button size='mini' onClick={() => setNoticeOpen(false)}>
+            {t('guid.hubHome.layout.skip')}
+          </Button>
+        </div>
+      )}
+    </>
+  );
+};
+
+/**
+ * Legacy restore builder kept only for its existing unit test (tests/unit/package-manager/cloudPackageLibrary.test.ts).
+ * The mounted prompts above use decideLibraryPrompt instead; remove this with the cloud client cleanup (T12).
+ */
 export const buildRestorePrompt = (
   cloud: readonly { package_id: string; name: string }[],
   local: readonly PackageListing[],
   catalog: readonly PackageListing[]
-): Prompt | null => {
-  // The same physical device already has the user's Store apps; never reprompt or reinstall.
+): { kind: 'first-login' | 'restore'; options: { id: string; name: string; available: boolean }[] } | null => {
   const installed = new Set(local.filter(isPackageListingInstalled).map((item) => item.manifest.id));
-    const available = new Set(catalog.filter(isAvailableSignedAppPackage).map((item) => item.manifest.id));
+  const available = new Set(catalog.filter(isAvailableSignedAppPackage).map((item) => item.manifest.id));
   if (cloud.length === 0 && installed.size > 0) return null;
   if (cloud.length > 0) {
-    // Only artifacts in an independently verified Store catalog can be offered for reinstallation.
     const missing = cloud.filter((item) => available.has(item.package_id) && !installed.has(item.package_id));
     return missing.length > 0
       ? { kind: 'restore', options: missing.map((item) => ({ id: item.package_id, name: item.name, available: true })) }
@@ -40,156 +328,4 @@ export const buildRestorePrompt = (
       available: available.has(item.id),
     })),
   };
-};
-
-export const PackageRestoreOnboarding: React.FC<{ userId?: string; ready: boolean }> = ({ userId, ready }) => {
-  const { t } = useTranslation();
-  const [installing, setInstalling] = useState<string>();
-  const [prompt, setPrompt] = useState<Prompt | null>(null);
-  const [selected, setSelected] = useState<readonly string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<readonly string[]>([]);
-
-  useEffect(() => {
-    let alive = true;
-    setPrompt(null);
-    setFailed([]);
-    if (!userId || !ready) return () => { alive = false; };
-    try {
-      if (window.localStorage.getItem(deviceDecisionKey(userId)) === '1') return () => { alive = false; };
-    } catch { /* storage can be unavailable */ }
-    void (async () => {
-            const [cloud, catalogResult, localResult] = await Promise.all([
-                flushCloudPackageOutbox(userId).catch((): undefined => undefined).then(() => loadCloudPackageLibrary(userId)),
-        packageClient.list().then((items) => ({ ok: true as const, items })).catch(() => ({ ok: false as const })),
-        packageClient.list({ installedOnly: true }).then((items) => ({ ok: true as const, items })).catch(() => ({ ok: false as const })),
-      ]);
-      if (!alive) return;
-      // A failed local inventory read cannot be treated as a new empty installation.
-      if (!catalogResult.ok || !localResult.ok) {
-        Message.warning(t('guid.hubHome.layout.packageReadFailed', { defaultValue: 'Không đọc được danh sách package trên thiết bị. Chưa thể tải lại ứng dụng.' }));
-        return;
-      }
-      if (!cloud.ok) {
-        if ('reason' in cloud && cloud.reason === 'service-unavailable') {
-          Message.warning(t('guid.hubHome.layout.cloudReadFailed'));
-        }
-        return;
-      }
-            const result = buildRestorePrompt(cloud.items, localResult.items, catalogResult.items);
-      if (!result) return;
-            // Unavailable downloads remain visible, but are never preselected as installable.
-      setSelected(result.options.filter((item) => item.available).map((item) => item.id));
-      setPrompt(result);
-    })().catch(() => {
-      if (alive) Message.warning(t('guid.hubHome.layout.packageCheckFailed'));
-    });
-    return () => { alive = false; };
-  }, [userId, ready]);
-
-  const selectedSet = useMemo(() => new Set(selected), [selected]);
-  const dismiss = (): void => {
-    if (userId) {
-      try { window.localStorage.setItem(deviceDecisionKey(userId), '1'); }
-      catch { /* storage can be unavailable */ }
-    }
-    setPrompt(null);
-  };
-  const accept = async (): Promise<void> => {
-    if (!prompt || busy) return;
-        setBusy(true);
-    setFailed([]);
-    setInstalling(undefined);
-        const errors: string[] = [];
-    const retryIds: string[] = [];
-    for (const item of prompt.options) {
-      if (!selectedSet.has(item.id)) continue;
-            if (!item.available) {
-        retryIds.push(item.id);
-        errors.push(t('guid.hubHome.layout.unavailableInstallError', { name: item.name }));
-        continue;
-      }
-            try {
-        setInstalling(item.name);
-        // Use the same permission-update challenge and owner-bound receipt as Store.
-        // No consent means no change to the already installed package.
-                // eslint-disable-next-line no-await-in-loop -- Permission dialogs are sequential; never display multiple grant challenges together.
-        const consentId = await requestPackagePermissionUpdateConsent(item.id, t);
-                if (consentId === null) {
-          retryIds.push(item.id);
-          errors.push(t('guid.hubHome.layout.installConsentCancelled', { name: item.name, defaultValue: `${item.name}: đã hủy duyệt quyền cài đặt.` }));
-          continue;
-        }
-        // Main performs the real verified download and filesystem transaction.
-                // eslint-disable-next-line no-await-in-loop -- The signed package installer and its progress are serialized for predictable recovery.
-        await packageClient.install(item.id, consentId ?? undefined);
-            } catch (error) {
-        retryIds.push(item.id);
-        errors.push(t('guid.hubHome.layout.installAndOpenFailed', {
-          name: item.name, reason: error instanceof Error ? error.message : t('guid.hubHome.layout.installUnknownError'),
-        }));
-      }
-    }
-        setInstalling(undefined);
-    setBusy(false);
-        if (errors.length) {
-      // A partial success must not silently reinstall already completed packages on Retry.
-      setSelected(retryIds);
-      setFailed(errors);
-      Message.warning(t('guid.hubHome.layout.someInstallFailed'));
-      return;
-    }
-    dismiss();
-  };
-
-  return (
-    <Modal
-      visible={prompt !== null}
-      unmountOnExit
-      closable={!busy}
-      maskClosable={false}
-      title={t(prompt?.kind === 'restore' ? 'guid.hubHome.layout.restoreTitle' : 'guid.hubHome.layout.firstLoginTitle')}
-      footer={null}
-            onCancel={() => { if (!busy) dismiss(); }}
-
-      className='hub-package-onboarding'
-    >
-      <p className='hub-onboarding-description'>
-        {prompt?.kind === 'restore'
-          ? t('guid.hubHome.layout.restoreDescription')
-          : t('guid.hubHome.layout.firstLoginDescription')}
-      </p>
-      <div className='hub-onboarding-options' data-testid='hub-onboarding-options'>
-        {prompt?.options.map((item) => (
-          <label className='hub-onboarding-option' key={item.id}>
-            <Checkbox
-              checked={selectedSet.has(item.id)}
-              disabled={busy || !item.available}
-              onChange={(checked) => setSelected((current) =>
-                checked ? [...current.filter((id) => id !== item.id), item.id] : current.filter((id) => id !== item.id)
-              )}
-            />
-            <span>{item.name}</span>
-            {!item.available && <small title={t('guid.hubHome.layout.packageUnavailableHint', { defaultValue: 'Chưa có package đã ký tương thích với phiên bản Tomny hiện tại' })}>{t('guid.hubHome.layout.packageUnavailable', { defaultValue: 'Chưa có bản tương thích' })}</small>}
-          </label>
-        ))}
-      </div>
-      {failed.length > 0 && (
-        <div className='hub-onboarding-errors' role='alert'>
-          {failed.map((error) => <p key={error}>{error}</p>)}
-        </div>
-      )}
-            {installing && (
-        <p className='hub-onboarding-progress' role='status'>
-          {t('guid.hubHome.layout.installingPackage', { name: installing, defaultValue: `Đang cài đặt ${installing}…` })}
-        </p>
-      )}
-      <div className='hub-onboarding-actions'>
-        <Button disabled={busy} onClick={dismiss}>{t('guid.hubHome.layout.skip')}</Button>
-        <Button type='primary' loading={busy} onClick={() => void accept()}>
-          {t(prompt?.kind === 'restore' ? 'guid.hubHome.layout.restoreSelected' : 'guid.hubHome.layout.installSelected')}
-        </Button>
-      </div>
-    </Modal>
-  );
 };

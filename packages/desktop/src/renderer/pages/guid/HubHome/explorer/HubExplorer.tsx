@@ -30,6 +30,7 @@ import { explorerAbsolutePath, explorerCrumbs, explorerFileType, explorerSize } 
 import { useExplorer } from './useExplorer';
 
 import { fileViewerPath } from '@/renderer/pages/integrations/fileViewer/fileViewerRoute';
+import { fileExtension, loadFileAssociations, openerFor } from '@/renderer/pages/integrations/fileViewer/fileAssociations';
 
 type HubExplorerProps = {
   workspaceName?: string;
@@ -250,13 +251,34 @@ export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocus
     if (one) void explorer.action({ operation: 'reveal', paths: [one.relativePath] });
   };
 
+    /** Double-click respects the person's per-extension default; Core Quick View is the initial default. */
+  const openFileDefault = async (entry: ExplorerEntry): Promise<void> => {
+    if (entry.isDirectory) { explorer.openEntry(entry); return; }
+    if (!location || disabled) return;
+    const result = await window.electronAPI?.fileViewer?.openFromExplorer({
+      sessionId: location.session.id, relativePath: entry.relativePath,
+    }).catch(() => undefined);
+    if (!result?.ok) return;
+    const ref = { kind: 'view' as const, id: result.data.viewId };
+    const settings = await loadFileAssociations().catch(() => null);
+    const opener = settings ? openerFor(settings, fileExtension(entry.name)) : 'quick-view';
+        if (opener === 'system') {
+      const opened = await window.electronAPI?.fileViewer?.openExternal({ ref }).catch(() => undefined);
+      // If the OS refuses this file type, keep the person in safe read-only Quick View.
+      if (opened?.ok) return;
+    }
+    // The viewer resolves 'ask' and package defaults against currently installed handlers;
+    // the URL contains only the Main-issued opaque file view ID, never a path.
+        window.location.hash = '#' + fileViewerPath(ref) + '&open=default';
+  };
+
   // "Open in Hub": Main issues an opaque view id for the file; the centre viewer route carries only that id.
-  const openInHub = () => {
+    const openInHub = (chooseApp = false) => {
     if (!one || one.isDirectory || !location) return;
     void window.electronAPI?.fileViewer
       ?.openFromExplorer({ sessionId: location.session.id, relativePath: one.relativePath })
       .then((result) => {
-        if (result.ok) window.location.hash = '#' + fileViewerPath({ kind: 'view', id: result.data.viewId });
+                if (result.ok) window.location.hash = '#' + fileViewerPath({ kind: 'view', id: result.data.viewId }) + (chooseApp ? '&open=ask' : '');
       })
       .catch((): undefined => undefined);
   };
@@ -293,8 +315,11 @@ export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocus
             reveal();
             break;
 
-          case 'openInHub':
+                    case 'openInHub':
             openInHub();
+            break;
+          case 'openWith':
+            openInHub(true);
             break;
           case 'focus':
             void focus();
@@ -343,6 +368,10 @@ export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocus
       <Menu.Item key='openInHub' disabled={!one || one.isDirectory || disabled}>
         <AppWindow size={16} />
         {key('openInHub')}
+      </Menu.Item>
+            <Menu.Item key='openWith' disabled={!one || one.isDirectory || disabled}>
+        <AppWindow size={16} />
+        Open with…
       </Menu.Item>
       <Menu.Item key='reveal' disabled={!one || disabled}>
         <FolderOpen size={16} />
@@ -550,7 +579,7 @@ export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocus
               }
               explorer.select(entry.relativePath, event.ctrlKey || event.metaKey, event.shiftKey);
             }}
-            onDoubleClick={() => explorer.openEntry(entry)}
+            onDoubleClick={() => { void openFileDefault(entry); }}
             onContextMenu={(event) => {
               event.stopPropagation();
               if (!selection.includes(entry.relativePath)) explorer.select(entry.relativePath, false, false);
@@ -568,7 +597,7 @@ export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocus
               }
               if (event.key === 'Enter') {
                 event.preventDefault();
-                explorer.openEntry(entry);
+                                void openFileDefault(entry);
               }
               if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault();

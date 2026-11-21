@@ -7,7 +7,12 @@
 import React, { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import type { HookSettingsRow, HookSettingsSource } from '@/common/integrations/hooks/hookSettings';
+import {
+  UNKNOWN_PLUGIN_GROUP,
+  hookPluginGroupOf,
+  type HookSettingsRow,
+  type HookSettingsSource,
+} from '@/common/integrations/hooks/hookSettings';
 import {
   PluginOriginGroup,
   groupByPlugin,
@@ -28,8 +33,9 @@ type HookSourceSectionProps = {
 
 /**
  * The hooks of one source. User and workspace hooks keep their source switch: turning it off stops all of them on the
- * next call. Package hooks follow their plugin instead: they are grouped per plugin, collapsed by default, and have no
- * switch or actions of their own. The plugin's detail page is where they are turned on, reviewed or removed.
+ * next call. Package hooks follow their plugin: every one sits inside its plugin's group (collapsed by default, no
+ * switch or actions of its own). A package hook without a plugin id is kept in a group of its own, never as a loose
+ * row. The plugin's detail page is where they are turned on, reviewed or removed.
  */
 const HookSourceSection: React.FC<HookSourceSectionProps> = ({
   source,
@@ -66,27 +72,22 @@ const HookSourceSection: React.FC<HookSourceSectionProps> = ({
   const renderBody = () => {
     if (hooks.length === 0) return <p className='hooks-empty'>{t('settings.hooks.sourceEmpty')}</p>;
     if (!followsPlugin) return renderRows(hooks);
-    const groups = groupByPlugin(hooks, (hook) => hook.pluginId);
-    const withoutPlugin = hooks.filter((hook) => hook.pluginId === undefined);
-    return (
-      <>
-        {groups.map((group) => (
-          <PluginOriginGroup
-            key={group.pluginId}
-            pluginId={group.pluginId}
-            testId={`hook-plugin-group-${group.pluginId}`}
-            label={t('settings.capabilitiesTab.fromPluginHooks', {
-              name: pluginNames[group.pluginId] ?? group.pluginId,
-              count: group.items.length,
-            })}
-            onManage={(pluginId) => navigate(`/store/package/${encodeURIComponent(pluginId)}`)}
-          >
-            {renderRows(group.items)}
-          </PluginOriginGroup>
-        ))}
-        {withoutPlugin.length > 0 ? renderRows(withoutPlugin) : null}
-      </>
-    );
+    const groups = groupByPlugin(hooks, (hook) => hookPluginGroupOf(hook));
+    return groups.map((group) => {
+      const unknown = group.pluginId === UNKNOWN_PLUGIN_GROUP;
+      const name = unknown ? t('settings.hooks.unknownPluginGroup') : (pluginNames[group.pluginId] ?? group.pluginId);
+      return (
+        <PluginOriginGroup
+          key={group.pluginId}
+          pluginId={group.pluginId}
+          testId={`hook-plugin-group-${group.pluginId}`}
+          label={t('settings.capabilitiesTab.fromPluginHooks', { name, count: group.items.length })}
+          onManage={(pluginId) => navigate(unknown ? '/store' : `/store/package/${encodeURIComponent(pluginId)}`)}
+        >
+          {renderRows(group.items)}
+        </PluginOriginGroup>
+      );
+    });
   };
 
   return (

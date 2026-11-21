@@ -5,7 +5,7 @@
 import type { PackageListing, PackageUpdatePermissionConsentChallenge } from '@/common/packages';
 import StoreProductDetail from '@/renderer/pages/hub/StoreProductDetail';
 import { Message, Modal } from '@arco-design/web-react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -59,6 +59,9 @@ vi.mock('react-i18next', () => ({
         'guid.hubHome.storeDetail.quarantined': 'Security check failed',
         'guid.hubHome.storeDetail.removeTitle': `Remove ${values?.name}?`,
         'guid.hubHome.storeDetail.removeDescription': 'Remove package files.',
+        'guid.hubHome.storeDetail.redownload': 'Download again from Store',
+        'guid.hubHome.storeDetail.needsDownload': 'Needs download',
+        'guid.hubHome.sync.uninstallNotice': `Uninstall ${values?.name}? It will not download again automatically.`,
         'guid.hubHome.storeDetail.size': 'Size',
         'guid.hubHome.storeDetail.compatibility': 'Compatibility',
         'guid.hubHome.storeDetail.previewLabel': 'Capability preview',
@@ -194,6 +197,112 @@ describe('Store product detail', () => {
     cleanup();
     vi.restoreAllMocks();
     delete window.electronAPI;
+  });
+
+  it('asks before downloading optional Tomny Blender Support and never downloads on cancel', async () => {
+    const company = createCompanyListing();
+    const blender = {
+      ...company,
+      manifest: {
+        ...company.manifest,
+        id: 'com.tomni.connector.blender',
+        name: 'Tomny Blender Support',
+        type: 'agent-capsule' as const,
+        modules: [],
+      },
+    } satisfies PackageListing;
+    packageMocks.list.mockResolvedValue([blender]);
+    const captured: { options?: Parameters<typeof Modal.confirm>[0] } = {};
+    vi.spyOn(Modal, 'confirm').mockImplementation((options) => {
+      captured.options = options;
+      return undefined as never;
+    });
+    render(<StoreProductDetail packageId='com.tomni.connector.blender' onBack={vi.fn()} onOpen={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId('blender-support-connect-download'));
+    expect(captured.options?.title).toBe('Tomny Blender Support');
+    expect(packageMocks.install).not.toHaveBeenCalled();
+    captured.options?.onCancel?.();
+    expect(packageMocks.install).not.toHaveBeenCalled();
+    // A separate click and affirmative dialog decision are required to install.
+    fireEvent.click(screen.getByTestId('blender-support-connect-download'));
+    packageMocks.install.mockResolvedValue({ ...blender, state: 'installed', enabled: false });
+    packageMocks.enable.mockResolvedValue({ ...blender, state: 'installed', enabled: true });
+    await act(async () => {
+      await captured.options?.onOk?.();
+    });
+    await waitFor(() => expect(packageMocks.install).toHaveBeenCalledWith('com.tomni.connector.blender'));
+    await waitFor(() => expect(packageMocks.enable).toHaveBeenCalledWith('com.tomni.connector.blender'));
+  });
+
+  it('re-downloads a needs-download package and enables it after a successful install', async () => {
+    const needsDownload: PackageListing = {
+      ...createCompanyListing(),
+      state: 'needs-download',
+      installedVersion: '1.0.0',
+    };
+    packageMocks.list.mockResolvedValue([needsDownload]);
+    packageMocks.install.mockResolvedValue({ ...createCompanyListing('installed'), enabled: false });
+    packageMocks.enable.mockResolvedValue(createCompanyListing('installed'));
+
+    render(<StoreProductDetail packageId='com.tomni.company' onBack={vi.fn()} onOpen={vi.fn()} />);
+
+    fireEvent.click(await screen.findByTestId('store-product-redownload'));
+
+    await waitFor(() => expect(packageMocks.enable).toHaveBeenCalledWith('com.tomni.company'));
+    expect(packageMocks.install).toHaveBeenCalledWith('com.tomni.company');
+    expect(await screen.findByTestId('store-product-open')).toBeInTheDocument();
+  });
+
+  it('keeps a re-downloaded package installed and disabled when the enable check fails', async () => {
+    const needsDownload: PackageListing = {
+      ...createCompanyListing(),
+      state: 'needs-download',
+      installedVersion: '1.0.0',
+    };
+    packageMocks.list.mockResolvedValue([needsDownload]);
+    packageMocks.install.mockResolvedValue({ ...createCompanyListing('installed'), enabled: false });
+    packageMocks.enable.mockRejectedValue(new Error('PACKAGE_ENABLE_ADMISSION_FAILED'));
+
+    render(<StoreProductDetail packageId='com.tomni.company' onBack={vi.fn()} onOpen={vi.fn()} />);
+
+    fireEvent.click(await screen.findByTestId('store-product-redownload'));
+
+    await waitFor(() => expect(Message.error).toHaveBeenCalledWith('PACKAGE_ENABLE_ADMISSION_FAILED'));
+    expect(packageMocks.install).toHaveBeenCalledWith('com.tomni.company');
+    expect(await screen.findByTestId('store-product-enable')).toBeInTheDocument();
+    expect(screen.queryByTestId('store-product-open')).not.toBeInTheDocument();
+  });
+
+  it('warns before uninstall that the package will not download again automatically', async () => {
+    packageMocks.list.mockResolvedValue([createCompanyListing('installed')]);
+    const captured: { options?: Parameters<typeof Modal.confirm>[0] } = {};
+    vi.spyOn(Modal, 'confirm').mockImplementation((options) => {
+      captured.options = options;
+      return undefined as never;
+    });
+
+    render(<StoreProductDetail packageId='com.tomni.company' onBack={vi.fn()} onOpen={vi.fn()} />);
+
+    fireEvent.click(await screen.findByTestId('store-product-remove'));
+
+    await waitFor(() => expect(captured.options).toBeDefined());
+    render(<div>{captured.options?.content}</div>);
+
+    expect(screen.getByTestId('store-product-uninstall-notice')).toHaveTextContent(
+      'Uninstall Company? It will not download again automatically.'
+    );
+    expect(packageMocks.uninstall).not.toHaveBeenCalled();
+  });
+
+  it('shows the Download again button for needs-download, not the normal install button', async () => {
+    packageMocks.list.mockResolvedValue([
+      { ...createCompanyListing(), state: 'needs-download', installedVersion: '1.0.0' },
+    ]);
+
+    render(<StoreProductDetail packageId='com.tomni.company' onBack={vi.fn()} onOpen={vi.fn()} />);
+
+    expect(await screen.findByTestId('store-product-redownload')).toHaveTextContent('Download again from Store');
+    expect(screen.queryByTestId('store-product-installation')).not.toBeInTheDocument();
   });
 
   it('shows catalog-backed product metadata and installs the package', async () => {

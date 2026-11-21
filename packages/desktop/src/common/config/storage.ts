@@ -16,6 +16,12 @@ export const ConfigStorage = storage.buildStorage<IConfigStorageRefer>('agent.co
 export const EnvStorage = storage.buildStorage<IEnvStorageRefer>('agent.env');
 
 export interface IConfigStorageRefer {
+  /** Per-extension file associations. Quick View remains the implicit default. */
+  'files.defaultApps'?: {
+    defaults: Record<string, 'quick-view' | 'system' | 'ask' | `package:${string}:${string}`>;
+    editors: Record<string, 'quick-view' | 'system' | 'ask' | `package:${string}:${string}`>;
+    declined: Record<string, string>;
+  };
   /** Configuration only; references never authorize or enable a media transport. */
   'ai.mediaModelDefaults'?: Partial<
     Record<'image' | 'video' | 'audioGeneration' | 'tts' | 'stt', { providerId: string; modelId: string }>
@@ -60,12 +66,14 @@ export interface IConfigStorageRefer {
   colorScheme: string;
   /** Persisted app-wide UI zoom factor for Display settings */
   'ui.zoomFactor'?: number;
-  /** User-selected local wallpaper, stored as a validated image data URL. */
+    /** User-selected local wallpaper, stored as a validated image data URL. */
   'ui.wallpaper'?: string;
   /** Cosmetic-only UCON visibility and animation preferences. No agent capability changes. */
   'ui.uconDisplay'?: Partial<Record<'enabled' | 'animate' | 'live' | 'assistants' | 'miniSubagents', boolean>>;
   /** Per-token Markdown text color overrides (#rrggbb). Absent tokens use the theme defaults in tomni-ui.css. */
-  'ui.markdownTextColors'?: Partial<Record<string, string>>;
+    'ui.markdownTextColors'?: Partial<Record<string, string>>;
+  /** Optional text transformations; absent means standard Markdown (no extra styling). */
+  'ui.markdownTextStyles'?: Partial<Record<'heading' | 'bold', 'normal' | 'uppercase' | 'italic' | 'underline' | 'italic-underline'>>;
   /** Last-known main window size and position, restored on next launch */
   'window.bounds'?: { x?: number; y?: number; width: number; height: number };
   /** 桌面模式下是否自动启用 WebUI / Auto-enable WebUI in desktop mode */
@@ -82,13 +90,32 @@ export interface IConfigStorageRefer {
     preferredMode?: string;
   };
   'tomnyagentic.defaultModel'?: { id: string; use_model: string; reasoning_effort?: Router9ReasoningEffort };
-  'tools.imageGenerationModel': TProviderWithModel & {
+    'tools.imageGenerationModel': TProviderWithModel & {
     /** @deprecated Image generation is now controlled via built-in MCP server toggle */
     switch?: boolean;
   };
+  /** External CLI image generation is selected explicitly; Main validates this untrusted preference. */
+  'tools.externalImageAgent'?: {
+    provider: 'external-cli';
+    /** 'auto' chooses the first detected runnable external CLI; otherwise an exact installed target id. */
+    agentId: string;
+    autoReturn: boolean;
+    fallback: boolean;
+  };
   'tools.speechToText'?: SpeechToTextConfig;
+  /** Optional on-device narration voice; absent means system speech synthesis. */
+  'voice.localTts'?: import('@/common/types/provider/localVoice').LocalTtsConfig;
   // 是否在粘贴文件到工作区时询问确认（true = 不再询问）
   'workspace.pasteConfirm'?: boolean;
+  /** Folder a new chat without a chosen workspace starts in (set in Settings). Absent means the built-in folder. */
+  'workspace.defaultPath'?: string;
+  /** Workspace the user attached most recently; new chats use it until it no longer exists on disk. */
+  'workspace.lastUsed'?: string;
+  /**
+   * Folder the Blender agent may read and write (Settings > System). Main validates it again on every read, so a value
+   * edited by hand is harmless. Absent means `Documents/Tomni/Blender`.
+   */
+  'connectors.blender.dataFolder'?: string;
   // 上传的文件是否保存到工作区目录（true = 保存到工作区，false = 保存到缓存目录）
   'upload.saveToWorkspace'?: boolean;
   // guid 页面上次选择的 agent 类型 / Last selected agent type on guid page
@@ -112,6 +139,14 @@ export interface IConfigStorageRefer {
     id: string;
     use_model: string;
   };
+  /** Optional Telegram-only workspace override; unset uses the app's managed default workspace. */
+    'assistant.telegram.workspace'?: string;
+  /** Explicit loopback-only local Bot API mode; otherwise Telegram's hosted Bot API. */
+    'assistant.telegram.fileTransfer'?: {
+    mode?: 'cloud' | 'local';
+    localApiUrl?: string;
+    localFilesRoot?: string;
+  };
   // Telegram voice messages: the speech-to-text model (an OpenAI-compatible provider and its model name).
   'assistant.telegram.sttModel'?: {
     id: string;
@@ -120,9 +155,13 @@ export interface IConfigStorageRefer {
   // Telegram voice messages: run Whisper (INT8) on this computer instead of sending the audio to a provider.
   'assistant.telegram.sttLocal'?: {
     enabled: boolean;
-    size: 'tiny' | 'base' | 'small' | 'medium';
+    size: 'tiny' | 'base' | 'small' | 'medium' | 'pho-medium';
     // Words the model should expect (app names, technical terms); improves recognition of proper names.
     prompt?: string;
+    /** Opt-in: learn vocabulary from local desktop chats, only with one authorized Telegram user. */
+    includeAppChatVocabulary?: boolean;
+    /** Experimental STT prompt bias. Keep off until it beats the no-prompt PhoWhisper baseline. */
+    enableVocabularyHints?: boolean;
   };
   // Telegram assistant agent selection / Telegram 助手所使用的 Agent
   'assistant.telegram.agent'?: {
@@ -134,7 +173,9 @@ export interface IConfigStorageRefer {
   };
 
   // Telegram agent permission/session mode / Telegram Agent 权限模式
-  'assistant.telegram.permissionMode'?: string;
+    'assistant.telegram.permissionMode'?: string;
+  /** Desktop-owned, opt-in Computer Use for paired Telegram Agent conversations. */
+  'assistant.telegram.computerControl'?: boolean;
   // Lark assistant default model / Lark 助手默认模型
   'assistant.lark.defaultModel'?: {
     id: string;
@@ -219,6 +260,25 @@ export interface IConfigStorageRefer {
   'developer.consoleOverlay'?: boolean;
 }
 
+/** Where a new chat's default workspace came from; `builtin` is the stable app-data folder. */
+export type DefaultWorkspaceSource = 'remembered' | 'configured' | 'builtin';
+
+/** Why a remembered or configured folder was skipped. Only folders the user chose are ever named. */
+export type DefaultWorkspaceNotice = 'rememberedMissing' | 'configuredMissing';
+
+/** Main-owned default workspace state shared by Settings and the Home workspace chip. */
+export type DefaultWorkspaceStatus = {
+  /** Folder a new chat without a chosen workspace starts in. */
+  path: string;
+  source: DefaultWorkspaceSource;
+  builtinPath: string;
+  /** Folder stored in Settings, present even when it is currently missing on disk. */
+  configuredPath?: string;
+  notice?: DefaultWorkspaceNotice;
+  /** The folder that was skipped, when it is a user-chosen folder rather than scratch data. */
+  missingPath?: string;
+};
+
 export interface IEnvStorageRefer {
   'tomny.dir': {
     workDir: string;
@@ -246,6 +306,8 @@ export const readCapabilityMode = (value: unknown): CapabilityMode =>
   value === 'auto' || value === 'manual' ? value : DEFAULT_CAPABILITY_MODE;
 /** Runtime metadata shared by every conversation backend during the native Tomny cutover. */
 export type TomnyConversationRuntimeMetadata = {
+  /** Persisted /plan proposal, user decision and execution milestones. */
+  tomny_plan?: import('@/common/chat/slash/planCommand').ConversationPlan;
   tomny_core_session_id?: string;
   tomny_core_target_id?: string;
   tomny_core_model_key?: string;
@@ -590,7 +652,9 @@ export interface IProvider {
   api_key: string;
   /** Provider credential transport; OAuth tokens remain in the Main-only OAuth vault. */
   auth_type?: 'api-key' | 'oauth';
-  models: string[];
+    models: string[];
+  /** Optional per-model effort choices, supplied by a trusted model catalog. */
+  model_reasoning_efforts?: Record<string, Router9ReasoningEffort[]>;
   /**
    * 模型能力标签列表。打了标签就是支持，没打就是不支持
    */

@@ -108,6 +108,36 @@ describe('Main-process MCP registry', () => {
     await expect(registry.list()).resolves.toEqual([]);
   });
 
+    it('invalidates cached tool guides when a package launch changes, not on metadata edits', async () => {
+    const registry = new McpRegistry(new MemoryStore(), () => 500, () => 'id-1');
+    await registry.create(draft('Blender'));
+    await registry.recordTest('id-1', {
+      success: true,
+      tools: [{ name: 'create_cube', description: 'Create cube' }],
+    });
+    const described = await registry.update('id-1', { description: 'Blender integration' });
+    expect(described.tools?.map((tool) => tool.name)).toEqual(['create_cube']);
+    const changed = await registry.update('id-1', {
+      transport: { type: 'sse', url: 'http://127.0.0.1:10001/sse' },
+    });
+    expect(changed.tools).toBeUndefined();
+    expect(changed.last_test_status).toBeUndefined();
+    expect(changed.last_test_at).toBeUndefined();
+  });
+
+    it('cannot save a discovered Guide Map after disable, uninstall or launch replacement', async () => {
+    const registry = new McpRegistry(new MemoryStore(), () => 600, () => 'id-1');
+    const created = await registry.create(draft('Blender'));
+    expect(await registry.recordDiscoveredTools(created.id, created.transport, [{ name: 'cube' }])).toBe(true);
+    await registry.toggle(created.id);
+    expect(await registry.recordDiscoveredTools(created.id, created.transport, [{ name: 'sphere' }])).toBe(false);
+    await registry.toggle(created.id);
+    await registry.update(created.id, { transport: { type: 'sse', url: 'http://127.0.0.1:10001/sse' } });
+    expect(await registry.recordDiscoveredTools(created.id, created.transport, [{ name: 'old_cube' }])).toBe(false);
+    await registry.remove(created.id);
+    expect(await registry.recordDiscoveredTools(created.id, created.transport, [{ name: 'gone' }])).toBe(false);
+  });
+
   it('persists native connection test status, tools, and bounded errors', async () => {
     const store = new MemoryStore();
     const registry = new McpRegistry(

@@ -1,6 +1,6 @@
 # Cấu trúc gói chuẩn: lớp vỏ `adapter/` + `source/` và plugin của Hub
 
-**Trạng thái:** `PROPOSAL` (chốt hướng với người dùng ngày 2026-10-08, chưa cài đặt)  
+**Trạng thái (cập nhật 2026-10-25):** `PARTIAL`. Hướng chốt với người dùng ngày 2026-10-08; bố cục `adapter/` + `source/`, schema adapter, classifier nhiều kết nối, host `mcp`/`skill`/`command`/`agent`/`rules`/`knowledge`/`hook`/`extension`/`web-embed`/`service`/`cli`/`tool` và `launcher` cho app cài sẵn đã có mã và unit test. Còn `TARGET`: kết nối `bridge` và plugin hiển thị/runtime (không có host `bridge`), `launcher` dạng `source`/`compose`, chuyển gói web/theme/viewer sang bố cục chuẩn (G14). Chưa có e2e Electron thật và chưa kiểm trên máy sạch. Các mục 1, 10 và 11 là văn bản lịch sử ngày 2026-10-08/09 và đã được chú thích bên dưới.  
 **Chủ đề:** Mọi gói tạo từ repo hoặc website dùng một cấu trúc duy nhất. Repo được giữ nguyên trong `source/`, còn `adapter/` khai báo cách nối vào Tomny. Phần Hub chưa biết làm (chạy một loại mã, vẽ một loại giao diện) được bổ sung bằng plugin.  
 **Tài liệu liên quan:** [Package taxonomy](package-taxonomy.md), [Packages](packages.md)
 
@@ -10,7 +10,7 @@
 
 ## 1. Vấn đề
 
-`/repotopackage` hiện coi một repo là đúng một loại (archetype) rồi bỏ phần còn lại. Repo như `upstash/context7` là cả nền tảng (MCP server, CLI `ctx7`, skill, SDK, plugin) nên chỉ còn một công thức `npx` gắn vào MCP. Không có skill dẫn dắt agent, không có CLI, không có gợi ý API key.
+(Mô tả ngày 2026-10-08; đã lỗi thời từ 2026-10-15: classifier nay hợp nhất kết quả nhiều detector và trả nhiều kết nối, `archetype` chỉ còn là nhãn hiển thị.) `/repotopackage` khi đó coi một repo là đúng một loại (archetype) rồi bỏ phần còn lại. Repo như `upstash/context7` là cả nền tảng (MCP server, CLI `ctx7`, skill, SDK, plugin) nên chỉ còn một công thức `npx` gắn vào MCP. Không có skill dẫn dắt agent, không có CLI, không có gợi ý API key.
 
 Ngoài ra, nhiều repo (app Python, app native) không có cách hiển thị trong Hub, vì Hub chỉ có hai runtime cố định (`sandboxed-web`, `trusted-react`).
 
@@ -74,7 +74,7 @@ Một tệp duy nhất: dễ kiểm tra, dễ ký, dễ so sánh diff, và mở 
 `web-embed`:
 
 - `url`: website thành app (ví dụ facebook.com). Không cần `source/`. Có `origins` cho phép điều hướng, `partition` cookie riêng, chế độ agent mặc định tắt, quyền thông báo, camera, mic mặc định tắt.
-- `process`: app tự phục vụ web (Gradio, Streamlit). Khai báo lệnh, cổng. Cần runtime chạy tiến trình có giám sát, hiện **chưa có**.
+- `process`: app tự phục vụ web (Gradio, Streamlit). Khai báo lệnh, cổng. Cần runtime chạy tiến trình có giám sát; ghi chú 2026-10-25: runtime này nay có ở `process/integrations/runtime/` (`repoProcessEndpoint.ts`, `packageServices.ts`) và `hosts/exec/webEmbedHost.ts`, chưa có e2e trên máy sạch.
 
 `launcher` có `target` hai dạng: `installed` (app cài sẵn hoặc quá nặng để đưa vào gói; gói chỉ ghi tên tệp chạy như `blender.exe` và link tải, người dùng tự gắn đường dẫn thật trên máy mình nên gói không thể trỏ tới chương trình tùy ý; Hub tự dò app (menu Start, registry, PATH, thư mục cài thông dụng) để người dùng gần như không phải tự tìm tệp; chỉ khi không dò ra thì trung tâm báo "chưa tìm thấy" kèm nút chọn đường dẫn hoặc mở link tải; `installed` là mặc định) và `source` (app nằm trong `source/`, chạy từ đó, cần runtime). `launcher` cho app native có hai lựa chọn do người dùng chọn: (1) mở app thật và nối MCP của nó nếu có (ví dụ Blender có addon MCP); (2) để agent LLM viết kết nối `bridge`.
 
@@ -135,14 +135,16 @@ Gói cũ (không có `adapter/`) được đọc bằng bộ chuyển đổi: ma
 6. Điểm mở rộng plugin và plugin runtime (chạy tiến trình), rồi `launcher`.
 7. Plugin hiển thị và kết nối `bridge`; agent viết adapter.
 
-## 11. Trạng thái cài đặt (2026-10-09)
+## 11. Trạng thái cài đặt (2026-10-09; chú thích cập nhật 2026-10-25)
+
+> Danh sách dưới đây là ảnh chụp ngày 2026-10-09. Ngày 2026-10-25 các điểm sau đã lỗi thời: (a) schema nằm ở thư mục `common/packages/adapter/`, không còn tệp `adapter.ts`, và danh sách loại cài được không còn chỉ `mcp`, `skill`; (b) `/repotopackage` không còn nhập skill trực tiếp mà đăng ký gói `local-built` và để host nhập khi người dùng bật; (c) `web-embed` và tiến trình dịch vụ có runtime; (d) packager ghi theo luồng, không còn trần 10 000 tệp / 100 MB ở đường mặc định; (e) `adapterFromManifest` được `connectionRuntime.ts` gọi; (f) CLI (`bin`) và `tool`, `launcher` đã có detector/host. Trạng thái hiện hành: [repotopackage-design.md](repotopackage-design.md), mục 18.15.
 
 Đã làm, có test:
 
-- `common/packages/adapter.ts`: schema Zod của `adapter.json` cho cả bảy loại kết nối, đường dẫn an toàn, id không trùng, danh sách loại cài được (`mcp`, `skill`) và `adapterFromManifest` cho gói cũ.
+- `common/packages/adapter.ts`: schema Zod của `adapter.json` cho cả bảy loại kết nối, đường dẫn an toàn, id không trùng, danh sách loại cài được (ngày 2026-10-09: `mcp`, `skill`) và `adapterFromManifest` cho gói cũ.
 - Classifier trả `connections` (MCP và mọi thư mục `SKILL.md`); một repo vừa có MCP vừa có skill ra cả hai.
 - Packager: các archetype `mcp-tool-server` và `agent-skill` ghi nguyên repo vào `source/` và `adapter/adapter.json`; chữ ký phủ cả hai. Skill có `SKILL.md` chứa bí mật bị bỏ khỏi adapter.
-- `/repotopackage`: cài các kết nối `skill` (giải nén từ `source/`, bỏ trùng tên theo bản ngoài cùng) và thêm `mcp` vào danh mục MCP ở trạng thái tắt.
+- `/repotopackage`: ngày 2026-10-09 cài trực tiếp các kết nối `skill` và thêm `mcp` ở trạng thái tắt; xem chú thích (b) ở đầu mục này.
 - Thử trên repo thật: `diagram-design` (1 skill) và `context7` (1 MCP + 10 skill, 7 bản sao theo từng host).
 
 Đã làm thêm (2026-10-09, backend không dùng token):
@@ -158,9 +160,9 @@ Hạn chế đã biết của phần này: `env_prefix` của pydantic chưa đ�
 Chưa làm:
 
 - Gói web, theme, IDE viewer vẫn dùng bố cục cũ (nội dung ở gốc gói, vì runtime sandbox mở `entrypoint` từ gốc); chuyển sang bố cục chuẩn cần sửa trình cài của chúng.
-- `adapterFromManifest` chưa được trình cài gói (PackageManagerService) gọi; hiện chỉ có test.
-- Ghi gói theo luồng: packager vẫn dựng cả gói trong bộ nhớ và còn giới hạn `DEFAULT_LIMITS` (10 000 tệp, 100 MB); chưa bỏ trần như đã chốt. Gói context7 là 20 MB, diagram-design 9 MB.
-- Chưa nhận CLI (`bin` trong package.json) thành kết nối `cli`; chưa có `tool`, `web-embed`, `launcher`, `bridge`, plugin.
+- `adapterFromManifest`: ngày 2026-10-09 chỉ có test; nay `process/integrations/connections/wiring/connectionRuntime.ts` gọi nó (CURRENT, mức unit test).
+- Ghi gói theo luồng: ngày 2026-10-09 chưa làm; **CURRENT 2026-10-25** (`repoPackaging/streaming/*`; 10 000 tệp / 100 MB chỉ còn ở `LEGACY_LIMITS`). Xung đột còn mở: `manifest.ts` vẫn giới hạn artifact 200 MiB.
+- Ngày 2026-10-09 chưa nhận CLI (`bin`) thành `cli` và chưa có `tool`, `web-embed`, `launcher`, `bridge`, plugin. Ngày 2026-10-25: `cli`, `tool`, `web-embed`, `launcher` (app cài sẵn) đã có host; `bridge` và plugin vẫn `TARGET`.
 - Chưa thử trên app Electron chạy thật: bước giải nén và `catalog.import` chỉ được kiểm tra qua test của phần giải nén.
 
 ## 12. Quy tắc tương thích (để thêm kết nối mới mà không làm hỏng cái cũ)

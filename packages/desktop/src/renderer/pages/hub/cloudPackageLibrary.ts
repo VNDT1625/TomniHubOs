@@ -1,13 +1,13 @@
 /**
- * User-owned cross-device app library.
+ * Account app library, renderer side (docs/platform/store-app-sync-design.md sections 4.2 and 11, T12).
  *
- * Only public Store packages with verified installed state can be synced.
- * Local-built (/repotopackage) and revoked artifacts are never uploaded.
- * No app files, permissions, app state, paths or package data leave this device.
+ * The renderer holds no account session and calls no Supabase or PostgREST endpoint. Reads go through the
+ * `accountLibrary` preload bridge. Main owns the session, validates the sender and each payload, and writes the outbox.
+ * Results are untrusted until parsed here. A library row is a suggestion hint only: this module never installs,
+ * enables or removes a package.
  */
-import type { PackageListing } from '@/common/packages';
-import { getStoredSupabaseSession, getSupabaseConfig, fetchWithTimeout } from '@/renderer/services/supabaseAuth';
-import { isPackageListingInstalled } from './installedPackageApps';
+import type { AccountLibraryNativeAPI } from '@/common/packages/libraryContract';
+import { parseLibraryName, parsePackageId } from '@/common/packages/libraryContract';
 
 export type CloudPackage = Readonly<{ package_id: string; name: string }>;
 export type CloudPackageSnapshot = Readonly<
@@ -15,183 +15,108 @@ export type CloudPackageSnapshot = Readonly<
   | { ok: false; reason: 'not-signed-in' | 'service-unavailable' }
 >;
 
-const VALID_ID = /^[a-z0-9][a-z0-9._-]{0,159}$/i;
-const API_PATH = '/rest/v1/user_package_library';
-const REQUEST_TIMEOUT = 7000;
+/** Outcome of the one-time legacy outbox handoff (design Q9). */
+export type LegacyOutboxHandoff = 'none' | 'handed' | 'channel-unavailable' | 'rejected';
 
-const sessionFor = (userId?: string) => {
-  const config = getSupabaseConfig();
-  const session = getStoredSupabaseSession();
-  if (!config || !session || Date.now() >= session.expires_at || (userId && session.user.id !== userId)) return null;
-  return { config, session };
+/** Optional so a preload without the legacy channel (older build) degrades to 'channel-unavailable'. */
+type LegacyOutboxBridge = Readonly<{
+  importLegacyOutbox?: AccountLibraryNativeAPI['importLegacyOutbox'];
+}>;
+
+type AccountLibraryBridge = AccountLibraryNativeAPI & LegacyOutboxBridge;
+
+/** Key written by the retired renderer client. Read only, for the one-time import. */
+const LEGACY_OUTBOX_PREFIX = 'tomni.hub.cloud-package-outbox.';
+/** Same bound the retired reader applied. Oversized legacy data is never sent over IPC. */
+const LEGACY_OUTBOX_RAW_MAX = 32_000;
+
+const accountLibrary = (): AccountLibraryBridge | undefined => {
+  if (typeof window === 'undefined') return undefined;
+  return window.electronAPI?.accountLibrary as AccountLibraryBridge | undefined;
 };
 
-const request = async (path: string, init: RequestInit = {}, userId?: string): Promise<Response> => {
-  const auth = sessionFor(userId);
-  if (!auth) throw new Error('CLOUD_PACKAGE_NOT_SIGNED_IN');
-  const result = await fetchWithTimeout(`${auth.config.url}${API_PATH}${path}`, {
-    ...init,
-    headers: {
-      apikey: auth.config.anonKey,
-      Authorization: `Bearer ${auth.session.access_token}`,
-      'Content-Type': 'application/json',
-      ...init.headers,
-    },
-    timeoutMs: REQUEST_TIMEOUT,
-  });
-  if (!result.ok) throw new Error(`CLOUD_PACKAGE_HTTP_${result.status}`);
-  return result;
+/**
+ * Maps the Main snapshot rows to renderer items. Any invalid row rejects the whole snapshot, so a partial list is never
+ * treated as the account's truth. A row for another account means the session changed: report not-signed-in.
+ */
+const snapshotFromRows = (rows: unknown, userId: string): CloudPackageSnapshot => {
+  if (!Array.isArray(rows)) return { ok: false, reason: 'service-unavailable' };
+  const list: readonly unknown[] = rows;
+  const items: CloudPackage[] = [];
+  const seen = new Set<string>();
+  for (const row of list) {
+    if (typeof row !== 'object' || row === null) return { ok: false, reason: 'service-unavailable' };
+    const fields = row as Partial<Record<'userId' | 'packageId' | 'name', unknown>>;
+    if (typeof fields.userId !== 'string' || fields.userId.toLowerCase() !== userId.toLowerCase()) {
+      return { ok: false, reason: 'not-signed-in' };
+    }
+    const packageId = parsePackageId(fields.packageId);
+    const name = parseLibraryName(fields.name);
+    if (packageId.ok === false || name.ok === false || seen.has(packageId.value)) {
+      return { ok: false, reason: 'service-unavailable' };
+    }
+    seen.add(packageId.value);
+    items.push({ package_id: packageId.value, name: name.value });
+  }
+  return { ok: true, items };
 };
 
-export const isCloudRestorablePackage = (listing: PackageListing): boolean =>
-  isPackageListingInstalled(listing) &&
-  listing.manifest.type === 'app' &&
-    VALID_ID.test(listing.manifest.id) &&
-  !listing.revoked &&
-  (listing.installedTrust ?? listing.trust) !== 'unsigned-revoked' &&
-  (listing.installedTrust ?? listing.trust) !== 'local-built' &&
-  ((listing.installedTrust ?? listing.trust) === 'signed-store' ||
-    (listing.installedTrust ?? listing.trust) === 'signed-first-party');
-
-/** Prevent untrusted/local-built packages from entering the remote reinstall catalog. */
-export const cloudPackageOf = (listing: PackageListing): CloudPackage | null =>
-  isCloudRestorablePackage(listing)
-    ? { package_id: listing.manifest.id, name: listing.installedManifest?.name ?? listing.manifest.name }
-    : null;
-
+/** Reads the signed-in account's installed rows through Main. Makes no network call from the renderer. */
 export const loadCloudPackageLibrary = async (userId: string): Promise<CloudPackageSnapshot> => {
-  if (!sessionFor(userId)) return { ok: false, reason: 'not-signed-in' };
+  const api = accountLibrary();
+  if (!api) return { ok: false, reason: 'service-unavailable' };
   try {
-    const response = await request(`?select=package_id,name&user_id=eq.${encodeURIComponent(userId)}&order=package_id.asc`, {}, userId);
-    const rows = (await response.json()) as unknown;
-    if (!Array.isArray(rows)) return { ok: false, reason: 'service-unavailable' };
-    const items = rows.filter((row): row is CloudPackage => {
-      if (!row || typeof row !== 'object') return false;
-      const value = row as Record<string, unknown>;
-      return typeof value.package_id === 'string' && VALID_ID.test(value.package_id) && typeof value.name === 'string';
-    });
-    return { ok: true, items };
+    const result = await api.snapshot();
+    if (result.ok === false) {
+      return { ok: false, reason: result.error === 'DENIED' ? 'not-signed-in' : 'service-unavailable' };
+    }
+    return snapshotFromRows(result.data.rows, userId);
   } catch {
-    // Never silently interpret an unavailable cloud table/network as a brand-new account.
+    // Never interpret an unavailable service as a brand-new account.
     return { ok: false, reason: 'service-unavailable' };
   }
 };
 
-export const addCloudPackage = async (item: CloudPackage, userId?: string): Promise<void> => {
-  const auth = sessionFor(userId);
-  if (!auth) throw new Error('CLOUD_PACKAGE_ACCOUNT_UNAVAILABLE');
-  if (!VALID_ID.test(item.package_id)) return;
-  await request('?on_conflict=user_id,package_id', {
-    method: 'POST',
-    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify([{
-      user_id: auth.session.user.id,
-      package_id: item.package_id,
-      name: item.name.slice(0, 160),
-    }]),
-  }, auth.session.user.id);
-};
+const legacyOutboxKey = (userId: string): string => `${LEGACY_OUTBOX_PREFIX}${userId}`;
 
-export const removeCloudPackage = async (packageId: string, userId?: string): Promise<void> => {
-  const auth = sessionFor(userId);
-  if (!auth) throw new Error('CLOUD_PACKAGE_ACCOUNT_UNAVAILABLE');
-  if (!VALID_ID.test(packageId)) return;
-  await request(`?user_id=eq.${encodeURIComponent(auth.session.user.id)}&package_id=eq.${encodeURIComponent(packageId)}`, {
-    method: 'DELETE',
-  }, auth.session.user.id);
+const readLegacyOutboxRaw = (userId: string): string | null => {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(legacyOutboxKey(userId));
+  } catch {
+    return null;
+  }
 };
 
 /**
- * Account-scoped pending mutations. The only persisted data is package ID, name,
- * and desired install state; package payloads and auth tokens are never stored here.
+ * Hands the retired localStorage outbox to Main, once. The renderer removes its key only after Main reports ok.
+ * On any other outcome the key stays, so a later launch can retry. Never throws.
  */
-type PendingCloudMutation = CloudPackage & Readonly<{ action: 'install' | 'uninstall' }>;
-const OUTBOX_PREFIX = 'tomni.hub.cloud-package-outbox.';
-const OUTBOX_LIMIT = 100;
-const flights = new Map<string, Promise<void>>();
-
-const readOutbox = (userId: string): PendingCloudMutation[] => {
-  if (typeof window === 'undefined') return [];
+export const importLegacyOutboxOnce = async (userId: string): Promise<LegacyOutboxHandoff> => {
+  const raw = readLegacyOutboxRaw(userId);
+  if (raw === null) return 'none';
+  if (raw.length > LEGACY_OUTBOX_RAW_MAX) return 'rejected';
+  const api = accountLibrary();
+  if (!api?.importLegacyOutbox) return 'channel-unavailable';
   try {
-    const raw = window.localStorage.getItem(OUTBOX_PREFIX + userId);
-    if (!raw || raw.length > 32_000) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((entry): entry is PendingCloudMutation =>
-      entry !== null && typeof entry === 'object' &&
-      (entry.action === 'install' || entry.action === 'uninstall') &&
-      typeof entry.package_id === 'string' && VALID_ID.test(entry.package_id) &&
-      typeof entry.name === 'string' && entry.name.length <= 160
-    ).slice(0, OUTBOX_LIMIT);
+    // Main marks the account imported and ignores repeat calls, so a retry after a lost reply is safe.
+    const result = await api.importLegacyOutbox({ userId, raw });
+    if (result.ok === false) return 'rejected';
   } catch {
-    return [];
+    return 'rejected';
   }
-};
-
-const writeOutbox = (userId: string, entries: readonly PendingCloudMutation[]): void => {
-  if (typeof window === 'undefined') return;
-  if (entries.length === 0) window.localStorage.removeItem(OUTBOX_PREFIX + userId);
-  else window.localStorage.setItem(OUTBOX_PREFIX + userId, JSON.stringify(entries));
-};
-
-const enqueueCloudMutation = (userId: string, entry: PendingCloudMutation): void => {
-  const remaining = readOutbox(userId).filter((item) => item.package_id !== entry.package_id);
-  if (remaining.length >= OUTBOX_LIMIT) throw new Error('CLOUD_PACKAGE_OUTBOX_FULL');
-  writeOutbox(userId, [...remaining, entry]);
-};
-
-const sendCloudMutation = async (entry: PendingCloudMutation, userId: string): Promise<void> => {
-  if (entry.action === 'install') await addCloudPackage(entry, userId);
-  else await removeCloudPackage(entry.package_id, userId);
-};
-
-/** Retry only the currently signed-in account's mutations, serially and in their latest order. */
-export const flushCloudPackageOutbox = (userId: string): Promise<void> => {
-  const active = flights.get(userId);
-  if (active) return active;
-  const operation = (async (): Promise<void> => {
-    for (let processed = 0; processed < OUTBOX_LIMIT; processed++) {
-      if (!sessionFor(userId)) return;
-      const [next] = readOutbox(userId);
-      if (!next) return;
-            // eslint-disable-next-line no-await-in-loop -- Serialize account writes to preserve the latest desired package state.
-      await sendCloudMutation(next, userId);
-      // A concurrent newer install/uninstall of the same app always wins.
-      const current = readOutbox(userId);
-      if (current.some((entry) => entry.package_id === next.package_id &&
-        (entry.action !== next.action || entry.name !== next.name))) continue;
-      writeOutbox(userId, current.filter((entry) => entry.package_id !== next.package_id));
-    }
-  })();
-  flights.set(userId, operation);
-  void operation.finally(() => {
-    if (flights.get(userId) === operation) flights.delete(userId);
-    }).catch((): undefined => undefined);
-  return operation;
-};
-
-/** Call only after Main reports success for a real package install/uninstall. */
-export const syncCompletedPackageMutation = async (
-  action: 'install' | 'uninstall',
-  listing: PackageListing
-): Promise<void> => {
-    const session = getStoredSupabaseSession();
-  if (!session?.user.id || !getSupabaseConfig()) return;
-  const userId = session.user.id;
-  const item = action === 'install'
-    ? cloudPackageOf(listing)
-    : listing.manifest.type === 'app' &&
-      (listing.trust === 'signed-store' || listing.trust === 'signed-first-party')
-      ? { package_id: listing.manifest.id, name: listing.manifest.name }
-      : null;
-  if (!item || !VALID_ID.test(item.package_id)) return;
-  const entry: PendingCloudMutation = { ...item, action };
-  if (typeof window === 'undefined') {
-    // Server-side contract tests and Web CLI have no browser outbox.
-    await sendCloudMutation(entry, userId);
-    return;
+  try {
+    window.localStorage.removeItem(legacyOutboxKey(userId));
+  } catch {
+    // Storage unavailable: Main's per-account import marker turns a retry into a no-op.
   }
-  // Write before network I/O: crashes, offline mode and token refresh are retryable.
-  enqueueCloudMutation(userId, entry);
-  await flushCloudPackageOutbox(userId);
+  return 'handed';
+};
+
+/**
+ * Kept for existing callers (Hub shell replay on focus or online, restore prompt). The renderer no longer writes account
+ * data: this only performs the legacy handoff above. It never throws.
+ */
+export const flushCloudPackageOutbox = async (userId: string): Promise<void> => {
+  await importLegacyOutboxOnce(userId);
 };

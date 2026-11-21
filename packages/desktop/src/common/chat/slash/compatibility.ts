@@ -7,7 +7,8 @@ import type { CliCommandDiscovery } from './types';
 
 export type SlashCommandDecision =
   | { kind: 'ordinary' }
-  | { kind: 'native'; name: string }
+    | { kind: 'native'; name: string }
+  | { kind: 'host'; name: 'clear' }
   | { kind: 'tomni'; name: string }
   | {
       kind: 'unsupported';
@@ -16,7 +17,8 @@ export type SlashCommandDecision =
     };
 
 export const TOMNI_SLASH_COMMAND_NAMES: ReadonlySet<string> = new Set([
-  'repotopackage',
+    'repotopackage',
+  'plan',
   'guide',
   'schedule',
   'remember',
@@ -35,8 +37,7 @@ export const TOMNI_SLASH_COMMAND_NAMES: ReadonlySet<string> = new Set([
 
 /** Some native commands still require host coordination beyond retained ACP session context. */
 const SESSION_BOUND_COMMANDS: ReadonlySet<string> = new Set([
-    'clear',
-  'context',
+      'context',
   'resume',
   'rewind',
   'model',
@@ -58,6 +59,13 @@ const UI_BOUND_COMMANDS: ReadonlySet<string> = new Set([
   'doctor',
 ]);
 
+/** Receipt for a host-managed native /clear. No model message is persisted after a reset. */
+export const NATIVE_CLEAR_RECEIPT_ID = 'native-command:clear';
+
+/** A host reset is only valid for a single exact slash token with no accompanying inputs. */
+export const isNativeClearRequest = (input: string, fileCount = 0, referenceCount = 0): boolean =>
+  input.trim() === '/clear' && fileCount === 0 && referenceCount === 0;
+
 export const nativeCommandBlockReason = (name: string): 'requires-session' | 'requires-ui' | null => {
   if (SESSION_BOUND_COMMANDS.has(name)) return 'requires-session';
   if (UI_BOUND_COMMANDS.has(name)) return 'requires-ui';
@@ -76,8 +84,10 @@ export const decideCliSlashCommand = (
   catalog: CliCommandDiscovery,
   tomniNames: ReadonlySet<string> = TOMNI_SLASH_COMMAND_NAMES
 ): SlashCommandDecision => {
-  const name = parseSlashCommandName(input);
+    const name = parseSlashCommandName(input);
   if (!name) return { kind: 'ordinary' };
+    if (name === 'clear') return { kind: 'host', name: 'clear' };
+  if (name === 'plan') return { kind: 'tomni', name: 'plan' };
   if (catalog.status === 'available' && catalog.commands.some((command) => command.name === name)) {
     const blocked = nativeCommandBlockReason(name);
     if (blocked) return { kind: 'unsupported', name, reason: blocked };

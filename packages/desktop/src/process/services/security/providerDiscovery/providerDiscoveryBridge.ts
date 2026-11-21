@@ -129,7 +129,14 @@ export const createPinnedProviderDiscoveryFetch =
           path: `${url.pathname}${url.search}`,
           method: init?.method ?? 'GET',
           headers: Object.fromEntries(headers.entries()),
-          lookup: (_hostname, _options, callback) => callback(null, address, isIpv6(address) ? 6 : 4),
+          lookup: (_hostname, lookupOptions, callback) => {
+            const family = isIpv6(address) ? 6 : 4;
+            if (typeof lookupOptions === 'object' && lookupOptions.all) {
+              callback(null, [{ address, family }]);
+            } else {
+              callback(null, address, family);
+            }
+          },
           timeout: REQUEST_TIMEOUT_MS,
         },
         (response) => {

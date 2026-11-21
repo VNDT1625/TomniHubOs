@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decideCliSlashCommand, parseSlashCommandName } from '@/common/chat/slash/compatibility';
+import { decideCliSlashCommand, parseSlashCommandName, isNativeClearRequest } from '@/common/chat/slash/compatibility';
 import type { CliCommandDiscovery } from '@/common/chat/slash/types';
 
 const available: CliCommandDiscovery = {
@@ -23,6 +23,23 @@ describe('ACP command compatibility / safe fallback', () => {
   it('prefers an advertised ACP command over a Tomni builtin of the same name', () => {
     expect(decideCliSlashCommand('/guide docs', available)).toEqual({ kind: 'native', name: 'guide' });
         expect(decideCliSlashCommand('/compact', available)).toEqual({ kind: 'native', name: 'compact' });
+  });
+
+      it('routes /clear through the host reset even when the provider catalog is unavailable', () => {
+    expect(decideCliSlashCommand('/clear', { status: 'unavailable', commands: [] })).toEqual({
+      kind: 'host', name: 'clear',
+    });
+    expect(decideCliSlashCommand('/clear', {
+      status: 'available', commands: [{ name: 'clear', description: 'Clear session' }],
+    })).toEqual({ kind: 'host', name: 'clear' });
+  });
+
+    it('does not clear the host session when arguments or attachments accompany /clear', () => {
+    expect(isNativeClearRequest('/clear')).toBe(true);
+    expect(isNativeClearRequest(' /clear  ')).toBe(true);
+    expect(isNativeClearRequest('/clear please')).toBe(false);
+    expect(isNativeClearRequest('/clear', 1)).toBe(false);
+    expect(isNativeClearRequest('/clear', 0, 1)).toBe(false);
   });
 
   it('rejects an advertised native command when its interactive UI is not implemented', () => {

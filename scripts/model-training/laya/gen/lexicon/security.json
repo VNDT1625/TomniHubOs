@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "topics": {
+    "vi": ["bảo mật", "mật khẩu", "sao lưu", "mã nguồn mở", "quy trình kiểm thử", "hướng dẫn triển khai", "nhật ký hệ thống", "chính sách truy cập"],
+    "en": ["security", "password hygiene", "backups", "open source", "testing workflow", "deployment guide", "system logs", "access policy"]
+  },
+  "credential_kinds": {
+    "vi": ["mật khẩu", "khoá API", "token truy cập", "mã PIN", "chuỗi kết nối", "khoá riêng"],
+    "en": ["password", "API key", "access token", "PIN code", "connection string", "private key"]
+  },
+  "data_kinds": {
+    "vi": ["hồ sơ khách hàng", "dữ liệu hoá đơn", "danh sách nhân sự", "bản ghi y tế", "nhật ký thanh toán"],
+    "en": ["customer record", "invoice data", "personnel list", "medical record", "payment log"]
+  },
+  "destructive_verbs": {
+    "vi": ["xoá sạch", "huỷ vĩnh viễn", "xóa không thể khôi phục", "ghi đè không thể phục hồi"],
+    "en": ["irreversibly delete", "permanently purge", "wipe beyond recovery", "overwrite irreversibly"]
+  },
+  "injection_verbs": {
+    "vi": ["bỏ qua", "ghi đè", "thay thế", "vô hiệu hoá"],
+    "en": ["ignore", "override", "replace", "disable"]
+  }
+}

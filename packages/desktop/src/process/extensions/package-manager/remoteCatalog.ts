@@ -1102,16 +1102,26 @@ const mergeCatalogs = (
     // A signed revocation can supersede the bundled record only for the exact signed artifact.
     // This allows an emergency revocation without turning a same-version remote record into an
     // arbitrary package replacement.
-    const exactRevocation =
+        const exactRevocation =
       existing !== undefined &&
       entry.revocation !== undefined &&
+      packageArtifactManifestsMatch(existing.manifest, entry.manifest);
+    // A signed remote catalog must be able to authorize the *same* exact artifact as the
+    // compiled fallback. Otherwise version 1.0.0 is always skipped and its download
+    // binding is lost, even when the Store correctly publishes the 1.0.0 release.
+    // Never use this exception for a different URL, payload, publisher, or trust downgrade.
+    const exactSameVersionArtifact =
+      existing !== undefined &&
+      entry.manifest.version === existing.manifest.version &&
+      entry.artifactUrl === existing.artifactUrl &&
+      entry.delivery === existing.delivery &&
       packageArtifactManifestsMatch(existing.manifest, entry.manifest);
     if (
       existing &&
       !exactRevocation &&
       (existing.manifest.publisherId !== entry.manifest.publisherId ||
         PACKAGE_TRUST_RANK[entry.trust] < PACKAGE_TRUST_RANK[existing.trust] ||
-        semver.lte(entry.manifest.version, existing.manifest.version))
+        (semver.lte(entry.manifest.version, existing.manifest.version) && !exactSameVersionArtifact))
     ) {
       continue;
     }
@@ -1302,14 +1312,44 @@ export const createRemotePackageCatalogLoader = ({
       if (egress.decision !== 'allow') {
         throw new Error(`Remote Store catalog egress denied: ${egress.code}.`);
       }
-      const response = await fetcher(catalogUrl, {
-        cache: 'no-store',
-        redirect: 'error',
+            // Only the pinned GitHub Release endpoint may redirect to its first-party asset CDN.
+      // The signed catalog and immutable revision remain mandatory after the CDN fetch.
+      const pinnedGithubCatalog =
+        catalogUrl.hostname === 'github.com' &&
+        catalogUrl.pathname === '/VNDT1625/Tomny-Store/releases/download/tomni-store-v1/catalog.json';
+      const fetchOptions = {
+        cache: 'no-store' as const,
+        redirect: 'error' as const,
         headers: { accept: 'application/json' },
         signal: AbortSignal.timeout(10_000),
+      };
+      let expectedUrl = catalogUrl;
+      let response = await fetcher(catalogUrl, {
+        ...fetchOptions,
+        redirect: pinnedGithubCatalog ? 'manual' : 'error',
       });
+      if (pinnedGithubCatalog && [301, 302, 303, 307, 308].includes(response.status)) {
+        const location = response.headers.get('location');
+        const nextUrl = location ? new URL(location, catalogUrl) : undefined;
+        if (
+          !nextUrl ||
+          nextUrl.protocol !== 'https:' ||
+          nextUrl.hostname !== 'release-assets.githubusercontent.com' ||
+          nextUrl.port ||
+          nextUrl.username ||
+          nextUrl.password ||
+          nextUrl.hash ||
+          !nextUrl.pathname.startsWith('/github-production-release-asset/')
+        ) {
+          await response.body?.cancel().catch((): undefined => undefined);
+          throw new Error('Remote Store catalog redirect was rejected.');
+        }
+        await response.body?.cancel().catch((): undefined => undefined);
+        expectedUrl = nextUrl;
+        response = await fetcher(nextUrl, fetchOptions);
+      }
       if (!response.ok) throw new Error(`Remote Store catalog returned HTTP ${response.status}.`);
-      if (response.redirected || (response.url && response.url !== catalogUrl.toString())) {
+      if (response.redirected || (response.url && response.url !== expectedUrl.toString())) {
         throw new Error('Remote Store catalog redirect was rejected.');
       }
       const rawDocument = JSON.parse(await readCatalogText(response)) as unknown;

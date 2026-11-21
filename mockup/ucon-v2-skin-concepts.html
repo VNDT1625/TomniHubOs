@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>UCON / SILHOUETTE LAB — Visual Concepts v2</title>
+<style>
+:root {color-scheme:dark;--bg:#0c0e13;--card:#171a22;--card2:#1d202a;--line:#303541;--white:#f6f5f1;--muted:#999da9;--blue:#6e9bec;--text:#f6f5f1;--highlight:#b1b8c5}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:13px}
+button,textarea,select{font:inherit}button{cursor:pointer}button:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #9ebefa;outline-offset:3px}
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(circle at 50% -38%,#46557531,transparent 54%),radial-gradient(circle at 95% 40%,#53617f0b,transparent 35%)}
+.masthead{max-width:1560px;margin:auto;padding:28px 35px 20px;display:flex;align-items:start;justify-content:space-between;gap:28px;border-bottom:1px solid #282d38}
+.kicker{font-size:10px;font-weight:750;letter-spacing:.24em;color:#acb6c6;display:flex;align-items:center;gap:10px}
+.kicker:before{content:"";width:20px;height:1px;background:#c5d1e0}
+h1{margin:11px 0 5px;font-size:clamp(28px,4vw,47px);letter-spacing:-.06em;line-height:1.05;font-weight:760}
+h1 em{font-style:normal;color:#8397bb;font-weight:410}.masthead p{max-width:790px;color:#a9acb8;line-height:1.7;font-size:13px;margin:10px 0 0}
+.mast-right{text-align:right;min-width:160px}.stamp{display:inline-block;border:1px solid #485065;border-radius:999px;padding:7px 12px;font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#d0d3dc}.stamp + p{font-size:11px}
+main{max-width:1560px;margin:auto;padding:24px 35px 55px}
+.controlbar{display:flex;justify-content:space-between;flex-wrap:wrap;gap:15px;align-items:center;margin-bottom:17px}
+.controlbar__group{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.control-label{color:#8e929e;font-size:10px;letter-spacing:.11em;text-transform:uppercase;font-weight:700;margin-right:4px}
+.segmented{display:inline-flex;border:1px solid #38404f;border-radius:10px;padding:3px;background:#161920;gap:2px}
+.segmented button{background:none;border:0;color:#a5aab6;border-radius:7px;padding:7px 12px;font-size:11px;font-weight:650}
+.segmented button[aria-pressed=true]{background:#f4f4f0;color:#181a20;box-shadow:0 1px 9px #ffffff19}
+.check{display:flex;align-items:center;gap:7px;border:1px solid #383d4a;padding:8px 11px;border-radius:9px;cursor:pointer;color:#c6c8d0;font-size:11px}
+.check input{accent-color:#c0d5ff}.tip{font-size:11px;color:#a3a8b5}
+.workbench{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(330px,.9fr);gap:19px;align-items:start}
+.section-title{font-weight:760;letter-spacing:.12em;color:#9ea5b5;font-size:10px;text-transform:uppercase;display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 0 13px}
+.section-title span{font-weight:500;letter-spacing:0;color:#8c929f;text-transform:none}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.skin-card{position:relative;display:flex;flex-direction:column;min-width:0;overflow:hidden;border:1px solid #383c49;border-radius:17px;color:inherit;background:linear-gradient(155deg,#20242d,#17191f 77%);text-align:left;min-height:330px;padding:0;transition:border-color .15s,transform .15s,box-shadow .15s}
+.skin-card:hover{border-color:#7b8599;transform:translateY(-2px)}.skin-card.selected{border-color:#dadde6;box-shadow:0 0 0 1px #d8dde76e,0 16px 40px #0004}
+.card-art{width:100%;height:259px;display:flex;justify-content:center;align-items:center;overflow:hidden;position:relative;background:radial-gradient(ellipse at 50% 68%,#3a405122,transparent 65%)}
+.card-art:after{content:"";position:absolute;bottom:13px;left:14%;width:72%;height:1px;background:linear-gradient(90deg,transparent,#aeb4bd28,transparent)}
+.card-art svg{width:100%;height:100%;max-width:320px;overflow:visible;filter:drop-shadow(0 10px 14px #0005)}
+.card-meta{border-top:1px solid #353945;min-height:70px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.card-meta strong{display:block;font-size:15px;letter-spacing:-.02em}.card-meta small{display:block;color:#9fa5b4;margin-top:4px;font-size:10px}
+.identity-mark{width:7px;height:25px;flex:none;border-radius:2px;background:var(--brand);opacity:.85}
+.card-number{position:absolute;top:13px;left:14px;font-size:10px;letter-spacing:.14em;color:#9a9eac;font-weight:700}
+.card-status{position:absolute;top:11px;right:13px;font-size:10px;color:#b8bdc8;letter-spacing:.02em}
+.card-status[data-decision=approve]{color:#b0deb9}.card-status[data-decision=revise]{color:#f2c199}
+.inspector{position:sticky;top:12px;padding:18px;background:linear-gradient(155deg,#222630,#171a21 75%);border:1px solid #444854;border-radius:17px;min-width:0}
+.inspector-head{display:flex;gap:12px;align-items:start;justify-content:space-between}
+.inspector-title h2{margin:0;font-size:29px;letter-spacing:-.055em;line-height:1.1}.inspector-title p{margin:7px 0 0;color:#aeb2bc;font-size:11px;line-height:1.5}
+.pill{border:1px solid #585c68;border-radius:30px;padding:5px 10px;color:#bcc3d0;font-weight:650;font-size:10px;white-space:nowrap}
+.hero{margin:16px 0 14px;position:relative;height:345px;border:1px solid #333845;border-radius:13px;background:radial-gradient(ellipse at 50% 44%,#46526925,transparent 62%),linear-gradient(180deg,#141821,#101218);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.hero:after{content:"";position:absolute;inset:13px;border:1px solid #ffffff0a;pointer-events:none;border-radius:8px}
+.hero svg{width:100%;height:100%;max-width:400px}
+.hero-top{position:absolute;top:15px;left:15px;color:#9ca4b2;font-size:10px;letter-spacing:.13em;z-index:2}
+.hero-bottom{position:absolute;bottom:13px;left:15px;right:15px;display:flex;justify-content:space-between;align-items:end;pointer-events:none;z-index:2;color:#9299a7;font-size:10px}
+.inspector-details{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;margin:0 0 13px}.sample-mini{display:flex;align-items:center;gap:7px;border:1px solid #444955;border-radius:10px;background:#161922;padding:4px 10px 4px 2px}.sample-mini svg{height:57px;width:57px}.sample-mini span{font-size:10px;color:#aab1be;line-height:1.35}
+.detail-label{font-size:10px;letter-spacing:.1em;color:#a4acba;text-transform:uppercase;font-weight:750;margin-bottom:5px}.detail-txt{font-size:12px;color:#f0f0ee;line-height:1.5}.muted{color:#aeb3c2;font-size:12px;line-height:1.65}
+.inspector textarea{width:100%;resize:vertical;min-height:70px;background:#11141b;border:1px solid #424754;color:#eceef0;border-radius:9px;padding:10px;line-height:1.45}
+.formhead{margin:13px 0 6px;color:#c2c7d0;font-weight:650;font-size:11px}
+.actionbar{display:flex;flex-wrap:wrap;gap:8px;margin:13px 0 0}
+.actionbar button{border:1px solid #464e5e;background:#282d38;color:#d8dce5;border-radius:9px;padding:9px 11px;font-size:11px;font-weight:650}
+.actionbar button.primary{background:#f2f2ed;border-color:#f2f2ed;color:#17191d}
+.actionbar button[aria-pressed=true]{border-color:#bccfbd;background:#26352b;color:#d8ebda}
+.feedback{margin-top:11px;border-top:1px solid #353a47;padding-top:10px;font-size:11px;min-height:27px;color:#a8afbb}
+.baseline{margin-top:29px;padding:17px 18px 20px;border:1px solid #333a45;border-radius:15px;background:#14171e}
+.baseline-head{display:flex;justify-content:space-between;align-items:center;gap:15px;margin-bottom:12px}
+.baseline-head p{color:#aeb3c0;line-height:1.55;font-size:11px;margin:6px 0 0}
+.silhouette-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:9px}
+.sil-card{border:1px solid #353946;border-radius:11px;background:#1d2028;text-align:center;overflow:hidden;padding:7px 3px 10px}
+.sil-card svg{width:100%;height:147px}.sil-card b{font-size:11px;font-weight:680}.sil-card small{display:block;color:#8e93a0;margin-top:3px;font-size:9px}
+.footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:18px;color:#8e97a6;font-size:10px;line-height:1.7}
+.footer b{color:#b8bfcc}
+.only-shapes .brand-mark,.only-shapes .activity-face,.only-shapes .engravings{opacity:0!important}.only-shapes .brand-halo{opacity:.4}
+.only-shapes .bot-identity .finish-accent{fill:#a5a8ad!important;stroke:#a5a8ad!important}
+.only-shapes .finish-accent{fill:#a5a8ad!important;stroke:#a5a8ad!important}
+.only-shapes .line-accent{stroke:#a5a8ad!important}
+.only-shapes .brand-mark{display:none}
+.reduce-motion .orbit-motion{animation:none!important}
+.orbit-motion{transform-origin:180px 173px;animation:slowOrb 24s linear infinite}@keyframes slowOrb{to{transform:rotate(360deg)}}
+.silhouette-canvas .bot-identity path,.silhouette-canvas .bot-identity circle,.silhouette-canvas .bot-identity rect,.silhouette-canvas .bot-identity ellipse{fill:#b7bdc8!important;stroke:#d0d4dc!important;stroke-width:2!important;opacity:1!important}
+.silhouette-canvas .brand-mark,.silhouette-canvas .activity-face,.silhouette-canvas .engravings{display:none!important}
+.silhouette-canvas .brand-halo,.silhouette-canvas .orbit-motion{display:none!important}
+@media(prefers-reduced-motion:reduce){.orbit-motion{animation:none}.skin-card{transition:none}}
+@media(max-width:1250px){.workbench{grid-template-columns:minmax(0,1.35fr) minmax(315px,.88fr)}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:860px){.masthead{padding:22px 18px}.mast-right{display:none}main{padding:18px}.workbench{grid-template-columns:1fr}.inspector{position:static}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.silhouette-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:620px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.skin-card{min-height:270px}.card-art{height:205px}.masthead p{font-size:12px}.hero{height:305px}.controlbar{gap:12px}.inspector{padding:13px}}
+@media(max-width:380px){.grid{grid-template-columns:1fr}.card-art{height:260px}}
+</style>
+</head>
+<body>
+<header class="masthead">
+<div><div class="kicker">TOMNY / UCON / DESIGN EXPERIMENT 02</div><h1>Silhouette <em>Lab.</em></h1>
+<p>6 concept được vẽ lại <strong>từ đầu</strong> để duyệt trước khi đụng vào app. Mỗi bot có cấu trúc đầu, vai, tai, thân và bộ khung phía sau riêng. Vỏ đen–trắng là chủ đạo, màu thương hiệu chỉ là điểm nhấn; màu trạng thái nằm ở mắt.</p></div>
+<div class="mast-right"><span class="stamp">Design review · chưa tích hợp</span><p>Offline HTML / SVG vector<br>Không sửa runtime UCON</p></div>
+</header>
+<main>
+<div class="controlbar">
+<div class="controlbar__group"><span class="control-label">Trạng thái</span><div class="segmented" role="group" aria-label="Trạng thái UCON" id="states"><button data-state="idle" aria-pressed="true">Idle</button><button data-state="working" aria-pressed="false">Working</button><button data-state="needs_input" aria-pressed="false">Input</button><button data-state="error" aria-pressed="false">Error</button><button data-state="sleep" aria-pressed="false">Sleep</button></div></div>
+<div class="controlbar__group"><label class="check"><input type="checkbox" id="onlyShapes"> Chỉ xem silhouette</label><label class="check"><input type="checkbox" id="hideMotion"> Tắt chuyển động</label></div>
+</div>
+<div class="workbench">
+<section><h2 class="section-title">01 / Sáu nhân vật <span>Chọn một bot để xem phóng lớn →</span></h2><div class="grid" id="gallery"></div></section>
+<aside class="inspector" aria-label="Chi tiết nhân vật">
+<div class="inspector-head"><div class="inspector-title"><h2 id="currentName">Tomny</h2><p id="currentFamily">Galaxy / Core commander</p></div><span class="pill">ART STUDY / V2</span></div>
+<div class="hero"><span class="hero-top">CHARACTER STUDY / 01</span><div id="heroArt" style="width:100%;height:100%"></div><div class="hero-bottom"><span id="heroTag">TOMNY</span><span>VECTOR · 360 × 380</span></div></div>
+<div class="inspector-details"><div><div class="detail-label">Định danh bằng hình dáng</div><div class="detail-txt" id="shapeNotes"></div></div><div class="sample-mini"><div id="miniArt"></div><span>MINI<br>48 px</span></div></div>
+<div class="detail-label">Chất liệu / màu / biểu tượng</div><div class="muted" id="identityNotes"></div>
+<div class="formhead">Ghi chú cần sửa cho skin này</div><textarea id="reviewNotes" placeholder="Ví dụ: đổi hình đầu, giảm màu cam, tăng kích thước logo..."></textarea>
+<div class="actionbar"><button type="button" class="primary" data-choose="approve" id="approve">✓ Duyệt skin này</button><button type="button" data-choose="revise" id="revise">↺ Cần sửa tiếp</button><button type="button" id="copyReview">Sao chép nhận xét</button><button type="button" id="savePng">Lưu PNG</button></div>
+<div class="feedback" id="decisionInfo">Chưa đánh giá. Nhận xét được giữ trong trình duyệt này.</div>
+</aside></div>
+<section class="baseline"><div class="baseline-head"><div><h2 class="section-title" style="margin:0">02 / Thử nghiệm: bỏ mắt, logo và màu</h2><p>Nếu sáu hình bên dưới vẫn không đủ khác nhau khi bỏ toàn bộ điểm nhận diện, ta phải sửa form trước khi đưa vào app.</p></div><span class="stamp">Silhouette test</span></div><div class="silhouette-grid" id="shapeWall"></div></section>
+<div class="footer"><span><b>Nguyên tắc khóa:</b> Tomny dùng logo Tomny Agentic thực từ mã nguồn; các CLI khác giữ biểu tượng riêng. Không có "vòng xoáy ở ngực" của Tomny.</span><span>Concept only · Không thay file UCON app · Không tự commit</span></div>
+</main>
+<script>
+'use strict';
+function gradients(id,accent){
+return `<defs>
+<linearGradient id="metal-${id}" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fafafa"/><stop offset=".22" stop-color="#cfd3d7"/><stop offset=".53" stop-color="#89939e"/><stop offset=".78" stop-color="#e9ebea"/><stop offset="1" stop-color="#646d79"/></linearGradient>
+<linearGradient id="ivory-${id}" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fffefa"/><stop offset=".58" stop-color="#e0ded5"/><stop offset="1" stop-color="#9399a1"/></linearGradient>
+<linearGradient id="onyx-${id}" x1="0" y1="0" x2="0.9" y2="1"><stop stop-color="#353c48"/><stop offset=".24" stop-color="#10141e"/><stop offset=".7" stop-color="#0d1017"/><stop offset="1" stop-color="#333947"/></linearGradient>
+<linearGradient id="glass-${id}" x1="0" y1="0" x2=".2" y2="1"><stop stop-color="#4c5a6d"/><stop offset=".12" stop-color="#1b222f"/><stop offset=".56" stop-color="#0b111b"/><stop offset="1" stop-color="#141c28"/></linearGradient>
+<linearGradient id="accent-${id}" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${accent}" stop-opacity=".95"/><stop offset="1" stop-color="${accent}" stop-opacity=".31"/></linearGradient>
+<linearGradient id="tomnyOfficial-${id}" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#C43CFF"/><stop offset=".5" stop-color="#7B3CFF"/><stop offset="1" stop-color="#155CFF"/></linearGradient>
+<radialGradient id="aura-${id}"><stop stop-color="${accent}" stop-opacity=".16"/><stop offset=".4" stop-color="${accent}" stop-opacity=".04"/><stop offset="1" stop-color="${accent}" stop-opacity="0"/></radialGradient>
+<filter id="shade-${id}" x="-40%" y="-40%" width="180%" height="190%"><feGaussianBlur stdDeviation="12"/></filter>
+</defs>`
+}
+
+function atmosphere(id,accent){
+return `<circle cx="180" cy="184" r="173" fill="url(#aura-${id})" class="brand-halo"/>
+<g opacity=".27" fill="#dce1e9"><circle cx="67" cy="55" r="1.5"/><circle cx="294" cy="82" r="1.1"/><circle cx="315" cy="234" r="1.7"/><circle cx="51" cy="245" r="1.3"/><circle cx="240" cy="38" r=".8"/><circle cx="105" cy="341" r="1"/></g>
+<ellipse cx="180" cy="343" rx="88" ry="9" fill="#000" opacity=".48" filter="url(#shade-${id})"/>
+<path d="M86 351H274" stroke="#555e6e" stroke-opacity=".25" stroke-width="1"/>`
+}
+
+function circle(x,y,r,fill,stroke='none',w=1){return `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${w}"/>`}
+
+function markTomny(id){
+return `<g class="brand-mark" transform="translate(153 267) scale(.092)" fill="none" stroke="url(#tomnyOfficial-${id})" stroke-linejoin="round" stroke-linecap="square">
+<path d="M154 58H358L420 120V292L374 338L336 426H176L138 338L92 292V120L154 58Z" stroke-width="30"/>
+<path d="M62 174H92V314H62C46 314 34 302 34 286V202C34 186 46 174 62 174Z" fill="url(#tomnyOfficial-${id})" stroke="none"/>
+<path d="M450 174H420V314H450C466 314 478 302 478 286V202C478 186 466 174 450 174Z" fill="url(#tomnyOfficial-${id})" stroke="none"/>
+<path d="M178 134H334M256 134V184" stroke-width="26"/>
+<circle cx="256" cy="226" r="34" stroke-width="22"/>
+<path d="M150 242V342L204 394V300L256 346L308 300V394L362 342V242L256 334L150 242Z" stroke-width="28"/>
+<path d="M256 346V430" stroke-width="28"/></g>`
+}
+
+function markClaude(x,y,s=1){
+return `<g class="brand-mark" transform="translate(${x} ${y}) scale(${s})" stroke="#C77355" stroke-width="4" stroke-linecap="round" fill="none">
+<path d="M0-17V-6M0 6V17M-17 0H-6M6 0H17M-13-13L-5-5M5 5L13 13M-13 13L-5 5M5-5L13-13"/><path d="M-3 1L-9 8" stroke-width="2.3"/></g>`
+}
+
+function markCodex(x,y){
+return `<g class="brand-mark" transform="translate(${x} ${y})" stroke="#e6ebf2" stroke-width="2.6" fill="none" stroke-linejoin="round">
+<path d="M-4-18L11-12L14-1L5 12L-10 12L-17 1L-10-13Z"/><path d="M-4-18L-3-7L7-1L14-1M-17 1L-5 2L5 12M11-12L3-7L-5 2L-10 12"/></g>`
+}
+
+function markGemini(x,y,s=1){
+return `<path class="brand-mark" transform="translate(${x} ${y}) scale(${s})" d="M0-24C3-6 6-3 24 0C6 3 3 6 0 24C-3 6-6 3-24 0C-6-3-3-6 0-24Z" fill="#c0b7ff" stroke="#f1eaff" stroke-width="1.5"/>`
+}
+
+function markDeepSeek(x,y){
+return `<g class="brand-mark" transform="translate(${x} ${y})"><path d="M-17 0Q-10-14 10-8Q18-10 19-21L23-13Q31-9 25 3Q22 17 4 18Q-10 18-17 7Z" fill="#79b5ff"/><circle cx="11" cy="-2" r="2" fill="#0b1a2d"/><path d="M-15 7Q-2 9 6 14" stroke="#d6eaff" fill="none" stroke-width="2"/></g>`
+}
+
+function markGrok(x,y){
+return `<g class="brand-mark" transform="translate(${x} ${y})" stroke="#f3f4f5" stroke-width="4" stroke-linecap="square" fill="none"><path d="M-17-15L14 16"/><path d="M-15 15A21 21 0 0 0 16-14"/><path d="M-16-11L-11-16"/></g>`
+}
+
+function gaze(kind,state,x,y,s,color){
+ const off= state==='sleep';
+ const block=`<g class="activity-face" transform="translate(${x} ${y}) scale(${s})" stroke="${color}" fill="none" stroke-linecap="round" stroke-linejoin="round">`;
+ if(off) return block+`<path d="M-31 0H-11 M11 0H31" stroke-width="2.6" opacity=".6"/></g>`;
+ if(state==='error') return block+`<path d="M-29-8L-10 8M-10-8L-29 8M11-8L29 8M29-8L11 8" stroke-width="3.2"/></g>`;
+ if(state==='needs_input') return block+`<path d="M-23-14V3M-23 11V12M19-14V3M19 11V12" stroke-width="3.4"/></g>`;
+ if(state==='working') return block+`<path d="M-32-8L-43 0L-32 8M-14-10L-20 12M11-7H32M11 0H28M11 7H20" stroke-width="2.7"/></g>`;
+ const forms={
+ tomny:`<path d="M-32-4Q-23-12-14-4M14-4Q23-12 32-4" stroke-width="3.1"/><circle cx="-23" cy="11" r="2" fill="${color}" stroke="none"/><circle cx="23" cy="11" r="2" fill="${color}" stroke="none"/>`,
+ claude:`<path d="M-33 0Q-25-8-17 0M17 0Q25-8 33 0" stroke-width="3.5"/>`,
+ codex:`<path d="M-32 0H-8M8 0H32" stroke-width="4.5"/>`,
+ gemini:`<path d="M-27-3L-18-9L-9-3M9-3L18-9L27-3" stroke-width="2.7"/><path d="M0-11V11" stroke-width="1.4" opacity=".6"/>`,
+ deepseek:`<path d="M-30-3Q-20-9-10-3M10-3Q20-9 30-3" stroke-width="2.9"/><path d="M-12 13H12" stroke-width="1.3" opacity=".5"/>`,
+ grok:`<path d="M-34-5L-15 3M15 3L34-5" stroke-width="4.5"/>`
+ }
+ return block+(forms[kind]||forms.tomny)+`</g>`;
+}
+
+function drawTomny(id,state,col){
+return `<g class="bot-identity">
+<!-- Rear system: two opposing curved communicator arcs, not a spiral chest -->
+<path d="M109 93C86 94 64 118 60 145C57 160 60 171 64 181" fill="none" stroke="url(#metal-${id})" stroke-width="13" stroke-linecap="round"/>
+<path d="M117 76C74 68 40 97 35 142" fill="none" stroke="#85909d" stroke-width="3" opacity=".55"/>
+<path d="M72 176C61 174 52 171 47 162" stroke="url(#accent-${id})" stroke-width="5" fill="none" stroke-linecap="round" class="line-accent"/>
+<path d="M248 84C288 110 302 152 295 194C291 220 278 243 267 261" fill="none" stroke="url(#metal-${id})" stroke-width="13" stroke-linecap="round"/>
+<path d="M270 268Q255 278 243 269" stroke="#e8e9ed" stroke-width="9" fill="none" stroke-linecap="round"/>
+<path d="M279 247C293 224 301 201 305 174" stroke="#8c83ce" stroke-width="2" fill="none" class="line-accent" opacity=".9"/>
+<circle cx="240" cy="271" r="8" fill="#f7f7f5" stroke="#272d39" stroke-width="3"/>
+<!-- Open orbital star field, behind the head -->
+<g opacity=".45" stroke="#b8becb" fill="none" class="orbit-motion">
+<path d="M112 66Q206 26 279 102" stroke-dasharray="3 10" stroke-width="1.8"/>
+<path d="M58 225Q130 327 260 298" stroke-width="1.4" stroke-dasharray="2 7"/>
+</g>
+<circle cx="102" cy="89" r="4" fill="#dddde7"/><circle cx="290" cy="108" r="3" fill="#9b90d5" class="finish-accent"/>
+<!-- Heavy command collar and distinctive broad cape shoulders -->
+<path d="M138 228Q100 229 77 257L48 309Q44 325 59 332L111 334L125 320L238 320L248 334L298 330Q309 320 303 308L270 257Q251 235 224 228Z" fill="url(#metal-${id})" stroke="#f5f6f4" stroke-width="2.2"/>
+<path d="M114 239L80 263L61 302L105 306L133 281Z" fill="#101520" stroke="#5e6979" stroke-width="2"/>
+<path d="M247 238L281 264L298 301L254 305L226 280Z" fill="#101520" stroke="#5e6979" stroke-width="2"/>
+<path d="M120 243L166 261L196 261L242 242L255 327H105Z" fill="url(#onyx-${id})" stroke="#aab0b8" stroke-width="2.6"/>
+<path d="M131 249L175 277L223 250" fill="none" stroke="#e8e9ee" stroke-width="5.5"/>
+<path d="M124 310H239" stroke="#566074" stroke-width="2"/><path d="M160 326H201" stroke="#d4d7da" opacity=".5"/>
+<!-- Octagonal helmet, thinner than the former round mascot -->
+<path d="M130 95H224L258 124L267 194L246 229L212 251H145L108 228L90 192L99 126Z" fill="url(#metal-${id})" stroke="#f0f0ed" stroke-width="3.2" stroke-linejoin="round"/>
+<path d="M139 106H216L246 130L253 186L230 216L206 233H152L127 218L106 185L112 132Z" fill="url(#onyx-${id})" stroke="#697486" stroke-width="3"/>
+<path d="M125 127H235L241 181L217 210H143L118 181Z" fill="url(#glass-${id})" stroke="#aeb6c1" stroke-opacity=".55" stroke-width="1.8"/>
+<path d="M120 137Q180 110 239 137" fill="none" stroke="#f4f5ef" stroke-width="1.6" opacity=".48"/>
+<path d="M134 104H222" stroke="#fefefa" stroke-width="6" stroke-linecap="round"/>
+<path d="M108 167L92 160M253 166L267 160" stroke="#e6e8e8" stroke-width="5"/>
+${gaze('tomny',state,180,173,.87,col)}
+<!-- Logo from the real Tomny Agentic icon's original vector, not another company's logo -->
+<path d="M144 263L180 248L215 263L220 310L180 326L140 309Z" fill="#141922" stroke="#aeb9cd" stroke-width="2"/>
+${markTomny(id)}
+<path d="M167 317H193" stroke="#8994a6" stroke-width="1.3" opacity=".75"/>
+</g>`;
+}
+
+function drawClaude(id,state,col){
+return `<g class="bot-identity">
+<!-- Soft radial page/petal mantle -->
+<path d="M133 92Q113 57 83 75Q65 97 74 139L88 165L61 200Q40 225 63 248L105 238Z" fill="#d8d2c8" stroke="#f5ece4" stroke-width="2.5"/>
+<path d="M227 92Q247 57 277 75Q295 97 286 139L272 165L299 200Q320 225 297 248L255 238Z" fill="#c8c7c6" stroke="#f6f2ed" stroke-width="2.5"/>
+<path d="M85 94Q80 140 105 176M275 94Q280 140 255 176" fill="none" stroke="#C77355" stroke-width="3" opacity=".8" class="line-accent"/>
+<!-- Organic robe, very different from Tomny hard shoulders -->
+<path d="M115 226Q86 230 61 273Q43 305 56 321Q91 349 137 332L220 332Q269 348 302 321Q315 306 298 273Q278 233 242 225Z" fill="url(#ivory-${id})" stroke="#fdf8f0" stroke-width="3"/>
+<path d="M109 242Q91 261 77 306L98 325Q120 327 135 302L146 268Z" fill="#C77355" stroke="#f5c4a3" stroke-width="1.5" class="finish-accent"/>
+<path d="M250 242Q268 261 283 306L261 325Q242 327 226 302L214 268Z" fill="#C77355" stroke="#f5c4a3" stroke-width="1.5" class="finish-accent"/>
+<path d="M129 247L156 275L180 284L206 273L234 246L221 332H139Z" fill="#1f222b" stroke="#a9a5a4" stroke-width="2"/>
+<path d="M138 253Q180 305 220 253" stroke="#f7f5ef" stroke-width="4" fill="none"/>
+<!-- Oversized hood and soft human-facing oval visor -->
+<path d="M121 104Q135 72 180 70Q229 70 243 104Q260 100 271 125Q274 150 257 162L258 192Q257 233 227 248Q185 265 132 247Q103 225 102 190L102 161Q85 153 89 126Q94 105 121 104Z" fill="url(#ivory-${id})" stroke="#fffaf3" stroke-width="3"/>
+<path d="M124 110Q144 88 180 90Q222 90 239 110" fill="none" stroke="#C77355" stroke-width="5" opacity=".7" class="line-accent"/>
+<path d="M123 126Q180 104 239 126L241 190Q235 219 213 228L148 228Q124 220 118 189Z" fill="url(#glass-${id})" stroke="#d0c8c1" stroke-width="2.8"/>
+<path d="M125 134Q178 116 236 136" stroke="#f4eadf" fill="none" stroke-width="2" opacity=".45"/>
+<path d="M112 179L99 184M248 179L261 184" stroke="#f5f0e8" stroke-width="7" stroke-linecap="round"/>
+${gaze('claude',state,180,168,.91,col)}
+<path d="M166 204Q180 211 195 204" stroke="#e3a58c" stroke-width="2" fill="none" opacity=".8"/>
+<!-- Emblem is Claude's radiating spark on the robe -->
+<path d="M155 282Q180 268 205 282L206 310Q181 321 154 310Z" fill="#24252a" stroke="#f8ddd0" stroke-width="2"/>
+${markClaude(180,295,.85)}
+<path d="M70 313L95 325M290 313L265 325" stroke="#f2f0e9" stroke-width="4" stroke-linecap="round"/>
+</g>`;
+}
+
+function drawCodex(id,state,col){
+return `<g class="bot-identity">
+<!-- Technical exoskeleton behind square helmet -->
+<path d="M86 106L66 107L66 232L93 254" fill="none" stroke="#9ca7b4" stroke-width="13" stroke-linejoin="bevel"/>
+<path d="M274 106L294 107L294 232L267 254" fill="none" stroke="#9ca7b4" stroke-width="13" stroke-linejoin="bevel"/>
+<path d="M59 142H88M272 142H301M59 211H88M272 211H301" stroke="#f9faf8" stroke-width="4"/>
+<path d="M90 90L116 70H243L268 90" stroke="#e5ebf2" stroke-width="5" fill="none"/>
+<path d="M60 167L92 167M268 167L301 167" stroke="#8b98a9" stroke-width="2" stroke-dasharray="3 3"/>
+<!-- Wide angular industrial pauldrons -->
+<path d="M123 239L84 229L49 256L35 298L45 326L101 326L127 302Z" fill="url(#metal-${id})" stroke="#f8f9f8" stroke-width="2.8"/>
+<path d="M237 239L276 229L311 256L325 298L315 326L259 326L233 302Z" fill="url(#metal-${id})" stroke="#f8f9f8" stroke-width="2.8"/>
+<path d="M72 260L105 253L103 296L51 304Z" fill="url(#onyx-${id})" stroke="#8996a7" stroke-width="2"/>
+<path d="M288 260L255 253L257 296L309 304Z" fill="url(#onyx-${id})" stroke="#8996a7" stroke-width="2"/>
+<path d="M73 283H97M267 283H287" stroke="#d7dde4" stroke-width="3"/>
+<!-- Center reactor is an industrial plaque, not a ring -->
+<path d="M126 233L154 250H209L235 233L263 317L236 339H124L96 317Z" fill="url(#onyx-${id})" stroke="#e5ebf3" stroke-width="3"/>
+<path d="M138 264H223L231 319H130Z" fill="#1f2734" stroke="#8895a5" stroke-width="2"/>
+<path d="M149 327H211" stroke="#f0f3f3" stroke-width="5"/>
+<!-- Strong trapezoid squared helmet with armor rails -->
+<path d="M112 100L131 87H231L248 100L267 121L263 206L233 233H126L97 207L93 121Z" fill="url(#metal-${id})" stroke="#eff1f0" stroke-width="3" stroke-linejoin="bevel"/>
+<path d="M115 118L131 104H229L245 118V192L228 214H132L115 192Z" fill="url(#onyx-${id})" stroke="#68788b" stroke-width="3"/>
+<path d="M118 133H242V188L228 204H132L118 188Z" fill="url(#glass-${id})" stroke="#d1dae6" stroke-width="1.5"/>
+<path d="M120 128H240" stroke="#f4f6f5" stroke-width="4.3"/>
+<path d="M95 157H116M245 157H267" stroke="#e1e7ed" stroke-width="5"/>
+<path d="M126 215L146 228H213L231 215" stroke="#f1f3f1" stroke-width="5" fill="none"/>
+${gaze('codex',state,180,167,.92,col)}
+<g class="engravings"><path d="M141 109V128M219 109V128M112 182H125M235 182H248" stroke="#8c9cac" stroke-width="1.5"/></g>
+${markCodex(180,289)}
+<path d="M145 317H168M192 317H215" stroke="#9ca9b6" stroke-width="2"/>
+</g>`;
+}
+
+function drawGemini(id,state,col){
+return `<g class="bot-identity">
+<!-- Floating prism wings, asymmetry is prohibited for Gemini -->
+<path d="M116 134L67 75L85 160L53 221L99 205L125 164Z" fill="url(#metal-${id})" stroke="#f8f7f3" stroke-width="3"/>
+<path d="M244 134L293 75L275 160L307 221L261 205L235 164Z" fill="url(#metal-${id})" stroke="#f8f7f3" stroke-width="3"/>
+<path d="M88 113L104 160L76 194M272 113L256 160L284 194" fill="none" stroke="#a2a1e9" stroke-width="3" class="line-accent"/>
+<path d="M180 53L195 70L180 89L165 70Z" fill="#eeeefc" stroke="#aca9ed" stroke-width="2"/>
+<path d="M180 54V88M164 70H196" stroke="#6e72af" stroke-width="1.5" opacity=".55"/>
+<!-- angular translucent crystalline lower structure -->
+<path d="M121 230L75 257L101 329L180 350L259 329L285 257L239 230Z" fill="url(#metal-${id})" stroke="#f6f8f8" stroke-width="2.6"/>
+<path d="M121 231L90 265L116 306L144 277Z" fill="#1c2436" stroke="#9da8c1" stroke-width="2"/>
+<path d="M239 231L270 265L244 306L216 277Z" fill="#1c2436" stroke="#9da8c1" stroke-width="2"/>
+<path d="M146 247L180 268L214 247L239 324L180 342L121 324Z" fill="url(#glass-${id})" stroke="#e2e7ed" stroke-width="3"/>
+<path d="M120 324L180 344L240 324" fill="none" stroke="#9f9bec" stroke-width="2" class="line-accent"/>
+<!-- towering faceted diamond crown, unlike any rounded head -->
+<path d="M180 78L239 111L265 181L232 234L180 262L128 234L95 181L121 111Z" fill="url(#ivory-${id})" stroke="#fafbfc" stroke-width="3"/>
+<path d="M180 87L221 116L246 179L220 218L180 240L140 218L114 179L139 116Z" fill="url(#glass-${id})" stroke="#bfc9d8" stroke-width="2.5"/>
+<path d="M180 87V110M139 116L180 132L221 116M114 179L180 201L246 179" fill="none" stroke="#878cb1" stroke-width="1.5" opacity=".8"/>
+<path d="M96 180L124 201L138 231M264 180L236 201L222 231" fill="none" stroke="#f3f4f5" stroke-width="5"/>
+<path d="M143 110H217" stroke="#e7e9f2" stroke-width="4" stroke-linecap="round"/>
+${gaze('gemini',state,180,167,.77,col)}
+<!-- Exact broad Gemini four-point silhouette, deliberately floating on the breastplate -->
+<path d="M154 278H206L218 323L180 337L142 323Z" fill="#1a1e29" stroke="#f0f0f3" stroke-width="1.6"/>
+${markGemini(180,301,.8)}
+<path d="M95 243L74 254M265 243L286 254" stroke="#c1b8ff" stroke-width="2" class="line-accent"/>
+</g>`;
+}
+
+function drawDeepSeek(id,state,col){
+return `<g class="bot-identity">
+<!-- Deep sea sonar / whale fin: upper fins create a horizontal fluid silhouette -->
+<path d="M115 124Q90 82 65 82Q88 126 72 183L112 187Z" fill="url(#metal-${id})" stroke="#e6f1fc" stroke-width="2.8"/>
+<path d="M242 119Q263 72 299 80Q270 130 289 181L245 188Z" fill="url(#metal-${id})" stroke="#e6f1fc" stroke-width="2.8"/>
+<path d="M71 109L92 160M286 108L267 157" stroke="#83b5f1" stroke-width="3" fill="none" class="line-accent"/>
+<!-- sonar pod attached to one fin, not a ring around every agent -->
+<circle cx="288" cy="177" r="27" fill="#182438" stroke="#a4b8c9" stroke-width="2.5"/>
+<path d="M284 159A19 19 0 0 1 306 176M276 187A18 18 0 0 0 291 195" stroke="#7db1f8" stroke-width="2" fill="none" opacity=".75"/>
+<circle cx="289" cy="177" r="5" fill="#9dc4ff" class="finish-accent"/>
+<!-- aerodynamic lower body, narrow waist -->
+<path d="M138 232Q102 236 77 274L62 298L89 324L136 311L155 341H221L230 311L270 324L298 298L283 272Q252 235 222 232Z" fill="url(#metal-${id})" stroke="#edf3fa" stroke-width="3"/>
+<path d="M118 252L92 279L79 297L99 314L137 291" fill="#101925" stroke="#9eacc0" stroke-width="2"/>
+<path d="M242 252L268 279L281 297L261 314L223 291" fill="#101925" stroke="#9eacc0" stroke-width="2"/>
+<path d="M139 241H222L236 313L216 335H156L124 313Z" fill="url(#glass-${id})" stroke="#dfeefa" stroke-width="2.3"/>
+<path d="M143 256H217L229 309L213 323H153L133 309Z" fill="url(#onyx-${id})" stroke="#607c9a" stroke-width="1.7"/>
+<!-- sleek flattened helmet with whale-like bridge and jaw -->
+<path d="M114 113Q180 78 246 113L269 136L259 207Q240 244 207 251H150Q113 237 101 207L91 141Z" fill="url(#metal-${id})" stroke="#f7f9f8" stroke-width="3"/>
+<path d="M118 129Q180 112 242 129L248 187Q242 218 212 234H148Q118 216 112 187Z" fill="url(#glass-${id})" stroke="#9cb2c9" stroke-width="2.4"/>
+<path d="M120 123Q180 99 241 122" stroke="#d7e8ff" stroke-width="5" fill="none" stroke-linecap="round"/>
+<path d="M99 156L79 173L101 185M261 156L281 173L260 185" fill="#122034" stroke="#d7e5ed" stroke-width="2.5"/>
+<path d="M123 193Q180 218 237 193" stroke="#8faece" stroke-width="1.6" opacity=".6" fill="none"/>
+${gaze('deepseek',state,180,167,.93,col)}
+<!-- whale mark at center of an integrated scanner badge -->
+<path d="M153 269Q179 258 207 269L215 307Q181 326 146 307Z" fill="#131e30" stroke="#aac5eb" stroke-width="2"/>
+${markDeepSeek(180,291)}
+<path d="M176 247L184 247M139 329H221" stroke="#9bbcf0" stroke-width="2" class="line-accent"/>
+</g>`;
+}
+
+function drawGrok(id,state,col){
+return `<g class="bot-identity">
+<!-- Oblique cross-blade spine, asymmetrical and deliberately dangerous-looking -->
+<path d="M109 93L60 45L45 62L98 131" fill="url(#metal-${id})" stroke="#f7f7f5" stroke-width="3"/>
+<path d="M235 96L297 47L315 71L252 151" fill="url(#metal-${id})" stroke="#f7f7f5" stroke-width="3"/>
+<path d="M54 55L98 111M305 63L263 114" stroke="#d8d9de" stroke-width="2" opacity=".7"/>
+<path d="M286 178L316 195L290 215" fill="#171a22" stroke="#f2f2f2" stroke-width="2.6"/>
+<path d="M80 194L57 224L85 233" fill="#171a22" stroke="#f2f2f2" stroke-width="2.6"/>
+<!-- Asymmetrical shoulders unlike the symmetrical Codex exosuit -->
+<path d="M143 240L97 213L47 259L31 326L119 326L155 293Z" fill="url(#ivory-${id})" stroke="#f9f9f4" stroke-width="2.7"/>
+<path d="M223 235L270 229L323 290L298 328L251 333L220 297Z" fill="url(#metal-${id})" stroke="#f4f6f5" stroke-width="2.6"/>
+<path d="M68 272L112 249L131 281L95 318L48 318Z" fill="#0a101b" stroke="#b9c1cc" stroke-width="2.2"/>
+<path d="M256 243L303 294L286 319L239 281Z" fill="#11131d" stroke="#a8b0bd" stroke-width="2"/>
+<path d="M128 243L184 255L226 238L253 329L221 346H131L103 329Z" fill="url(#onyx-${id})" stroke="#e9e9ea" stroke-width="3"/>
+<path d="M142 263L210 251L234 320L181 338L127 318Z" fill="#151924" stroke="#6a7485" stroke-width="2.2"/>
+<!-- tapered blade-shaped shell / angled upper brow -->
+<path d="M91 128L145 87L236 97L269 123L262 187L237 233L180 249L127 227L99 189Z" fill="url(#metal-${id})" stroke="#fafbfa" stroke-width="3"/>
+<path d="M108 137L153 108L226 114L250 136L242 186L222 211L176 228L142 210L116 185Z" fill="url(#glass-${id})" stroke="#aeb9c9" stroke-width="2"/>
+<path d="M109 135L155 103L224 109L253 133" fill="none" stroke="#f5f6f5" stroke-width="5"/>
+<path d="M115 190L128 207L160 227M246 188L232 210L202 228" stroke="#edf0f2" stroke-width="5" fill="none"/>
+<path d="M155 108L145 124M229 114L239 130" stroke="#a7b1c0" stroke-width="1.5"/>
+<!-- eye slashes stay minimal; the silhouette itself should do the identifying -->
+${gaze('grok',state,178,169,.83,col)}
+<path d="M166 207L208 197" stroke="#a4adb9" stroke-width="2" opacity=".55"/>
+<path d="M151 272L206 263L222 311L178 327L137 308Z" fill="#05080e" stroke="#e4e6e9" stroke-width="2"/>
+${markGrok(180,294)}
+<path d="M100 321H129M229 324L248 319" stroke="#f6f6f4" stroke-width="3"/>
+</g>`;
+}
+
+(function boot(){
+  const DATA=[
+    {id:'tomny',name:'Tomny',tag:'GALAXY / HUB',kind:'Orbit Command',brand:'#968fc9',accent:'Bạc / tím thiên hà rất nhẹ',shape:'Đầu mũ đa giác dạng trạm điều phối; hai cung trái trên — phải dưới tạo ngôn ngữ hút sóng / micro. Vai rộng như áo choàng chỉ huy.',identity:'Vỏ gốm trắng ngà, mặt kính đen và khung titan. Phía ngực là **logo Tomny Agentic đúng mã nguồn**, không có vòng xoáy.'},
+    {id:'claude',name:'Claude Code',tag:'REASON / WARMTH',kind:'The Scholar',brand:'#D97757',accent:'Cam đất Claude · #D97757',shape:'Hood tròn mềm, vành đầu lớn, hai tà vai rủ như áo choàng. Không dùng tai nghe cơ khí tròn.',identity:'Kem, ivory, graphite và hai dải cam đất. Biểu tượng tia sao Claude được đặt trên phù hiệu riêng; mắt mang cảm xúc nhẹ.'},
+    {id:'codex',name:'Codex CLI',tag:'ENGINEERING / RIGOR',kind:'The Architect',brand:'#dce4ef',accent:'Bạc trắng / graphite',shape:'Đầu giáp chữ nhật–trapezoid, thanh ray hai bên và đôi vai góc cạnh như exosuit, hình học máy móc dứt khoát.',identity:'Monochrome kim loại công nghiệp. Phù hiệu nút liên kết dạng hình học lấy cảm hứng OpenAI/Codex, không đổi theo model.'},
+    {id:'gemini',name:'Gemini CLI',tag:'SYMMETRY / PRISM',kind:'The Prism',brand:'#9789e9',accent:'Tím–xanh pastel Gemini (nhấn)',shape:'Đầu tinh thể kim cương dựng đứng, hai cánh lăng kính đối xứng, thân chữ V nhọn; ngôi sao bốn tia nổi bật.',identity:'Trắng ngọc, kính đen, góc cắt sắc. Tím–xanh giới hạn ở các khía pha lê và dấu sao.'},
+    {id:'deepseek',name:'DeepSeek TUI',tag:'EXPLORATION / DEPTH',kind:'The Diver',brand:'#619bea',accent:'Xanh đại dương / DeepSeek (nhấn)',shape:'Mũ thấp thuôn như cá voi, hai vây lưng quét lên, sonar lệch bên phải và thân thuôn, khác hẳn Codex vuông.',identity:'Trắng bạc, navy, các rãnh sonar. Phù hiệu cá voi DeepSeek, mắt thể hiện công việc nhưng không phải logo.'},
+    {id:'grok',name:'Grok',tag:'EDGE / CONTRAST',kind:'The Rebel',brand:'#e9ebef',accent:'Trắng bạc trên nền đen',shape:'Mũ giáp bất đối xứng với sống chéo hai phía, mặt nạ hình nêm, vai trái lớn và vai phải dốc; tổng thể mang trục X.',identity:'Đen trắng tương phản mạnh, gần như không neon. Phù hiệu X/Grok được diễn giải bằng nét vector, không dùng nhãn chữ làm nhận dạng.'},
+  ];
+  const COLORS={sleep:'#89919d',idle:'#38ca85',working:'#428eff',needs_input:'#ffaf42',error:'#f05264'};
+  const DRAW={tomny:drawTomny,claude:drawClaude,codex:drawCodex,gemini:drawGemini,deepseek:drawDeepSeek,grok:drawGrok};
+  let selected='tomny',state='idle',seq=0;
+  let saved={};
+  try{const parsed=JSON.parse(localStorage.getItem('ucon-v2-visual-approvals')||'{}'); if(parsed&&typeof parsed==='object')saved=parsed;}catch{}
+  const $=name=>document.getElementById(name);
+  const active=()=>DATA.find(x=>x.id===selected)||DATA[0];
+  const persist=()=>{try{localStorage.setItem('ucon-v2-visual-approvals',JSON.stringify(saved))}catch{}};
+  const esc = s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  function picture(bot,mode='card'){
+    const uid='u'+(++seq);
+    const c=COLORS[state];
+    const solid=mode==='solid';
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 380" role="img" aria-label="'+esc(bot.name)+' — '+esc(mode==='solid'?'chỉ silhouette':state)+'" '+(solid?'class="silhouette-canvas" ':'')+'style="--status:'+c+';--brand:'+bot.brand+'">'
+      +gradients(uid,bot.brand)+atmosphere(uid,bot.brand)+DRAW[bot.id](uid,solid?'idle':state,c)+'</svg>';
+  }
+  function updateGallery(){
+    $('gallery').innerHTML=DATA.map((bot,i)=>{
+      const item=saved[bot.id]||{};
+      const badge=item.decision==='approve'?'✓ Đã duyệt':item.decision==='revise'?'↺ Cần sửa':'01 / CONCEPT';
+      return '<button class="skin-card '+(selected===bot.id?'selected':'')+'" type="button" aria-pressed="'+(selected===bot.id)+'" data-id="'+bot.id+'" style="--brand:'+bot.brand+'">'
+        +'<span class="card-number">0'+(i+1)+' / '+bot.tag+'</span><span class="card-status" data-decision="'+(item.decision||'none')+'">'+badge+'</span>'
+        +'<span class="card-art">'+picture(bot)+'</span>'
+        +'<span class="card-meta"><span><strong>'+esc(bot.name)+'</strong><small>'+esc(bot.kind)+'</small></span><span class="identity-mark"></span></span></button>';
+    }).join('');
+  }
+  function updateShapeWall(){
+    $('shapeWall').innerHTML=DATA.map(bot=>'<div class="sil-card">'+picture(bot,'solid')+'<b>'+esc(bot.name)+'</b><small>'+esc(bot.kind)+'</small></div>').join('');
+  }
+  function updateInspector(){
+    const b=active(),entry=saved[b.id]||{};
+    $('currentName').textContent=b.name;
+    $('currentFamily').textContent=b.tag+'  ·  '+b.kind;
+    $('heroArt').innerHTML=picture(b,'hero');
+    $('miniArt').innerHTML=picture(b,'mini');
+    $('shapeNotes').textContent=b.shape;
+    $('identityNotes').textContent=b.identity.replaceAll('**','')+' · '+b.accent+'.';
+    $('heroTag').textContent=b.tag+' · '+state.toUpperCase();
+    $('reviewNotes').value=entry.notes||'';
+    $('approve').setAttribute('aria-pressed',String(entry.decision==='approve'));
+    $('revise').setAttribute('aria-pressed',String(entry.decision==='revise'));
+    $('decisionInfo').textContent=entry.decision==='approve'
+      ? '✓ Đã đánh dấu duyệt '+b.name+'. Bản này vẫn chỉ ở HTML, chưa cập nhật app.'
+      : entry.decision==='revise' ? '↺ Đã đánh dấu cần sửa '+b.name+'. Ghi chú được lưu trong trình duyệt.' : 'Chưa đánh giá skin '+b.name+'.';
+  }
+  function refresh(){updateGallery();updateInspector();}
+  $('gallery').addEventListener('click',event=>{
+    const btn=event.target.closest('button[data-id]');
+    if(!btn)return;
+    selected=btn.dataset.id;
+    refresh();
+  });
+  $('states').addEventListener('click',event=>{
+    const button=event.target.closest('button[data-state]');
+    if(!button)return;
+    state=button.dataset.state;
+    $('states').querySelectorAll('button').forEach(el=>el.setAttribute('aria-pressed',String(el===button)));
+    refresh();
+  });
+  $('onlyShapes').addEventListener('change',ev=>{document.body.classList.toggle('only-shapes',ev.target.checked)});
+  $('hideMotion').addEventListener('change',ev=>{document.body.classList.toggle('reduce-motion',ev.target.checked)});
+  $('reviewNotes').addEventListener('input',ev=>{
+    const item=saved[selected]||{};
+    saved[selected]={...item,notes:ev.target.value.slice(0,4000)};
+    persist();
+  });
+  document.querySelectorAll('[data-choose]').forEach(btn=>btn.addEventListener('click',()=>{
+    const item=saved[selected]||{};
+    saved[selected]={...item,decision:btn.dataset.choose};
+    persist();refresh();
+  }));
+  $('copyReview').addEventListener('click',async()=>{
+    const rows=['UCON V2 — NHẬN XÉT 6 SKIN','',...DATA.map((b,i)=>{
+      const v=saved[b.id]||{};
+      const verdict=v.decision==='approve'?'ĐÃ DUYỆT':v.decision==='revise'?'CẦN SỬA':'CHƯA DUYỆT';
+      return (i+1)+'. '+b.name+' — '+verdict+(v.notes? '\\n   Ghi chú: '+v.notes.replaceAll('\\n',' '):'');
+    }), '', 'Chỉ review mockup HTML, không phải thay đổi runtime.'];
+    const text=rows.join('\\n');
+    try{
+      await navigator.clipboard.writeText(text);
+      $('decisionInfo').textContent='Đã sao chép toàn bộ nhận xét cho 6 skin.';
+    }catch{
+      const box=$('reviewNotes');box.value=text;box.focus();box.select();$('decisionInfo').textContent='Trình duyệt không cho sao chép trực tiếp từ file; nhận xét đã chọn trong ô để bạn Ctrl+C.';
+    }
+  });
+  $('savePng').addEventListener('click',()=>{
+    const item=active(),html=picture(item,'hero');
+    const blob=new Blob([html],{type:'image/svg+xml;charset=utf-8'});
+    const uri=URL.createObjectURL(blob);
+    const img=new Image();
+    img.onload=()=>{
+      const canvas=document.createElement('canvas');canvas.width=1080;canvas.height=1140;
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='#141820';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,1080,1140);
+      URL.revokeObjectURL(uri);
+      canvas.toBlob(png=>{
+        if(!png)return;
+        const dl=URL.createObjectURL(png),a=document.createElement('a');
+        a.href=dl;a.download='ucon-v2-'+item.id+'-'+state+'.png';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(dl),3000);
+      },'image/png');
+    };
+    img.onerror=()=>{$('decisionInfo').textContent='PNG không xuất được trên trình duyệt này. HTML/SVG vẫn xem bình thường.';URL.revokeObjectURL(uri);};
+    img.src=uri;
+  });
+  updateShapeWall();
+  refresh();
+})();
+</script>
+</body>
+</html>

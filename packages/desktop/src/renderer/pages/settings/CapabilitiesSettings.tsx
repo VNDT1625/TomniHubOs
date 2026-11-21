@@ -12,20 +12,22 @@ import AssistantSettings from './AssistantSettings';
 import SkillsHubSettings from './SkillsHubSettings';
 import HooksPage from '@/renderer/pages/integrations/hooks/HooksPage';
 import PluginsSettingsTab from './ToolsSettings/PluginsSettingsTab';
+import ConnectorsSettingsTab from './ToolsSettings/ConnectorsSettingsTab';
 import SettingsPageWrapper from './components/SettingsPageWrapper';
 
-/** The four Customize tabs, in display order. */
-export type CapabilitiesTab = 'assistants' | 'skills' | 'hooks' | 'plugins';
+/** Customize tabs, in display order. */
+export type CapabilitiesTab = 'assistants' | 'skills' | 'hooks' | 'plugins' | 'connectors';
 
-const CAPABILITIES_TABS: readonly CapabilitiesTab[] = ['assistants', 'skills', 'hooks', 'plugins'];
+const CAPABILITIES_TABS: readonly CapabilitiesTab[] = ['assistants', 'skills', 'hooks', 'plugins', 'connectors'];
 
 /**
- * Old tab keys keep working. The former tools and MCP gateway tabs now live inside Plugin; the gateway section is
- * opened from its legacy key.
+ * Legacy MCP server configuration stays in Plugins' advanced section. App pairing is
+ * separate: the Connectors tab never asks the user to create an MCP server.
  */
 const LEGACY_TAB_REMAP: Readonly<Record<string, CapabilitiesTab>> = {
   tools: 'plugins',
   'mcp-gateway': 'plugins',
+  connections: 'connectors',
 };
 
 /** Resolves a ?tab= value to a current tab, or undefined when it names nothing known. */
@@ -77,6 +79,9 @@ const CapabilitiesSettings: React.FC = () => {
         </Tabs.TabPane>
         <Tabs.TabPane key='plugins' title={t('settings.capabilitiesTab.plugins', { defaultValue: 'Plugins' })}>
           <PluginsSettingsTab openExternal={rawTab === 'mcp-gateway'} />
+        </Tabs.TabPane>
+        <Tabs.TabPane key='connectors' title={t('settings.capabilitiesTab.connectors', { defaultValue: 'Connectors' })}>
+          <ConnectorsSettingsTab />
         </Tabs.TabPane>
       </Tabs>
     </SettingsPageWrapper>

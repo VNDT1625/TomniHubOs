@@ -16,6 +16,7 @@ import { packageClient } from '../packageClient';
 import { PackageSecretsSection } from './PackageSecretsSection';
 import SkillDocumentModal from '@/renderer/components/skills/SkillDocumentModal';
 import { PackageConnectionsSection } from './connections/PackageConnectionsSection';
+import { ConnectorSetupSection } from './connectors/ConnectorSetupSection';
 import styles from './StoreProductDetail.module.css';
 import { requestPackagePermissionUpdateConsent } from './permissionConsent';
 
@@ -53,7 +54,8 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
   const [listing, setListing] = useState<PackageListing>();
   const [loading, setLoading] = useState(true);
   const [viewedSkill, setViewedSkill] = useState<string>();
-  const [busy, setBusy] = useState(false);
+    const [busy, setBusy] = useState(false);
+  const [connectBlenderAfterInstall, setConnectBlenderAfterInstall] = useState(false);
   const [error, setError] = useState<string>();
   const [surfaceAiConsents, setSurfaceAiConsents] = useState<readonly PackageSurfaceAiAccessConsentDisplay[]>([]);
   const [surfaceAiBusyOperation, setSurfaceAiBusyOperation] = useState<string>();
@@ -90,25 +92,59 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
   const runnableModule = useMemo(() => (listing ? getFirstRunnablePackageModule(listing) : undefined), [listing]);
   const requiresPayment = Boolean(listing?.offer?.active && listing.offer.price.amountMinor > 0);
 
-  const installOrUpdate = async (): Promise<void> => {
-    if (!listing) return;
+    const installOrUpdate = async (autoEnable = false): Promise<boolean> => {
+    if (!listing) return false;
     setBusy(true);
     setError(undefined);
     try {
       const id = listing.manifest.id;
+      const redownload = listing.state === 'needs-download';
       const permissionConsentId = await requestPackagePermissionUpdateConsent(id, t);
-      if (permissionConsentId === null) return;
-      setListing(
-        permissionConsentId ? await packageClient.install(id, permissionConsentId) : await packageClient.install(id)
-      );
+            if (permissionConsentId === null) return false;
+      const installedListing = permissionConsentId
+        ? await packageClient.install(id, permissionConsentId)
+        : await packageClient.install(id);
+      setListing(installedListing);
       notifyPackagesChanged();
+      // Design 4.7.1: a manual re-download enables the package after a successful install. Enable runs admission in
+      // Main. A failed check leaves the package installed and disabled, and its error is shown by the catch below.
+            if ((redownload || autoEnable) && installedListing.state === 'installed' && !installedListing.enabled) {
+        setListing(await packageClient.enable(id));
+                notifyPackagesChanged();
+      }
+      return installedListing.state === 'installed';
     } catch (operationError) {
       const message = operationError instanceof Error ? operationError.message : String(operationError);
       setError(message);
-      Message.error(message);
+            Message.error(message);
+      return false;
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Only the Store's verified package installer may download Blender support. */
+  const connectBlenderSupport = (): void => {
+    if (listing?.manifest.id !== 'com.tomni.connector.blender') return;
+    Modal.confirm({
+      title: 'Tomny Blender Support',
+      content: (
+        <div data-testid='blender-support-install-confirm'>
+          <p>{i18n.language.startsWith('vi')
+            ? 'Tải và cài gói Tomny Blender Support để kết nối Blender?'
+            : 'Download and install Tomny Blender Support to connect to Blender?'}</p>
+          <p>{i18n.language.startsWith('vi')
+            ? 'Gói chứa 30 tool, add-on Blender và cầu nối cục bộ có xác thực. Cài đặt Blender và quyền MCP được xác nhận riêng.'
+            : 'Includes 30 tools, a Blender add-on and an authenticated local bridge. Blender setup and MCP permissions need separate approval.'}</p>
+          <p>{listing.manifest.publisherId} · {formatPackageSize(listing.manifest.artifact?.sizeBytes, i18n.resolvedLanguage || i18n.language)}</p>
+        </div>
+      ),
+      okText: t('guid.hubHome.storeDetail.install'),
+      cancelText: t('common.cancel'),
+      onOk: async () => {
+        if (await installOrUpdate(true)) setConnectBlenderAfterInstall(true);
+      },
+    });
   };
 
   const removePackage = async (): Promise<void> => {
@@ -150,7 +186,14 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
     if (!listing) return;
     Modal.confirm({
       title: t('guid.hubHome.storeDetail.removeTitle', { name: listing.manifest.name }),
-      content: t('guid.hubHome.storeDetail.removeDescription'),
+      content: (
+        <>
+          <p>{t('guid.hubHome.storeDetail.removeDescription')}</p>
+          <p data-testid='store-product-uninstall-notice'>
+            {t('guid.hubHome.sync.uninstallNotice', { name: listing.manifest.name })}
+          </p>
+        </>
+      ),
       okText: t('common.remove'),
       cancelText: t('common.cancel'),
       okButtonProps: { status: 'danger' },
@@ -294,6 +337,8 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
       ? 'guid.hubHome.storeDetail.incompatible'
       : listing.state === 'quarantined'
         ? 'guid.hubHome.storeDetail.quarantined'
+        : listing.state === 'needs-download'
+          ? 'guid.hubHome.storeDetail.needsDownload'
         : installed
           ? 'guid.hubHome.storeDetail.installed'
           : 'guid.hubHome.storeDetail.available';
@@ -363,6 +408,12 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
                 {t('manager.palette.open')}
               </Button>
             )}
+                        {!installed && manifest.id === 'com.tomni.connector.blender' && (
+              <Button type='primary' long loading={busy} disabled={!listing.compatible || requiresPayment || listing.revoked}
+                onClick={connectBlenderSupport} data-testid='blender-support-connect-download'>
+                Connect Blender
+              </Button>
+            )}
             {(!installed || listing.updateAvailable) && (
               <>
                 <Button
@@ -371,9 +422,15 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
                   loading={busy}
                   disabled={!listing.compatible || requiresPayment}
                   onClick={() => void installOrUpdate()}
-                  data-testid='store-product-installation'
+                  data-testid={listing.state === 'needs-download' ? 'store-product-redownload' : 'store-product-installation'}
                 >
-                  {t(listing.updateAvailable ? 'guid.hubHome.storeDetail.update' : 'guid.hubHome.storeDetail.install')}
+                  {t(
+                    listing.updateAvailable
+                      ? 'guid.hubHome.storeDetail.update'
+                      : listing.state === 'needs-download'
+                        ? 'guid.hubHome.storeDetail.redownload'
+                        : 'guid.hubHome.storeDetail.install'
+                  )}
                 </Button>
                 {requiresPayment && (
                   <span className={styles.paymentNotice} data-testid='store-product-payment-unavailable'>
@@ -504,6 +561,7 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
             onSecrets={() => document.getElementById('store-package-secrets')?.scrollIntoView({ behavior: 'smooth' })}
             onOpenSkill={(skillKey: string) => setViewedSkill(skillKey.split('/').pop() ?? skillKey)}
           />
+                    <ConnectorSetupSection packageId={manifest.id} autoConnect={connectBlenderAfterInstall} />
           {viewedSkill ? (
             <SkillDocumentModal
               name={viewedSkill}

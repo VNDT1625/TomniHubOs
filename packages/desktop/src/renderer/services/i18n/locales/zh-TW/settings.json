@@ -1,4 +1,18 @@
 {
+    "externalImageProvider": {
+    "title": "External CLI image provider (custom)",
+    "description": "Let Tomni CLI delegate image requests to a supervised external CLI and receive the verified image file.",
+    "agent": "CLI agent",
+    "auto": "Automatic (first available CLI)",
+    "unavailable": "unavailable",
+    "return": "Automatically pass the generated image to Tomni CLI",
+    "fallback": "Try a second available CLI when image generation fails",
+    "notice": "Only valid local images inside the active workspace are accepted. External agents must already have image tools and permission to write the image. The legacy Image MCP remains disabled.",
+    "save": "Save image provider",
+    "saved": "Image provider settings saved",
+    "saveFailed": "Could not save image provider settings",
+    "refresh": "Refresh agents"
+  },
   "assistantAgentMd": "agent.md",
   "assistantPluginTitle": "外掛",
   "assistantPluginHint": "此助手在對話中使用的 MCP 伺服器與套件工具。",
@@ -241,6 +255,48 @@
   "cacheDir": "緩存目錄",
   "workDir": "工作目錄",
   "logDir": "日誌目錄",
+  "defaultWorkspace": {
+    "title": "預設工作區",
+    "desc": "未選擇工作區的新對話會從這裡開始。每個對話保留建立時所用的工作區。",
+    "builtin": "內建",
+    "choose": "選擇資料夾",
+    "reset": "重設",
+    "updateFailed": "無法更新預設工作區。",
+    "rememberedMissing": "工作區“{{name}}”已不存在。新對話將改用預設工作區。",
+    "rememberedMissingUnnamed": "最近使用的工作區已不存在。新對話將改用預設工作區。",
+    "configuredMissing": "設定中的預設工作區資料夾不存在。在你選擇其他資料夾之前，新對話將使用內建工作區。"
+  },
+  "blenderData": {
+    "title": "Blender 資料資料夾",
+    "desc": "Blender 代理可以讀寫的資料夾。匯出檔、參考圖、檢查點和算圖都存放在這裡的子資料夾中。此資料夾和目前工作區以外的任何內容，每次都需要你的批准。",
+    "choose": "選擇資料夾",
+    "reset": "還原預設",
+    "source": {
+      "default": "預設",
+      "custom": "自訂",
+      "fallback": "備用"
+    },
+    "notice": {
+      "configuredInvalid": "你選擇的資料夾已無法使用，目前使用預設資料夾。請另選一個資料夾來取代。",
+      "defaultUnavailable": "無法在「文件」下建立預設資料夾，Tomni 正在使用其自身資料中的資料夾。如有需要，請另選資料夾。"
+    },
+    "moved": "「{{path}}」中的檔案沒有被移動或刪除。如需放到新資料夾，請自行複製。",
+    "loadFailed": "無法讀取 Blender 資料資料夾設定。",
+    "error": {
+      "DRIVE_ROOT": "請選擇資料夾，而不是整個磁碟。",
+      "FAILED": "無法更新 Blender 資料資料夾。",
+      "INVALID_PATH": "這不是有效的資料夾路徑。",
+      "LAYOUT_FAILED": "Tomni 無法在該處建立子資料夾。",
+      "NETWORK_PATH": "不允許使用網路資料夾和特殊裝置路徑。",
+      "NOT_A_DIRECTORY": "這是檔案，不是資料夾。",
+      "NOT_ABSOLUTE": "請選擇完整的資料夾路徑，而不是相對路徑。",
+      "NOT_FOUND": "該資料夾不存在。",
+      "NOT_WRITABLE": "Tomni 無法寫入該資料夾。",
+      "PROTECTED_LOCATION": "該資料夾是系統、Tomni、Blender 或帳戶資料夾，或包含這類資料夾。請另選一個。",
+      "TOO_LONG": "路徑太長，請選擇較短的路徑。",
+      "UNRESOLVABLE": "Tomni 無法安全地讀取該資料夾。"
+    }
+  },
   "dirNotConfigured": "尚未設定目錄",
   "cacheClean": "Cache Cleanup",
   "clean": "Clean",
@@ -499,6 +555,7 @@
       "workspace": "來自專案 .claude/settings.json 的鉤子。在你允許該工作區並逐一核准之前保持關閉。"
     },
     "sourceEmpty": "這裡沒有鉤子。",
+    "unknownPluginGroup": "外掛鉤子（未識別外掛）",
     "status": {
       "ready": "已開啟",
       "needs-approval": "需要核准",
@@ -644,6 +701,28 @@
     }
   },
   "capabilitiesTab": {
+    "connectorsEnabled": "Enabled (pairing not rechecked)",
+    "connectorsNeedsSetup": "Setup required",
+    "connectorsAvailable": "Ready to connect",
+    "connectorsReconnect": "Reconnect",
+    "connectorsConnect": "Connect",
+    "connectorsManage": "Manage",
+    "connectorsNotPublished": "Tomny Blender Support is not available in the signed Store catalog yet. This app cannot install it automatically.",
+    "connectorsNotTrusted": "This connector package is not trusted, compatible, or has been revoked.",
+    "connectorsDisabled": "Could not enable the Blender support package. Review its permissions in the Store.",
+    "connectorsInstallTitle": "Connect Blender",
+    "connectorsInstallDescription": "Tomny will install verified Blender support (30 tools) from the Store. Setup of the Blender add-on and local access needs your approval.",
+    "connectorsPublisher": "Publisher: {{publisher}}",
+    "connectorsInstallContinue": "Install and continue",
+    "connectorsActionFailed": "Connection failed: {{code}}",
+    "connectorsGrantTitle": "Allow Blender tools",
+    "connectorsGrantHint": "Review the signed connector actions below. Approving allows Tomny to use Blender tools; further write and destructive operations still need their own permission.",
+    "connectors": "連接器",
+    "connectorsDescription": "將已安裝的應用程式和服務連接至 Tomny。授權與配對由桌面應用程式處理。",
+    "connectorsEmpty": "尚未安裝連接器套件。連接 Blender 前請安裝 Tomny Blender Support。",
+    "connectorsOpenStore": "瀏覽商店",
+    "connectorsUnavailable": "無法載入桌面連接器。請在 Tomny 桌面應用程式中開啟此頁面。",
+    "connectorsCount": "{{count}} 個連接",
 
     "assistants": "助理",
     "hooks": "Hook",
@@ -682,6 +761,19 @@
     "hubEmptyCustom": "你還沒有自訂 MCP 伺服器，請在下方新增。",
     "hubCustomHint": "你自己新增的 MCP 伺服器。屬於外掛的伺服器會顯示在「已安裝」中。",
     "hubAutoStartCaption": "Tomny 開啟時會重新啟用，前提是授權仍然有效。",
+    "needsDownloadAction": "從商店重新下載",
+    "needsDownloadBadge": "需要重新下載",
+    "needsDownloadReason": "此裝置上缺少該外掛的檔案。",
+    
+"quarantinedBadge": "已隔離",
+    "quarantinedHint": "Tomny 已停止此外掛，因為其檔案與簽署內容不再一致。移除即可清除損壞的副本。",
+    "quarantineReasonPayload": "外掛內容在簽署後被修改。",
+    "quarantineReasonRevoked": "商店已撤銷此外掛。",
+    "quarantineReasonFailed": "上次安裝未完成。",
+    "quarantineReasonCore": "核心外掛需先修復才能執行。",
+    "quarantineReasonGeneric": "外掛目前無法執行。",
+    "quarantineRemove": "移除",
+
     "hubDetails": "詳情",
     "hubCollapse": "收合",
     "hubEnableAria": "開啟或關閉 {{name}}",
@@ -893,6 +985,7 @@
   "imageGenUnsupportedTooltip": "gpt-image-* / dall-e-* / Imagen / FLUX 等模型使用不同 API，暫不支援。",
   "imageGenerationGuide": "圖像模型配置指南",
   "noAvailable": "暫無可用圖像模型，請先配置。",
+  "externalMcpDuplicateDomain": "此網域已被本裝置上的「{{name}}」使用。共用同一網域的連線可能會衝突。",
   "mcpSettings": "MCP 工具配置",
   "mcpServerList": "MCP 伺服器",
   "mcpStatus": "狀態",

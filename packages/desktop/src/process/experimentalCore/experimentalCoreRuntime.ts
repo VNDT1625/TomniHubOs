@@ -19,6 +19,8 @@ import type {
   SurfaceResolutionRequest,
 } from '@process/agentRuntime/surfaceRegistry';
 import { buildSurfaceHarnessPrompt } from '@process/agentRuntime/surfaceRegistry/harnesses';
+import { buildWorkflowFirstTurnHint } from './workflowFirstTurnHint';
+import { createPreActionDecisionGate } from './preActionDecisionGate';
 import { toolNameAllowed } from '@process/toolselect/builtinToolCatalog';
 import { AgentMeshService, type AgentMessageKind } from '@process/agentRuntime/agentMesh';
 import {
@@ -70,6 +72,7 @@ import {
   type TomnySessionActionHistorySource,
 } from './adapters';
 import { detectCoreTargets } from './coreRegistry';
+import { getConnectorToolGate } from '@process/connectors/gate';
 import type { CliCommandDiscovery } from '@/common/chat/slash/types';
 import type {
   ExperimentalCoreModel,
@@ -242,9 +245,12 @@ const SECRET_CONTEXT_CAPABILITY_ID = 'core.secret-context';
 const SECRET_CONTEXT_SERVER_NAME = 'tomny-secret-context';
 /** Capabilities every Core session can use, whatever the conversation grants. A binding missing here is dropped when a surface resolves. */
 export const BUILTIN_AVAILABLE_CAPABILITIES = [
+  'core.desktop-control',
     'core.skill-workflow',
   'core.tool-workflow',
   'core.workspace-read',
+  // Fixed-origin, keyless research; it exposes no arbitrary URL fetch or browser control.
+  'core.public-search',
   // Read-only, redacted notification digest ("what did I miss"); no connector settings or secrets.
   'core.notification-hub',
   SECRET_CONTEXT_CAPABILITY_ID,
@@ -371,7 +377,10 @@ const secretContextPolicyFor = (
 });
 
 const requiresFreshOrchestrationApproval = (tool: string): boolean =>
-  tool === 'orchestration.create.team' || tool === 'orchestration.create.company';
+  tool === 'orchestration.create.team' ||
+  tool === 'orchestration.create.company' ||
+  // A connector tool that runs code or deletes data is asked every time and its answer never becomes a grant.
+  getConnectorToolGate()?.neverRemember(tool) === true;
 
 /**
  * Tool-name patterns for MCP servers the user picked for this conversation. The CLI exposes an MCP tool as
@@ -740,7 +749,7 @@ export class ExperimentalCoreRuntime {
     return targets;
   }
 
-  public async listModels(targetId: string, workspace: string): Promise<ExperimentalCoreModel[]> {
+    public async listModels(targetId: string, workspace: string, forceRefresh = false): Promise<ExperimentalCoreModel[]> {
     if (this.targets.length === 0) this.targets = await this.deps.detectTargets();
     if (targetId === EXPERIMENTAL_COMPANY_TARGET_ID) {
       requireWorkspace(workspace);
@@ -750,7 +759,7 @@ export class ExperimentalCoreRuntime {
     if (!target?.available) return [];
     const adapter = this.deps.adapters.find((candidate) => candidate.protocol === target.protocol);
     if (!adapter) return [];
-    return this.modelsFor(target, adapter, requireWorkspace(workspace));
+        return this.modelsFor(target, adapter, requireWorkspace(workspace), forceRefresh);
   }
 
     /** Resolve advertised CLI commands via the installed provider adapter, never via a model prompt. */
@@ -1239,8 +1248,9 @@ export class ExperimentalCoreRuntime {
 
   private async modelsFor(
     target: DetectedCoreTarget,
-    adapter: CoreAdapter,
-    workspace = ''
+        adapter: CoreAdapter,
+    workspace = '',
+    forceRefresh = false
   ): Promise<ExperimentalCoreModel[]> {
     const cacheKey = JSON.stringify([target.id, workspace]);
     const cached = this.modelCatalog.get(cacheKey) ?? [];
@@ -1248,7 +1258,7 @@ export class ExperimentalCoreRuntime {
     try {
       const timeoutMs = Math.max(1, this.deps.modelDiscoveryTimeoutMs ?? MODEL_DISCOVERY_TIMEOUT_MS);
       const models = await Promise.race([
-        adapter.listModels(target, workspace || undefined),
+                adapter.listModels(target, workspace || undefined, forceRefresh),
         new Promise<ExperimentalCoreModel[]>((resolve) => {
           timer = setTimeout(() => resolve(cached), timeoutMs);
         }),
@@ -1375,8 +1385,31 @@ export class ExperimentalCoreRuntime {
         type: 'notice',
         text: `A hook blocked ${sanitizeHookText(tool, 80)}: ${reason}`,
       });
+    const connectorGate = getConnectorToolGate();
+    const announceConnectorDeny = (tool: string, reason: string): void =>
+      this.push({
+        requestId,
+        sessionId,
+        targetId,
+        type: 'notice',
+        text: `Connector policy blocked ${sanitizeHookText(tool, 80)}: ${sanitizeHookText(reason, 240)}`,
+      });
     const requestPermission: CoreRunInput['requestPermission'] = async (request) => {
       let forceFresh = request.forceFresh === true;
+      let shown = request;
+      // Connector tools (docs/platform/connectors-design.md C4). The native adapter is checked in `preToolUse` below, so
+      // here only the adapters that learn about a tool through a permission request are checked.
+      if (connectorGate && !native) {
+        const connector = await connectorGate.evaluate({ requestId, tool: request.tool, input: request.detail });
+        if (connector.action === 'deny') {
+          announceConnectorDeny(request.tool, connector.reason);
+          return false;
+        }
+        if (connector.action === 'ask') {
+          forceFresh = true;
+          shown = { ...request, detail: connector.detail };
+        }
+      }
       if (state && !native) {
         const verdict = await dispatchPreToolUse(state.turn, {
           tool: request.tool,
@@ -1388,14 +1421,34 @@ export class ExperimentalCoreRuntime {
         }
         if (verdict.action === 'ask') forceFresh = true;
       }
-      return this.requestPermission(requestId, sessionId, targetId, request, identityFor(request.tool), forceFresh);
+      const approved = await this.requestPermission(
+        requestId,
+        sessionId,
+        targetId,
+        shown,
+        identityFor(request.tool),
+        forceFresh
+      );
+      connectorGate?.recordAnswer(requestId, request.tool, approved);
+      return approved;
     };
-    if (!state || !native) return { requestPermission };
+    if (!native || (!state && !connectorGate)) return { requestPermission };
     return {
       requestPermission,
       preToolUse: async (call) => {
-        const verdict = await dispatchPreToolUse(state.turn, call);
+        // The connector gate runs first and is not skippable by a hook: a hook can add a refusal, never remove one.
+        const connector = connectorGate
+          ? await connectorGate.evaluate({ requestId, tool: call.tool, input: call.input })
+          : ({ action: 'none' } as const);
+        if (connector.action === 'deny') {
+          announceConnectorDeny(call.tool, connector.reason);
+          return { action: 'deny' as const, reason: connector.reason };
+        }
+        const verdict = state ? await dispatchPreToolUse(state.turn, call) : ({ action: 'none' } as const);
         if (verdict.action === 'deny') announceDeny(call.tool, verdict.reason);
+        if (verdict.action !== 'deny' && connector.action === 'ask') {
+          return { action: 'ask' as const, reason: connector.reason, detail: connector.detail };
+        }
         return verdict;
       },
     };
@@ -1895,7 +1948,8 @@ export class ExperimentalCoreRuntime {
       });
       lease = await Promise.race([requested, gaveUp])
         .catch((err): undefined => {
-          console.warn('[TomnyCore] Resource lease bypassed or timed out:', err);
+          // Expected under load: the lease wait is capped at 1.5 s and the run continues without a lease.
+          console.info('[TomnyCore] Resource lease not granted within 1.5 s; continuing without a lease.', err instanceof Error ? err.name : '');
           return undefined;
         })
         .finally(() => {
@@ -2044,6 +2098,13 @@ export class ExperimentalCoreRuntime {
         Boolean(this.deps.resolveCapabilityHosts) &&
         mcpServerNames.includes('tomny-workflow') &&
         toolNameAllowed('workflow_run', toolCatalog.patterns);
+                  const preActionGate = enableWorkflow && !isCompany && !contextIdentity.nativeCliCommand && adapter.protocol === 'tomny-json-stream'
+        ? createPreActionDecisionGate(normalizedPrompt, {
+            workflow: true,
+            glob: toolNameAllowed('tomny_glob', toolCatalog.patterns),
+            read: toolNameAllowed('tomny_read', toolCatalog.patterns),
+          })
+        : undefined;
       const ordinaryServerNames = mcpServerNames.filter((name) => name !== 'tomny-workflow');
       const requestedServerNames = allowAttachedFileTools
         ? [...ordinaryServerNames, 'tomny-attached-file-tools']
@@ -2079,10 +2140,9 @@ export class ExperimentalCoreRuntime {
           patterns: toolCatalog.patterns,
                     signal,
           coordinator: getResourceCoordinator(),
-          resultStore: workflowSession.store,
+                    resultStore: workflowSession.store,
           mailbox: workflowSession.mailbox,
-
-                              onStep: async (event) => {
+          onStep: async (event) => {
             // Live workflow diagnostics never trigger another Agent/model turn.
             const raw = event.output === undefined ? '' : typeof event.output === 'string' ? event.output : JSON.stringify(event.output) ?? '';
             this.push({
@@ -2100,7 +2160,8 @@ export class ExperimentalCoreRuntime {
             const state = this.hookStates.get(requestId);
             if (!state || event.phase === 'running') return;
                         try {
-              await dispatchPostToolUse(state.turn, {
+              // Fire-and-forget: a post-tool hook never delays the next model step (it fails open internally).
+              void dispatchPostToolUse(state.turn, {
                 tool: event.tool,
                 outcome: event.phase === 'success' ? 'success' : 'error',
                 text: typeof event.output === 'string' ? event.output.slice(0, 4_000) : JSON.stringify(event.output)?.slice(0, 4_000) ?? '',
@@ -2228,6 +2289,8 @@ export class ExperimentalCoreRuntime {
           ...(contextIdentity.conversationId ? { conversationId: contextIdentity.conversationId } : {}),
         };
         this.hookStates.set(requestId, { turn: hookTurn, calls: new Map() });
+        // The conversation id is Main-derived (never renderer text); a run with none cannot use a script tool.
+        getConnectorToolGate()?.beginRun(requestId, { conversationId: contextIdentity.conversationId });
         // Say so when the selected agent cannot be blocked by the active PreToolUse hooks (never overstate coverage).
         const coverage = getHookCoverage(adapter.protocol, permissionMode);
         if (coverage.preToolUse !== 'all-tools' && (await hasActivePreToolUseHook(normalizedWorkspace))) {
@@ -2288,6 +2351,19 @@ export class ExperimentalCoreRuntime {
             errorMessage(error)
           );
         }
+      }
+            // Keep the workflow decision close to the user's current task: the generic
+      // system prompt alone was too easy for the model to overlook.
+      if (!isCompany && !contextIdentity.nativeCliCommand && adapter.protocol === 'tomny-json-stream') {
+        const routingHint = buildWorkflowFirstTurnHint(normalizedPrompt, {
+                    workflowAvailable: enableWorkflow,
+          workspace: normalizedWorkspace,
+          globAvailable: toolNameAllowed('tomny_glob', toolCatalog.patterns),
+          readAvailable: toolNameAllowed('tomny_read', toolCatalog.patterns),
+        });
+                        const effectiveHint = routingHint;
+
+        if (effectiveHint) effectivePrompt += '\n\n' + effectiveHint;
       }
       if (isCompany) {
         assistantText = await this.runCompanyInMesh({
@@ -2356,6 +2432,17 @@ export class ExperimentalCoreRuntime {
       } else {
         let candidateResponse = '';
         let firstAdapterEventSeen = false;
+                const normalToolPermission = this.hookedPermission(requestId, sessionId, targetId, adapter, permissionIdentity);
+        const routedPermission = preActionGate
+          ? {
+              ...normalToolPermission,
+              preToolUse: async (call: Parameters<NonNullable<CoreRunInput['preToolUse']>>[0]) => {
+                const routing = preActionGate.check(call.tool, call.input);
+                if (routing.action === 'deny') return routing;
+                return normalToolPermission.preToolUse?.(call) ?? { action: 'none' as const };
+              },
+            }
+          : normalToolPermission;
         const runAdapterTurn = (turnPrompt: string): Promise<void> =>
           this.withAgentLease(
             () =>
@@ -2364,6 +2451,7 @@ export class ExperimentalCoreRuntime {
                 target,
                 persistentSession: (adapter.protocol === 'acp' || adapter.protocol === 'codex-app-server') &&
                   Boolean(contextIdentity.conversationId),
+                conversationId: contextIdentity.conversationId || undefined,
                 prompt: turnPrompt,
                 workspace: normalizedWorkspace,
                 modelKey,
@@ -2390,7 +2478,7 @@ export class ExperimentalCoreRuntime {
                   }
                   this.pushAdapterEvent({ requestId, sessionId, targetId, workspace: normalizedWorkspace, event });
                 },
-                ...this.hookedPermission(requestId, sessionId, targetId, adapter, permissionIdentity),
+                                ...routedPermission,
               }),
             signal
           );
@@ -2534,6 +2622,12 @@ export class ExperimentalCoreRuntime {
         });
       }
     } finally {
+      this.denyPermissionsForRequest(requestId);
+      this.denyOrchestrationProposalsForRequest(requestId);
+      this.active.delete(requestId);
+      this.hookStates.delete(requestId);
+      getConnectorToolGate()?.endRun(requestId);
+      this.runEvents.delete(requestId);
       if (checkpoint && !terminalCheckpointPersisted) {
         if (assistantText && !assistantCheckpointed) {
           checkpoint.messages.push({ role: 'assistant', text: assistantText, timestamp: Date.now() });
@@ -2551,12 +2645,6 @@ export class ExperimentalCoreRuntime {
           console.warn('[TomnyCore] Workflow host cleanup failed:', errorMessage(error))
         );
       }
-      this.denyPermissionsForRequest(requestId);
-      this.denyOrchestrationProposalsForRequest(requestId);
-      this.active.delete(requestId);
-      this.hookStates.delete(requestId);
-
-      this.runEvents.delete(requestId);
     }
   }
 }

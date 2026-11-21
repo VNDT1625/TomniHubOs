@@ -17,6 +17,8 @@ import type { PackageSecretAccess } from '@process/resources/packageSecrets/pack
 import { registerPackageSecretAccessBridge } from '@process/resources/packageSecrets/packageSecretAccessBridge';
 import { countPendingLegacySecrets, importLegacySecrets, type LegacySecretSource } from './legacyImport';
 import { registerScopedSecretsBridge } from './sessionSecretsBridge';
+import { registerSessionPlaceholderBridge } from './sessionPlaceholderBridge';
+import type { SessionTempSecretStore } from '@process/services/security/sessionTempSecrets';
 
 type Options = {
   getWindow: () => BrowserWindow | null;
@@ -32,6 +34,8 @@ type Options = {
   legacySources?: Readonly<Record<string, LegacySecretSource>>;
   /** Requests and grants for a package's use of the person's general app secrets. */
   packageAccess: PackageSecretAccess;
+  /** Read-only lookup of a conversation's chat placeholders. Absent or undefined means none are listed. */
+  placeholderStore?: (conversationId: string) => SessionTempSecretStore | undefined;
 };
 
 const COMPANY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
@@ -199,6 +203,11 @@ export const registerDesktopSecretSets = (options: Options): (() => void) => {
       return { ok: false, error: 'IO_ERROR' };
     }
   });
+  const disposePlaceholders = registerSessionPlaceholderBridge({
+    ipcMain,
+    verifySender: trusted,
+    storeFor: options.placeholderStore ?? (() => undefined),
+  });
   const disposeAccess = registerPackageSecretAccessBridge({
     ipcMain,
     verifySender: trusted,
@@ -212,6 +221,7 @@ export const registerDesktopSecretSets = (options: Options): (() => void) => {
     disposeCompany();
     disposePackage();
     disposeAccess();
+    disposePlaceholders();
     ipcMain.removeHandler(PACKAGE_SECRETS_LEGACY_CHANNEL);
   };
 };

@@ -50,6 +50,7 @@ import {
   parseGoalVerifyCommand,
 } from '@/common/chat/slash/goalCommand';
 import { expandBuild0Command } from '@/common/chat/slash/build0Command';
+import { detectMediaGenerationKind, expandMediaCommand } from '@/common/chat/mediaGeneration';
 import {
   clearGoalMode,
   getGoalMode,
@@ -65,12 +66,16 @@ import { useTeamPermission } from '@/renderer/pages/team/hooks/TeamPermissionCon
 import { withTeamTaskDirective } from '@/renderer/pages/team/taskContext';
 import { allSupportedExts } from '@/renderer/services/FileService';
 import { withResponseLanguageDirective } from '@/renderer/services/i18n/responseLanguage';
+import { pipelineBlockedNotice } from '@/renderer/services/i18n/pipelineBlockedNotice';
+import { SecurityNoticeChip } from '@/renderer/pages/conversation/securityConfirm/SecurityNoticeChip';
+import { useSecurityConfirm } from '@/renderer/pages/conversation/securityConfirm/useSecurityConfirm';
 import { iconColors } from '@/renderer/styles/colors';
 import { emitter, useAddEventListener } from '@/renderer/utils/emitter';
 import { mergeFileSelectionItems } from '@/renderer/utils/file/fileSelection';
 import { buildDisplayMessage, collectSelectedFiles } from '@/renderer/utils/file/messageFiles';
 import { mergeWithCapabilities, type AgentModeOption } from '@/renderer/utils/model/agentModes';
 import AgentSessionDrawer from '@/renderer/components/agent/AgentSessionDrawer';
+import { parsePlanSlash } from '@/common/chat/slash/planCommand';
 import { Button, Message, Tag, Tooltip } from '@arco-design/web-react';
 import { Brain, Lock, MagicHat, Shield, Write } from '@icon-park/react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -134,9 +139,9 @@ const TomnyAgenticSendBox: React.FC<{
   const [currentMode, setCurrentMode] = useState<string | undefined>(session_mode);
   const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<'save' | 'context' | 'secret'>('save');
+  const [drawerTab, setDrawerTab] = useState<'save' | 'context' | 'secret' | 'plan'>('save');
 
-  const openDrawer = useCallback((tab: 'save' | 'context' | 'secret') => {
+  const openDrawer = useCallback((tab: 'save' | 'context' | 'secret' | 'plan') => {
     setDrawerTab(tab);
     setDrawerOpen(true);
   }, []);
@@ -221,6 +226,18 @@ const TomnyAgenticSendBox: React.FC<{
   const setContentRef = useLatestRef(setContent);
   const contentRef = useLatestRef(content);
   const atPathRef = useLatestRef(atPath);
+  // Bumped after each send so the notice chip re-reads the run that just finished.
+  const [noticeVersion, setNoticeVersion] = useState(0);
+  // A held send (accuracy plan AP-16) opens the confirmation dialog. Main sends the held text once a choice arrives.
+  const securityConfirm = useSecurityConfirm({
+    conversationId: conversation_id,
+    onNotice: (key) => Message.warning(t(key)),
+    onResumed: (held) => {
+      if (contentRef.current === held) setContentRef.current('');
+      emitter.emit('chat.history.refresh');
+      setNoticeVersion((version) => version + 1);
+    },
+  });
   const [goalModeActive, setGoalModeActive] = useState<boolean>(() => isGoalModeActive(conversation_id));
   // Re-sync Goal Mode flag when switching conversations.
   useEffect(() => {
@@ -284,7 +301,7 @@ const TomnyAgenticSendBox: React.FC<{
             setGoalModeActive(true);
           }
         }
-        const commandExpansion = goalExpansion ?? expandBuild0Command(input);
+        const commandExpansion = goalExpansion ?? expandBuild0Command(input) ?? expandMediaCommand(input);
         const baseModelMessage = commandExpansion
           ? buildDisplayMessage(commandExpansion, files, workspacePath)
           : displayMessage;
@@ -299,7 +316,12 @@ const TomnyAgenticSendBox: React.FC<{
         // English, so the agent cannot reliably infer the user's language.
         const modelInput = withResponseLanguageDirective(taskBoundMessage, conversation_id);
 
-        setWaitingResponse(true);
+                setWaitingResponse(true);
+        if (detectMediaGenerationKind(input)) {
+          window.dispatchEvent(new CustomEvent('tomni:media-turn', {
+            detail: { conversationId: conversation_id, active: true },
+          }));
+        }
         void checkAndUpdateTitle(conversation_id, input);
         const res = await sendWithOptimisticBubble({
           userMessageId,
@@ -331,15 +353,25 @@ const TomnyAgenticSendBox: React.FC<{
         });
         msg_id = res.msg_id;
         setActiveMsgId(msg_id);
+        setNoticeVersion((version) => version + 1);
         emitter.emit('chat.history.refresh');
         if (files.length > 0) {
           emitter.emit('tomnyagentic.workspace.refresh');
         }
-      } catch (error) {
+            } catch (error) {
         setWaitingResponse(false);
+        window.dispatchEvent(new CustomEvent('tomni:media-turn', {
+          detail: { conversationId: conversation_id, active: false },
+        }));
         setContentRef.current(input);
         if (msg_id && msg_id !== userMessageId) removeMessageByMsgId(msg_id);
-        Message.error({ content: parseError(error) || t('common.unknownError'), duration: 6000 });
+        // A held send opens the confirmation dialog instead of an error. The draft is already back in the box.
+        if (securityConfirm.handleSendError(error, input)) throw error;
+        const blocked = pipelineBlockedNotice(error);
+        Message.error({
+          content: blocked ? t(blocked) : parseError(error) || t('common.unknownError'),
+          duration: blocked ? 8000 : 6000,
+        });
         throw error;
       }
     },
@@ -353,6 +385,7 @@ const TomnyAgenticSendBox: React.FC<{
       removeMessageByMsgId,
       setWaitingResponse,
       workspacePath,
+      securityConfirm.handleSendError,
     ]
   );
 
@@ -362,6 +395,7 @@ const TomnyAgenticSendBox: React.FC<{
     isInteractionLocked: isQueueInteractionLocked,
     hasPendingCommands,
     enqueue,
+    sendNow,
     remove,
     clear,
     reorder,
@@ -439,11 +473,6 @@ const TomnyAgenticSendBox: React.FC<{
       return;
     }
 
-    if (isBusy) {
-      Message.warning(t('messages.conversationInProgress'));
-      return;
-    }
-
     const filesToSend = collectSelectedFiles(uploadFile, atPath);
     clearFiles();
     emitter.emit('tomnyagentic.selected.file.clear');
@@ -459,6 +488,7 @@ const TomnyAgenticSendBox: React.FC<{
       return;
     }
 
+        if (parsePlanSlash(message) !== null) openDrawer('plan');
     await executeCommand({ input: message, files: filesToSend });
   };
 
@@ -705,11 +735,21 @@ const TomnyAgenticSendBox: React.FC<{
       await ipcBridge.conversation.stop.invoke({ conversation_id });
     } catch (error) {
       console.warn('[TomnyAgenticSendBox] stop request failed', error);
-    } finally {
+        } finally {
       resetState();
+      window.dispatchEvent(new CustomEvent('tomni:media-turn', {
+        detail: { conversationId: conversation_id, active: false },
+      }));
       resetActiveExecution('stop');
     }
   };
+
+  const handleSendQueuedCommandNow = useCallback(
+    async (commandId: string): Promise<void> => {
+      await sendNow(commandId, handleStop);
+    },
+    [handleStop, sendNow]
+  );
 
   // Renderer-driven Goal run orchestrator: hard compliance enforcement (status
   // marker gating) + hang recovery (stall watchdog). Active only while Goal Mode
@@ -809,6 +849,7 @@ const TomnyAgenticSendBox: React.FC<{
         onInteractionLock={lockInteraction}
         onInteractionUnlock={unlockInteraction}
         onEdit={handleEditQueuedCommand}
+        onSendNow={(commandId) => void handleSendQueuedCommandNow(commandId)}
         onReorder={reorder}
         onRemove={remove}
         onClear={clear}
@@ -834,6 +875,7 @@ const TomnyAgenticSendBox: React.FC<{
         </div>
       )}
 
+      {conversation_id && <SecurityNoticeChip conversationId={conversation_id} version={noticeVersion} />}
       <SendBox
         data-testid='tomnyagentic-sendbox'
         onMobilePlusClick={isMobile ? () => setIsMobileSheetOpen(true) : undefined}
@@ -865,7 +907,10 @@ const TomnyAgenticSendBox: React.FC<{
           />
         }
         rightTools={
-          <div className='flex items-center gap-6px'>
+                    <div className='flex items-center gap-6px'>
+            <Tooltip content='Plan'>
+              <Button type='text' shape='circle' size='small' icon={<Write theme='outline' size='14' />} onClick={() => openDrawer('plan')} aria-label='Plan' data-testid='open-plan-tab' />
+            </Tooltip>
             <Tooltip content={t('ide.memory.tabs.save', { defaultValue: 'Notes & Memory' })}>
               <Button
                 type='text'
@@ -971,6 +1016,7 @@ const TomnyAgenticSendBox: React.FC<{
         </>
       )}
 
+      {securityConfirm.dialog}
       <AgentSessionDrawer
         visible={drawerOpen}
         onClose={() => setDrawerOpen(false)}

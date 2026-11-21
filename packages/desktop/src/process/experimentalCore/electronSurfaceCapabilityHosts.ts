@@ -128,6 +128,14 @@ export const createElectronSurfaceCapabilityHosts = (
     false,
     false
   );
+    // Per-conversation authenticated host: the Main process owns window consent
+  // and can revoke input with a global emergency shortcut.
+  registry.register('tomny-desktop-control', async (context) => {
+    if (!context?.sessionId) throw new Error('DESKTOP_SCOPE_REQUIRED');
+    const { startDesktopControlMcpHost } = await import('@process/system/desktopAgent/desktopMcpHost');
+    const host = await startDesktopControlMcpHost(context.sessionId, context.workspace);
+    return { name: 'tomny-desktop-control', url: host.url, headers: host.headers, deferred: false };
+  }, false, false);
   registry.register(BUILTIN_BROWSER_CONTROL_NAME, async (context) => {
     const [{ getApplicationMainWindow }, { getBrowserControlDeps }, { startBrowserControlMcpHost }] = await Promise.all([
       import('@process/bridge/applicationBridge'),
@@ -154,6 +162,12 @@ export const createElectronSurfaceCapabilityHosts = (
     );
     return { name: BUILTIN_BROWSER_CONTROL_NAME, url: host.url };
   }, false, false);
+    // Read-only public search host: independent of Browser Control/full-access.
+  registry.register('tomny-public-search', async () => {
+    const { startPublicSearchMcpHost } = await import('@process/resources/builtinMcp/publicSearchMcpHost');
+    const host = await startPublicSearchMcpHost();
+    return { name: 'tomny-public-search', url: host.url, headers: host.headers };
+  });
   registry.register(BUILTIN_OFFICE_EDITOR_NAME, async () => {
     const { startOfficeEditor } = await import('@process/editor/officeEditorMcpWiring');
     const host = await startOfficeEditor();

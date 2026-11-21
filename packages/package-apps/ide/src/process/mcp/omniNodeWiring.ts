@@ -40,6 +40,39 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_MS = 300_000;
 const MAX_BUFFER_BYTES = 4 * 1024 * 1024;
 
+/** Supports *, **, ?, and literal path segments without letting a glob
+ * escape the requested directory. Basename globs match files at any depth.
+ * Returns a matcher rather than a list so traversal can stop at maxResults.
+ */
+const compileNodeIdeGlob = (rawPattern: string): ((relative: string, basename: string) => boolean) => {
+  if (!rawPattern || rawPattern.length > 512) throw new Error('IDE_GLOB_PATTERN_INVALID');
+  const pattern = rawPattern.replace(/\\/g, '/');
+  let expression = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const character = pattern[i];
+    if (character === '*') {
+      if (pattern[i + 1] === '*') {
+        i++;
+        if (pattern[i + 1] === '/') {
+          i++;
+          expression += '(?:[^/]+/)*';
+        } else {
+          expression += '.*';
+        }
+      } else {
+        expression += '[^/]*';
+      }
+    } else if (character === '?') {
+      expression += '[^/]';
+    } else {
+      expression += character!.replace(/[|\\{}()[\]^$+.]/g, '\\$&');
+    }
+  }
+  const re = new RegExp('^' + expression + '$', 'i');
+  const relativePattern = pattern.includes('/');
+  return (relative, basename) => re.test(relativePattern ? relative : basename);
+};
+
 const fsDeps = (rootPath: string): CollectRepoFilesDeps => ({
   listDir: async (dir) => {
     const entries = await fsp.readdir(dir, { withFileTypes: true });
@@ -54,17 +87,51 @@ const fsDeps = (rootPath: string): CollectRepoFilesDeps => ({
 });
 
 export const createNodeIdeMcpService = (): IdeMcpService => ({
-  listDir: async (dir) => {
+  listDir: async (dir, opts) => {
     const trimmed = dir?.trim();
     if (!trimmed) throw new Error('dir is required.');
-    const dirents = await fsp.readdir(trimmed, { withFileTypes: true });
-    const entries = dirents.map((d) => ({
-      name: d.name,
-      fullPath: path.join(trimmed, d.name),
-      isDir: d.isDirectory(),
-    }));
-    entries.sort((a, b) => (a.isDir !== b.isDir ? (a.isDir ? -1 : 1) : a.name.localeCompare(b.name)));
-    return entries;
+    const maxResults = Math.min(2000, Math.max(1, opts?.maxResults ?? 100));
+    const recursive = opts?.recursive ?? Boolean(opts?.glob);
+    const pattern = opts?.glob;
+    // The standalone Omni sidecar must honor the same glob/recursive contract
+    // as the desktop IDE. Previously it silently returned the first directory
+    // level, causing a workflow to read unrelated files.
+    const matcher = pattern ? compileNodeIdeGlob(pattern) : undefined;
+    const skipDirs = new Set([
+      '.git', 'node_modules', 'dist', 'dist-server', 'out', 'build', '.next',
+      'coverage', '.cache', '.turbo', '.mtui', '.tomny',
+    ]);
+    const collected: Awaited<ReturnType<IdeMcpService['listDir']>> = [];
+    const walk = async (folder: string, nested = false): Promise<void> => {
+      if (collected.length >= maxResults) return;
+      let entries: import('node:fs').Dirent[];
+      try {
+        entries = await fsp.readdir(folder, { withFileTypes: true });
+      } catch (error) {
+        if (!nested) throw error;
+        return;
+      }
+      for (const entry of entries) {
+        if (collected.length >= maxResults) break;
+        const fullPath = path.join(folder, entry.name);
+        const rel = path.relative(trimmed, fullPath).replace(/\\/g, '/');
+        const matches = !matcher || matcher(rel, entry.name);
+        if (entry.isDirectory()) {
+                              // A glob lookup is file-oriented; directories must not consume the
+          // capped result budget before a parent tool filters them out.
+          if (!pattern && matches) collected.push({ name: entry.name, fullPath, isDir: true });
+          if (recursive && !skipDirs.has(entry.name)) await walk(fullPath, true);
+        } else if (matches) {
+          collected.push({ name: entry.name, fullPath, isDir: false });
+        }
+      }
+    };
+    await walk(trimmed);
+    if (!recursive && !pattern) {
+      collected.sort((a, b) =>
+        a.isDir !== b.isDir ? (a.isDir ? -1 : 1) : a.name.localeCompare(b.name));
+    }
+    return collected;
   },
 
   readFile: async (filePath, opts) => {

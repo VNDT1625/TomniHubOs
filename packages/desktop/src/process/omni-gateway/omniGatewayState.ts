@@ -1,120 +1,158 @@
 /**
- * @license
- * Copyright 2025 Tomny (github.com/VNDT1625/OmniAgent)
- * SPDX-License-Identifier: Apache-2.0
+  * Session identity and bounded tool history for the local Omni Gateway.
+ * Arguments/results are held only as screened, clipped previews; raw payloads
+ * and bearer credentials are not intentionally persisted.
  */
+import type { OmniToolPreview } from './omniToolPreview';
 
-/**
- * In-RAM session state machine for the Omni External MCP Gateway.
- *
- * A session is *issued* when an external host calls `omni_bootstrap_session`
- * and is identified by an opaque `sessionId` string the host must echo back on
- * every subsequent tool call. State never touches disk — it dies with the
- * gateway host process — and never crosses transport boundaries, so reconnects
- * keep the same logical session as long as the `sessionId` is reused.
- *
- * Pure, dependency-injected (`now`, `newId`) so it can be unit-tested without
- * timers or `crypto`.
- *
- * Process boundary: Main-process (Node.js) module. No DOM APIs.
- */
-
-/** A single bootstrapped session. */
 export type OmniSession = {
-  /** Opaque id returned by `omni_bootstrap_session` and echoed by tool calls. */
-  sessionId: string;
-  /** Workspace root the session is pinned to. */
-  rootPath: string;
-  /** Wall-clock ms when the session was first issued. */
-  issuedAt: number;
-  /** Wall-clock ms of the last accepted tool call (for idle TTL). */
-  lastSeenAt: number;
-  /** Whether the user has opted in to the "dangerous" allowlist this session. */
-  allowDangerous: boolean;
-};
-
-/** Snapshot record (for `snapshot()` / introspection). */
-export type OmniSessionSnapshot = {
   sessionId: string;
   rootPath: string;
   issuedAt: number;
   lastSeenAt: number;
-  allowDangerous: boolean;
+    allowDangerous: boolean;
+  clientName?: string;
+  chatName?: string;
 };
-
-/** Injected dependencies for {@link createOmniGatewayState}. */
+export type OmniSessionSnapshot = OmniSession;
+export type OmniRunningTool = { id: number; name: string; startedAt: number };
+export type OmniToolHistory = {
+  id: number; name: string; startedAt: number; endedAt?: number;
+  status: 'running' | 'done' | 'failed';
+  input: OmniToolPreview;
+  output?: OmniToolPreview;
+};
+export type OmniMonitoredSession = OmniSessionSnapshot & {
+    running: OmniRunningTool[];
+  history: OmniToolHistory[];
+  completedCalls: number;
+  failedCalls: number;
+  lastTool?: string;
+  lastToolAt?: number;
+};
 export type OmniGatewayStateDeps = {
-  /** Wall-clock provider (ms). Tests inject a deterministic counter. */
   now: () => number;
-  /** Fresh session-id generator. Tests inject a sequential stub. */
   newId: () => string;
-  /** Idle TTL (ms) — sessions whose `lastSeenAt` is older are dropped. */
   sessionTtlMs: number;
 };
-
-/** Public API returned by {@link createOmniGatewayState}. */
 export type OmniGatewayState = {
-  /** Issue a new session bound to `rootPath` + `allowDangerous`. */
-  issueSession: (input: { rootPath: string; allowDangerous: boolean }) => OmniSession;
-  /** Get a live session by id, or undefined when unknown / expired. */
+  issueSession: (input: { rootPath: string; allowDangerous: boolean; clientName?: string; chatName?: string }) => OmniSession;
   getSession: (sessionId: string) => OmniSession | undefined;
-  /** Mark `lastSeenAt = now()` for a known session (no-op when unknown). */
   touch: (sessionId: string) => void;
-  /** Drop sessions idle longer than `sessionTtlMs`. */
   expireIdle: () => void;
-  /** Snapshot of all live sessions (no PII). */
   snapshot: () => OmniSessionSnapshot[];
-  /** Drop every session (used by `rotateToken` / `setEnabled(false)`). */
+  monitorSnapshot: () => OmniMonitoredSession[];
+    beginTool: (sessionId: string, name: string, input?: OmniToolPreview) => ((failed?: boolean, output?: OmniToolPreview) => void) | undefined;
+  failTool: (sessionId: string) => void;
+  onMonitorChange: (listener: () => void) => () => void;
   clear: () => void;
 };
-
-/** Build the state machine with the injected clock + id generator. */
 export const createOmniGatewayState = (deps: OmniGatewayStateDeps): OmniGatewayState => {
   const sessions = new Map<string, OmniSession>();
-
+  const activities = new Map<
+    string,
+        { running: OmniRunningTool[]; history: OmniToolHistory[]; completedCalls: number; failedCalls: number; lastTool?: string; lastToolAt?: number }
+  >();
+  const listeners = new Set<() => void>();
+  let nextToolId = 0;
+  const changed = (): void => {
+    for (const listener of listeners) listener();
+  };
   const dropExpired = (): void => {
     const cutoff = deps.now() - deps.sessionTtlMs;
     for (const [id, session] of sessions) {
-      if (session.lastSeenAt < cutoff) sessions.delete(id);
+      if (session.lastSeenAt < cutoff && (activities.get(id)?.running.length ?? 0) === 0) {
+        sessions.delete(id);
+        activities.delete(id);
+        changed();
+      }
     }
   };
-
   return {
-    issueSession: ({ rootPath, allowDangerous }) => {
+        issueSession: ({ rootPath, allowDangerous, clientName, chatName }) => {
       dropExpired();
       const now = deps.now();
-      const session: OmniSession = {
-        sessionId: deps.newId(),
-        rootPath,
-        issuedAt: now,
-        lastSeenAt: now,
-        allowDangerous,
+            const session: OmniSession = {
+        sessionId: deps.newId(), rootPath, issuedAt: now, lastSeenAt: now, allowDangerous,
+        ...(clientName?.trim() ? { clientName: clientName.trim().slice(0, 80) } : {}),
+        ...(chatName?.trim() ? { chatName: chatName.trim().slice(0, 120) } : {}),
       };
       sessions.set(session.sessionId, session);
+      activities.set(session.sessionId, { running: [], history: [], completedCalls: 0, failedCalls: 0 });
+      changed();
       return session;
     },
     getSession: (sessionId) => {
-      const session = sessions.get(sessionId);
-      if (!session) return undefined;
-      if (deps.now() - session.lastSeenAt > deps.sessionTtlMs) {
-        sessions.delete(sessionId);
-        return undefined;
-      }
-      return session;
+      dropExpired();
+      return sessions.get(sessionId);
     },
     touch: (sessionId) => {
       const session = sessions.get(sessionId);
       if (session) session.lastSeenAt = deps.now();
     },
     expireIdle: dropExpired,
-    snapshot: () =>
-      Array.from(sessions.values()).map((s) => ({
-        sessionId: s.sessionId,
-        rootPath: s.rootPath,
-        issuedAt: s.issuedAt,
-        lastSeenAt: s.lastSeenAt,
-        allowDangerous: s.allowDangerous,
-      })),
-    clear: () => sessions.clear(),
+    snapshot: () => {
+      dropExpired();
+      return [...sessions.values()].map((s) => ({ ...s }));
+    },
+    monitorSnapshot: () => {
+      dropExpired();
+      return [...sessions.values()].map((s) => {
+        const activity = activities.get(s.sessionId);
+        return {
+          ...s,
+                    running: (activity?.running ?? []).map((entry) => ({ ...entry })),
+          history: (activity?.history ?? []).map((entry) => ({ ...entry, input: { ...entry.input }, ...(entry.output ? { output: { ...entry.output } } : {}) })),
+          completedCalls: activity?.completedCalls ?? 0,
+          failedCalls: activity?.failedCalls ?? 0,
+          ...(activity?.lastTool ? { lastTool: activity.lastTool, lastToolAt: activity.lastToolAt } : {}),
+        };
+      });
+    },
+        beginTool: (sessionId, name, input) => {
+      const session = sessions.get(sessionId);
+      const activity = activities.get(sessionId);
+      if (!session || !activity || !/^[a-z][a-z0-9_:.-]{0,127}$/u.test(name)) return undefined;
+            const entry = { id: ++nextToolId, name, startedAt: deps.now() };
+      const historyEntry: OmniToolHistory = {
+        ...entry, status: 'running', input: input ?? { preview: '{}', truncated: false },
+      };
+      activity.running.push(entry);
+      activity.history.unshift(historyEntry);
+      // Each session keeps 80 recent tool calls, including failed/unfinished ones.
+      if (activity.history.length > 80) activity.history.length = 80;
+      session.lastSeenAt = deps.now();
+      changed();
+            return (failed = false, output) => {
+        const index = activity.running.findIndex((item) => item.id === entry.id);
+        if (index < 0) return;
+                activity.running.splice(index, 1);
+        historyEntry.endedAt = deps.now();
+        historyEntry.status = failed ? 'failed' : 'done';
+        if (output) historyEntry.output = output;
+        activity.completedCalls += 1;
+        activity.lastTool = name;
+        activity.lastToolAt = deps.now();
+        changed();
+      };
+    },
+    failTool: (sessionId) => {
+      const activity = activities.get(sessionId);
+      if (activity) {
+        activity.failedCalls++;
+        changed();
+      }
+    },
+    onMonitorChange: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    clear: () => {
+      sessions.clear();
+      activities.clear();
+      changed();
+    },
   };
 };

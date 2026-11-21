@@ -40,14 +40,26 @@ import {
   type RepoProcessSpec,
   type ServiceSlots,
 } from './repoProcessPorts';
+import {
+  composeProjectName,
+  startComposeEndpoint,
+  type ComposeSpec,
+} from './launcherRun/composeEndpoint';
 
 const PUBLISHER_ID = 'connection-host';
-const CONTRIBUTION_PREFIX = 'service.';
+const CONTRIBUTION_PREFIXES = { service: 'service.', launcher: 'launcher.' } as const;
+/** The program id of a `launcher` source application; its commands come from the connection, not from a caller. */
+const LAUNCHER_PROGRAM_ID = 'app';
+/** A `launcher` source application runs from the package `source/` folder. */
+const LAUNCHER_SOURCE_CWD = 'source';
 const KEY_SEPARATOR = '\u0000';
 const MAX_ERROR_LENGTH = 300;
 
-/** The service connection a caller names; Main derives everything else. */
-export type PackageServiceRef = Readonly<{ packageId: string; connectionId: string }>;
+/** The kinds of connection this control runs: a `service`, or a `launcher` that starts from source or compose. */
+export type PackageServiceKind = keyof typeof CONTRIBUTION_PREFIXES;
+
+/** The connection a caller names; Main derives everything else. `kind` defaults to `service`. */
+export type PackageServiceRef = Readonly<{ packageId: string; connectionId: string; kind?: PackageServiceKind }>;
 
 /** What the runtime knows about one running connection when it builds the ports for it. */
 export type PackageServiceScope = Readonly<{
@@ -63,6 +75,7 @@ export type PackageServiceErrorCode =
   | 'NEEDS_INPUT'
   | 'PORT_IN_USE'
   | 'LIMIT_REACHED'
+  | 'UNSUPPORTED'
   | 'START_FAILED'
   | 'UNAVAILABLE';
 
@@ -82,6 +95,7 @@ export type PackageServiceState = 'starting' | 'running' | 'error';
 export type PackageServiceStatus = Readonly<{
   packageId: string;
   connectionId: string;
+  kind: PackageServiceKind;
   title: string;
   state: PackageServiceState;
   services: readonly RepoProcessServiceStatus[];
@@ -119,6 +133,11 @@ export type PackageServiceControlDeps = Readonly<{
   timing?: Pick<RepoProcessDependencies, 'readyTimeoutMs' | 'stopGraceMs' | 'setupTimeoutMs' | 'pollMs' | 'restart'>;
 }>;
 
+/** What a connection runs: programs under the process runtime, or one Docker Compose application. */
+type LaunchPlan =
+  | Readonly<{ kind: 'processes'; spec: RepoProcessSpec }>
+  | Readonly<{ kind: 'compose'; spec: ComposeSpec }>;
+
 type Entry = {
   ref: PackageServiceRef;
   title: string;
@@ -130,7 +149,11 @@ type Entry = {
   lastEvent?: { code: string; message: string };
 };
 
-const keyOf = (request: PackageServiceRef): string => `${request.packageId}${KEY_SEPARATOR}${request.connectionId}`;
+const kindOf = (request: PackageServiceRef): PackageServiceKind => request.kind ?? 'service';
+
+/** Same shape as the registry's keep set: `${packageId}\u0000${connectionKey}`. */
+const keyOf = (request: PackageServiceRef): string =>
+  `${request.packageId}${KEY_SEPARATOR}${kindOf(request)}:${request.connectionId}`;
 
 const short = (text: string): string =>
   text.length > MAX_ERROR_LENGTH ? `${text.slice(0, MAX_ERROR_LENGTH - 1)}…` : text;
@@ -143,6 +166,8 @@ const failureOf = (error: unknown): PackageServiceError => {
         return new PackageServiceError('PORT_IN_USE', error.message);
       case 'SERVICE_LIMIT':
         return new PackageServiceError('LIMIT_REACHED', error.message);
+      case 'RUNTIME_UNSUPPORTED':
+        return new PackageServiceError('UNSUPPORTED', error.message);
       case 'ENV_MISSING':
         return new PackageServiceError('NEEDS_INPUT', error.message);
       default:
@@ -169,6 +194,7 @@ export const createPackageServiceControl = (deps: PackageServiceControlDeps): Pa
     return {
       packageId: entry.ref.packageId,
       connectionId: entry.ref.connectionId,
+      kind: kindOf(entry.ref),
       title: entry.title,
       state,
       services,
@@ -191,8 +217,8 @@ export const createPackageServiceControl = (deps: PackageServiceControlDeps): Pa
   };
 
   const findEnabled = async (request: PackageServiceRef): Promise<EnabledConnection> => {
-    const key = `service:${request.connectionId}`;
-    const found = (await deps.registry.enabledOfKind('service')).find(
+    const key = `${kindOf(request)}:${request.connectionId}`;
+    const found = (await deps.registry.enabledOfKind(kindOf(request))).find(
       (candidate) => candidate.packageId === request.packageId && candidate.key === key
     );
     if (found === undefined) throw new PackageServiceError('NOT_ENABLED');
@@ -210,27 +236,60 @@ export const createPackageServiceControl = (deps: PackageServiceControlDeps): Pa
     return approved;
   };
 
-  const requestOf = (binding: PackagePersistentContributionBinding): PackageServiceRef | undefined =>
-    binding.contributionId.startsWith(CONTRIBUTION_PREFIX)
-      ? { packageId: binding.surface.packageId, connectionId: binding.contributionId.slice(CONTRIBUTION_PREFIX.length) }
-      : undefined;
+  const requestOf = (binding: PackagePersistentContributionBinding): PackageServiceRef | undefined => {
+    const packageId = binding.surface.packageId;
+    for (const kind of Object.keys(CONTRIBUTION_PREFIXES) as PackageServiceKind[]) {
+      const prefix = CONTRIBUTION_PREFIXES[kind];
+      if (binding.contributionId.startsWith(prefix)) {
+        return { packageId, kind, connectionId: binding.contributionId.slice(prefix.length) };
+      }
+    }
+    return undefined;
+  };
 
-  /** The programs of the exact connection that was bound, read from Main's own copy of the package. */
-  const specOf = async (request: PackageServiceRef, approvalHash: string): Promise<RepoProcessSpec | undefined> => {
+  /** What to run for the exact connection that was bound, read from Main's own copy of the package. */
+  const planOf = async (request: PackageServiceRef, approvalHash: string): Promise<LaunchPlan | undefined> => {
     const found = await findEnabled(request);
     const connection = found.connection;
+    const packageDirectory = found.context.packageDirectory;
+    if (connection.kind === 'launcher') {
+      const target = connection.target;
+      if (target.kind === 'compose') {
+        return {
+          kind: 'compose',
+          spec: {
+            packageDirectory,
+            file: target.file,
+            projectName: composeProjectName(request.packageId, request.connectionId),
+          },
+        };
+      }
+      if (target.kind !== 'source') return undefined;
+      // One fixed shape: the declared command, run headless from `source/`. Setup steps and variables do not exist here.
+      return {
+        kind: 'processes',
+        spec: {
+          packageDirectory,
+          approvalHash,
+          services: [{ id: LAUNCHER_PROGRAM_ID, cwd: LAUNCHER_SOURCE_CWD, start: [target.command, ...(target.args ?? [])] }],
+        },
+      };
+    }
     if (connection.kind !== 'service') return undefined;
     return {
-      packageDirectory: found.context.packageDirectory,
-      approvalHash,
-      services: connection.process.services.map((service) => ({
-        id: service.id,
-        cwd: service.cwd,
-        setup: service.setup,
-        start: service.start,
-        ready: service.ready === undefined ? undefined : { port: service.ready.port },
-        env: service.env?.map((item) => ({ name: item.name, required: item.required })),
-      })),
+      kind: 'processes',
+      spec: {
+        packageDirectory,
+        approvalHash,
+        services: connection.process.services.map((service) => ({
+          id: service.id,
+          cwd: service.cwd,
+          setup: service.setup,
+          start: service.start,
+          ready: service.ready === undefined ? undefined : { port: service.ready.port },
+          env: service.env?.map((item) => ({ name: item.name, required: item.required })),
+        })),
+      },
     };
   };
 
@@ -259,23 +318,19 @@ export const createPackageServiceControl = (deps: PackageServiceControlDeps): Pa
       if (request === undefined) return undefined;
       const key = keyOf(request);
       try {
-        const spec = await specOf(request, binding.artifactIntegrity);
-        if (spec === undefined) return undefined;
-        const endpoint = await startRepoProcessEndpoint(
-          {
-            ports: deps.portsFor({
-              packageId: binding.surface.packageId,
-              packageVersion: binding.surface.packageVersion,
-              connectionId: request.connectionId,
-              approvalHash: binding.artifactIntegrity,
-            }),
-            slots,
-            ...deps.timing,
-            onEvent: (event) => onEvent(request, event),
-          },
-          spec,
-          signal
-        );
+        const plan = await planOf(request, binding.artifactIntegrity);
+        if (plan === undefined) return undefined;
+        const ports = deps.portsFor({
+          packageId: binding.surface.packageId,
+          packageVersion: binding.surface.packageVersion,
+          connectionId: request.connectionId,
+          approvalHash: binding.artifactIntegrity,
+        });
+        const common = { ports, slots, ...deps.timing, onEvent: (event: RepoProcessEvent) => onEvent(request, event) };
+        const endpoint =
+          plan.kind === 'compose'
+            ? await startComposeEndpoint(common, plan.spec, signal)
+            : await startRepoProcessEndpoint(common, plan.spec, signal);
         const entry = entries.get(key);
         if (entry !== undefined) entry.endpoint = endpoint;
         return endpoint;
@@ -302,7 +357,10 @@ export const createPackageServiceControl = (deps: PackageServiceControlDeps): Pa
       const found = await findEnabled(request);
       const approvalHash = await approvedHash(found);
       const connection = found.connection;
-      if (connection.kind !== 'service') throw new PackageServiceError('UNAVAILABLE');
+      const runnable =
+        connection.kind === 'service' ||
+        (connection.kind === 'launcher' && connection.target.kind !== 'installed');
+      if (!runnable) throw new PackageServiceError('UNAVAILABLE');
 
       const existing = entries.get(key);
       // A program that gave up restarting, or a start that failed, is dead for good: start over.
@@ -311,10 +369,10 @@ export const createPackageServiceControl = (deps: PackageServiceControlDeps): Pa
       }
       const binding: PackagePersistentContributionBinding = {
         surface: { packageId: found.packageId, packageVersion: found.packageVersion, publisherId: PUBLISHER_ID },
-        contributionId: `${CONTRIBUTION_PREFIX}${request.connectionId}`,
+        contributionId: `${CONTRIBUTION_PREFIXES[kindOf(request)]}${request.connectionId}`,
         artifactIntegrity: approvalHash,
       };
-      const entry: Entry = entries.get(key) ?? { ref: request, title: connection.title, binding, phase: 'starting' };
+      const entry: Entry = entries.get(key) ?? { ref: { ...request, kind: kindOf(request) }, title: connection.title, binding, phase: 'starting' };
       entry.binding = binding;
       entries.set(key, entry);
       failures.delete(key);
@@ -346,14 +404,15 @@ export const createPackageServiceControl = (deps: PackageServiceControlDeps): Pa
     stop: async (request) => {
       await halt(request);
       try {
-        await deps.clearSetup?.(request.packageId, request.connectionId);
+        // Only a service has setup markers; a launcher id must not clear those of a service with the same id.
+        if (kindOf(request) === 'service') await deps.clearSetup?.(request.packageId, request.connectionId);
       } catch {
         // A marker that cannot be cleared only means setup is skipped next time; never fail a switch-off for it.
       }
     },
     reconcile: async (keep) => {
       for (const entry of entries.values()) {
-        if (!keep.has(`${entry.ref.packageId}${KEY_SEPARATOR}service:${entry.ref.connectionId}`)) {
+        if (!keep.has(keyOf(entry.ref))) {
           // oxlint-disable-next-line no-await-in-loop -- stop one service at a time
           await halt(entry.ref);
         }

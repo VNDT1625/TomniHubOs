@@ -127,7 +127,7 @@ describe('first-party package signing policy', () => {
     const signingRoot = await fs.mkdtemp(path.join(tmpdir(), 'tomni-signing-dev-'));
     const signingKey = await loadPackageSigningKey({ env: { TOMNI_PACKAGE_DEV_SIGNING: '1' }, signingRoot });
     expect(signingKey).toMatchObject({ keyId: DEVELOPMENT_SIGNING_KEY_ID, production: false });
-    expect(DEVELOPMENT_SIGNING_KEY_ID).not.toBe('tomni-store-2026-02');
+    expect(DEVELOPMENT_SIGNING_KEY_ID).not.toBe('tomni-store-2026-10');
     await expect(fs.readdir(signingRoot)).resolves.toContain(`${DEVELOPMENT_SIGNING_KEY_ID}.private.pem`);
     await fs.rm(signingRoot, { recursive: true, force: true });
   });

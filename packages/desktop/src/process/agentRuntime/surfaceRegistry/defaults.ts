@@ -59,6 +59,20 @@ const createNotificationHubCapability = (): SurfaceCapabilityBinding => ({
 
 const createCoreCapabilities = (options: { requireOrchestrator?: boolean } = {}): SurfaceCapabilityBinding[] => [
   {
+    id: 'core.desktop-control',
+    label: 'Windows Computer Use (requires on-device approval)',
+    kind: 'mcp',
+    providerId: 'builtin.desktop-control',
+    serverName: 'tomny-desktop-control',
+    toolPatterns: ['desktop_*'],
+    availability: 'core',
+    optional: true,
+    minimumPermissionMode: 'full-access',
+    // Runtime permission is not inferred: Main requires an explicit Windows
+    // window-specific consent before enabling any cursor or keyboard input.
+    requireExplicitGrant: false,
+  },
+  {
     id: 'core.skill-workflow',
     label: 'Tomny Skill Workflow',
     kind: 'mcp',
@@ -70,13 +84,20 @@ const createCoreCapabilities = (options: { requireOrchestrator?: boolean } = {})
     minimumPermissionMode: 'read-only',
     requireExplicitGrant: false,
   },
-    {
+  {
     id: 'core.tool-workflow',
     label: 'Tomny multi-tool workflow',
     kind: 'mcp',
     providerId: 'builtin.workflow',
     serverName: 'tomny-workflow',
-    toolPatterns: ['workflow_run', 'workflow_result_get', 'workflow_adapter_get', 'workflow_mailbox_poll'],
+    toolPatterns: [
+            'workflow_setup',
+      'workflow_run',
+      'workflow_result_get',
+      'workflow_adapter_get',
+      'workflow_mailbox_poll',
+      'workflow_status',
+    ],
     availability: 'core',
     optional: true,
     minimumPermissionMode: 'read-only',
@@ -94,8 +115,20 @@ const createCoreCapabilities = (options: { requireOrchestrator?: boolean } = {})
     minimumPermissionMode: 'read-only',
     requireExplicitGrant: false,
   },
-  createSecretContextCapability(),
+    createSecretContextCapability(),
   createNotificationHubCapability(),
+  {
+    id: 'core.public-search',
+    label: 'Public web, image, video and article research (read-only)',
+    kind: 'mcp',
+    providerId: 'builtin.public-search',
+    serverName: 'tomny-public-search',
+    toolPatterns: ['web_search', 'image_search', 'video_search', 'article_read'],
+    availability: 'core',
+    optional: true,
+    minimumPermissionMode: 'read-only',
+    requireExplicitGrant: false,
+  },
 ];
 
 /**

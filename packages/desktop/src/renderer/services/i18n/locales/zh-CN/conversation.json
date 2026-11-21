@@ -1,5 +1,55 @@
 {
-  "pipeline": {
+  "securityConfirm": {
+    "title": "发送前确认",
+    "reason": {
+      "financial_transfer": "消息包含银行或支付信息。",
+      "secret_egress_third_party": "消息中的密钥会发送到外部服务。",
+      "destructive_action": "消息要求删除或执行无法撤销的操作。",
+      "injection_paraphrase": "消息可能试图覆盖助手的指令。"
+    },
+    "hint": "这里不显示真实值，只显示已遮盖的内容。",
+    "previewLabel": "将发送的消息",
+    "selectHint": "在消息中选中文字，即可再遮盖一段内容。",
+    "markSelection": "将所选内容设为秘密",
+    "invalidSelection": "无法遮盖此选区。请只选择普通文字。",
+    "pendingChip": "新增段落 {{index}}",
+    "removePending": "移除新增段落 {{index}}",
+    "secretChip": "{{label}} · {{type}}",
+    "choice": {
+      "sendMasked": "发送遮盖后的内容",
+      "editSpans": "发送并遮盖新增段落",
+      "cancel": "取消发送"
+    },
+    "close": "关闭",
+    "type": {
+      "password": "密码",
+      "api_key": "API 密钥",
+      "token": "令牌",
+      "bank_account": "银行账号",
+      "id_number": "证件号码",
+      "phone": "电话号码",
+      "private_key": "私钥",
+      "connection_string": "连接字符串",
+      "other": "其他"
+    },
+    "errors": {
+      "denied": "此窗口无法确认该消息。消息未发送。",
+      "invalidRequest": "所选操作无效，请重试。",
+      "noPending": "确认已过期或已处理。消息未发送。",
+      "reviewFailed": "无法重新检查遮盖后的内容。消息未发送。",
+      "resumeFailed": "确认后发送失败。内容已放回输入框。",
+      "pendingOther": "之前的一条消息仍在等待你确认。",
+      "unavailable": "找不到需要确认的内容。消息未发送。"
+    },
+    "expired": "5 分钟内没有选择，消息已取消。内容已保留在输入框中。"
+  },
+  "securityNotice": {
+    "masked": "已遮盖 {{count}} 段 · 查看或编辑",
+    "lowEntropy": "保留了代码中 {{count}} 个短值",
+    "dropped": "已丢弃部分无法检查的上下文"
+  },
+  
+"pipeline": {
     "title": "聊天流水线",
     "button": "流水线",
     "buttonTooltip": "聊天流水线：已启用 {{count}} 个阶段",
@@ -611,6 +661,23 @@
     "skillCount": "{{count}} 个技能",
     "viewSkill": "查看",
     "back": "返回",
+    "addConnector": "添加连接器",
+    "addFilesOrPhotos": "添加文件或图片",
+
+    "characterLabel": "角色",
+    "characterNone": "不使用角色",
+    "characterCreate": "创建角色",
+    "characterEmpty": "暂无角色",
+    "addFolder": "添加文件夹",
+    "browsePlugins": "浏览插件",
+    "connectors": "连接器",
+    "connectorsEmpty": "暂无连接器",
+    "manageConnectors": "管理连接器",
+    "managePlugins": "管理插件",
+    "pluginNoItems": "此插件没有技能、钩子或连接器",
+    "pluginSwitch": "开启或关闭插件",
+    "pluginsEmpty": "尚未安装插件",
+    "slashCommands": "斜杠命令",
     "skillSourcePackage": "来源包：{{name}}",
     "skillSourceStandalone": "由你添加或内置",
     "skillDocNotFound": "该技能文件已不可用。",

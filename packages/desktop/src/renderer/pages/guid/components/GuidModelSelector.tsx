@@ -5,7 +5,6 @@
  */
 
 import type { IProvider, TProviderWithModel } from '@/common/config/storage';
-import { ROUTER9_REASONING_EFFORTS, TOMNI_GATEWAY_PROVIDER_ID, type Router9ReasoningEffort } from '@/common/router9';
 import { iconColors } from '@/renderer/styles/colors';
 import { getModelDisplayLabel } from '@/renderer/utils/model/agentLogo';
 import type { AcpModelInfo } from '../types';
@@ -44,10 +43,11 @@ type GuidModelSelectorProps = {
   modelList: IProvider[];
   current_model: TProviderWithModel | undefined;
   setCurrentModel: (model: TProviderWithModel) => Promise<void>;
-  setReasoningEffort?: (reasoningEffort?: Router9ReasoningEffort) => Promise<void>;
 
   // ACP model state
-  currentAcpCachedModelInfo: AcpModelInfo | null;
+    currentAcpCachedModelInfo: AcpModelInfo | null;
+    cliModelStatus?: 'idle' | 'loading' | 'ready' | 'cached' | 'unsupported' | 'error';
+  refreshCliModels?: () => void;
   selectedAcpModel: string | null;
   setSelectedAcpModel: React.Dispatch<React.SetStateAction<string | null>>;
 };
@@ -57,8 +57,10 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
   modelList,
   current_model,
   setCurrentModel,
-  setReasoningEffort,
-  currentAcpCachedModelInfo,
+
+    currentAcpCachedModelInfo,
+  cliModelStatus,
+  refreshCliModels,
   selectedAcpModel,
   setSelectedAcpModel,
 }) => {
@@ -76,7 +78,6 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
 
   const autoModelLabel = t('guid.hubHome.status.automatic', { defaultValue: 'Tự động (Auto)' });
   const isAutoGemini = !current_model || current_model.use_model === 'auto' || current_model.id === 'auto';
-  const isManagedGateway = current_model?.id === TOMNI_GATEWAY_PROVIDER_ID;
 
   const geminiSelectedLabel = React.useMemo(() => {
     if (isAutoGemini) return `${autoModelLabel} (Laya Decision)`;
@@ -92,34 +93,26 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
       defaultModelLabel,
       fallbackLabel: defaultModelLabel,
     });
-    return isManagedGateway && current_model?.reasoning_effort
-      ? `${label} · ${t(`settings.router9.reasoning.${current_model.reasoning_effort}`)}`
-      : label;
-  }, [current_model?.reasoning_effort, current_model?.use_model, defaultModelLabel, geminiSelectedLabel, isAutoGemini, isManagedGateway, autoModelLabel, t]);
+        return label;
+  }, [current_model?.use_model, defaultModelLabel, geminiSelectedLabel, isAutoGemini, autoModelLabel]);
 
-  const acpSelectedLabel = React.useMemo(() => {
-    if (selectedAcpModel === 'auto') return autoModelLabel;
-    return (
-      currentAcpCachedModelInfo?.available_models?.find((m) => m.id === selectedAcpModel)?.label ||
-      currentAcpCachedModelInfo?.current_model_label ||
-      currentAcpCachedModelInfo?.current_model_id ||
-      ''
-    );
-  }, [
-    currentAcpCachedModelInfo?.available_models,
-    currentAcpCachedModelInfo?.current_model_id,
-    currentAcpCachedModelInfo?.current_model_label,
-    selectedAcpModel,
-  ]);
+      // ACP models must come from the connected CLI, not the app's provider catalog.
+  const nativeModels = currentAcpCachedModelInfo?.available_models ?? [];
+  const effectiveAcpModelId = nativeModels.some((model) => model.id === selectedAcpModel)
+        ? selectedAcpModel
+    : currentAcpCachedModelInfo?.current_model_id;
+  const acpSelectedLabel =
+    nativeModels.find((model) => model.id === effectiveAcpModelId)?.label ||
+    currentAcpCachedModelInfo?.current_model_label ||
+    effectiveAcpModelId ||
+    '';
 
-  const acpButtonLabel = React.useMemo(() => {
-    return getModelDisplayLabel({
-      selected_value: selectedAcpModel || currentAcpCachedModelInfo?.current_model_id,
-      selectedLabel: acpSelectedLabel,
-      defaultModelLabel,
-      fallbackLabel: defaultModelLabel,
-    });
-  }, [acpSelectedLabel, currentAcpCachedModelInfo?.current_model_id, defaultModelLabel, selectedAcpModel]);
+    // Keep the exact CLI model name even if its native ID includes "default".
+      const acpButtonLabel = (
+    selectedAcpModel ? acpSelectedLabel
+      : acpSelectedLabel ? `${acpSelectedLabel} · CLI default`
+        : t('conversation.welcome.useCliModel')
+  ) + (cliModelStatus === 'cached' ? ' · cached' : '');
 
   if (isGeminiMode) {
     return (
@@ -222,18 +215,7 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
                     {t('settings.addModel')}
                   </Menu.Item>,
                 ]}
-            {isManagedGateway && (
-              <Menu.ItemGroup title={t("settings.router9.reasoningLabel")} key="reasoning-effort">
-                <Menu.Item key="reasoning-auto" data-testid="guid-reasoning-option-auto" className={!current_model?.reasoning_effort ? "!bg-2" : ""} onClick={() => void setReasoningEffort?.(undefined)}>
-                  {t("settings.router9.reasoning.auto")}
-                </Menu.Item>
-                {ROUTER9_REASONING_EFFORTS.map((effort) => (
-                  <Menu.Item key={`reasoning-${effort}`} data-testid={`guid-reasoning-option-${effort}`} className={current_model?.reasoning_effort === effort ? "!bg-2" : ""} onClick={() => void setReasoningEffort?.(effort)}>
-                    {t(`settings.router9.reasoning.${effort}`)}
-                  </Menu.Item>
-                ))}
-              </Menu.ItemGroup>
-            )}
+
           </Menu>
         }
       >
@@ -261,43 +243,26 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
         <Dropdown
           trigger='click'
           droplist={
-            <Menu selectedKeys={selectedAcpModel ? [selectedAcpModel] : ['auto']}>
-              <Menu.Item
-                key='auto'
-                className={!selectedAcpModel || selectedAcpModel === 'auto' ? '!bg-2' : ''}
-                onClick={() => setSelectedAcpModel('auto')}
-              >
-                <div className='flex items-center gap-8px w-full font-medium'>
-                  <div className='w-6px h-6px rounded-full shrink-0 bg-blue-500' />
-                  <span>{autoModelLabel} (Laya Decision)</span>
-                </div>
+                                    <Menu selectedKeys={selectedAcpModel ? [selectedAcpModel] : ['cli-default']}>
+              <Menu.Item key='cli-default' onClick={() => setSelectedAcpModel(null)}>
+                {t('conversation.welcome.useCliModel')} (CLI default)
               </Menu.Item>
-              {currentAcpCachedModelInfo.available_models.map((model) => {
-                // 获取模型健康状态
-                const providerConfig = modelConfig?.find((p) => p.platform?.includes(''));
-                const healthStatus = providerConfig?.model_health?.[model.id]?.status || 'unknown';
-                const healthColor =
-                  healthStatus === 'healthy'
-                    ? 'bg-green-500'
-                    : healthStatus === 'unhealthy'
-                      ? 'bg-red-500'
-                      : 'bg-gray-400';
-
-                return (
-                  <Menu.Item
-                    key={model.id}
-                    className={model.id === selectedAcpModel ? '!bg-2' : ''}
-                    onClick={() => setSelectedAcpModel(model.id)}
-                  >
-                    <div className='flex items-center gap-8px w-full'>
-                      {healthStatus !== 'unknown' && (
-                        <div className={`w-6px h-6px rounded-full shrink-0 ${healthColor}`} />
-                      )}
-                      <span>{model.label}</span>
-                    </div>
-                  </Menu.Item>
-                );
-              })}
+              {currentAcpCachedModelInfo.available_models.map((model) => (
+                <Menu.Item
+                  key={model.id}
+                  className={model.id === effectiveAcpModelId ? '!bg-2' : ''}
+                  onClick={() => setSelectedAcpModel(model.id)}
+                >
+                  <div className='flex items-center gap-8px w-full'>
+                    <span>{model.label || model.id}</span>
+                  </div>
+                </Menu.Item>
+                            ))}
+              {refreshCliModels && (
+                <Menu.Item key='refresh-cli-models' onClick={refreshCliModels}>
+                  {t('common.refresh', { defaultValue: 'Refresh CLI models' })}
+                </Menu.Item>
+              )}
             </Menu>
           }
         >
@@ -329,61 +294,27 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
     );
   }
 
-  // Fallback: Tomny CLI / Agent selector without cached probe -> Provide Auto Selection
+    // A CLI with no advertised model list controls its own default. Never substitute
+  // app-connected provider models or claim that Laya can choose a CLI-native model.
   return (
-    <Dropdown
-      trigger='click'
-      droplist={
-        <Menu selectedKeys={[selectedAcpModel || 'auto']}>
-          <Menu.Item
-            key='auto'
-            className={!selectedAcpModel || selectedAcpModel === 'auto' ? '!bg-2' : ''}
-            onClick={() => setSelectedAcpModel('auto')}
-          >
-            <div className='flex items-center gap-8px w-full font-medium'>
-              <div className='w-6px h-6px rounded-full shrink-0 bg-blue-500' />
-              <span>{autoModelLabel} (Laya Decision)</span>
-            </div>
-          </Menu.Item>
-          {enabledModelList.map((provider) => {
-            const available_models = getAvailableModels(provider);
-            if (available_models.length === 0) return null;
-            return (
-              <Menu.ItemGroup
-                title={
-                  <span className='guid-provider-heading'>
-                    <ProviderLogo platform={provider.platform} />
-                    {provider.name}
-                  </span>
-                }
-                key={provider.id}
-              >
-                {available_models.map((modelName) => (
-                  <Menu.Item
-                    key={provider.id + modelName}
-                    className={selectedAcpModel === modelName ? '!bg-2' : ''}
-                    onClick={() => setSelectedAcpModel(modelName)}
-                  >
-                    <div className='flex items-center gap-8px w-full'>
-                      <div className='w-6px h-6px rounded-full shrink-0 bg-green-500' />
-                      <span>{modelName}</span>
-                    </div>
-                  </Menu.Item>
-                ))}
-              </Menu.ItemGroup>
-            );
-          })}
-        </Menu>
-      }
-    >
-      <Button className={'sendbox-model-btn guid-config-btn'} shape='round' size='small'>
+    <Tooltip content={t('conversation.welcome.modelSwitchNotSupported')} position='top'>
+            <Button
+        className='sendbox-model-btn guid-config-btn'
+        shape='round'
+        size='small'
+        disabled={cliModelStatus === 'loading'}
+        onClick={refreshCliModels}
+      >
         <span className='flex items-center gap-6px min-w-0'>
-          <ProviderLogo platform={isGeminiMode ? current_model?.platform : undefined} />
-          <span>{selectedAcpModel === 'auto' || !selectedAcpModel ? autoModelLabel : selectedAcpModel}</span>
-          <Down theme='outline' size='12' fill={iconColors.secondary} className='shrink-0' />
+          <Brain theme='outline' size='16' />
+          <span>
+            {cliModelStatus === 'loading'
+              ? t('common.loading', { defaultValue: 'Đang lấy model CLI…' })
+              : t('conversation.welcome.useCliModel')}
+          </span>
         </span>
       </Button>
-    </Dropdown>
+    </Tooltip>
   );
 };
 

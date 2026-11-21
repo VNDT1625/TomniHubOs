@@ -28,6 +28,10 @@ Core Runtime chỉ khi Surface **đã cấp quyền cả** `tomny_read` và `tom
 
 ---
 
+### Telegram: phản chiếu bước thực thi từ Overview (CURRENT code/unit; PARTIAL live)
+
+`HubActivitySources` trong Overview và `TelegramChannelService.forwardAgentStep` cùng nhận sự kiện `conversation.response` dạng `tool_group`. Chỉ lượt đang hoạt động của phiên Telegram đã ghép cặp mới nhận thông báo; mỗi `call_id` là một tin nhắn tiến trình (tối đa 24, bỏ qua `ToolMap`), chỉ hiển thị tên công cụ, không hiển thị tham số hay kết quả. Telegram giữ các mốc Agent và câu trả lời sau khi hoàn thành, trong khi tiến trình STT trước xác nhận vẫn là tin tạm. Bản build đang chạy phải được cập nhật để tính năng xuất hiện; chưa có bằng chứng live production.
+
 ## 1.1. Sơ đồ Luồng Thực thi Tổng thể (Mermaid Architecture Diagram)
 
 ```mermaid
@@ -198,7 +202,7 @@ flowchart TD
   const workspace = workspaceFor(conversation);
   if (!workspace.trim()) throw new Error('Select a workspace before starting the agent.');
   ```
-  _Bằng chứng & Kết luận:_ Đảm bảo tính đơn nhiệm trên mỗi phiên chat (không gửi chồng tin nhắn) và bắt buộc phải có thư mục workspace được chọn.
+  _Bằng chứng & Kết luận:_ Main vẫn đảm bảo tính đơn nhiệm trên mỗi phiên chat và bắt buộc workspace. Renderer giữ hàng đợi tối đa 20 lệnh cho một conversation; khi agent đang chạy, lệnh mới vào queue và tự chạy sau lượt hiện tại. Với Tomny Agentic, mỗi mục queue có nút **Gửi ngay**: renderer dừng lượt hiện tại có kiểm soát, lấy mục được chọn khỏi queue và khởi chạy nó trước các mục còn lại. Queue chỉ lưu `sessionStorage`, vì vậy không phải bằng chứng bền vững qua khởi động lại ứng dụng.
 - **Dòng 848–857:**
   ```typescript
   const userMessage = textMessage(userMessageId, conversation.id, input, 'right', now);

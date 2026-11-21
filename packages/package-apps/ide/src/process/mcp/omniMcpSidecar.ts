@@ -10,11 +10,19 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import * as http from 'node:http';
 import * as path from 'node:path';
 import { createCredentialStore, type Credential, type ICredentialStore } from '@process/automation/credentialStore';
-import { createOmniGatewayRuntime, type OmniGatewayRuntime } from '@process/omni-gateway/omniGatewayRuntime';
+import {
+  createOmniGatewayRuntime,
+  type OmniGatewayRuntime,
+  type OmniGatewayRuntimeConfig,
+} from '@process/omni-gateway/omniGatewayRuntime';
 import { stopOmniTunnel } from '@process/omni-gateway/omniGatewayTunnel';
 import { createOmniSecurityStore } from '@process/omni-gateway/auth/omniGatewaySecurityStore';
 import { createOmniOAuthStore } from '@process/omni-gateway/auth/omniGatewayOAuthStore';
 import { startIdeMcpHost, stopIdeMcpHost } from '@package-apps/ide/process/mcp/ideMcpHost';
+import {
+  createGatewayWorkspaceSynchronizer,
+  resolveGatewayWorkspaceRoot,
+} from '@package-apps/ide/process/workspace/gatewayWorkspaceSync';
 import {
   buildOmniNodeIdeServer,
   createGitAgentService,
@@ -47,6 +55,7 @@ type SidecarPaths = {
 type SidecarState = {
   pid: number;
   repoRoot: string;
+  workspaceRoot?: string;
   url: string;
   healthUrl: string;
   port: number;
@@ -181,26 +190,29 @@ const readOrCreateBearerToken = async (dataDir: string): Promise<{ token: string
   return { token, source: 'app-credential-created' };
 };
 
-const decodeConfigFile = (raw: string): Record<string, unknown> => {
+const decodeConfigFile = (raw: string): Record<string, unknown> | undefined => {
   try {
-    return JSON.parse(decodeURIComponent(Buffer.from(raw.trim(), 'base64').toString('utf-8'))) as Record<
-      string,
-      unknown
-    >;
+    const decoded: unknown = JSON.parse(decodeURIComponent(Buffer.from(raw.trim(), 'base64').toString('utf-8')));
+    return decoded && typeof decoded === 'object' && !Array.isArray(decoded)
+      ? (decoded as Record<string, unknown>)
+      : undefined;
   } catch {
-    return {};
+    return undefined;
   }
 };
 
-const readSavedGatewayConfig = async (dataDir: string): Promise<Record<string, unknown>> => {
+const readSavedAppConfig = async (dataDir: string): Promise<Record<string, unknown> | undefined> => {
   const configPath = path.join(dataDir, 'config', 'tomny-config.txt');
   try {
-    const allConfig = decodeConfigFile(await readFile(configPath, 'utf-8'));
-    const cfg = allConfig['externalMcp.config'];
-    return cfg && typeof cfg === 'object' ? (cfg as Record<string, unknown>) : {};
+    return decodeConfigFile(await readFile(configPath, 'utf-8'));
   } catch {
-    return {};
+    return undefined;
   }
+};
+
+const gatewayConfigFromAppConfig = (saved: Record<string, unknown>): Record<string, unknown> => {
+  const cfg = saved['externalMcp.config'];
+  return cfg && typeof cfg === 'object' ? (cfg as Record<string, unknown>) : {};
 };
 
 const bool = (value: unknown, fallback: boolean): boolean => (typeof value === 'boolean' ? value : fallback);
@@ -286,8 +298,14 @@ const startExternalRescue = async (
 
   const sidecarStatus = await startSidecar(paths, port, 'rescue', { setupLog: true });
 
-  const gatewayDataDir = resolveGatewayDataDir();
-  const savedConfig = await readSavedGatewayConfig(gatewayDataDir);
+      const gatewayDataDir = resolveGatewayDataDir();
+    const savedAppConfig = (await readSavedAppConfig(gatewayDataDir)) ?? {};
+  const savedConfig = gatewayConfigFromAppConfig(savedAppConfig);
+  const gatewayRoot = resolveGatewayWorkspaceRoot({
+    gatewayRoot: savedConfig.rootPath,
+    defaultRoot: savedAppConfig['workspace.defaultPath'],
+    fallbackRoot: paths.repoRoot,
+  });
   const bearer = await readOrCreateBearerToken(gatewayDataDir);
   const gatewayPort = num(savedConfig.port, externalPort);
   const existingGateway = await fetchGatewayEndpoint(`http://127.0.0.1:${gatewayPort}/ide/mcp`);
@@ -312,7 +330,7 @@ const startExternalRescue = async (
     console.log('Gateway token:       ' + bearer.source);
     console.log('MCP Streamable HTTP: http://127.0.0.1:' + gatewayPort + '/ide/mcp');
     console.log('MCP local SSE:       http://127.0.0.1:' + gatewayPort + '/ide/sse');
-    console.log('Authorization:       Bearer ' + bearer.token);
+    console.log('Authorization:       ' + (process.env.OMNI_SHADOW === '1' ? 'stored in local credential vault' : 'Bearer ' + bearer.token));
     console.log('Required path:       /ide/mcp');
     console.log('Bootstrap tool:      omni_bootstrap_session');
     await attachToExistingRescue({
@@ -356,26 +374,24 @@ const startExternalRescue = async (
     | undefined;
   const isSetupMode = remoteConfig?.mode === 'setup';
 
-  await runtime.start(
-    {
-      port: gatewayPort,
-      rootPath: str(savedConfig.rootPath) ?? paths.repoRoot,
-      allowDangerous,
-      externalMode: {
-        enabled: isSetupMode
-          ? false
-          : options.tunnel || bool((savedConfig.externalMode as { enabled?: unknown } | undefined)?.enabled, false),
-      },
-      remote: remoteConfig
-        ? {
-            mode: remoteConfig.mode === 'setup' ? 'setup' : 'quick',
-            stableMcpBaseUrl: str(remoteConfig.stableMcpBaseUrl),
-            stableWebuiBaseUrl: str(remoteConfig.stableWebuiBaseUrl),
-          }
-        : undefined,
+        let runtimeConfig: OmniGatewayRuntimeConfig = {
+    port: gatewayPort,
+    rootPath: gatewayRoot,
+    allowDangerous,
+    externalMode: {
+      enabled: isSetupMode
+        ? false
+        : options.tunnel || bool((savedConfig.externalMode as { enabled?: unknown } | undefined)?.enabled, false),
     },
-    bearer.token
-  );
+    remote: remoteConfig
+      ? {
+          mode: remoteConfig.mode === 'setup' ? 'setup' : 'quick',
+          stableMcpBaseUrl: str(remoteConfig.stableMcpBaseUrl),
+          stableWebuiBaseUrl: str(remoteConfig.stableWebuiBaseUrl),
+        }
+      : undefined,
+  };
+  await runtime.start(runtimeConfig, bearer.token);
   externalRuntime = runtime;
 
   const snapshot = runtime.snapshot();
@@ -391,8 +407,9 @@ const startExternalRescue = async (
       paths.statePath,
       JSON.stringify(
         {
-          ...saved,
+                                        ...saved,
           mode: 'rescue-external',
+          workspaceRoot: gatewayRoot,
           ideMcpUrl: gateway.ideMcpUrl,
           ideSseUrl: gateway.ideSseUrl,
           publicMcpUrl,
@@ -405,6 +422,45 @@ const startExternalRescue = async (
     );
   }
 
+        // Settings writes externalMcp.config while this standalone process is alive.
+  // Rebind the gateway on a *validated* workspace change; otherwise existing
+  // sessions keep their obsolete root until the whole sidecar is restarted.
+  const workspaceSync = createGatewayWorkspaceSynchronizer({
+    initialRootPath: gatewayRoot,
+    readRequestedRoot: async () => {
+            const saved = await readSavedAppConfig(gatewayDataDir);
+      if (!saved) return undefined; // Do not rebind on a partially written config file.
+      return resolveGatewayWorkspaceRoot({
+        gatewayRoot: gatewayConfigFromAppConfig(saved).rootPath,
+        defaultRoot: saved['workspace.defaultPath'],
+        fallbackRoot: paths.repoRoot,
+      });
+    },
+    applyRoot: async (nextRoot) => {
+      const previousConfig = runtimeConfig;
+      const nextConfig = { ...previousConfig, rootPath: nextRoot };
+      try {
+        await runtime.start(nextConfig, bearer.token);
+      } catch (error) {
+        await runtime.start(previousConfig, bearer.token).catch((rollbackError) => {
+          console.error('[omni-rescue-gateway] failed to restore previous workspace:', rollbackError);
+        });
+        throw error;
+      }
+      runtimeConfig = nextConfig;
+      const state = await readState(paths.statePath);
+            if (state) {
+        await writeFile(paths.statePath, JSON.stringify({ ...state, workspaceRoot: nextRoot }, null, 2) + '\n', 'utf-8')
+          .catch((error) => console.warn('[omni-rescue-gateway] could not write workspace status:', error));
+      }
+      console.log('[omni-rescue-gateway] active workspace updated to ' + nextRoot);
+    },
+    onError: (error) => console.warn('[omni-rescue-gateway] workspace rebind refused:', error.message),
+  });
+      setInterval(() => {
+    void workspaceSync.syncOnce();
+  }, 1500);
+
   console.log('[' + SIDECAR_NAME + '] app-compatible external gateway ready');
   console.log('Gateway config dir:  ' + gatewayDataDir);
   console.log('Gateway token:       ' + bearer.source);
@@ -414,7 +470,7 @@ const startExternalRescue = async (
   if (isSetupMode && remoteConfig?.stableMcpBaseUrl) {
     console.log('OAuth discovery:     ' + remoteConfig.stableMcpBaseUrl + '/.well-known/oauth-authorization-server');
   }
-  console.log('Authorization:       Bearer ' + bearer.token);
+  console.log('Authorization:       ' + (process.env.OMNI_SHADOW === '1' ? 'stored in local credential vault' : 'Bearer ' + bearer.token));
   console.log('Required path:       /ide/mcp');
   console.log('Bootstrap tool:      omni_bootstrap_session');
   console.log('Auth mode:           ' + snapshot.authMode);

@@ -60,7 +60,7 @@ describe('capability availability tiers', () => {
   it('rejects a capability whose availability is not a known tier', () => {
     const manifest = createBuiltinSurfaceManifests().find((item) => item.id === 'office');
     const broken = structuredClone(manifest);
-    (broken?.capabilities[broken.capabilities.length - 1] as { availability?: string }).availability = 'everywhere';
+    (broken.capabilities[broken.capabilities.length - 1] as { availability?: string }).availability = 'everywhere';
     const result = validateSurfaceManifest(broken);
     expect(result.valid).toBe(false);
   });
@@ -91,6 +91,39 @@ describe('capability availability tiers', () => {
     expect(resolveCoreCapabilityServerNames(undefined, registry(), true, hosts, capabilities)).not.toContain(
       'tomny-ide'
     );
+  });
+
+    it('exposes Desktop MCP only in full-access mode, not Telegram default workspace-write', () => {
+    const hosts = ['tomny-desktop-control'];
+    const limited = resolveCoreSuperCapabilities(registry(), {
+      ...request, permissionMode: 'workspace-write',
+    }, hosts, 'chat');
+    expect(limited.map((item) => item.id)).not.toContain('core.desktop-control');
+    const full = resolveCoreSuperCapabilities(registry(), request, hosts, 'chat');
+    expect(full.map((item) => item.id)).toContain('core.desktop-control');
+    expect(resolveCoreCapabilityServerNames(undefined, registry(), true, hosts, full))
+      .toContain('tomny-desktop-control');
+  });
+
+    it('loads the two Computer Use hosts from a Desktop-approved Telegram Super session', () => {
+    const hosts = ['tomny-desktop-control', 'tomny-browser-control'];
+    const telegram = {
+      ...request,
+      permissionMode: 'full-access' as const,
+      grantedPermissionScopes: ['browser.control'],
+      explicitlyGrantedCapabilityIds: ['surface.browser'],
+    };
+    const allowed = resolveCoreSuperCapabilities(registry(), telegram, hosts, 'chat');
+    const ids = allowed.map((item) => item.id);
+    expect(ids).toContain('core.desktop-control');
+    expect(ids).toContain('surface.browser');
+    const serverNames = resolveCoreCapabilityServerNames(undefined, registry(), true, hosts, allowed);
+    expect(serverNames).toEqual(expect.arrayContaining(['tomny-desktop-control', 'tomny-browser-control']));
+    const denied = resolveCoreSuperCapabilities(registry(), {
+      ...telegram, permissionMode: 'workspace-write' as const,
+    }, hosts, 'chat');
+    expect(denied.map((item) => item.id)).not.toContain('core.desktop-control');
+    expect(denied.map((item) => item.id)).not.toContain('surface.browser');
   });
 
   it('loads a surface-only capability once Super is inside its own surface', () => {
@@ -164,6 +197,8 @@ describe('tool scope for the selector', () => {
     expect(guide).not.toContain('office_read_document');
     expect(guide).not.toContain('ide_quick_test_run');
     expect(guide).not.toContain('tomny_command');
+    expect(guide).not.toContain('desktop_click');
+    expect(renderToolNameGuide(undefined, ['desktop_*'])).toContain('desktop_click');
   });
 
   it('answers tools_guide for the scope of the conversation, and for all tools without one', async () => {

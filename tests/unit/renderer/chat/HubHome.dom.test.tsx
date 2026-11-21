@@ -1003,6 +1003,34 @@ describe('HubHome (v3 layout)', () => {
     await waitFor(() => expect(screen.getByTestId('hub-app-launcher')).toBeVisible());
   });
 
+  it('lists a default app in the sidebar only while its package is installed, enabled and usable', async () => {
+    // Regression: an available or disabled default app is offered by the Store, never pinned as a sidebar entry.
+    const flush = (): Promise<void> =>
+      act(async () => {
+        await new Promise((resolve) => window.setTimeout(resolve, 0));
+      });
+    const sidebarPackageButtons = (): number =>
+      screen.getByTestId('global-hub-sidebar').querySelectorAll('[data-testid^="hub-package-app-"]').length;
+
+    packageMocks.list.mockResolvedValue([]);
+    renderHome();
+    await flush();
+    expect(sidebarPackageButtons()).toBe(0);
+    cleanup();
+
+    const browser = installedPackage('com.tomni.browser', 'Browser', 'browser');
+    packageMocks.list.mockResolvedValue([{ ...browser, enabled: false }]);
+    renderHome();
+    await flush();
+    expect(sidebarPackageButtons()).toBe(0);
+    cleanup();
+
+    packageMocks.list.mockResolvedValue([browser]);
+    renderHome();
+    await flush();
+    expect(screen.getByTestId('hub-package-app-com.tomni.browser:browser')).toBeInTheDocument();
+    expect(sidebarPackageButtons()).toBe(1);
+  });
   it('opens an enabled web-embed app from the launcher by its package and connection ids', async () => {
     packageMocks.list.mockResolvedValue([installedPackage('com.community.medisign', 'MediSign', 'medisign')]);
     connectionMocks.list.mockResolvedValue({

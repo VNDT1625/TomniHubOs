@@ -21,6 +21,8 @@ import { MemoryRouter } from 'react-router-dom';
 import 'uno.css';
 
 export type PackageAppMountOptions = {
+  /** Host-issued file session; the package must not infer an absolute path. */
+  initialFileSession?: { sessionRef: string; revision: string; name: string; mode: 'edit'; maxChunkBytes: number };
   onBack: () => void;
   openPackageModule: (packageId: string, moduleId: string) => void;
   openDefaultSurface: (surface: 'ide') => void;

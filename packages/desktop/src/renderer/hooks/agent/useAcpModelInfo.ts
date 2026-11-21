@@ -9,6 +9,7 @@ import type { IResponseMessage } from '@/common/adapter/ipcBridge';
 import type { TChatConversation } from '@/common/config/storage';
 import type { AcpModelInfo } from '@/common/types/platform/acpTypes';
 import { savePreferredModelId } from '@/renderer/pages/guid/hooks/agentSelectionUtils';
+import { Message } from '@arco-design/web-react';
 import { DETECTED_AGENTS_SWR_KEY, fetchDetectedAgents, type AgentMetadata } from '@/renderer/utils/model/agentTypes';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
@@ -211,22 +212,33 @@ export const useAcpModelInfo = ({
     return ipcBridge.acpConversation.responseStream.on(handler);
   }, [conversation_id, initialModelId, updateModelInfo]);
 
-  const selectModel = useCallback(
+    const selectModel = useCallback(
     (model_id: string) => {
-      hasUserChangedModel.current = true;
-      setModelInfo((prev) => {
-        if (!prev) return prev;
-        const selectedModel = prev.available_models.find((m) => m.id === model_id);
-        return {
-          ...prev,
-          current_model_id: model_id,
-          current_model_label: selectedModel?.label || model_id,
-        };
-      });
-      ipcBridge.acpConversation.setModel
+      const selectedModel = model_info?.available_models.find((model) => model.id === model_id);
+      if (!selectedModel) {
+        Message.error('The connected CLI did not advertise this model.');
+        return;
+      }
+      // Do not optimistically claim success or persist a rejected model.
+      void ipcBridge.acpConversation.setModel
         .invoke({ conversation_id, model_id })
         .then(() => {
-          ipcBridge.acpConversation.getModel
+                    hasUserChangedModel.current = true;
+          // Main validated and persisted the choice; the ACP adapter applies it
+          // to the CLI when the next prompt is sent, not in this IPC call.
+          Message.info('CLI model selected. It will apply on the next response.');
+          setModelInfo((prev) =>
+            prev ? { ...prev, current_model_id: model_id, current_model_label: selectedModel.label || model_id } : prev
+          );
+          if (backend) void savePreferredModelId(backend, model_id);
+          void ipcBridge.conversation.update
+            .invoke({
+              id: conversation_id,
+              updates: { extra: { current_model_id: model_id } as TChatConversation['extra'] },
+              merge_extra: true,
+            })
+            .catch((error) => console.error('[useAcpModelInfo] Failed to persist current_model_id:', error));
+          void ipcBridge.acpConversation.getModel
             .invoke({ conversation_id })
             .then((result) => {
               if (result?.model_info) updateModelInfo(result.model_info);
@@ -235,24 +247,10 @@ export const useAcpModelInfo = ({
         })
         .catch((error) => {
           console.error('[useAcpModelInfo] Failed to set model:', error);
-        });
-      // Persist for the Guid page (next session default) and for this same
-      // conversation's `extra.current_model_id` so it stops shadowing the
-      // backend's authoritative value.
-      if (backend) {
-        void savePreferredModelId(backend, model_id);
-      }
-      void ipcBridge.conversation.update
-        .invoke({
-          id: conversation_id,
-          updates: { extra: { current_model_id: model_id } as TChatConversation['extra'] },
-          merge_extra: true,
-        })
-        .catch((error) => {
-          console.error('[useAcpModelInfo] Failed to persist current_model_id:', error);
+          Message.error('Failed to switch CLI model. Check the selected model and CLI connection.');
         });
     },
-    [backend, conversation_id, updateModelInfo]
+    [backend, conversation_id, model_info, updateModelInfo]
   );
 
   const canSwitch = Boolean(model_info && model_info.available_models.length > 0);

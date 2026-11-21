@@ -22,15 +22,26 @@ let closeToTrayEnabled = false;
 let isQuitting = false;
 let mainWindowRef: BrowserWindow | null = null;
 let cachedActiveCount = 0;
+let cachedRecentConversations: Array<{ id: string; title: string }> = [];
 
 export const setTrayMainWindow = (win: BrowserWindow): void => {
   mainWindowRef = win;
 };
 
-export const getCloseToTrayEnabled = (): boolean => closeToTrayEnabled;
+/** Never hide the only main window unless a working tray can restore it. */
+export const getCloseToTrayEnabled = (): boolean => closeToTrayEnabled && tray !== null;
 
 export const setCloseToTrayEnabled = (enabled: boolean): void => {
-  closeToTrayEnabled = enabled;
+  if (enabled) {
+    // The preference may be switched on while Tomny is already running.
+    // Starting a new instance is not necessary to create the tray icon.
+    createOrUpdateTray();
+    if (!tray) throw new Error('Could not create the system tray icon; Close to Tray remains disabled.');
+    closeToTrayEnabled = true;
+    return;
+  }
+  closeToTrayEnabled = false;
+  destroyTray();
 };
 
 export const getIsQuitting = (): boolean => isQuitting;
@@ -53,25 +64,12 @@ const getTrayIcon = (): Electron.NativeImage => {
 };
 
 /**
- * Build tray context menu (async to support dynamic content).
+ * Build the context menu synchronously. A tray that is visible before IPC
+ * finishes must already have a working Quit action on its very first right-click.
  */
-const buildTrayContextMenu = async (): Promise<Electron.Menu> => {
-  const getRecentConversations = async (): Promise<Array<{ id: string; title: string }>> => {
-    try {
-      const result = await ipcBridge.database.getUserConversations.invoke({ limit: 5 });
-      return (result.items || []).slice(0, 5).map((conv) => ({
-        id: conv.id,
-        title: conv.name || i18n.t('common.tray.untitled'),
-      }));
-    } catch {
-      return [];
-    }
-  };
-
-  const getRunningTasksCount = (): number => cachedActiveCount;
-
-  const recentConversations = await getRecentConversations();
-  const runningTasksCount = getRunningTasksCount();
+const buildTrayContextMenu = (): Electron.Menu => {
+  const recentConversations = cachedRecentConversations;
+  const runningTasksCount = cachedActiveCount;
 
   const showAndFocus = () => {
     if (mainWindowRef && !mainWindowRef.isDestroyed()) {
@@ -103,6 +101,13 @@ const buildTrayContextMenu = async (): Promise<Electron.Menu> => {
     {
       label: i18n.t('common.tray.closeToTray'),
       click: hideToTray,
+    },
+    {
+      label: i18n.t('common.tray.quit'),
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
     },
     { type: 'separator' },
     {
@@ -222,15 +227,6 @@ const buildTrayContextMenu = async (): Promise<Electron.Menu> => {
       requestAppRestart();
     },
   });
-  template.push({ type: 'separator' });
-  template.push({
-    label: i18n.t('common.tray.quit'),
-    click: () => {
-      isQuitting = true;
-      app.quit();
-    },
-  });
-
   return Menu.buildFromTemplate(template);
 };
 
@@ -243,9 +239,17 @@ export const createOrUpdateTray = (): void => {
   }
   try {
     const icon = getTrayIcon();
-    tray = new Tray(icon);
-    tray.setToolTip('Tomny');
-    void buildTrayContextMenu().then((menu) => tray?.setContextMenu(menu));
+    const instance = new Tray(icon);
+    try {
+      instance.setToolTip('Tomny');
+      // Electron displays this attached menu on Windows right-click.
+      // Do not await conversation queries before attaching it.
+      instance.setContextMenu(buildTrayContextMenu());
+    } catch (error) {
+      instance.destroy();
+      throw error;
+    }
+    tray = instance;
 
     tray.on('double-click', () => {
       if (mainWindowRef && !mainWindowRef.isDestroyed()) {
@@ -260,24 +264,31 @@ export const createOrUpdateTray = (): void => {
       }
     });
 
-    tray.on('click', (event: any) => {
-      if (event.event?.button === 2) {
-        void buildTrayContextMenu().then((menu) => tray?.setContextMenu(menu));
-      }
-    });
-
-    void fetchActiveCountAndMaybeRebuild();
+    // Refresh optional items later; Quit is available even if IPC never responds.
+    void refreshTrayMenu();
   } catch (err) {
     console.error('[Tray] Failed to create tray:', err);
   }
 };
 
-/**
- * Rebuild tray menu with current cached state (synchronous wrapper).
- */
+/** Replace the attached menu synchronously using the latest cached data. */
 const rebuildTrayMenu = (): void => {
-  if (!tray) return;
-  void buildTrayContextMenu().then((menu) => tray?.setContextMenu(menu));
+  tray?.setContextMenu(buildTrayContextMenu());
+};
+
+/** Recent chats are optional; never block showing the tray menu on this IPC. */
+const fetchRecentConversationsAndMaybeRebuild = async (): Promise<void> => {
+  try {
+    const result = await ipcBridge.database.getUserConversations.invoke({ limit: 5 });
+    const recent = (result.items || []).slice(0, 5).map((conv) => ({
+      id: conv.id,
+      title: conv.name || i18n.t('common.tray.untitled'),
+    }));
+    cachedRecentConversations = recent;
+    if (tray) rebuildTrayMenu();
+  } catch {
+    // Keep the synchronous, always-available menu without recent chats.
+  }
 };
 
 /**
@@ -300,8 +311,11 @@ const fetchActiveCountAndMaybeRebuild = async (): Promise<void> => {
  * Immediately rebuilds with current cache, then fetches latest count.
  */
 export const refreshTrayMenu = async (): Promise<void> => {
+  if (!tray) return;
   rebuildTrayMenu();
-  await fetchActiveCountAndMaybeRebuild();
+  // Optional counts/chat lists must not delay application startup or tray actions.
+  void fetchRecentConversationsAndMaybeRebuild();
+  void fetchActiveCountAndMaybeRebuild();
 };
 
 /**

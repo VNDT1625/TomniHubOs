@@ -19,7 +19,7 @@ const sessionId = z.string().min(1).max(128);
 const openSchema = z.object({ path: boundedPath.optional(), pick: z.boolean().optional() }).strict();
 const listSchema = z.object({ sessionId, relativePath: boundedPath }).strict();
 const closeSchema = z.object({ sessionId }).strict();
-const quickViewSchema = z.object({ sessionId, relativePath: boundedPath }).strict();
+const quickViewSchema = z.object({ sessionId, relativePath: boundedPath, offset: z.number().int().min(0).safe().optional(), search: z.string().trim().min(1).max(120).optional(), copyAll: z.boolean().optional() }).strict();
 const actionSchema = z
   .object({
     sessionId,
@@ -47,7 +47,7 @@ export type ExplorerServicePort = {
   list(ownerId: number, sessionId: string, relativePath: string): Promise<ExplorerListing>;
   action(ownerId: number, request: ExplorerActionRequest): Promise<ExplorerActionOutcome>;
   close(ownerId: number, sessionId: string): void;
-  quickView(ownerId: number, sessionId: string, relativePath: string): Promise<AttachmentQuickView>;
+    quickView(ownerId: number, sessionId: string, relativePath: string, offset?: number, search?: string, copyAll?: boolean): Promise<AttachmentQuickView>;
   closeOwner(ownerId: number): void;
 };
 
@@ -168,7 +168,7 @@ export const registerExplorerBridge = (options: ExplorerBridgeOptions): (() => v
     execute(event, async () => {
       const parsed = quickViewSchema.safeParse(raw);
       if (!parsed.success) throw new ExplorerServiceError('INVALID_REQUEST');
-      return options.service.quickView(event.sender.id, parsed.data.sessionId, parsed.data.relativePath);
+            return options.service.quickView(event.sender.id, parsed.data.sessionId, parsed.data.relativePath, parsed.data.offset, parsed.data.search, parsed.data.copyAll);
     })
   );
   return () => {

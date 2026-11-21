@@ -507,8 +507,8 @@
 }
 
 .actionHubAgentModelPopover {
-  width: 236px;
-  max-width: min(236px, calc(100vw - 24px));
+    width: 252px;
+  max-width: min(252px, calc(100vw - 24px));
   padding: 8px;
   border: 1px solid var(--hub-border, var(--color-border-2));
   border-radius: 12px;
@@ -570,7 +570,170 @@
   max-width: none;
 }
 
+.actionHubEffortHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 7px;
+}
+
+.actionHubEffortHeader .actionHubAgentModelHeading {
+  margin-bottom: 0;
+}
+
+.actionHubEffortValue {
+  min-width: 0;
+  max-width: 112px;
+  overflow: hidden;
+  color: var(--hub-text, var(--text-primary));
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.actionHubEffortAutoHint {
+  margin-top: 3px;
+  color: var(--hub-text-muted, var(--text-secondary));
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.actionHubEffortSliderWrap {
+
+  position: relative;
+  height: 20px;
+  margin: 0 5px;
+}
+
+.actionHubEffortTrack {
+  position: absolute;
+    top: 50%;
+  right: 7px;
+  left: 7px;
+  height: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transform: translateY(-50%);
+  background: linear-gradient(
+    to right,
+    var(--color-primary-6) 0%,
+    var(--color-primary-6) var(--effort-fill),
+    var(--hub-border, var(--color-border-2)) var(--effort-fill),
+    var(--hub-border, var(--color-border-2)) 100%
+  );
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.actionHubEffortTick {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border: 1px solid var(--hub-border-strong, var(--color-border-3));
+  border-radius: 50%;
+  background: var(--hub-glass-surface, var(--bg-2));
+}
+
+.actionHubEffortTick[data-selected='true'] {
+  border-color: var(--color-primary-6);
+  background: var(--color-primary-6);
+}
+
+.actionHubEffortSlider {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.actionHubEffortSlider:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.actionHubEffortSlider::-webkit-slider-runnable-track {
+  height: 4px;
+  background: transparent;
+}
+
+.actionHubEffortSlider::-moz-range-track {
+  height: 4px;
+  background: transparent;
+}
+
+.actionHubEffortSlider::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 2px solid var(--hub-glass-surface, var(--bg-2));
+  border-radius: 50%;
+  background: var(--color-primary-6);
+  box-shadow: 0 0 0 1px var(--color-primary-6);
+}
+
+.actionHubEffortSlider::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--hub-glass-surface, var(--bg-2));
+  border-radius: 50%;
+  background: var(--color-primary-6);
+  box-shadow: 0 0 0 1px var(--color-primary-6);
+}
+
+.actionHubEffortSlider:focus-visible {
+  outline: 2px solid var(--color-primary-6);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+.actionHubEffortLabels {
+  display: grid;
+  gap: 0;
+  margin-top: 2px;
+}
+
+.actionHubEffortMark {
+  min-width: 0;
+  padding: 3px 0;
+  overflow: hidden;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--hub-text-muted, var(--text-secondary));
+  cursor: pointer;
+  font-size: 10px;
+  text-align: center;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.actionHubEffortMark[aria-pressed='true'] {
+  color: var(--color-primary-6);
+  font-weight: 700;
+}
+
+.actionHubEffortMark:hover,
+.actionHubEffortMark:focus-visible {
+  color: var(--hub-text, var(--text-primary));
+  background: var(--hub-surface-subtle, var(--bg-hover));
+}
+
+
+
+
+
 .actionHubAgentLogo {
+
   width: 15px;
   height: 15px;
   flex: 0 0 15px;

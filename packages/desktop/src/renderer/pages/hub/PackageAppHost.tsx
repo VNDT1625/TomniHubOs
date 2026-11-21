@@ -16,8 +16,7 @@ import type {
   PackageSurfaceAiRuntimePortBindingClaim,
   PackageSurfaceAiRuntimePortHandoff,
 } from '@/common/types/platform/electron';
-import { Button, Card, Tag } from '@arco-design/web-react';
-import { Shield } from '@icon-park/react';
+import { Button } from '@arco-design/web-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import styles from './HubWorkspacePage.module.css';
@@ -164,7 +163,9 @@ type PackageAppHostProps = {
   /** A session id the sidebar asked the package to bring forward; delivered to a sandboxed package as a message. */
   focusSession?: string;
   /** Changes on every request, so asking for the same session twice delivers the message twice. */
-  focusNonce?: string;
+    focusNonce?: string;
+  /** One-use Main-issued file launch. Only trusted first-party Document Studio may consume it. */
+  fileLaunchId?: string;
 };
 
 type ReadyPackageHostState = {
@@ -200,7 +201,8 @@ type PackageAppMountOptions = {
   locale: string;
   onBack: () => void;
   openPackageModule: (packageId: string, moduleId: string) => void;
-  openDefaultSurface: (surface: 'ide') => void;
+    openDefaultSurface: (surface: 'ide') => void;
+  initialFilePath?: string;
 };
 
 type PackageAppUnmountResult = void | (() => void) | { unmount: () => void };
@@ -288,9 +290,12 @@ const disposeMountedPackage = (result: PackageAppUnmountResult): void => {
 const TrustedPackageModuleHost: React.FC<{
   sourceContent: string;
   styleContent?: string;
-  locale: string;
+    locale: string;
   onBack: () => void;
-}> = ({ sourceContent, styleContent, locale, onBack }) => {
+  fileLaunchId?: string;
+  packageId: string;
+  moduleId: string;
+}> = ({ sourceContent, styleContent, locale, onBack, fileLaunchId, packageId, moduleId }) => {
   const { t } = useTranslation();
   const mountRef = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
@@ -308,20 +313,39 @@ const TrustedPackageModuleHost: React.FC<{
     }
     const moduleUrl = URL.createObjectURL(new Blob([sourceContent], { type: 'application/javascript' }));
 
-    void import(/* @vite-ignore */ moduleUrl)
-      .then((loaded: unknown) => {
-        if (disposed) return;
+            const api = window.electronAPI?.fileViewer;
+    const resolveFile = fileLaunchId
+      ? (api?.sessionOpen
+          ? api.sessionOpen({ launchId: fileLaunchId, packageId, moduleId })
+          : api?.consumeEditor({ launchId: fileLaunchId, packageId, moduleId })
+        )?.then((result) => result.ok ? result.data : undefined).catch(() => undefined)
+      : Promise.resolve(undefined);
+    let sessionToClose: string | undefined;
+
+    void Promise.all([import(/* @vite-ignore */ moduleUrl), resolveFile])
+            .then(([loaded, fileInfo]) => {
+        if (fileInfo && 'sessionRef' in fileInfo) sessionToClose = fileInfo.sessionRef;
+        if (disposed) {
+          if (sessionToClose) void api?.sessionClose?.({ sessionRef: sessionToClose });
+          return;
+        }
+        if (fileLaunchId && !fileInfo) throw new Error('Editor file grant expired or was denied.');
         const runtime = loaded as Partial<TrustedPackageRuntime>;
         if (typeof runtime.mount !== 'function') throw new Error('Package does not export mount().');
         mounted = runtime.mount(container, {
           locale,
           onBack,
-          openPackageModule: (packageId, moduleId) => {
-            window.location.hash = `/apps/${encodeURIComponent(packageId)}/${encodeURIComponent(moduleId)}`;
+          openPackageModule: (targetPackageId, targetModuleId) => {
+            window.location.hash = `/apps/${encodeURIComponent(targetPackageId)}/${encodeURIComponent(targetModuleId)}`;
           },
-          openDefaultSurface: (surface) => {
+                    openDefaultSurface: (surface) => {
             window.location.hash = `/${surface}`;
           },
+                    ...(fileInfo && 'filePath' in fileInfo ? { initialFilePath: fileInfo.filePath } : {}),
+          ...(fileInfo && 'sessionRef' in fileInfo ? {
+            initialFileSession: { sessionRef: fileInfo.sessionRef, revision: fileInfo.revision,
+              name: fileInfo.name, mode: fileInfo.mode, maxChunkBytes: fileInfo.maxChunkBytes },
+          } : {}),
         });
       })
       .catch(() => {
@@ -330,11 +354,12 @@ const TrustedPackageModuleHost: React.FC<{
 
     return () => {
       disposed = true;
-      disposeMountedPackage(mounted);
+            disposeMountedPackage(mounted);
+      if (sessionToClose) void api?.sessionClose?.({ sessionRef: sessionToClose });
       URL.revokeObjectURL(moduleUrl);
       styleElement?.remove();
     };
-  }, [locale, onBack, sourceContent, styleContent]);
+    }, [locale, onBack, sourceContent, styleContent, fileLaunchId, packageId, moduleId]);
 
   if (failed) return <div className={styles.storeError}>{t('common.error')}</div>;
   return <div ref={mountRef} className={styles.trustedPackageMount} data-testid='package-app-trusted' />;
@@ -346,7 +371,8 @@ export const PackageAppHost: React.FC<PackageAppHostProps> = ({
   onBack,
   allowSandboxedWeb = false,
   focusSession,
-  focusNonce,
+    focusNonce,
+  fileLaunchId,
 }) => {
   const { t, i18n } = useTranslation();
   const [hostState, setHostState] = useState<PackageAppHostState>({ status: 'loading' });
@@ -355,6 +381,114 @@ export const PackageAppHost: React.FC<PackageAppHostProps> = ({
   const pendingSurfaceAiPortHandoffRef = useRef<PendingSurfaceAiPortHandoff | undefined>(undefined);
   const pendingModelInvocationRef = useRef<{ requestId: string; runtimeId: string } | undefined>(undefined);
   const iframeLoadHandlerRef = useRef<() => void>(() => undefined);
+  const sandboxFileSessionRef = useRef<{
+    sessionRef: string; name: string; revision: string; sizeBytes: number;
+    maxChunkBytes: number; expiresAt: number; mode: 'edit';
+  } | null>(null);
+
+  const deliverSandboxFileSession = useCallback((): void => {
+    const current = sandboxFileSessionRef.current;
+    if (!current) return;
+    sandboxFrameRef.current?.contentWindow?.postMessage({
+      type: 'tomni.file-session.opened', ...current,
+    }, '*');
+  }, []);
+
+  // Sandboxed packages never receive an absolute path or raw IPC. The host
+  // forwards only bounded file-session@1 operations from this specific iframe.
+  useEffect(() => {
+    const handleFileMessage = (event: MessageEvent): void => {
+      if (event.source !== sandboxFrameRef.current?.contentWindow ||
+          !event.data || typeof event.data !== 'object' || Array.isArray(event.data)) return;
+      const message = event.data as Record<string, unknown>;
+            if (message.type === 'tomni.file-session.ready') {
+        deliverSandboxFileSession();
+        return;
+      }
+      if (message.type !== 'tomni.file-session.request' ||
+          typeof message.requestId !== 'string' || message.requestId.length < 1 ||
+          message.requestId.length > 128 ||
+          typeof message.sessionRef !== 'string' ||
+          message.sessionRef !== sandboxFileSessionRef.current?.sessionRef) return;
+      const api = window.electronAPI?.fileViewer;
+      if (!api) return;
+      const sessionRef = message.sessionRef;
+      const respond = (result: unknown): void => {
+        sandboxFrameRef.current?.contentWindow?.postMessage({
+          type: 'tomni.file-session.result', requestId: message.requestId, result,
+        }, '*');
+      };
+      let request: Promise<unknown>;
+      switch (message.operation) {
+        case 'read':
+          request = api.sessionRead
+            ? api.sessionRead({ sessionRef, offset: message.offset as number, length: message.length as number })
+            : Promise.resolve({ ok: false, code: 'DENIED' });
+          break;
+        case 'stage':
+          request = api.sessionStage
+            ? api.sessionStage({ sessionRef, offset: message.offset as number, base64: message.base64 as string })
+            : Promise.resolve({ ok: false, code: 'DENIED' });
+          break;
+        case 'commit':
+          request = api.sessionCommit
+            ? api.sessionCommit({ sessionRef, expectedRevision: message.expectedRevision as string,
+              idempotencyKey: message.idempotencyKey as string | undefined })
+            : Promise.resolve({ ok: false, code: 'DENIED' });
+          break;
+                case 'abort':
+          request = api.sessionAbort
+            ? api.sessionAbort({ sessionRef })
+            : Promise.resolve({ ok: false, code: 'DENIED' });
+          break;
+        case 'status':
+          request = api.sessionStatus
+            ? api.sessionStatus({ sessionRef })
+            : Promise.resolve({ ok: false, code: 'DENIED' });
+          break;
+        case 'renew':
+          request = api.sessionRenew
+            ? api.sessionRenew({ sessionRef })
+            : Promise.resolve({ ok: false, code: 'DENIED' });
+          break;
+        case 'close':
+          request = api.sessionClose
+            ? api.sessionClose({ sessionRef })
+            : Promise.resolve({ ok: false, code: 'DENIED' });
+          sandboxFileSessionRef.current = null;
+          break;
+        default:
+          return;
+      }
+      void request.then(respond).catch(() => respond({ ok: false, code: 'IO_ERROR' }));
+    };
+    window.addEventListener('message', handleFileMessage);
+    return () => window.removeEventListener('message', handleFileMessage);
+    }, [deliverSandboxFileSession]);
+
+  const isSandboxFileModule = hostState.status === 'ready' &&
+    hostState.module.runtime === 'sandboxed-web';
+  useEffect(() => {
+    if (!fileLaunchId || !isSandboxFileModule) return undefined;
+    const api = window.electronAPI?.fileViewer;
+    if (!api?.sessionOpen) return undefined;
+    let active = true;
+    void api.sessionOpen({ launchId: fileLaunchId, packageId, moduleId }).then((result) => {
+      if (!result.ok) return;
+      if (!active) {
+        void api.sessionClose?.({ sessionRef: result.data.sessionRef });
+        return;
+      }
+      sandboxFileSessionRef.current = result.data;
+      deliverSandboxFileSession();
+    }).catch((): undefined => undefined);
+    return () => {
+      active = false;
+      const ref = sandboxFileSessionRef.current;
+      sandboxFileSessionRef.current = null;
+      if (ref) void api.sessionClose?.({ sessionRef: ref.sessionRef });
+    };
+  }, [fileLaunchId, packageId, moduleId, isSandboxFileModule, deliverSandboxFileSession]);
 
   useEffect(() => {
     let disposed = false;
@@ -773,22 +907,9 @@ export const PackageAppHost: React.FC<PackageAppHostProps> = ({
     );
   }
 
+      // The Hub already provides navigation and window chrome. A package owns its entire content viewport.
   return (
-    <Card className={styles.packageApp} bordered data-testid='package-app-host'>
-      <div className={styles.packageAppHeading}>
-        <div className={styles.packageAppIdentity}>
-          <Tag color='arcoblue'>{hostState.manifest.publisherId}</Tag>
-          <h2>{hostState.module.title}</h2>
-          <p>{hostState.manifest.description}</p>
-          <span className={styles.packageSandboxBadge}>
-            <Shield theme='outline' size={14} fill='currentColor' />
-            {t('common.system')}
-          </span>
-        </div>
-        <Button type='secondary' onClick={onBack}>
-          {t('common.historyBack')}
-        </Button>
-      </div>
+    <div className={styles.packageApp} data-testid='package-app-host'>
       <div className={styles.packageFrameShell}>
         {hostState.module.runtime === 'sandboxed-web' ? (
           <iframe
@@ -803,6 +924,7 @@ export const PackageAppHost: React.FC<PackageAppHostProps> = ({
               iframeLoadHandlerRef.current();
               // The first message can arrive before the package script runs; the document is listening once it has loaded.
               deliverFocus();
+              deliverSandboxFileSession();
             }}
             srcDoc={hostState.sourceContent}
           />
@@ -811,10 +933,11 @@ export const PackageAppHost: React.FC<PackageAppHostProps> = ({
             sourceContent={hostState.sourceContent}
             styleContent={hostState.styleContent}
             locale={i18n.resolvedLanguage ?? i18n.language}
-            onBack={onBack}
+                                    onBack={onBack}
+            packageId={packageId} moduleId={moduleId} fileLaunchId={fileLaunchId}
           />
-        )}
+                )}
       </div>
-    </Card>
+    </div>
   );
 };

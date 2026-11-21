@@ -361,7 +361,10 @@
       "reinstall": "重新安装",
       "updateAvailable": "有可用更新",
       "incompatible": "不兼容",
-      "quarantined": "安全检查失败",
+      "needsDownload": "需要重新下载",
+      "redownload": "从商店重新下载",
+      
+"quarantined": "安全检查失败",
       "removeTitle": "移除 {{name}}？",
       "removeDescription": "下载的包及其本地文件将从此设备中删除。",
       "empty": "没有匹配的商店包。请刷新目录或更改搜索内容。",
@@ -651,13 +654,143 @@
           }
         },
 
-        "connections": {
+        "connectors": {
+          "title": "连接器设置",
+          "intro": "按以下步骤连接 {{name}}。点击“连接”可按引导自动完成设置，也可以自己执行这些步骤。",
+          "unavailable": "此处无法使用连接器设置。",
+          "failed": "无法读取设置状态（{{code}}）。",
+          "recheck": "重新检查",
+          "command": "将要运行的命令",
+          "fixedSettings": "固定设置（非机密）",
+          "localPort": "本地端口（仅限本机）",
+          "riskTitle": "此连接器可以以你的身份运行代码",
+          "riskBody": "脚本会以你的文件和权限在 Blender 中运行。请先保存工作，并考虑使用项目副本。Blender 项目建议使用虚拟机或不含敏感数据的电脑。",
+          "appCandidates": "找到 {{count}} 个安装。请使用上方的应用控件关联其中一个。",
+          "step": {
+            "detectApp": "查找 Blender",
+            "checkRunner": "检查 uv 运行器",
+            "installAddon": "在 Blender 中安装插件",
+            "startServer": "启动插件服务器",
+            "verify": "验证连接",
+            "keys": "可选密钥"
+          },
+          "state": {
+            "done": "完成",
+            "todo": "待办",
+            "blocked": "已阻止",
+            "unknown": "未检查"
+          },
+          "hint": {
+            "appFoundLinkNeeded": "已找到 Blender。请在应用控件中关联其可执行文件。",
+            "appNotFound": "未找到 Blender。请安装它或选择其可执行文件。",
+            "runnerMissing": "未找到 uvx。请从官方页面安装 uv；Tomny 不会替你安装。",
+            "addonVerifiedInstallNeeded": "插件文件与已签名的哈希一致。在 Blender 中打开 Edit > Preferences > Add-ons > Install...，选择此文件并启用。",
+            "addonNotPinned": "此包尚未包含经过验证的插件文件。请勿从其他地方安装插件。",
+            "addonMissing": "包中缺少插件文件。",
+            "addonTooLarge": "插件文件超过允许的大小。",
+            "addonHashMismatch": "插件文件与已签名的哈希不一致。请勿安装。",
+            "portClosed": "此端口没有响应。点击“连接”，或在 Blender 中按 N，打开 MCP for Blender 标签并点击 Start。",
+            "connectionOff": "请先开启连接。",
+            "identityUnchecked": "该端口有响应，但 Tomny 尚未确认它就是该插件。",
+            "optional": "仅资源或 AI 服务需要。可以跳过。"
+          },
+          "addon": {
+            "file": "插件文件",
+            "install": "在 Blender 中选择此文件：Edit > Preferences > Add-ons > Install...",
+            "reveal": "显示文件"
+          },
+          "serverStart": "点击“连接”后 Tomny 会打开 Blender，插件会自行启动服务器。手动方式：在 Blender 的 3D 视图中按 N，打开 MCP for Blender 标签并点击 Start。",
+          "probe": "检查端口",
+          "exposed": "此端口在网络地址上也有响应。请停止服务器并检查插件设置。",
+          "reachable": "端口 {{port}} 在 127.0.0.1 上有响应。",
+          "connect": {
+            "button": "连接",
+            "checking": "正在检查这台电脑...",
+            "starting": "正在开始...",
+            "cancel": "取消",
+            "continue": "继续",
+            "stop": "停止",
+            "close": "关闭",
+            "error": "无法运行连接（{{code}}）。",
+            "success": "已连接。Blender {{version}} 以 MCP for Blender 身份作出了响应。接下来请在连接列表中打开该连接，智能体才能使用它。脚本仍需你每次批准。",
+            "dialog": {
+              "title": "连接 {{name}}",
+              "intro": "点击“继续”后，Tomny 会在这台电脑上执行下列操作，不会再次询问。点击“取消”不会更改任何内容。",
+              "blender": "使用位于 {{path}} 的 Blender {{version}}。",
+              "download": "如果缓存中没有，则通过 uv 从 Python 包索引 (PyPI) 下载已固定的服务器包 {{package}}。不会下载其他任何内容。",
+              "install": "将已固定的插件 {{version}}（sha256 {{hash}}，复制前后各校验一次）写入 Blender 的插件文件夹 {{folder}}。那里不同的旧文件会保留为 .bak 副本。",
+              "installCurrent": "已固定的插件 {{version}}（sha256 {{hash}}）已在 {{folder}} 中；将再次校验。",
+              "enable": "在后台运行一次 Blender，以启用插件并保存 Blender 的首选项。",
+              "start": "以普通窗口打开 Blender。随后插件会自行启动它的本地服务器。",
+              "port": "打开本地端口 127.0.0.1:{{port}}。只有这台电脑能访问，但它没有密码：Blender 打开期间，这台电脑上的任何程序都可以使用它。",
+              "portBusy": "端口 {{port}} 上已有程序在响应。Tomny 会询问它的身份（只读），如果不是已固定的插件就会停止。",
+              "consent": "之后只有在智能体要运行脚本或修改场景时才会再次询问：脚本每次都需要你批准。"
+            },
+            "step": {
+              "check": "检查 Blender、端口和已固定的文件",
+              "download": "获取已固定的服务器包",
+              "installAddon": "安装已固定的插件",
+              "enableAddon": "启用插件",
+              "startServer": "启动 Blender 和本地服务器",
+              "verify": "验证连接"
+            },
+            "state": {
+              "pending": "等待中",
+              "running": "进行中",
+              "done": "完成",
+              "skipped": "已跳过",
+              "failed": "失败"
+            },
+            "failure": {
+              "runnerMissing": "找不到 uvx。请从官方页面安装 uv（Tomny 不会代装），然后再次点击“连接”。",
+              "blenderNotFound": "找不到 Blender。请安装 Blender 3.1 或更高版本，或在上方的应用控件中关联其可执行文件，然后重试。",
+              "blenderTooOld": "此 Blender 低于插件所需的 3.1 版。请安装更新的 Blender 后重试。",
+              "blenderRunning": "Blender 正在运行，无法安全地启用插件。请关闭 Blender 后再次点击“连接”。手动方式：在 Blender 的 Edit > Preferences > Add-ons 中安装“显示文件”所指的 blender_mcp.py 并启用。",
+              "addonUnverified": "此包中的插件文件与已签名的哈希不符或缺失。请勿安装其他来源的插件；请重新安装该包。",
+              "downloadFailed": "无法获取已固定的服务器包。请检查网络和 uv 是否正常，然后重试。手动方式：在终端中运行一次连接器面板显示的命令。",
+              "installFailed": "无法将插件写入 Blender。手动方式：在 Blender 中选择 Edit > Preferences > Add-ons > Install...，选取“显示文件”所指的文件并启用。",
+              "enableFailed": "插件没有被启用。如果这个 Blender 版本从未打开过，请先打开一次并选择设置。然后在 Edit > Preferences > Add-ons 中启用 MCP for Blender。",
+              "startFailed": "Blender 没有启动，或其服务器未能及时响应。请自行打开 Blender，在 3D 视图中按 N，打开 MCP for Blender 标签并点击 Start。",
+              "portBusy": "另一个程序已占用此端口，且它不是已固定的插件。请关闭它（例如装有其他插件的另一个 Blender）后重试。",
+              "portExposed": "此端口在网络地址上也有响应，因此并非仅限本机。请在 Blender 中停止服务器，不要继续。",
+              "identityFailed": "端口上的程序没有表明自己是已固定的 MCP for Blender 插件。请在 Blender 中按 N，在 MCP for Blender 标签中确认服务器已启动。",
+              "cancelled": "已停止。之后没有再更改任何内容。已经打开的 Blender 窗口会保持打开。",
+              "unexpected": "出现意外问题。请重试；如果反复出现，请使用连接器面板中的手动步骤。"
+            }
+          },
+          "session": {
+            "label": "在此对话中允许脚本",
+            "hint": "允许智能体请求在 Blender 中运行 Python。每次运行仍需你批准，计划任务永远无法运行脚本，关闭应用后此开关会自动关闭。",
+            "failed": "无法更改设置（{{code}}）。"
+          }
+        },
+        
+"connections": {
 
       "autoStart": "应用再次打开时自动启动",
       "autoStartHint": "关闭时，运行代码的连接仅在本次会话中开启，退出应用时关闭。",
       "activationTitle": "确认新安装软件包的连接",
       "activationMessage": "软件包 {{package}} 有 {{total}} 个运行代码的连接。要开启吗？选择取消则保持关闭。",
-      "chooseExecutable": "Choose executable",
+      "serviceActiveTitle": "包服务",
+      "serviceHideLogs": "隐藏日志",
+      "serviceLogLabel": "{{name}} 的输出",
+      "serviceLogs": "日志",
+      "serviceNoLogs": "暂无输出。",
+      "serviceStart": "启动",
+      "serviceStartFailed": "无法启动。打开日志查看原因。",
+      "serviceState": {
+        "error": "因错误而停止",
+        "running": "运行中",
+        "starting": "正在启动",
+        "stopped": "未运行"
+      },
+      "serviceStop": "停止",
+      "serviceStopNamed": "停止 {{name}}",
+      "serviceTurnOnFirst": "请先开启。启动前你会看到它具体运行什么。",
+      "serviceUnsupported": "此电脑暂时无法运行它。请确认已安装 Docker 或所需程序。",
+      
+
+"chooseExecutable": "Choose executable",
       "downloadApp": "Download page",
       "openApp": "Open app",
 
@@ -703,6 +836,30 @@
 "confirmEnable": "要开启软件包 {{package}} 的“{{title}}”吗？它可能在这台电脑上运行代码。请先查看下方详情再允许。"
     },
     "secrets": {
+
+      "placeholder": {
+        "title": "本会话中已遮盖的值",
+        "hint": "值仅保存在应用内存中。此表只显示名称和类型，不显示值。",
+        "empty": "本会话中还没有被遮盖的值。",
+        "colName": "名称",
+        "colType": "类型",
+        "colState": "状态",
+        "colActions": "操作",
+        "stateMasked": "已遮盖",
+        "stateForgotten": "已忘记",
+        "rename": "重命名",
+        "renameLabel": "新名称",
+        "renameSave": "保存名称",
+        "renameInvalid": "名称只能包含字母、数字、空格、_ . -，最多 40 个字符。",
+        "forget": "忘记值",
+        "confirmForget": "忘记此值？它将从本会话中移除，无法恢复。",
+        "saveToVault": "保存到保险库",
+        "saveToVaultDisabled": "保存前需先设置本地密钥保险库。",
+        "reveal": "查看值",
+        "revealDisabled": "查看值需要本地密钥保险库的第二密码，目前尚未设置。",
+        "loadError": "无法加载已遮盖的值列表。",
+        "actionError": "无法更新此值，请重试。"
+      },
       "title": "Secret keys",
       "titleSession": "Temporary secrets for this conversation",
       "titleCompany": "Company secrets",
@@ -892,7 +1049,19 @@
         "AUDIT_FAILED": "Unable to save the operation receipt"
       }
     },
+    "sync": {
+      "suggestTitle": "下载缺少的应用？",
+      "suggestDescription": "账户中有 {{count}} 个应用不在此设备上。",
+      "suggestConfirm": "下载所选应用",
+      "suggestDecline": "暂不",
+      "extrasNotice": "此设备上有 {{count}} 个其他应用不在账户列表中。",
+      "queuedOffline": "应用列表尚未同步，联网后将重试。",
+      "entitlementNeeded": "请先验证购买资格，才能下载 {{name}}。",
+      "uninstallNotice": "卸载 {{name}}？它不会自动重新下载，您可以随时从 Store 重新下载。"
+    },
     "layout": {
+      "firstLoginTitle": "安装 5 个默认应用",
+      "firstLoginDescription": "欢迎使用 Tomny。选择要下载的默认应用。之后可以卸载并重新安装。",
       "startAgent": "Start a new agent",
       "statusInProgress": "Running",
       "statusTodo": "Queued",

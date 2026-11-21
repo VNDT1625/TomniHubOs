@@ -1,7 +1,7 @@
 import type { FileMetadata } from '@/renderer/services/FileService';
 import type { UploadSource } from '@/renderer/hooks/file/useUploadState';
 import type { ImageCounter } from '@/renderer/services/PasteService';
-import { PasteService } from '@/renderer/services/PasteService';
+import { PasteService, clipboardFiles } from '@/renderer/services/PasteService';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Message } from '@arco-design/web-react';
@@ -44,8 +44,15 @@ export const usePasteService = ({
   const handlePaste = useCallback(
     async (event: React.ClipboardEvent) => {
       // 检查是否有文件，如果有文件立即阻止默认行为
-      const files = event.clipboardData?.files;
-      if (files && files.length > 0) {
+                              const files = clipboardFiles(event.clipboardData);
+      // Native clipboard may contain images without any DataTransfer files.
+      // Prevent the browser's default paste synchronously, before IPC completes.
+      const nativeImageCandidate =
+        files.length === 0 &&
+        !event.clipboardData?.getData('text') &&
+        typeof window !== 'undefined' &&
+        !!window.electronAPI?.clipboardImage?.stage;
+      if (files.length > 0 || nativeImageCandidate) {
         event.preventDefault();
         event.stopPropagation();
       }
@@ -60,13 +67,13 @@ export const usePasteService = ({
           source,
           imageCounter
         );
-        if (handled && (!files || files.length === 0)) {
+                                if (handled && files.length === 0) {
           // 如果不是文件粘贴但被处理了（比如纯文本粘贴），也阻止默认行为
           event.preventDefault();
           event.stopPropagation();
         }
         return handled;
-      } catch (err) {
+                        } catch {
         Message.error(t('common.fileAttach.failed'));
         return false;
       }

@@ -129,11 +129,15 @@ def main():
     parser.add_argument("--prompt", default=None, help="words to expect; adds a second run per size")
     parser.add_argument("--language", default="vi")
     parser.add_argument("--out", default="whisper-benchmark.csv")
+    parser.add_argument("--offset", type=int, default=0, help="start at this audio row (for bounded CPU runs)")
+    parser.add_argument("--limit", type=int, default=None, help="number of audio rows in this run")
+    parser.add_argument("--with-prompt-only", action="store_true", help="run only the personalized prompt arm")
     args = parser.parse_args()
 
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     rows = read_refs(args.refs)
+    rows = rows[max(0, args.offset):][:max(0, args.limit) if args.limit is not None else None]
     if not rows:
         raise SystemExit("no recordings listed")
     missing = [n for n, _, _ in rows if not os.path.isfile(os.path.join(args.audio, n))]
@@ -145,7 +149,9 @@ def main():
         raise SystemExit(f"faster-whisper is not installed: {error}")
 
     threads = max(1, min(8, (os.cpu_count() or 4) // 2))
-    runs = [("without", None)] + ([("with", args.prompt)] if args.prompt else [])
+    if args.with_prompt_only and not args.prompt:
+        raise SystemExit("--with-prompt-only requires --prompt")
+    runs = [("with", args.prompt)] if args.with_prompt_only else [("without", None)] + ([("with", args.prompt)] if args.prompt else [])
     summary = []
     with open(args.out, "w", newline="", encoding="utf-8-sig") as handle:
         writer = csv.writer(handle)

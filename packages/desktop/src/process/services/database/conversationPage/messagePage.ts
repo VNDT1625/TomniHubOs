@@ -66,10 +66,13 @@ const compactValue = (value: unknown, depth: number): unknown => {
   );
 };
 
-/** A fresh compact copy of one message. Builds new containers, so the stored message is never shared with the reply. */
+/** Compact bulky tool payloads, never the assistant/user's prose itself.
+ * The complete text must remain visible in paged history and live UI, including
+ * mid-length responses of 4k+ characters that previously ended in [truncated].
+ */
 export const compactMessage = (message: TMessage): TMessage => ({
   ...message,
-  content: compactValue(message.content, 0),
+  content: message.type === 'text' ? structuredClone(message.content) : compactValue(message.content, 0),
 }) as TMessage;
 
 /** One page of a conversation, with the revision the page was read at. */

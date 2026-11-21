@@ -13,6 +13,7 @@ import {
 } from '@/renderer/utils/theme/markdownTextColors';
 import type { MarkdownTextColors, MarkdownTextTokenId } from '@/renderer/utils/theme/markdownTextColors';
 import { Button } from '@arco-design/web-react';
+import TypographyAdvancedSettings from './TypographyAdvancedSettings';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -22,13 +23,22 @@ const TOKEN_LABEL_KEYS = {
   h2: 'settings.markdownColors.tokens.h2',
   h3: 'settings.markdownColors.tokens.h3',
   text: 'settings.markdownColors.tokens.text',
-  bold: 'settings.markdownColors.tokens.bold',
+    bold: 'settings.markdownColors.tokens.bold',
+  italic: 'settings.markdownColors.tokens.bold',
+  underline: 'settings.markdownColors.tokens.bold',
+  listMarker: 'settings.markdownColors.tokens.bold',
   link: 'settings.markdownColors.tokens.link',
   path: 'settings.markdownColors.tokens.path',
   codeFg: 'settings.markdownColors.tokens.codeFg',
   codeBg: 'settings.markdownColors.tokens.codeBg',
   quote: 'settings.markdownColors.tokens.quote',
 } as const satisfies Record<MarkdownTextTokenId, string>;
+
+const ADDITIONAL_LABELS: Record<string, string> = {
+  italic: 'Chữ nghiêng / Italic',
+  underline: 'Gạch chân / Underline',
+  listMarker: 'Số thứ tự & dấu đầu dòng / List markers',
+};
 
 const currentTheme = (): 'light' | 'dark' =>
   document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
@@ -83,7 +93,7 @@ const MarkdownTextColorSettings: React.FC = () => {
     <div className='flex flex-col gap-12px w-full'>
       <div className='tomni-md-colors'>
         {MARKDOWN_TEXT_TOKENS.map(({ id }) => {
-          const label = t(TOKEN_LABEL_KEYS[id]);
+          const label = ADDITIONAL_LABELS[id] ?? t(TOKEN_LABEL_KEYS[id]);
           const override = colors[id];
           const value = override ?? getDefaultMarkdownTextColor(id, theme);
           return (
@@ -111,6 +121,7 @@ const MarkdownTextColorSettings: React.FC = () => {
         </Button>
       </div>
 
+            <TypographyAdvancedSettings />
       <div className='tomni-md-body tomni-md-preview' data-testid='markdown-color-preview'>
         <h1>{t(TOKEN_LABEL_KEYS.h1)}</h1>
         <h2>{t(TOKEN_LABEL_KEYS.h2)}</h2>
@@ -125,7 +136,9 @@ const MarkdownTextColorSettings: React.FC = () => {
           <code className='tomni-md-chip tomni-md-chip--path'>packages/desktop/src/renderer/App.tsx</code>{' '}
           <code className='tomni-md-chip'>opencode -s ses_ebf67622fffeMxGeKVYk9Ax8tx</code>
         </p>
-        <blockquote>{t(TOKEN_LABEL_KEYS.quote)}</blockquote>
+                <blockquote>{t(TOKEN_LABEL_KEYS.quote)}</blockquote>
+        <p><em>Italic preview</em> · <u>Underline preview</u></p>
+        <ol><li>First numbered step</li><li>Second numbered step</li></ol>
       </div>
     </div>
   );

@@ -3,7 +3,7 @@ import type { IConversationMcpStatus } from '@/common/config/storage';
 import { isBackendHttpError } from '@/common/adapter/httpBridge';
 import type { AgentStreamErrorInfo } from '@/common/chat/chatLib';
 import { isSideQuestionSupported } from '@/common/chat/sideQuestion';
-import { parseSlashCommandName } from '@/common/chat/slash/compatibility';
+import { parseSlashCommandName, NATIVE_CLEAR_RECEIPT_ID } from '@/common/chat/slash/compatibility';
 import { parseError, uuid } from '@/common/utils';
 import AgentModeSelector from '@/renderer/components/agent/AgentModeSelector';
 import ContextUsageIndicator from '@/renderer/components/agent/ContextUsageIndicator';
@@ -330,6 +330,13 @@ const AcpSendBox: React.FC<{
           conversation_id,
           files,
         });
+                if (msg_id === NATIVE_CLEAR_RECEIPT_ID) {
+          clearGoalMode(conversation_id);
+          clearFiles();
+          emitter.emit('chat.history.refresh');
+          Message.success(t('conversation.cliCommands.clearComplete', { defaultValue: 'Conversation and CLI session cleared' }));
+          return;
+        }
         // Use add=false (compose mode) so composeMessageWithIndex can de-dup
         // by msg_id — this prevents a duplicate bubble if useMessageLstCache
         // already inserted the DB row for this same msg_id.

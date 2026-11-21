@@ -40,7 +40,9 @@ type ServiceProgram = ServiceHostConnection['process']['services'][number];
 
 /** What the host needs from the service control; it is bound later because the control needs the registry. */
 export type PackageServiceProcessControl = Readonly<{
-  stop: (request: Readonly<{ packageId: string; connectionId: string }>) => Promise<void>;
+  stop: (
+    request: Readonly<{ packageId: string; connectionId: string; kind?: 'service' | 'launcher' }>
+  ) => Promise<void>;
   reconcile: (keep: ReadonlySet<string>) => Promise<void>;
 }>;
 

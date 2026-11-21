@@ -125,7 +125,9 @@
     "inspectElementEnable": "Увімкнути інспектор елементів",
     "inspectElementDisable": "Вимкнути інспектор елементів"
   },
-  "ppt": {
+    "ppt": {
+    "previousSlide": "Попередній слайд",
+    "nextSlide": "Наступний слайд",
     "loading": "Запуск перегляду PPT...",
     "installing": "Встановлення компонента перегляду...",
     "startFailed": "Не вдалося запустити перегляд PPT",

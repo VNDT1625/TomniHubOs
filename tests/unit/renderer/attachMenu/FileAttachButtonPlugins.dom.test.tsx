@@ -59,6 +59,7 @@ const SERVER = `pkgconn:${PACKAGE}:context-mode-source`;
 const packageRows = [{ manifest: { id: PACKAGE, name: 'Context Mode' }, state: 'installed' }];
 const connectionViews = [
   { key: 'mcp:context-mode-source', kind: 'mcp', title: 'context-mode', enabled: false, status: 'off', runsCode: true },
+  { key: 'hook:posttooluse-0', kind: 'hook', title: 'PostToolUse', enabled: false, status: 'off', runsCode: true },
 ];
 
 const renderButton = (openFileSelector: () => void = vi.fn()): void => {
@@ -73,11 +74,11 @@ const openPluginColumn = async (): Promise<void> => {
   await settle();
   fireEvent.click(screen.getByTestId('tomnyagentic-attach-folder-btn'));
   await screen.findByTestId('attach-menu');
-  fireEvent.click(screen.getByTestId('attach-category-mcp'));
+  fireEvent.click(screen.getByTestId('attach-category-plugins'));
   await screen.findByTestId('attach-menu-panel');
 };
 
-/** Lets pending SWR loads settle, then the plain button path (no plugin entries) is the one that renders. */
+/** Waits for the installed package bridge and discovery to settle. */
 const settle = async (): Promise<void> => {
   await waitFor(() => expect(mocks.connectionsList).toHaveBeenCalled());
   await waitFor(() => expect(mocks.listServers).toHaveBeenCalled());
@@ -110,12 +111,12 @@ describe('FileAttachButton Plugin column with installed plugins', () => {
   it('lists an installed plugin that is off under its package and counts it in Plugin', async () => {
     renderButton();
     await openPluginColumn();
-    expect(screen.getByTestId('attach-category-mcp').textContent).toContain('· 1');
-
-    const row = await screen.findByTestId(`attach-mcp-${SERVER}`);
+    expect(screen.getByTestId('attach-category-plugins').textContent).toContain('Plugin');
+    fireEvent.click(await screen.findByTestId(`attach-plugin-${PACKAGE}-toggle`));
+    const row = await screen.findByTestId('attach-plugin-connector-mcp:context-mode-source');
     expect(row.textContent).toContain('context-mode');
-    expect(row.textContent).toContain('Off');
-    expect(screen.getByTestId(`attach-menu-group-${PACKAGE}`).textContent).toContain('Context Mode');
+    expect(screen.getByTestId(`attach-plugin-${PACKAGE}`).textContent).toContain('Context Mode');
+    expect(screen.getByTestId('attach-plugin-hook-hook:posttooluse-0')).toBeTruthy();
   });
 
   it('picking an off plugin turns its package on, shows the refusal and notifies the Hub', async () => {
@@ -124,7 +125,7 @@ describe('FileAttachButton Plugin column with installed plugins', () => {
     try {
       renderButton();
       await openPluginColumn();
-      fireEvent.click(await screen.findByTestId(`attach-mcp-${SERVER}`));
+      fireEvent.click(await screen.findByTestId(`attach-plugin-switch-${PACKAGE}`));
 
       await waitFor(() => expect(mocks.setPackageEnabled).toHaveBeenCalledTimes(1));
       expect(mocks.setPackageEnabled).toHaveBeenCalledWith({ packageId: PACKAGE, enabled: true });
@@ -143,10 +144,10 @@ describe('FileAttachButton Plugin column with installed plugins', () => {
     renderButton(openFileSelector);
     await settle();
 
-    // Nothing to list (the server is in the catalog and not attached to this chat), so the plain button renders.
+    // The “+” control always opens the menu, never the file picker just because a server is loaded.
     fireEvent.click(screen.getByTestId('tomnyagentic-attach-folder-btn'));
-    expect(openFileSelector).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId('attach-menu')).toBeNull();
+    expect(await screen.findByTestId('attach-menu')).toBeTruthy();
+    expect(openFileSelector).not.toHaveBeenCalled();
   });
 
   it('does not list installed plugins before the catalog has loaded', async () => {
@@ -156,7 +157,8 @@ describe('FileAttachButton Plugin column with installed plugins', () => {
     await settle();
 
     fireEvent.click(screen.getByTestId('tomnyagentic-attach-folder-btn'));
-    expect(openFileSelector).toHaveBeenCalledTimes(1);
+    expect(await screen.findByTestId('attach-menu')).toBeTruthy();
+    expect(openFileSelector).not.toHaveBeenCalled();
     expect(screen.queryByTestId(`attach-mcp-${SERVER}`)).toBeNull();
   });
 });

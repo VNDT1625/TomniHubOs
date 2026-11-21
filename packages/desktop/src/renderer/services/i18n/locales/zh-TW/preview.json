@@ -125,7 +125,9 @@
     "inspectElementEnable": "啟用元素檢查",
     "inspectElementDisable": "停用元素檢查"
   },
-  "ppt": {
+    "ppt": {
+    "previousSlide": "上一張投影片",
+    "nextSlide": "下一張投影片",
     "loading": "正在啟動 PPT 預覽...",
     "installing": "正在安裝預覽元件...",
     "startFailed": "啟動 PPT 預覽失敗",

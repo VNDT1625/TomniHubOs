@@ -1,4 +1,5 @@
 import { uuid } from '@/common/utils';
+import type { WorkspaceReferenceRequest } from '@/common/chat/workspaceReference';
 import { useAddEventListener } from '@/renderer/utils/emitter';
 import { Message } from '@arco-design/web-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -8,7 +9,9 @@ import useSWR from 'swr';
 export type ConversationCommandQueueItem = {
   id: string;
   input: string;
+  model_input?: string;
   files: string[];
+  workspace_references?: WorkspaceReferenceRequest[];
   created_at: number;
 };
 
@@ -91,7 +94,18 @@ const normalizeQueueItem = (item: unknown): ConversationCommandQueueItem | null 
   const normalizedItem: ConversationCommandQueueItem = {
     id: candidate.id,
     input: candidate.input,
+    model_input: typeof candidate.model_input === 'string' ? candidate.model_input : undefined,
     files: uniqueFiles(candidate.files),
+    workspace_references: Array.isArray(candidate.workspace_references)
+      ? (candidate.workspace_references.filter(
+          (reference): reference is WorkspaceReferenceRequest =>
+            Boolean(reference) &&
+            typeof reference === 'object' &&
+            typeof (reference as WorkspaceReferenceRequest).relativePath === 'string' &&
+            ((reference as WorkspaceReferenceRequest).kind === 'file' ||
+              (reference as WorkspaceReferenceRequest).kind === 'folder')
+        ) as WorkspaceReferenceRequest[])
+      : undefined,
     created_at: candidate.created_at,
   };
 
@@ -143,10 +157,14 @@ export const estimateQueueStateBytes = (state: ConversationCommandQueueState): n
 export const createQueuedCommandItem = ({
   input,
   files,
-}: Pick<ConversationCommandQueueItem, 'input' | 'files'>): ConversationCommandQueueItem => ({
+  model_input,
+  workspace_references,
+}: Pick<ConversationCommandQueueItem, 'input' | 'model_input' | 'files' | 'workspace_references'>): ConversationCommandQueueItem => ({
   id: uuid(),
   input,
+  model_input,
   files: uniqueFiles(files),
+  workspace_references,
   created_at: Date.now(),
 });
 
@@ -313,7 +331,7 @@ type UseConversationCommandQueueOptions = {
   onExecute: (item: ConversationCommandQueueItem) => Promise<void>;
 };
 
-type EnqueueCommandInput = Pick<ConversationCommandQueueItem, 'input' | 'files'>;
+type EnqueueCommandInput = Pick<ConversationCommandQueueItem, 'input' | 'model_input' | 'files' | 'workspace_references'>;
 type UpdateCommandInput = Pick<ConversationCommandQueueItem, 'input'>;
 
 const getQueueValidationMessage = (
@@ -455,13 +473,13 @@ export const useConversationCommandQueue = ({
   );
 
   const enqueue = useCallback(
-    ({ input, files }: EnqueueCommandInput) => {
+    ({ input, model_input, files, workspace_references }: EnqueueCommandInput) => {
       if (!enabled) {
         return null;
       }
 
       const currentState = normalizeQueueState(stateRef.current);
-      const item = createQueuedCommandItem({ input, files });
+      const item = createQueuedCommandItem({ input, model_input, files, workspace_references });
       const validation = validateQueuedCommandItem(item, currentState);
 
       if (isQueueValidationFailure(validation)) {
@@ -548,6 +566,55 @@ export const useConversationCommandQueue = ({
       });
     },
     [conversation_id, enabled, updateState]
+  );
+
+  const sendNow = useCallback(
+    async (commandId: string, interrupt: () => Promise<void>): Promise<boolean> => {
+      if (!enabled || interactionLockedRef.current) return false;
+
+      const currentState = normalizeQueueState(stateRef.current);
+      const command = currentState.items.find((item) => item.id === commandId);
+      if (!command) return false;
+
+      interactionLockedRef.current = true;
+      setIsInteractionLocked(true);
+      waitingForTurnStartRef.current = true;
+      const nextState: ConversationCommandQueueState = {
+        items: removeQueuedCommand(currentState.items, commandId),
+        isPaused: false,
+      };
+      stateRef.current = nextState;
+      logCommandQueue(conversation_id, 'send-now', {
+        item: summarizeQueuedCommand(command),
+        remainingItemCount: nextState.items.length,
+      });
+      await updateState(() => nextState);
+
+      try {
+        await interrupt();
+        await onExecute(command);
+        return true;
+      } catch (error) {
+        waitingForTurnStartRef.current = false;
+        waitingForTurnCompletionRef.current = false;
+        pausedRef.current = true;
+        await updateState((state) => ({
+          items: restoreQueuedCommand(state.items, command),
+          isPaused: true,
+        }));
+        console.error('[conversation-command-queue] Failed to send queued command now:', error);
+        Message.warning(
+          t('conversation.commandQueue.pausedAfterFailure', {
+            defaultValue: 'The next queued command could not start. Edit, reorder, or remove it to continue.',
+          })
+        );
+        return false;
+      } finally {
+        interactionLockedRef.current = false;
+        setIsInteractionLocked(false);
+      }
+    },
+    [conversation_id, enabled, onExecute, t, updateState]
   );
 
   const reorder = useCallback(
@@ -712,6 +779,7 @@ export const useConversationCommandQueue = ({
     isInteractionLocked,
     hasPendingCommands: enabled ? data.items.length > 0 : false,
     enqueue,
+    sendNow,
     update,
     remove,
     clear,

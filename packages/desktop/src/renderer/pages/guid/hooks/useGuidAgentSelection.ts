@@ -5,7 +5,7 @@
  */
 
 import { ipcBridge } from '@/common';
-import { DEFAULT_CODEX_MODELS } from '@/common/types/codex/codexModels';
+
 import { CODEX_MODE_NATIVE_FULL_ACCESS, normalizeCodexMode } from '@/common/types/codex/codexModes';
 import type { IProvider } from '@/common/config/storage';
 import { configService } from '@/common/config/configService';
@@ -25,6 +25,7 @@ import { savePreferredMode, savePreferredModelId, getAgentKey as getAgentKeyUtil
 import { usePresetAssistantResolver } from './usePresetAssistantResolver';
 import { useAgentAvailability } from './useAgentAvailability';
 import { useCustomAgentsLoader } from './useCustomAgentsLoader';
+import { loadNativeCliModels } from './cliModelDiscovery';
 
 export type GuidAgentSelectionResult = {
   selectedAgentKey: string;
@@ -42,7 +43,9 @@ export type GuidAgentSelectionResult = {
   setSelectedMode: React.Dispatch<React.SetStateAction<string>>;
   selectedAcpModel: string | null;
   setSelectedAcpModel: React.Dispatch<React.SetStateAction<string | null>>;
-  currentAcpCachedModelInfo: AcpModelInfo | null;
+    currentAcpCachedModelInfo: AcpModelInfo | null;
+    cliModelStatus: 'idle' | 'loading' | 'ready' | 'cached' | 'unsupported' | 'error';
+  refreshCliModels: () => void;
   currentEffectiveAgentInfo: EffectiveAgentInfo;
   getAgentKey: (agent: {
     agent_type: string;
@@ -112,7 +115,9 @@ type UseGuidAgentSelectionOptions = {
   /** Pre-select a specific agent by key (e.g. from "Go to Chat" deep-links). */
   preselectAgentKey?: string;
   /** React Router location.key — changes on every navigation, used to detect new resets. */
-  locationKey?: string;
+    locationKey?: string;
+  /** Active folder, or empty to resolve Main's default workspace for ACP discovery. */
+  workspace?: string;
 };
 
 /**
@@ -124,7 +129,8 @@ export const useGuidAgentSelection = ({
   localeKey,
   resetAssistant,
   preselectAgentKey,
-  locationKey,
+    locationKey,
+  workspace,
 }: UseGuidAgentSelectionOptions): GuidAgentSelectionResult => {
   const [selectedAgentKey, _setSelectedAgentKey] = useState<string>(() => {
     try {
@@ -139,7 +145,14 @@ export const useGuidAgentSelection = ({
   const selectedAgentRef = useRef<string | null>(null);
   // Guard: only run the initial restore once; user selections are never overwritten
   const initialRestoreDoneRef = useRef(false);
-  const [selectedAcpModel, _setSelectedAcpModel] = useState<string | null>(null);
+      const [selectedAcpModel, _setSelectedAcpModel] = useState<string | null>(null);
+  const [cliModelRevision, setCliModelRevision] = useState(0);
+  const [cliModelDiscovery, setCliModelDiscovery] = useState<{
+    identity: string;
+    status: 'ready' | 'unsupported' | 'error';
+    info: AcpModelInfo | null;
+  } | null>(null);
+  const refreshCliModels = useCallback(() => setCliModelRevision((revision) => revision + 1), []);
 
   // Wrap setSelectedAgentKey to also save to storage
   const setSelectedAgentKey = useCallback((key: string) => {
@@ -167,7 +180,7 @@ export const useGuidAgentSelection = ({
     _setSelectedAcpModel((prev) => {
       const newModelId = typeof model_id === 'function' ? model_id(prev) : model_id;
       const agentKey = selectedAgentRef.current;
-      if (agentKey && agentKey !== 'gemini' && agentKey !== 'custom' && newModelId) {
+            if (agentKey && agentKey !== 'custom') {
         void savePreferredModelId(agentKey, newModelId);
       }
       return newModelId;
@@ -403,23 +416,72 @@ export const useGuidAgentSelection = ({
     return getEffectiveAgentType(selectedAgentInfo);
   }, [is_presetAgent, selectedAgent, selectedAgentInfo, getEffectiveAgentType, isMainAgentAvailable]);
 
+    // Query the selected CLI's live model catalog via Main -> ACP session/new.
+  // Never substitute provider-configured API models or another CLI's cached catalog.
+  const cliBackend = is_presetAgent ? currentEffectiveAgentInfo.agent_type : selectedAgentInfo?.backend ?? selectedAgent;
+  const cliTargetId = selectedAgentInfo?.agent_source === 'custom'
+    ? selectedAgentInfo.id ?? ''
+    : cliBackend;
+  const cliModelIdentity = JSON.stringify([cliTargetId, workspace ?? '']);
+  useEffect(() => {
+    if (!cliTargetId || cliTargetId === 'tomnyagentic' || cliTargetId === 'nanobot') return;
+    let active = true;
+    setCliModelDiscovery(null);
+    const discover = async () => {
+      try {
+                        const result = await loadNativeCliModels(cliTargetId, workspace, {
+          listTargets: () => ipcBridge.coreCliModels.listTargets.invoke(),
+          listModels: (input) => ipcBridge.coreCliModels.listModels.invoke(input),
+          defaultWorkspace: () => ipcBridge.systemSettings.getDefaultWorkspace.invoke().then((value) => value.path),
+        }, cliModelRevision > 0);
+        if (!active) return;
+        setCliModelDiscovery({ identity: cliModelIdentity, ...result });
+      } catch (error) {
+        if (!active) return;
+        console.warn('[Guid] Native CLI model discovery unavailable:', error);
+        setCliModelDiscovery({ identity: cliModelIdentity, status: 'error', info: null });
+      }
+    };
+    void discover();
+    return () => { active = false; };
+  }, [cliTargetId, cliModelIdentity, cliModelRevision, workspace]);
+
+    const fallbackAgent = (availableAgentsData as AgentMetadata[] | undefined)?.find((item) =>
+    item.id === selectedAgentInfo?.id
+  ) ?? (availableAgentsData as AgentMetadata[] | undefined)?.find((item) =>
+    (item.backend ?? item.agent_type) === cliBackend
+  );
+    const fallbackModels = (fallbackAgent?.handshake?.available_models as AcpModelInfo | undefined)?.available_models;
+  const hasCachedNativeModels = Array.isArray(fallbackModels) && fallbackModels.length > 0;
+  const cliModelStatus = !cliTargetId || cliTargetId === 'tomnyagentic' || cliTargetId === 'nanobot'
+    ? 'idle'
+    : cliModelDiscovery?.identity !== cliModelIdentity
+      ? 'loading'
+      : cliModelDiscovery.status === 'ready'
+        ? 'ready'
+        : hasCachedNativeModels ? 'cached' : cliModelDiscovery.status;
+
   // Reset selected ACP model when agent changes: prefer saved preference, fallback to handshake default
   useEffect(() => {
     // For preset agents, resolve to the actual backend type for config lookup
     const backend = is_presetAgent ? currentEffectiveAgentInfo.agent_type : selectedAgent;
 
+        const metadataAgents = availableAgentsData as unknown as AgentMetadata[] | undefined;
+    const matched = metadataAgents?.find((agent) => agent.id === selectedAgentInfo?.id) ??
+      metadataAgents?.find((agent) => (agent.backend ?? agent.agent_type) === backend);
+        const handshakeModels = matched?.handshake?.available_models as AcpModelInfo | undefined;
+        const catalog = cliModelStatus === 'ready'
+      ? cliModelDiscovery?.info
+      : cliModelStatus === 'loading' ? null : handshakeModels;
+    const availableModels = Array.isArray(catalog?.available_models) ? catalog.available_models : [];
     const config = configService.get('acp.config');
     const preferred = (config?.[backend as string] as Record<string, unknown>)?.preferredModelId as string | undefined;
-    if (preferred) {
-      _setSelectedAcpModel(preferred);
-      return;
-    }
-
-    const metadataAgents = availableAgentsData as unknown as AgentMetadata[] | undefined;
-    const matched = metadataAgents?.find((a) => (a.backend ?? a.agent_type) === backend);
-    const handshakeModels = matched?.handshake?.available_models as AcpModelInfo | undefined;
-    _setSelectedAcpModel(handshakeModels?.current_model_id ?? null);
-  }, [selectedAgentKey, availableAgentsData, is_presetAgent, currentEffectiveAgentInfo.agent_type]);
+    // An old preference for an unrelated CLI or a fabricated "auto" is not
+    // a valid model selection unless this CLI actually advertises it.
+    _setSelectedAcpModel(
+            availableModels.some((model) => model.id === preferred) ? preferred! : null
+    );
+    }, [selectedAgentKey, selectedAgentInfo?.id, availableAgentsData, is_presetAgent, currentEffectiveAgentInfo.agent_type, cliModelStatus, cliModelDiscovery]);
 
   // Read preferred mode or fallback to legacy yoloMode config
   useEffect(() => {
@@ -492,30 +554,17 @@ export const useGuidAgentSelection = ({
     // The backend persists the last-seen `ModelInfoPayload` (snake_case) on
     // the agent_metadata row, so this is populated across restarts without
     // requiring a fresh session.
-    const metadataAgents = availableAgentsData as unknown as AgentMetadata[] | undefined;
-    const matched = metadataAgents?.find((a) => (a.backend ?? a.agent_type) === backend);
+        const metadataAgents = availableAgentsData as unknown as AgentMetadata[] | undefined;
+    const matched = metadataAgents?.find((agent) => agent.id === selectedAgentInfo?.id) ??
+      metadataAgents?.find((agent) => (agent.backend ?? agent.agent_type) === backend);
+            if (cliModelStatus === 'ready') return cliModelDiscovery?.info ?? null;
+    if (cliModelStatus === 'loading') return null;
+    // If the CLI cannot be probed, a prior handshake from this *same* agent
+    // is a real (but possibly stale) catalog, not an invented API-provider list.
     const handshakeModels = matched?.handshake?.available_models as AcpModelInfo | undefined;
-    if (
-      handshakeModels &&
-      Array.isArray(handshakeModels.available_models) &&
-      handshakeModels.available_models.length > 0
-    ) {
-      return handshakeModels;
-    }
-
-    // Fallback: when the backend has not yet observed a session for codex
-    // (e.g., first launch before any warmup), use the hardcoded default list
-    // so the Guid page shows a model selector immediately.
-    if (backend === 'codex' && DEFAULT_CODEX_MODELS.length > 0) {
-      return {
-        current_model_id: DEFAULT_CODEX_MODELS[0].id,
-        current_model_label: DEFAULT_CODEX_MODELS[0].label,
-        available_models: DEFAULT_CODEX_MODELS.map((m) => ({ id: m.id, label: m.label })),
-      } satisfies AcpModelInfo;
-    }
-
-    return null;
-  }, [selectedAgentKey, is_presetAgent, currentEffectiveAgentInfo.agent_type, availableAgentsData]);
+    return handshakeModels && Array.isArray(handshakeModels.available_models) && handshakeModels.available_models.length
+      ? handshakeModels : null;
+  }, [selectedAgentKey, selectedAgentInfo?.id, is_presetAgent, currentEffectiveAgentInfo.agent_type, availableAgentsData, cliModelStatus, cliModelDiscovery]);
 
   // Key of the first non-preset CLI agent (used as fallback when leaving preset mode)
   const defaultAgentKey = useMemo(() => {
@@ -537,7 +586,9 @@ export const useGuidAgentSelection = ({
     setSelectedMode,
     selectedAcpModel,
     setSelectedAcpModel,
-    currentAcpCachedModelInfo,
+        currentAcpCachedModelInfo,
+    cliModelStatus,
+    refreshCliModels,
     currentEffectiveAgentInfo,
     getAgentKey,
     findAgentByKey,

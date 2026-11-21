@@ -18,6 +18,9 @@
 import { randomBytes } from 'node:crypto';
 import type { IdeServerDeps } from '@package-apps/ide/process/mcp/ideServer';
 import { buildOmniIdeServer } from './omniGatewayProfile';
+import type { OmniBlenderBridge } from './omniBlenderTools';
+import { closeOmniWorkflowContexts } from './omniWorkflowBridge';
+import { publishOmniSessionMonitor } from './omniSessionMonitor';
 import { createOmniGatewayState, type OmniGatewayState } from './omniGatewayState';
 import { startOmniGatewayHost, type OmniGatewayHost } from './omniGatewayHost';
 import {
@@ -72,7 +75,9 @@ export type OmniGatewayRuntimeSnapshot = {
 export type OmniGatewayRuntimeDeps = {
   loadSecurityState: () => Promise<OmniSecurityState>;
   oauth: () => OmniOAuthStore;
-  buildIdeDeps: () => Omit<IdeServerDeps, 'toolGuard'>;
+    buildIdeDeps: () => Omit<IdeServerDeps, 'toolGuard'>;
+  /** Main-only optional package connector; absent in standalone rescue sidecar. */
+  buildBlenderBridge?: () => OmniBlenderBridge;
   emitProgress?: (
     phase: OmniGatewayProgressPhase,
     detail?: { message?: string; tunnelUrl?: string; error?: string }
@@ -99,6 +104,7 @@ export const createOmniGatewayRuntime = (deps: OmniGatewayRuntimeDeps): OmniGate
   let lastError: string | undefined;
   let currentAuthMode: OmniAuthMode = OMNI_DEFAULT_AUTH_MODE;
   let currentToolPermissions: OmniToolPermissions = {};
+  let stopMonitor: (() => Promise<void>) | undefined;
 
   const now = deps.now ?? (() => Date.now());
   const newToken = deps.newToken ?? (() => randomBytes(OMNI_GATEWAY_TOKEN_BYTES).toString('hex'));
@@ -131,6 +137,9 @@ export const createOmniGatewayRuntime = (deps: OmniGatewayRuntimeDeps): OmniGate
     } catch (error) {
       console.warn('[OmniGateway] Error while closing host:', error);
     }
+    await closeOmniWorkflowContexts(live.state);
+    await stopMonitor?.();
+    stopMonitor = undefined;
     live = undefined;
     oauthHandler = undefined;
   };
@@ -296,7 +305,9 @@ export const createOmniGatewayRuntime = (deps: OmniGatewayRuntimeDeps): OmniGate
           rootPath: cfg.rootPath as string,
           allowDangerous: cfg.allowDangerous,
           sessionTtlMs,
-          ideDeps,
+                     ideDeps,
+           blenderBridge: deps.buildBlenderBridge?.(),
+           getToolPermission: (tool) => currentToolPermissions[tool],
           mode,
           toolPermissions: currentToolPermissions,
         }),
@@ -304,6 +315,7 @@ export const createOmniGatewayRuntime = (deps: OmniGatewayRuntimeDeps): OmniGate
     });
 
     live = { host, state, tokenStore };
+    stopMonitor = publishOmniSessionMonitor(state, cfg.rootPath);
     lastError = undefined;
 
     if (cfg.externalMode?.enabled) {

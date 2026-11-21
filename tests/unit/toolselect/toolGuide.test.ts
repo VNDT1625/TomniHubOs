@@ -20,6 +20,7 @@ describe('renderToolNameGuide', () => {
     for (const name of [
       'tomny_read',
       'browser_open',
+      'desktop_click',
       'office_read_document',
       'agent_spawn',
       'ide_quick_test_compare',
@@ -48,6 +49,14 @@ describe('renderToolNameGuide', () => {
     const office = renderToolNameGuide(['surface.office']);
     expect(office).toContain('office_read_document');
     expect(office).not.toContain('browser_open');
+
+    const desktop = renderToolNameGuide(['desktop'], ['desktop_*']);
+    expect(desktop).toContain('desktop_session_start');
+    expect(desktop).toContain('desktop_screenshot');
+    expect(desktop).not.toContain('browser_open');
+    expect(renderToolNameGuide(['computer-use'], ['desktop_*'])).toContain('desktop_click');
+    expect(renderToolNameGuide(['core.desktop-control'], ['desktop_*'])).toContain('desktop_file_send');
+    expect(renderToolNameGuide(undefined, ['tomny_read'])).not.toContain('desktop_click');
   });
 
   it('falls back to every group for a name it does not know', () => {
@@ -122,6 +131,9 @@ describe('tools_search and tools_guide', () => {
       'office_set_cells'
     );
     expect(text(await client.callTool({ name: 'tools_guide', arguments: {} }))).toContain('browser_open');
+    expect(text(await client.callTool({ name: 'tools_guide', arguments: { group: 'desktop' } }))).toContain(
+      'desktop_click'
+    );
   });
 });
 

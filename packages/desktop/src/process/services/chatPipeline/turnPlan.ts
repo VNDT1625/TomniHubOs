@@ -26,7 +26,9 @@ export const buildOutboundParts = (
     params.model_input === undefined
       ? undefined
       : result.finalQuery !== params.input
-        ? params.model_input.replace(params.input, result.finalQuery)
+        ? params.input.length > 0
+          ? params.model_input.split(params.input).join(result.finalQuery)
+          : params.model_input
         : params.model_input;
   const context = result.finalContext?.trim() || undefined;
   const attachmentSection = (params.files ?? []).map((file) => '[Attached file: ' + file + ']').join('\n');

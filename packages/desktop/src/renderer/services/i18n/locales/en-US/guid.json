@@ -13,10 +13,10 @@
 "assistantSessionCounts": "{{skills}} skill · {{plugins}} plugin · {{hooks}} hook",
   "assistantSessionNotApplied": "Some items of this assistant are not enabled, so they were not applied.",
   
-"assistantPickerButton": "Assistant",
-  "assistantPickerTitle": "Choose an assistant",
-  "assistantPickerCreate": "Create assistant",
-  "assistantPickerNone": "No assistant",
+"assistantPickerButton": "Character",
+  "assistantPickerTitle": "Choose a character",
+  "assistantPickerCreate": "Create character",
+  "assistantPickerNone": "No character",
   
 "agentFallbackNotice": "{{original}} is unavailable, using {{fallback}} instead.",
   "noAgentAvailable": "No Main Agent is available. Please login to Google or install Claude/Codex CLI. Go to settings?",
@@ -362,7 +362,10 @@
       "reinstall": "Reinstall",
       "updateAvailable": "Update available",
       "incompatible": "Not compatible",
-      "quarantined": "Security check failed",
+      "needsDownload": "Needs download",
+      "redownload": "Download again from Store",
+      
+"quarantined": "Security check failed",
       "removeTitle": "Remove {{name}}?",
       "removeDescription": "The downloaded package and its local files will be removed from this device.",
       "empty": "No Store packages match this view. Refresh the catalog or change your search.",
@@ -664,13 +667,143 @@
           }
         },
 
-        "connections": {
+        "connectors": {
+          "title": "Connector setup",
+          "intro": "Follow these steps to connect {{name}}. Press Connect for the guided, automatic setup, or do the steps yourself.",
+          "unavailable": "Connector setup is not available here.",
+          "failed": "Could not read the setup status ({{code}}).",
+          "recheck": "Check again",
+          "command": "Command that will run",
+          "fixedSettings": "Fixed settings (not secret)",
+          "localPort": "Local port (this computer only)",
+          "riskTitle": "This connector can run code as you",
+          "riskBody": "Scripts run in Blender with your files and your permissions. Save your work first and consider a copy of the project. The Blender project recommends a virtual machine or a computer without sensitive data.",
+          "appCandidates": "{{count}} installation(s) found. Link one with the app controls above.",
+          "step": {
+            "detectApp": "Find Blender",
+            "checkRunner": "Check the uv runner",
+            "installAddon": "Install the add-on in Blender",
+            "startServer": "Start the add-on server",
+            "verify": "Verify the connection",
+            "keys": "Optional keys"
+          },
+          "state": {
+            "done": "Done",
+            "todo": "To do",
+            "blocked": "Blocked",
+            "unknown": "Not checked"
+          },
+          "hint": {
+            "appFoundLinkNeeded": "Blender was found. Link its executable in the app controls.",
+            "appNotFound": "Blender was not found. Install it or choose its executable.",
+            "runnerMissing": "uvx was not found. Install uv from its official page; Tomny will not install it for you.",
+            "addonVerifiedInstallNeeded": "The add-on file matches the signed hash. In Blender, open Edit > Preferences > Add-ons > Install..., choose this file and enable it.",
+            "addonNotPinned": "This package does not carry a verified add-on file yet. Do not install an add-on from anywhere else.",
+            "addonMissing": "The add-on file is missing from the package.",
+            "addonTooLarge": "The add-on file is larger than allowed.",
+            "addonHashMismatch": "The add-on file does not match the signed hash. Do not install it.",
+            "portClosed": "Nothing answers on this port. Press Connect, or in Blender press N, open the MCP for Blender tab and press Start.",
+            "connectionOff": "Turn the connection on first.",
+            "identityUnchecked": "Something answers on the port, but Tomny has not confirmed that it is the add-on.",
+            "optional": "Only needed for asset or AI services. You can skip this."
+          },
+          "addon": {
+            "file": "Add-on file",
+            "install": "Choose this file in Blender: Edit > Preferences > Add-ons > Install...",
+            "reveal": "Show file"
+          },
+          "serverStart": "Press Connect and Tomny opens Blender; the add-on starts its server by itself. To do it yourself: in Blender press N in the 3D view, open the MCP for Blender tab and press Start.",
+          "probe": "Check the port",
+          "exposed": "This port also answers on a network address. Stop the server and check the add-on settings.",
+          "reachable": "Port {{port}} answers on 127.0.0.1.",
+          "connect": {
+            "button": "Connect",
+            "checking": "Checking this computer...",
+            "starting": "Starting...",
+            "cancel": "Cancel",
+            "continue": "Continue",
+            "stop": "Stop",
+            "close": "Close",
+            "error": "Could not run the connection ({{code}}).",
+            "success": "Connected. Blender {{version}} answered as MCP for Blender. Next, turn the connection on in the connection list so agents can use it. Scripts still ask for your approval every time.",
+            "dialog": {
+              "title": "Connect {{name}}",
+              "intro": "When you press Continue, Tomny will do the following on this computer without asking again. Cancel changes nothing.",
+              "blender": "Use Blender {{version}} at {{path}}.",
+              "download": "Download, if it is not cached yet, the pinned server package {{package}} from the Python package index (PyPI) through uv. No other download is made.",
+              "install": "Write the pinned add-on {{version}} (sha256 {{hash}}, checked before and after copying) into Blender's add-ons folder {{folder}}. A different older file there is kept as a .bak copy.",
+              "installCurrent": "The pinned add-on {{version}} (sha256 {{hash}}) is already in {{folder}}; it is checked again.",
+              "enable": "Run Blender once in the background to turn the add-on on and save Blender's preferences.",
+              "start": "Open Blender as a normal window. The add-on then starts its local server by itself.",
+              "port": "Open the local port 127.0.0.1:{{port}}. Only this computer can reach it, but it has no password: any program on this computer can use it while Blender is open.",
+              "portBusy": "Something already answers on port {{port}}. Tomny will ask it who it is (read only) and will stop if it is not the pinned add-on.",
+              "consent": "After this you are asked again only when an agent wants to run a script or change a scene: scripts need your approval every time."
+            },
+            "step": {
+              "check": "Check Blender, the port and the pinned file",
+              "download": "Fetch the pinned server package",
+              "installAddon": "Install the pinned add-on",
+              "enableAddon": "Turn the add-on on",
+              "startServer": "Start Blender and its local server",
+              "verify": "Verify the connection"
+            },
+            "state": {
+              "pending": "Waiting",
+              "running": "Running",
+              "done": "Done",
+              "skipped": "Skipped",
+              "failed": "Failed"
+            },
+            "failure": {
+              "runnerMissing": "uvx was not found. Install uv from its official page (Tomny does not install it), then press Connect again.",
+              "blenderNotFound": "Blender was not found. Install Blender 3.1 or newer, or link its executable in the app controls above, then try again.",
+              "blenderTooOld": "This Blender is older than 3.1, which the add-on needs. Install a newer Blender and try again.",
+              "blenderRunning": "Blender is open, so the add-on cannot be turned on safely. Close Blender and press Connect again. Manual option: in Blender open Edit > Preferences > Add-ons, install blender_mcp.py (Show file) and enable it.",
+              "addonUnverified": "The add-on file in this package does not match its signed hash, or is missing. Do not install an add-on from anywhere else; reinstall the package.",
+              "downloadFailed": "Could not fetch the pinned server package. Check your internet connection and that uv works, then try again. Manual option: run the command shown in the connector panel once in a terminal.",
+              "installFailed": "Could not write the add-on into Blender. Manual option: in Blender choose Edit > Preferences > Add-ons > Install..., pick the file from Show file, and enable it.",
+              "enableFailed": "The add-on was not turned on. If this Blender version was never opened, open it once and choose your settings. Then enable MCP for Blender in Edit > Preferences > Add-ons.",
+              "startFailed": "Blender did not start or its server did not answer in time. Open Blender yourself, press N in the 3D view, open the MCP for Blender tab and press Start.",
+              "portBusy": "Another program already uses this port and it is not the pinned add-on. Close it (another Blender with a different add-on, for example) and try again.",
+              "portExposed": "The port also answers on a network address, so it is not local only. Stop the server in Blender and do not continue.",
+              "identityFailed": "The program on the port did not identify itself as the pinned MCP for Blender add-on. In Blender press N and check on the MCP for Blender tab that it is started.",
+              "cancelled": "Stopped. Nothing further was changed. A Blender window that already opened stays open.",
+              "unexpected": "Something unexpected happened. Try again; if it repeats, use the manual steps in the connector panel."
+            }
+          },
+          "session": {
+            "label": "Allow scripts in this chat",
+            "hint": "Lets the agent ask to run Python in Blender. Every run still needs your approval, scheduled tasks can never run scripts, and this switch turns off when the app closes.",
+            "failed": "Could not change the setting ({{code}})."
+          }
+        },
+        
+"connections": {
 
       "autoStart": "Start automatically when the app opens again",
       "autoStartHint": "Off: code connections stay on for this session only and turn off when the app quits.",
       "activationTitle": "Approve connections of the new package",
       "activationMessage": "Package {{package}} has {{total}} connection(s) that run code. Turn them on? Choose Cancel to keep them off.",
-      "chooseExecutable": "Choose executable",
+      "serviceActiveTitle": "Package services",
+      "serviceHideLogs": "Hide log",
+      "serviceLogLabel": "Output of {{name}}",
+      "serviceLogs": "Log",
+      "serviceNoLogs": "No output yet.",
+      "serviceStart": "Start",
+      "serviceStartFailed": "It could not be started. Open the log to see why.",
+      "serviceState": {
+        "error": "Stopped with an error",
+        "running": "Running",
+        "starting": "Starting",
+        "stopped": "Not running"
+      },
+      "serviceStop": "Stop",
+      "serviceStopNamed": "Stop {{name}}",
+      "serviceTurnOnFirst": "Turn it on first. You will see exactly what it runs before it can start.",
+      "serviceUnsupported": "This computer cannot run it yet. Check that Docker or the program it needs is installed.",
+      
+
+"chooseExecutable": "Choose executable",
       "downloadApp": "Download page",
       "openApp": "Open app",
 
@@ -716,6 +849,30 @@
 "confirmEnable": "Turn on \"{{title}}\" from package {{package}}? It can run code on this computer. Check the details below before you allow it."
     },
     "secrets": {
+
+      "placeholder": {
+        "title": "Values masked in this conversation",
+        "hint": "Values stay in app memory only. This table shows names and types, never values.",
+        "empty": "No values were masked in this conversation.",
+        "colName": "Name",
+        "colType": "Type",
+        "colState": "State",
+        "colActions": "Actions",
+        "stateMasked": "Masked",
+        "stateForgotten": "Forgotten",
+        "rename": "Rename",
+        "renameLabel": "New name",
+        "renameSave": "Save name",
+        "renameInvalid": "Use letters, numbers, spaces, _ . or -, up to 40 characters.",
+        "forget": "Forget value",
+        "confirmForget": "Forget this value? It is removed from this conversation and cannot be restored.",
+        "saveToVault": "Save to vault",
+        "saveToVaultDisabled": "Set up the Local Key Vault first. Saving needs a vault.",
+        "reveal": "Reveal",
+        "revealDisabled": "Reveal needs the second password of the Local Key Vault, which is not set up yet.",
+        "loadError": "Could not load the masked values.",
+        "actionError": "Could not update this value. Try again."
+      },
       "title": "Secret keys",
       "titleSession": "Temporary secrets for this conversation",
       "titleCompany": "Company secrets",
@@ -906,6 +1063,16 @@
         "BUSY": "Another file operation is running",
         "AUDIT_FAILED": "Unable to save the operation receipt"
       }
+    },
+    "sync": {
+      "suggestTitle": "Download missing apps?",
+      "suggestDescription": "{{count}} apps in your account are not on this device.",
+      "suggestConfirm": "Download selected",
+      "suggestDecline": "Not now",
+      "extrasNotice": "{{count}} other apps on this device are not in your account list.",
+      "queuedOffline": "App list not synced yet. Will retry when online.",
+      "entitlementNeeded": "Verify your purchase to download {{name}}.",
+      "uninstallNotice": "Uninstall {{name}}? It will not download again automatically. You can download it again from Store any time."
     },
     "layout": {
             "startAgent": "Start a new agent",

@@ -33,6 +33,7 @@ import { Copy, FolderOpen, Help, LinkCloud, Refresh, Unlink } from '@icon-park/r
 import { useTranslation } from 'react-i18next';
 import {
   dialog,
+  mcpService,
   omniGateway,
   type OmniAuthMode,
   type OmniGatewayProgressEvent,
@@ -40,6 +41,7 @@ import {
   type OmniGatewayStatusDto,
   type RemoteAccessMode,
 } from '@/common/adapter/ipcBridge';
+import type { IMcpServer } from '@/common/config/storage';
 import { OMNI_IDE_BASE_ALLOWLIST, OMNI_IDE_DANGEROUS_TOOLS } from '@process/omni-gateway/omniIdeAllowlist';
 import {
   joinRemotePath,
@@ -829,6 +831,47 @@ const RemoteSetupPanel: React.FC<{
   const [webuiDraft, setWebuiDraft] = useState<string>(status.remote?.stableWebuiBaseUrl ?? '');
   const [mcpCodes, setMcpCodes] = useState<RemoteUrlValidationCode[]>([]);
   const [webuiCodes, setWebuiCodes] = useState<RemoteUrlValidationCode[]>([]);
+  const [localMcpServers, setLocalMcpServers] = useState<IMcpServer[]>([]);
+  const [duplicateOwner, setDuplicateOwner] = useState<string | undefined>(undefined);
+
+  // Device-local MCP connections only (read over local IPC). Nothing here is sent or synced.
+  useEffect(() => {
+    let cancelled = false;
+    void mcpService.listServers
+      .invoke()
+      .then((servers) => {
+        if (!cancelled) setLocalMcpServers(servers);
+      })
+      .catch(() => {
+        if (!cancelled) setLocalMcpServers([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /** Name of a device-local MCP connection whose host matches `value`, if any. */
+  const findDuplicateDomainOwner = useCallback(
+    (value: string): string | undefined => {
+      let host: string;
+      try {
+        host = new URL(value.trim()).hostname.toLowerCase();
+      } catch {
+        return undefined;
+      }
+      return localMcpServers.find((server) => {
+        const transport = server.transport;
+        if (!('url' in transport)) return false;
+        try {
+          return new URL(transport.url).hostname.toLowerCase() === host;
+        } catch {
+          return false;
+        }
+      })?.name;
+    },
+    [localMcpServers]
+  );
+
 
   // Re-seed drafts when the saved status changes (e.g. after reload).
   useEffect(() => {
@@ -906,7 +949,10 @@ const RemoteSetupPanel: React.FC<{
           value={mcpDraft}
           placeholder={t('externalMcp.remote.setup.mcpBaseUrlPlaceholder')}
           disabled={busy}
-          onChange={setMcpDraft}
+          onChange={(value) => {
+            setMcpDraft(value);
+            setDuplicateOwner(undefined);
+          }}
           onBlur={() => validateInto(mcpDraft, setMcpCodes)}
         />
         {renderFieldNotes(mcpCodes)}
@@ -919,7 +965,10 @@ const RemoteSetupPanel: React.FC<{
           value={webuiDraft}
           placeholder={t('externalMcp.remote.setup.webuiBaseUrlPlaceholder')}
           disabled={busy}
-          onChange={setWebuiDraft}
+          onChange={(value) => {
+            setWebuiDraft(value);
+            setDuplicateOwner(undefined);
+          }}
           onBlur={() => validateInto(webuiDraft, setWebuiCodes)}
         />
         {renderFieldNotes(webuiCodes)}
@@ -930,6 +979,8 @@ const RemoteSetupPanel: React.FC<{
           type='primary'
           loading={busy}
           onClick={() => {
+            // Warn, never block: the save proceeds either way.
+            setDuplicateOwner(findDuplicateDomainOwner(mcpDraft) ?? findDuplicateDomainOwner(webuiDraft));
             void onSave(mcpDraft, webuiDraft);
           }}
         >
@@ -939,6 +990,10 @@ const RemoteSetupPanel: React.FC<{
           <span className='text-12px text-orange-6'>{t('externalMcp.remote.setup.connectorUpdateWarning')}</span>
         ) : null}
       </div>
+
+      {duplicateOwner ? (
+        <Alert type='warning' showIcon content={t('settings.externalMcpDuplicateDomain', { name: duplicateOwner })} />
+      ) : null}
 
       {/* Reverse-proxy hints — provider-agnostic. */}
       <div className='bg-1 rd-8px border border-border-2 p-12px space-y-4px'>

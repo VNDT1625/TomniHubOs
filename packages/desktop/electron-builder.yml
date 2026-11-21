@@ -35,6 +35,8 @@ files:
   - node_modules/prebuild-install/**/*
   - node_modules/node-gyp-build/**/*
   - node_modules/bindings/**/*
+  # onnxruntime-node native binaries for the optional narration voice worker
+  - node_modules/onnxruntime-node/**/*
   # sharp resolves this optional native binary at runtime on Windows x64. Bun stores
   # optional packages in node_modules/.bun, so copy it to Node's normal resolver path.
   - from: node_modules/.bun/@img+sharp-win32-x64@0.34.5/node_modules/@img/sharp-win32-x64
@@ -128,6 +130,9 @@ files:
     to: static
 
 extraResources:
+
+      # Optional Package App payloads are downloaded from the signed remote Store, never bundled with Core.
+
   - from: public
     to: .
   - from: resources/app.png
@@ -236,6 +241,8 @@ asarUnpack:
   - '**/node_modules/prebuild-install/**/*'
   - '**/node_modules/node-gyp-build/**/*'
   - '**/node_modules/bindings/**/*'
+  # onnxruntime-node loads native .node/.dll files from real filesystem paths
+  - '**/node_modules/onnxruntime-node/**/*'
   # Keep sharp and its DLLs outside ASAR so the native loader has filesystem paths.
   - '**/node_modules/sharp/**/*'
   - '**/node_modules/@img/sharp-win32-x64/**/*'

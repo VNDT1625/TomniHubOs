@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -149,7 +149,10 @@ describe('view grants', () => {
 type Reply = { ok: boolean; code?: string; data?: { viewId: string; name: string } & Record<string, unknown> };
 type Handler = (event: { sender: { id: number } }, raw: unknown) => Promise<Reply>;
 
-const bridge = async (options: { trusted?: boolean; explorer?: (relative: string) => Promise<string> } = {}) => {
+const bridge = async (options: {
+  trusted?: boolean; explorer?: (relative: string) => Promise<string>;
+  verifyEditor?: (packageId: string, moduleId: string, extension: string, sizeBytes: number) => Promise<boolean>;
+} = {}) => {
   const dir = await temp();
   await writeFile(path.join(dir, 'a.txt'), 'hello');
   await writeFile(path.join(dir, 'run.js'), 'console.log(1)');
@@ -171,7 +174,8 @@ const bridge = async (options: { trusted?: boolean; explorer?: (relative: string
     grants: createViewGrants(),
     resolveExplorerFile: options.explorer ?? (async (_owner, _session, relative) => path.join(dir, relative)),
     resolveLibraryPath: async (id) => libraryPaths.get(id),
-    openPath,
+        openPath,
+    ...(options.verifyEditor ? { verifyEditor: options.verifyEditor } : {}),
   });
   const call = (channel: string, raw: unknown) => handlers.get(channel)!({ sender: { id: 1 } }, raw);
   return { dir, call, openPath, unregister, handlers };
@@ -183,6 +187,63 @@ const explorerError = (code: string) => async (): Promise<string> => {
 };
 
 describe('file viewer IPC', () => {
+  it('opens a signed package handler with a scoped session, not an absolute path', async () => {
+    const { call, dir } = await bridge({ verifyEditor: async (id, moduleId, ext) =>
+      id === 'com.example.sandbox-editor' && moduleId === 'editor' && ext === '.docx' });
+    await writeFile(path.join(dir, 'report.docx'), 'original');
+    const opened = await call(FILE_VIEWER_CHANNELS.openFromExplorer, { sessionId: 's', relativePath: 'report.docx' });
+    const request = { ref: { kind: 'view', id: opened.data!.viewId },
+      packageId: 'com.example.sandbox-editor', moduleId: 'editor' };
+    const prepared = await call(FILE_VIEWER_CHANNELS.prepareEditor, request);
+    expect(prepared.ok).toBe(true);
+    const payload = { launchId: String(prepared.data!.launchId),
+      packageId: 'com.example.sandbox-editor', moduleId: 'editor' };
+    expect(await call(FILE_VIEWER_CHANNELS.consumeEditor, payload)).toEqual(fail('DENIED'));
+    // The legacy path API consumes its token; obtain a new one for a proper file session.
+    const newLaunch = await call(FILE_VIEWER_CHANNELS.prepareEditor, request);
+    const session = await call(FILE_VIEWER_CHANNELS.sessionOpen, { ...payload,
+      launchId: String(newLaunch.data!.launchId) });
+    expect(session.ok).toBe(true);
+    expect(JSON.stringify(session)).not.toContain(dir);
+    const ref = String(session.data!.sessionRef);
+    const read = await call(FILE_VIEWER_CHANNELS.sessionRead, { sessionRef: ref, offset: 0, length: 100 });
+    expect(Buffer.from(String(read.data!.base64), 'base64').toString()).toBe('original');
+    expect(await call(FILE_VIEWER_CHANNELS.sessionStage, { sessionRef: ref, offset: 0,
+      base64: Buffer.from('updated').toString('base64') })).toMatchObject({ ok: true });
+    const receipt = await call(FILE_VIEWER_CHANNELS.sessionCommit, {
+      sessionRef: ref, expectedRevision: String(session.data!.revision),
+    });
+    expect(receipt).toMatchObject({ ok: true });
+        expect(await call(FILE_VIEWER_CHANNELS.sessionStatus, { sessionRef: ref })).toMatchObject({ ok: true });
+    expect(await call(FILE_VIEWER_CHANNELS.sessionRenew, { sessionRef: ref })).toMatchObject({ ok: true });
+    expect(await call(FILE_VIEWER_CHANNELS.sessionAbort, { sessionRef: ref })).toEqual({ ok: true, data: null });
+    expect(await call(FILE_VIEWER_CHANNELS.sessionClose, { sessionRef: ref })).toEqual({ ok: true, data: null });
+    expect(await call(FILE_VIEWER_CHANNELS.sessionRead, { sessionRef: ref, offset: 0, length: 1 }))
+      .toEqual(fail('DENIED'));
+  });
+
+    it('revokes an open session when a package ceases to be admitted', async () => {
+    let enabled = true;
+    const { call, dir } = await bridge({ verifyEditor: async () => enabled });
+    await writeFile(path.join(dir, 'report.docx'), 'before');
+    const opened = await call(FILE_VIEWER_CHANNELS.openFromExplorer, { sessionId: 's', relativePath: 'report.docx' });
+    const request = { ref: { kind: 'view', id: opened.data!.viewId },
+      packageId: 'com.example.editor', moduleId: 'editor' };
+    const prepared = await call(FILE_VIEWER_CHANNELS.prepareEditor, request);
+    const created = await call(FILE_VIEWER_CHANNELS.sessionOpen, {
+      launchId: String(prepared.data!.launchId), packageId: 'com.example.editor', moduleId: 'editor',
+    });
+    const sessionRef = String(created.data!.sessionRef);
+    enabled = false;
+    expect(await call(FILE_VIEWER_CHANNELS.sessionRead, { sessionRef, offset: 0, length: 8 })).toEqual(fail('REVOKED'));
+    expect(await call(FILE_VIEWER_CHANNELS.sessionStage, { sessionRef, offset: 0, base64: 'YQ==' })).toEqual(fail('REVOKED'));
+    expect(await call(FILE_VIEWER_CHANNELS.sessionCommit, {
+      sessionRef, expectedRevision: String(created.data!.revision),
+    })).toEqual(fail('REVOKED'));
+    expect(await readFile(path.join(dir, 'report.docx'), 'utf8')).toBe('before');
+    expect(await call(FILE_VIEWER_CHANNELS.sessionClose, { sessionRef })).toEqual({ ok: true, data: null });
+  });
+
   it('serves only the trusted sender', async () => {
     const { call } = await bridge({ trusted: false });
     expect(await call(FILE_VIEWER_CHANNELS.read, { ref: { kind: 'library', id: 'lib-1' } })).toEqual(fail('DENIED'));
@@ -247,6 +308,45 @@ describe('file viewer IPC', () => {
       data: null,
     });
     expect(openPath).toHaveBeenCalledWith(path.join(dir, 'i.png'));
+  });
+
+    it('issues a one-use editor launch without exposing a path in the route', async () => {
+    const { call, dir } = await bridge();
+    await writeFile(path.join(dir, 'report.docx'), 'office fixture');
+    const opened = await call(FILE_VIEWER_CHANNELS.openFromExplorer, {
+      sessionId: 's', relativePath: 'report.docx',
+    });
+    expect(opened.ok).toBe(true);
+    const request = {
+      ref: { kind: 'view', id: opened.data!.viewId },
+      packageId: 'com.tomni.document-studio',
+      moduleId: 'document',
+    };
+    const prepared = await call(FILE_VIEWER_CHANNELS.prepareEditor, request);
+    expect(prepared.ok).toBe(true);
+    expect(JSON.stringify(prepared)).not.toContain(dir);
+    const launchId = prepared.data!.launchId;
+    const consumed = await call(FILE_VIEWER_CHANNELS.consumeEditor, {
+      launchId, packageId: 'com.tomni.document-studio', moduleId: 'document',
+    });
+    expect(consumed).toEqual({ ok: true, data: { filePath: path.join(dir, 'report.docx') } });
+    expect(await call(FILE_VIEWER_CHANNELS.consumeEditor, {
+      launchId, packageId: 'com.tomni.document-studio', moduleId: 'document',
+    })).toEqual(fail('DENIED'));
+  });
+
+  it('rejects unsupported editors and unrelated file kinds', async () => {
+    const { call } = await bridge();
+    const opened = await call(FILE_VIEWER_CHANNELS.openFromExplorer, {
+      sessionId: 's', relativePath: 'a.txt',
+    });
+    const ref = { kind: 'view', id: opened.data!.viewId };
+    expect(await call(FILE_VIEWER_CHANNELS.prepareEditor, {
+      ref, packageId: 'com.other.editor', moduleId: 'document',
+        })).toEqual(fail('DENIED'));
+    expect(await call(FILE_VIEWER_CHANNELS.prepareEditor, {
+      ref, packageId: 'com.tomni.document-studio', moduleId: 'document',
+    })).toEqual(fail('DENIED'));
   });
 
   it('removes its handlers on unregister', async () => {

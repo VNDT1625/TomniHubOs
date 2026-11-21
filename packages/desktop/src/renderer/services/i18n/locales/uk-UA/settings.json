@@ -1,4 +1,18 @@
 {
+    "externalImageProvider": {
+    "title": "External CLI image provider (custom)",
+    "description": "Let Tomni CLI delegate image requests to a supervised external CLI and receive the verified image file.",
+    "agent": "CLI agent",
+    "auto": "Automatic (first available CLI)",
+    "unavailable": "unavailable",
+    "return": "Automatically pass the generated image to Tomni CLI",
+    "fallback": "Try a second available CLI when image generation fails",
+    "notice": "Only valid local images inside the active workspace are accepted. External agents must already have image tools and permission to write the image. The legacy Image MCP remains disabled.",
+    "save": "Save image provider",
+    "saved": "Image provider settings saved",
+    "saveFailed": "Could not save image provider settings",
+    "refresh": "Refresh agents"
+  },
   "assistantAgentMd": "agent.md",
   "assistantPluginTitle": "Плагін",
   "assistantPluginHint": "MCP-сервери та інструменти пакетів, які цей асистент використовує в чатах.",
@@ -239,6 +253,48 @@
   "cacheDir": "Директорія кешу",
   "workDir": "Робоча директорія",
   "logDir": "Директорія логів",
+  "defaultWorkspace": {
+    "title": "Робоча область за замовчуванням",
+    "desc": "Нові чати без вибраної робочої області починаються тут. Кожен чат зберігає область, з якою був створений.",
+    "builtin": "вбудована",
+    "choose": "Вибрати папку",
+    "reset": "Скинути",
+    "updateFailed": "Не вдалося оновити робочу область за замовчуванням.",
+    "rememberedMissing": "Робоча область “{{name}}” більше недоступна. Нові чати тепер використовують робочу область за замовчуванням.",
+    "rememberedMissingUnnamed": "Остання використана робоча область більше недоступна. Нові чати тепер використовують робочу область за замовчуванням.",
+    "configuredMissing": "Папка робочої області за замовчуванням у налаштуваннях відсутня. Нові чати використовують вбудовану робочу область, доки ви не виберете іншу."
+  },
+  "blenderData": {
+    "title": "Папка даних Blender",
+    "desc": "Папка, яку агент Blender може читати та в яку може писати. Експортовані файли, референсні зображення, контрольні точки та рендери зберігаються в підпапках тут. Усе, що поза цією папкою та поточним робочим простором, щоразу потребує вашого підтвердження.",
+    "choose": "Вибрати папку",
+    "reset": "Скинути до типового",
+    "source": {
+      "default": "Типова",
+      "custom": "Власна",
+      "fallback": "Резервна"
+    },
+    "notice": {
+      "configuredInvalid": "Вибрану вами папку більше не можна використовувати, тому використовується типова папка. Виберіть іншу папку, щоб замінити її.",
+      "defaultUnavailable": "Не вдалося створити типову папку в «Документах», тому Tomni використовує папку у власних даних. За бажання виберіть іншу папку."
+    },
+    "moved": "Файли в «{{path}}» не переміщено й не видалено. Скопіюйте їх самі, якщо хочете, щоб вони були в новій папці.",
+    "loadFailed": "Не вдалося прочитати налаштування папки даних Blender.",
+    "error": {
+      "DRIVE_ROOT": "Виберіть папку, а не весь диск.",
+      "FAILED": "Не вдалося оновити папку даних Blender.",
+      "INVALID_PATH": "Це не дійсний шлях до папки.",
+      "LAYOUT_FAILED": "Tomni не зміг створити там підпапки.",
+      "NETWORK_PATH": "Мережеві папки та спеціальні шляхи пристроїв не допускаються.",
+      "NOT_A_DIRECTORY": "Це файл, а не папка.",
+      "NOT_ABSOLUTE": "Виберіть повний шлях до папки, а не відносний.",
+      "NOT_FOUND": "Такої папки не існує.",
+      "NOT_WRITABLE": "Tomni не може писати в цю папку.",
+      "PROTECTED_LOCATION": "Ця папка є системною, папкою Tomni, Blender або облікового запису чи містить таку папку. Виберіть іншу.",
+      "TOO_LONG": "Шлях задовгий. Виберіть коротший.",
+      "UNRESOLVABLE": "Tomni не зміг безпечно прочитати цю папку."
+    }
+  },
   "dirNotConfigured": "Ще не налаштовано",
   "cacheClean": "Очищення кешу",
   "clean": "Очистити",
@@ -497,6 +553,7 @@
       "workspace": "Хуки з .claude/settings.json проєкту. Вони вимкнені, доки ви не дозволите цю робочу область і не схвалите кожен хук."
     },
     "sourceEmpty": "Тут немає хуків.",
+    "unknownPluginGroup": "Хуки плагіна (плагін не визначено)",
     "status": {
       "ready": "Увімкнено",
       "needs-approval": "Потрібне схвалення",
@@ -642,6 +699,28 @@
     }
   },
   "capabilitiesTab": {
+    "connectorsEnabled": "Enabled (pairing not rechecked)",
+    "connectorsNeedsSetup": "Setup required",
+    "connectorsAvailable": "Ready to connect",
+    "connectorsReconnect": "Reconnect",
+    "connectorsConnect": "Connect",
+    "connectorsManage": "Manage",
+    "connectorsNotPublished": "Tomny Blender Support is not available in the signed Store catalog yet. This app cannot install it automatically.",
+    "connectorsNotTrusted": "This connector package is not trusted, compatible, or has been revoked.",
+    "connectorsDisabled": "Could not enable the Blender support package. Review its permissions in the Store.",
+    "connectorsInstallTitle": "Connect Blender",
+    "connectorsInstallDescription": "Tomny will install verified Blender support (30 tools) from the Store. Setup of the Blender add-on and local access needs your approval.",
+    "connectorsPublisher": "Publisher: {{publisher}}",
+    "connectorsInstallContinue": "Install and continue",
+    "connectorsActionFailed": "Connection failed: {{code}}",
+    "connectorsGrantTitle": "Allow Blender tools",
+    "connectorsGrantHint": "Review the signed connector actions below. Approving allows Tomny to use Blender tools; further write and destructive operations still need their own permission.",
+    "connectors": "Підключення",
+    "connectorsDescription": "Підключайте встановлені програми й сервіси до Tomny. Дозволи та сполучення обробляє настільний застосунок.",
+    "connectorsEmpty": "Немає встановлених пакетів підключень. Для Blender установіть Tomny Blender Support.",
+    "connectorsOpenStore": "Відкрити магазин",
+    "connectorsUnavailable": "Не вдалося завантажити підключення. Відкрийте сторінку в настільному Tomny.",
+    "connectorsCount": "Підключень: {{count}}",
 
     "assistants": "Асистенти",
     "hooks": "Хуки",
@@ -680,6 +759,19 @@
     "hubEmptyCustom": "Власних серверів MCP ще немає. Додайте нижче.",
     "hubCustomHint": "Ваші сервери MCP. Сервери плагінів показано у вкладці «Встановлено».",
     "hubAutoStartCaption": "Знову увімкнеться під час відкриття Tomny, якщо підтвердження ще чинне.",
+    "needsDownloadAction": "Завантажити знову з Store",
+    "needsDownloadBadge": "Потрібне завантаження",
+    "needsDownloadReason": "Файли пакета відсутні на цьому пристрої.",
+    
+"quarantinedBadge": "На карантині",
+    "quarantinedHint": "Tomny зупинив цей плагін, бо його файли більше не відповідають підписаному вмісту. Видаліть його, щоб прибрати пошкоджену копію.",
+    "quarantineReasonPayload": "Вміст плагіна змінився після підписання.",
+    "quarantineReasonRevoked": "Магазин відкликав цей плагін.",
+    "quarantineReasonFailed": "Останнє встановлення не завершилося.",
+    "quarantineReasonCore": "Базовий плагін потрібно відновити, перш ніж він зможе працювати.",
+    "quarantineReasonGeneric": "Плагін зараз не може працювати.",
+    "quarantineRemove": "Видалити",
+
     "hubDetails": "Докладніше",
     "hubCollapse": "Згорнути",
     "hubEnableAria": "Увімкнути або вимкнути {{name}}",
@@ -889,6 +981,7 @@
   "imageGenUnsupportedTooltip": "Моделі gpt-image-* / dall-e-* / Imagen / FLUX використовують інший API і поки не підтримуються.",
   "imageGenerationGuide": "Посібник з налаштування моделі зображень",
   "noAvailable": "Немає доступних моделей зображень, спочатку налаштуйте їх.",
+  "externalMcpDuplicateDomain": "Цей домен уже використовується підключенням «{{name}}» на цьому пристрої. Два підключення з одним доменом можуть конфліктувати.",
   "mcpSettings": "Налаштування інструментів MCP",
   "mcpServerList": "Сервери MCP",
   "mcpStatus": "Статус",

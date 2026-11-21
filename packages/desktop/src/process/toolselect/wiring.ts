@@ -23,6 +23,7 @@ import {
 import {
   buildPackageAttachmentTurn,
   resolveCapabilityTurn,
+  snapshotHoldsChatAttachments,
   type CapabilityCandidate,
   type CapabilityTurn,
   type PackageAttachmentTurn,
@@ -30,6 +31,7 @@ import {
   type PackagePluginHealth,
 } from '@process/services/chatPipeline/stages/capabilitySelect';
 import type { ToolSelectorServerDeps } from '@process/resources/builtinMcp/toolSelectorServer';
+import { registryToolEntries } from '@process/capabilityMap/registryCatalog';
 import { createCatalog } from './catalog';
 import { listBuiltinMcpToolCatalog } from './builtinToolCatalog';
 import { createSelectionLog } from './selectionLog';
@@ -273,18 +275,53 @@ const packagePluginEntries = async (conversation: TChatConversation): Promise<Pa
 };
 
 /**
+ * Server ids a plain chat attached through its (+) menu: its snapshot entries in manual mode. Auto mode stores its pool in
+ * the same snapshot, so it has no explicit attachments and its limit applies to every entry.
+ */
+const chatAttachedServerIds = (conversation: TChatConversation): string[] => {
+  const extra = conversation.extra as Record<string, unknown>;
+  if (!snapshotHoldsChatAttachments(extra)) return [];
+  const ids: string[] = [];
+  for (const key of SNAPSHOT_KEYS) {
+    const value = extra[key];
+    if (!Array.isArray(value)) continue;
+    for (const item of value) if (isSessionServer(item)) ids.push(item.id);
+  }
+  return ids;
+};
+
+/**
  * The enabled package plugins of one conversation for this send, in every capability mode. Undefined when no package
  * plugin is enabled, so such a send is unchanged. `autoTurn` is the auto select turn when there is one: the servers it
- * already chose count against the same per-turn limit.
+  * already chose count against the same per-turn limit.
  */
+/** Match explicit toolset names (e.g. "Blender") without searching full schemas or expanding grants. */
+const normalizeToolsetName = (value: string): string =>
+  value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/gu, ' ').trim();
+
+const requestNamesPackage = (request: string, entry: PackagePluginEntry): boolean => {
+  const haystack = ` ${normalizeToolsetName(request)} `;
+  const labels = [entry.title, entry.serverName, entry.packageId.split(/[./:-]/u).at(-1) ?? ''];
+  return labels.some((label) => {
+        const name = normalizeToolsetName(label);
+    return name.length >= 4 && haystack.includes(` ${name} `);
+  });
+};
+
 export const resolvePackageAttachmentTurn = async (
   conversation: TChatConversation | undefined,
-  autoTurn?: CapabilityTurn
+  autoTurn?: CapabilityTurn,
+  requestText = ''
 ): Promise<PackageAttachmentTurn | undefined> => {
   if (!conversation) return undefined;
+  const entries = await packagePluginEntries(conversation);
   return buildPackageAttachmentTurn({
-    entries: await packagePluginEntries(conversation),
+    entries,
     alreadyAttachedIds: autoTurn?.mcpServerIds ?? [],
+    explicitIds: chatAttachedServerIds(conversation),
+        requestedIds: requestText
+      ? entries.filter((entry) => requestNamesPackage(requestText, entry)).map((entry) => entry.serverId)
+      : [],
   });
 };
 
@@ -307,7 +344,10 @@ export const getToolSelectorServices = (): ToolSelectorServerDeps => {
     // Keep searchable metadata for built-in surface tools. Full schemas still
     // come from the live ToolMap, so discovery stays small without claiming the
     // IDE or Agent Orchestrator is unavailable.
-    loadMcpTools: async () => listBuiltinMcpToolCatalog(),
+    loadMcpTools: async () => [
+      ...listBuiltinMcpToolCatalog(),
+      ...registryToolEntries(capabilityRegistrySource ? await capabilityRegistrySource() : []),
+    ],
   });
   const selectionLog = createSelectionLog({
     filePath: path.join(app.getPath('userData'), 'tomny-core', 'selection-log.json'),

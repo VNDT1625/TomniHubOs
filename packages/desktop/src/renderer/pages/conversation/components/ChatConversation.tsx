@@ -10,6 +10,7 @@ import { isTomnyAgentBackend } from '@/common/utils/buildAgentConversationParams
 import { uuid } from '@/common/utils';
 import addChatIcon from '@/renderer/assets/icons/add-chat.svg';
 import { CronJobManager } from '@/renderer/pages/cron';
+import { ConnectorSessionToggle } from '@/renderer/components/connectors/ConnectorSessionToggle';
 import { ensureBrowserControlSession } from '@/renderer/hooks/mcp/catalog';
 
 import { useLayoutContext } from '@/renderer/hooks/context/LayoutContext';
@@ -462,6 +463,11 @@ const ChatConversation: React.FC<{
             cron_job_id={conversation.extra?.cron_job_id as string | undefined}
             hasCronSkill={hasLoadedSkill(conversation, 'cron')}
           />
+        </div>
+      )}
+      {conversation && (
+        <div className='shrink-0'>
+          <ConnectorSessionToggle conversationId={conversation.id} />
         </div>
       )}
       {modelSelector && <div className='shrink-0'>{modelSelector}</div>}

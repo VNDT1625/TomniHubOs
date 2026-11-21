@@ -1,4 +1,7 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
+import { groupRelatedNews } from './newsCorroboration';
+import { parseGitHubTrending } from './githubTrending';
+import { discoverTrackedWebsite, readTrackedWebsite, validNewsSource, safeWebsiteUrl } from './websiteTracking';
 import { foundationTrustedOrigin } from '@process/bridge/foundationBridge';
 import { createPinnedProviderDiscoveryFetch } from '@process/services/security/providerDiscovery/providerDiscoveryBridge';
 import {
@@ -10,11 +13,17 @@ import {
 import {
   REALTIME_CONTENT_CHANNEL,
   REALTIME_ARTICLE_CHANNEL,
+  REALTIME_DISCOVER_CHANNEL,
+  DEFAULT_REALTIME_NEWS_SOURCES,
+  type RealtimeNewsSource,
+  type RealtimeDiscoverResult,
   type RealtimeArticleReadResult,
   type RealtimeCity,
   type RealtimeMarketRange,
   type RealtimeHuggingFaceKind,
+  type RealtimeTrendingPeriod,
   type RealtimePoint,
+  type RealtimeCandle,
   type RealtimeEntry,
   type RealtimeReadRequest,
   type RealtimeReadResult,
@@ -85,13 +94,29 @@ const numberOf = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 const requestOf = (raw: unknown): RealtimeReadRequest | undefined => {
   const data = recordOf(raw);
-  if (!data || Object.keys(data).some((key) => !['source', 'city', 'range', 'force', 'kind'].includes(key)))
+  if (
+    !data ||
+    Object.keys(data).some((key) => !['source', 'city', 'range', 'force', 'kind', 'trend', 'newsSources'].includes(key))
+  )
     return undefined;
   if (!SOURCES.has(data.source as RealtimeSource)) return undefined;
   if (data.city !== undefined && !Object.hasOwn(CITY_COORDS, String(data.city))) return undefined;
   if (data.range !== undefined && (data.source !== 'market' || !Object.hasOwn(MARKET_RANGES, String(data.range))))
     return undefined;
   if (data.force !== undefined && typeof data.force !== 'boolean') return undefined;
+  if (
+    data.newsSources !== undefined &&
+    (data.source !== 'news' ||
+      !Array.isArray(data.newsSources) ||
+      data.newsSources.length > 16 ||
+      data.newsSources.some((item: unknown) => !validNewsSource(item)))
+  )
+    return undefined;
+  if (
+    data.trend !== undefined &&
+    (data.source !== 'github' || !['daily', 'weekly', 'monthly'].includes(String(data.trend)))
+  )
+    return undefined;
   if (
     data.kind !== undefined &&
     (data.source !== 'huggingface' || !['models', 'datasets', 'spaces'].includes(String(data.kind)))
@@ -103,6 +128,8 @@ const requestOf = (raw: unknown): RealtimeReadRequest | undefined => {
     ...(data.range ? { range: data.range as RealtimeMarketRange } : {}),
     ...(data.force === true ? { force: true } : {}),
     ...(data.kind ? { kind: data.kind as RealtimeHuggingFaceKind } : {}),
+    ...(data.trend ? { trend: data.trend as RealtimeTrendingPeriod } : {}),
+    ...(Array.isArray(data.newsSources) ? { newsSources: data.newsSources as RealtimeNewsSource[] } : {}),
   };
 };
 const escapedXml = (value: string): string =>
@@ -114,27 +141,7 @@ const escapedXml = (value: string): string =>
     .replace(/&gt;/gu, '>')
     .replace(/&quot;/gu, '"')
     .replace(/&#39;/gu, "'");
-const xmlField = (item: string, tag: string): string => {
-  const match = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, 'iu').exec(item);
-  return clean(match ? escapedXml(match[1] ?? '') : '');
-};
-const newsFromXml = (xml: string, sourceLabel: string): RealtimeEntry[] =>
-  [...xml.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/giu)]
-    .slice(0, MAX_ITEMS)
-    .map((match) => {
-      const item = match[1] ?? '';
-      const url = validLink(xmlField(item, 'link'));
-      if (!url) return undefined;
-      return {
-        id: url,
-        title: xmlField(item, 'title'),
-        description: xmlField(item, 'description'),
-        url,
-        publishedAt: xmlField(item, 'pubDate'),
-        sourceLabel,
-      };
-    })
-    .filter((item): item is NonNullable<typeof item> => !!item && !!item.title);
+
 const reposFromJson = (json: unknown): RealtimeEntry[] => {
   const data = recordOf(json);
   const items = Array.isArray(data?.items) ? data.items : [];
@@ -152,6 +159,7 @@ const reposFromJson = (json: unknown): RealtimeEntry[] => {
         language: clean(item?.language, 60),
         value: numberOf(item?.stargazers_count),
         forks: numberOf(item?.forks_count),
+        rankingSource: 'recent-search',
         unit: 'stars',
       },
     ];
@@ -219,12 +227,46 @@ const marketFromJson = (json: unknown, name: string): RealtimeEntry[] => {
   const quote = Array.isArray(indicators?.quote) ? recordOf(indicators.quote[0]) : undefined;
   const timestamps = Array.isArray(result?.timestamp) ? result.timestamp : [];
   const closes = Array.isArray(quote?.close) ? quote.close : [];
+  const opens = Array.isArray(quote?.open) ? quote.open : [];
+  const highs = Array.isArray(quote?.high) ? quote.high : [];
+  const lows = Array.isArray(quote?.low) ? quote.low : [];
+  const volumes = Array.isArray(quote?.volume) ? quote.volume : [];
   const history: RealtimePoint[] = timestamps
     .flatMap((timestamp, index): RealtimePoint[] => {
       const value = numberOf(closes[index]);
       return typeof timestamp === 'number' && Number.isFinite(timestamp) && value !== undefined
         ? [{ time: new Date(timestamp * 1000).toISOString(), value }]
         : [];
+    })
+    .slice(-120);
+  const ohlcv: RealtimeCandle[] = timestamps
+    .flatMap((timestamp, index): RealtimeCandle[] => {
+      const open = numberOf(opens[index]);
+      const high = numberOf(highs[index]);
+      const low = numberOf(lows[index]);
+      const close = numberOf(closes[index]);
+      if (
+        typeof timestamp !== 'number' ||
+        !Number.isFinite(timestamp) ||
+        open === undefined ||
+        high === undefined ||
+        low === undefined ||
+        close === undefined ||
+        high < Math.max(open, close, low) ||
+        low > Math.min(open, close, high)
+      )
+        return [];
+      const volume = numberOf(volumes[index]);
+      return [
+        {
+          time: new Date(timestamp * 1000).toISOString(),
+          open,
+          high,
+          low,
+          close,
+          ...(volume !== undefined && volume >= 0 ? { volume } : {}),
+        },
+      ];
     })
     .slice(-120);
   return [
@@ -235,6 +277,7 @@ const marketFromJson = (json: unknown, name: string): RealtimeEntry[] => {
       value: price,
       changePercent: previous && previous > 0 ? ((price - previous) / previous) * 100 : undefined,
       history,
+      ohlcv,
     },
   ];
 };
@@ -246,6 +289,14 @@ export const readPublicRealtimeSource = async (
 ): Promise<RealtimeEntry[]> => {
   const today = now();
   if (request.source === 'github') {
+    const period = request.trend ?? 'daily';
+    try {
+      const response = await checked(fetchRemote, `https://github.com/trending?since=${period}`);
+      const items = parseGitHubTrending(await response.text(), period);
+      if (items.length > 0) return items;
+    } catch {
+      // GitHub may change its public HTML or temporarily block it.
+    }
     const since = new Date(today.getTime() - 14 * 86_400_000).toISOString().slice(0, 10);
     const url = `https://api.github.com/search/repositories?q=created%3A%3E${since}&sort=stars&order=desc&per_page=24`;
     return reposFromJson(await checkedJson(fetchRemote, url));
@@ -259,21 +310,18 @@ export const readPublicRealtimeSource = async (
     );
   }
   if (request.source === 'news') {
-    const feeds = [
-      { url: 'https://hnrss.org/frontpage', label: 'Hacker News' },
-      { url: 'https://feeds.bbci.co.uk/news/world/rss.xml', label: 'BBC World' },
-      { url: 'https://www.theguardian.com/world/rss', label: 'The Guardian' },
-    ] as const;
-    const results = await Promise.allSettled(
-      feeds.map(async (feed) => newsFromXml(await (await checked(fetchRemote, feed.url)).text(), feed.label))
-    );
+    const feeds = request.newsSources ?? DEFAULT_REALTIME_NEWS_SOURCES;
+    if (!feeds.length) return [];
+    const results = await Promise.allSettled(feeds.map(async (feed) => readTrackedWebsite(feed, fetchRemote)));
     const entries = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
     if (entries.length === 0 && results.every((result) => result.status === 'rejected')) throw new Error('OFFLINE');
     const unique = new Map<string, RealtimeEntry>();
     for (const entry of entries) if (entry.url && !unique.has(entry.url)) unique.set(entry.url, entry);
-    return [...unique.values()]
-      .toSorted((a, b) => (Date.parse(b.publishedAt ?? '') || 0) - (Date.parse(a.publishedAt ?? '') || 0))
-      .slice(0, MAX_ITEMS);
+    return groupRelatedNews(
+      [...unique.values()].toSorted(
+        (a, b) => (Date.parse(b.publishedAt ?? '') || 0) - (Date.parse(a.publishedAt ?? '') || 0)
+      )
+    ).slice(0, MAX_ITEMS);
   }
   if (request.source === 'weather') {
     const city = request.city ?? 'hanoi';
@@ -300,13 +348,24 @@ export const readPublicRealtimeSource = async (
       )
     )
   );
-  return readings.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
+  const available = readings.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
+  if (
+    !available.length &&
+    readings.some(
+      (result) =>
+        result.status === 'rejected' && result.reason instanceof Error && result.reason.message === 'RATE_LIMITED'
+    )
+  )
+    throw new Error('RATE_LIMITED');
+  return available;
 };
 const PUBLIC_HOSTS = new Set([
   'hnrss.org',
   'feeds.bbci.co.uk',
   'www.theguardian.com',
+  'rss.nytimes.com',
   'api.github.com',
+  'github.com',
   'huggingface.co',
   'api.open-meteo.com',
   'query1.finance.yahoo.com',
@@ -323,7 +382,7 @@ const checked = async (fetchRemote: ReadFetch, url: string): Promise<Response> =
   const response = await fetchRemote(url, {
     method: 'GET',
     headers: {
-      Accept: 'application/json, application/rss+xml, application/xml, text/xml',
+      Accept: 'text/html, application/json, application/rss+xml, application/xml, text/xml',
       'User-Agent': 'TomniHubOS-Realtime/1.0',
     },
     redirect: 'manual',
@@ -370,7 +429,7 @@ export const registerRealtimeContentBridge = (options: RealtimeContentBridgeOpti
     if (!(options.verifySender ?? ((e) => !!foundationTrustedOrigin(e)))(event)) return { ok: false, code: 'DENIED' };
     const request = requestOf(raw);
     if (!request) return { ok: false, code: 'INVALID' };
-    const key = `${request.source}:${request.city ?? ''}:${request.range ?? ''}:${request.kind ?? ''}`;
+    const key = `${request.source}:${request.city ?? ''}:${request.range ?? ''}:${request.kind ?? ''}:${request.trend ?? ''}:${request.newsSources ? JSON.stringify(request.newsSources) : ''}`;
     const hit = cache.get(key);
     const lastManual = manualRefreshAt.get(key);
     const canForce =
@@ -386,7 +445,8 @@ export const registerRealtimeContentBridge = (options: RealtimeContentBridgeOpti
           OPERATIONS[request.source]
         );
         const items = await readPublicRealtimeSource(request, fetchRemote, now);
-        if (items.length === 0) return { ok: false, code: 'UNAVAILABLE' };
+        if (items.length === 0 && !(request.source === 'news' && request.newsSources?.length === 0))
+          return { ok: false, code: 'UNAVAILABLE' };
         const result: RealtimeReadResult = { ok: true, source: request.source, updatedAt: now().toISOString(), items };
         cache.set(key, { until: now().getTime() + TTL_MS, result });
         if (request.source === 'news') {
@@ -411,6 +471,30 @@ export const registerRealtimeContentBridge = (options: RealtimeContentBridgeOpti
       return await work;
     } finally {
       pending.delete(key);
+    }
+  });
+  options.ipcMain.handle(REALTIME_DISCOVER_CHANNEL, async (event, raw: unknown): Promise<RealtimeDiscoverResult> => {
+    if (!(options.verifySender ?? ((e) => !!foundationTrustedOrigin(e)))(event)) return { ok: false, code: 'DENIED' };
+    const data = recordOf(raw);
+    if (!data || Object.keys(data).length !== 1 || !safeWebsiteUrl(data.url)) return { ok: false, code: 'INVALID' };
+    try {
+      await requireNewsEgressAdmission(options.authority ?? REALTIME_PUBLIC_READ_AUTHORITY, 'feed-validation');
+      return { ok: true, source: await discoverTrackedWebsite(data.url as string, fetchRemote) };
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      return {
+        ok: false,
+        code:
+          code === NEWS_EGRESS_DENIED || code === 'DENIED'
+            ? 'DENIED'
+            : code === 'RATE_LIMITED'
+              ? 'RATE_LIMITED'
+              : code === 'INVALID'
+                ? 'INVALID'
+                : code === 'UNAVAILABLE'
+                  ? 'UNAVAILABLE'
+                  : 'OFFLINE',
+      };
     }
   });
   options.ipcMain.handle(REALTIME_ARTICLE_CHANNEL, async (event, raw: unknown): Promise<RealtimeArticleReadResult> => {
@@ -445,6 +529,7 @@ export const registerRealtimeContentBridge = (options: RealtimeContentBridgeOpti
   });
   return () => {
     options.ipcMain.removeHandler(REALTIME_CONTENT_CHANNEL);
+    options.ipcMain.removeHandler(REALTIME_DISCOVER_CHANNEL);
     options.ipcMain.removeHandler(REALTIME_ARTICLE_CHANNEL);
     permittedArticles.clear();
     articleCache.clear();

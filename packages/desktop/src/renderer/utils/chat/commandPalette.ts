@@ -120,6 +120,15 @@ const modeItem = (mode: SlashMode): PaletteItem => ({
  */
 export const BUILTIN_SLASH_ITEMS: PaletteItem[] = [
   {
+    key: 'plan',
+    label: '/plan',
+    prefix: '/',
+    description: 'Create a read-only plan, then wait for approval before executing',
+    badge: 'Approval',
+    insertText: '/plan ',
+    category: 'builtin',
+  },
+  {
     key: 'repotopackage',
     label: '/repotopackage',
     prefix: '/',
@@ -173,6 +182,15 @@ export const BUILTIN_SLASH_ITEMS: PaletteItem[] = [
     insertText: '/goal ',
     category: 'mode',
   },
+    ...(['image', 'video', 'audio'] as const).map((kind) => ({
+    key: kind,
+    label: '/' + kind,
+    prefix: '/' as const,
+    description: kind === 'image' ? 'Ask your agent to create an image' : kind === 'video' ? 'Ask your agent to create a video' : 'Ask your agent to create audio',
+    badge: 'Media',
+    insertText: '/' + kind + ' ',
+    category: 'builtin' as const,
+  })),
   ...SLASH_MODES.map(modeItem),
 ];
 

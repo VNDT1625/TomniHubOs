@@ -175,6 +175,33 @@ describe('enabled package plugins attach in every capability mode', () => {
     expect(turn?.hint).toContain('mcp__server-5__<tool> (names are known at run start)');
   });
 
+    it('prioritizes a named Blender package over newer unrelated plugins without raising the limit', async () => {
+    const unrelated = Array.from({ length: 6 }, (_unused, index) =>
+      server(`pkgconn:pkg-${index}:source`, {
+        name: `unrelated-${index}`,
+        updated_at: index + 10,
+        extension: undefined,
+        tools: [],
+      })
+    );
+    const blender = server('pkgconn:blender:tools', {
+      name: 'Blender MCP',
+      updated_at: 1,
+      extension: undefined,
+      tools: [],
+    });
+    configureCapabilityRegistrySource(async () => [...unrelated, blender]);
+    const turn = await resolvePackageAttachmentTurn(conversation(), undefined, 'Hãy tạo khối 3D trong Blender');
+    expect(turn?.attachedServerIds).toContain('pkgconn:blender:tools');
+    expect(turn?.attachedServerIds).toHaveLength(PACKAGE_PLUGIN_ATTACH_LIMIT);
+    expect(turn?.hint).toContain('Blender MCP');
+    expect(turn?.attachedServerIds).not.toContain('pkgconn:pkg-2:source');
+
+    configureCapabilityRegistrySource(async () => [...unrelated, { ...blender, enabled: false }]);
+    const disabled = await resolvePackageAttachmentTurn(conversation(), undefined, 'Hãy dùng Blender');
+    expect(disabled?.attachedServerIds).not.toContain('pkgconn:blender:tools');
+  });
+
   it('counts a server that auto select already attached against the same limit', async () => {
     configureCapabilityRegistrySource(async () =>
       Array.from({ length: 6 }, (_unused, index) =>
@@ -216,5 +243,79 @@ describe('buildPackageAttachmentTurn', () => {
     });
     expect(turn?.hint).toContain('- Alpha (package alpha): MCP server alpha-one, enabled and connected.');
     expect(turn?.hint).not.toContain('sk-live-should-not-appear');
+  });
+});
+
+const attached = (count: number) =>
+  Array.from({ length: count }, (_unused, index) => ({
+    id: `pkgconn:pkg-${index}:source`,
+    name: `server-${index}`,
+    transport: { type: 'stdio', command: 'npx', args: [] as string[] },
+  }));
+
+describe('the package limit never drops a server the user attached in a chat', () => {
+  const pool = (count: number): IMcpServer[] =>
+    Array.from({ length: count }, (_unused, index) =>
+      server(`pkgconn:pkg-${index}:source`, {
+        name: `server-${index}`,
+        updated_at: index,
+        extension: undefined,
+        tools: [],
+      })
+    );
+  const newestServer = (): IMcpServer =>
+    server('pkgconn:pkg-9:source', { name: 'server-9', updated_at: 9, extension: undefined, tools: [] });
+
+  beforeEach(() => {
+    fixtures.skills = [];
+    fixtures.hooks = [];
+  });
+
+  it('keeps all five attached servers in a manual chat, past the limit, and leaves out only the unchosen one', async () => {
+    configureCapabilityRegistrySource(async () => [...pool(5), newestServer()]);
+    const turn = await resolvePackageAttachmentTurn(
+      conversation({ selected_session_mcp_servers: attached(5) }),
+      undefined
+    );
+    expect(turn?.attachedServerIds).toEqual([
+      'pkgconn:pkg-4:source',
+      'pkgconn:pkg-3:source',
+      'pkgconn:pkg-2:source',
+      'pkgconn:pkg-1:source',
+      'pkgconn:pkg-0:source',
+    ]);
+    expect(turn?.hint).toContain(
+      '(package pkg-9): enabled, not attached this turn (the limit is 4 package plugins per turn).'
+    );
+  });
+
+  it('an auto conversation snapshot is a pool, so the limit still applies to it', async () => {
+    configureCapabilityRegistrySource(async () => [...pool(5), newestServer()]);
+    const turn = await resolvePackageAttachmentTurn(
+      conversation({ capabilityMode: 'auto', selected_session_mcp_servers: attached(5) }),
+      undefined
+    );
+    expect(turn?.attachedServerIds).toEqual([
+      'pkgconn:pkg-9:source',
+      'pkgconn:pkg-4:source',
+      'pkgconn:pkg-3:source',
+      'pkgconn:pkg-2:source',
+    ]);
+  });
+
+  it('buildPackageAttachmentTurn keeps every explicit id even above the limit', () => {
+    const entries = [1, 2, 3].map((index) => entry(`pkgconn:e${index}:s`, { updatedAt: index }));
+    const turn = buildPackageAttachmentTurn({
+      entries,
+      explicitIds: entries.map((item) => item.serverId),
+      limit: 1,
+    });
+    expect(turn?.attachedServerIds).toHaveLength(3);
+  });
+
+  it('without explicit ids the limit applies to every entry, as before', () => {
+    const entries = [1, 2, 3].map((index) => entry(`pkgconn:e${index}:s`, { updatedAt: index }));
+    const turn = buildPackageAttachmentTurn({ entries, limit: 1 });
+    expect(turn?.attachedServerIds).toEqual(['pkgconn:e3:s']);
   });
 });

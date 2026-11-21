@@ -1,0 +1,40 @@
+{
+  "description": "Shared test vectors of the Tomni Blender Bridge wire protocol (design task T1). Produced with Python hashlib/hmac, so the TypeScript side is checked against an independent implementation. The add-on copy (task T4) must reproduce every value.",
+  "protocol": 1,
+  "handshake": {
+    "transcript": "tomni-blender-bridge, label (server|client), protocol, role, client_nonce, server_nonce joined by LF; MAC = HMAC-SHA256(roleKey, transcript as UTF-8) in lowercase hex",
+    "role_keys": "agent = HMAC-SHA256(K, \"agent\"); admin = K",
+    "pairing_secret_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "agent_key_hex": "bb3c797db851b4cd17cec536b30b851bfd3ea4052abf1bde424ec0d1fb1ad13b",
+    "admin_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "client_nonce": "1111111111111111111111111111111111111111111111111111111111111111",
+    "server_nonce": "2222222222222222222222222222222222222222222222222222222222222222",
+    "macs": {
+      "agent": {
+        "server": "710c9536e045787496dad0a809255b08e419f50ceceb8a8bbd7823fb9068e417",
+        "client": "e3dfdf53644c191a2865dfce4caae790dcdf0927cdb5cd6279ce957afe792731"
+      },
+      "admin": {
+        "server": "e942c8b9c7ab224b1897757525b97d450b154b8ed6aa9ad4536b6a5c527db72e",
+        "client": "354a5bfc38be1403fe799aed5b260719e27f6d76fab4ac9e98c478601e2cae78"
+      }
+    }
+  },
+  "frames": [
+    {
+      "name": "ascii response",
+      "json": "{\"id\":\"a1\",\"ok\":true,\"result\":{\"n\":1}}",
+      "hex": "000000267b226964223a226131222c226f6b223a747275652c22726573756c74223a7b226e223a317d7d"
+    },
+    {
+      "name": "non-ASCII text is UTF-8, length counts bytes",
+      "json": "{\"note\":\"héllo ✓\"}",
+      "hex": "000000157b226e6f7465223a2268c3a96c6c6f20e29c93227d"
+    }
+  ],
+  "limits": {
+    "frame_to_bridge_bytes": 4194304,
+    "frame_from_bridge_bytes": 8388608,
+    "handshake_frame_bytes": 4096
+  }
+}

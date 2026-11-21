@@ -8,6 +8,54 @@
 
 > **Hiện trạng host (CURRENT):** bản hiện tại chạy được gói `web-surface-app`, `ui-theme`, `ide-viewer`, `mcp-tool-server` và `agent-skill` (xem mục Agent Skill bên dưới). MCP server không có runtime riêng: gói khai báo `contributions.mcpServers` (một công thức `npx`/`uvx` kèm quyền `mcp.server.stdio`) và host thêm nó vào danh mục MCP ở trạng thái tắt cho người dùng tự bật. Các runtime của manifest vẫn chỉ là `sandboxed-web` và `trusted-react`. `/repotopackage` vẫn nhận diện các archetype còn lại nhưng từ chối đóng gói thay vì tạo một gói không chạy được. Chi tiết ở [Feature status](../FEATURE_STATUS.md).
 
+## 0. Mô hình phân loại thống nhất (TARGET — quyết định thiết kế 2026-10-30)
+
+**Một Package không có một nhãn phân loại duy nhất.** Không được trộn bốn trục sau:
+
+| Trục                             | Trả lời                                                       | Nguồn dữ liệu                                                                                                                               | Tính chất                                                                                                |
+| -------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| **Package type**                 | Artifact thuộc họ kỹ thuật nào?                               | `manifest.type`                                                                                                                             | **Một giá trị**, CURRENT: `app`, `ui`, `agent-capsule`                                                   |
+| **Operational archetype**        | Package chạy/đóng góp theo cơ chế nào?                        | Phân tích source + contribution/ABI đã được host chấp nhận                                                                                  | Có thể nhiều vai trò; 7 nhóm ở mục 2 là **archetype thiết kế**, không phải bảy giá trị hợp lệ của `type` |
+| **App categories**               | Người dùng tìm thấy app ở những lĩnh vực nào trong Store?     | Đề xuất: `presentation.categories`, `primaryCategory?` trong manifest v2; hiệu lực: `categories` trong mục catalog do Store ký (**TARGET**) | **Nhiều category đồng thời**                                                                             |
+| **Capabilities / file handlers** | Core hay app khác có thể yêu cầu app thực hiện hành động nào? | Mục `provides` kind `file-handler`, `capability` (và các kind khác) của manifest v2 (**TARGET**)                                            | Nhiều capability độc lập, cần kiểm tra quyền và runtime                                                  |
+
+Hình dạng manifest, các registry và quy tắc đọc/ghi thuộc [Chuẩn Manifest gói](package-manifest-standard.md). `tags` hiện có phục vụ từ khóa/tìm kiếm; không phải category được chuẩn hóa, capability hay permission. Quyền (`requires.permissions` trong v2) là lời xin có `reason` và `usedBy`; không phải bằng chứng cho khả năng chỉnh sửa. `modules` là vị trí ứng dụng có thể chạy; không đồng nghĩa với chức năng mà nó cung cấp. `aiAccess` v1 (trong v2 là `capability` có `exposure: agent`) chỉ mô tả các thao tác AI có thể đề nghị và **không tự cấp quyền AI**.
+
+### 0.1. Multi-category cho App Package
+
+- **TARGET:** `categories` là mảng mã category ổn định (tối đa 3 trong manifest); một app được liệt kê ở nhiều nhóm, không có quan hệ độc quyền. `primaryCategory` là mã **tùy chọn**, nếu có phải thuộc `categories`, chỉ dùng để chọn vị trí đại diện.
+- Manifest chỉ mang category **đề xuất** của publisher. Category **hiệu lực** nằm trong mục catalog do Store ký, nên Store đổi hay gộp category mà không cần ký lại gói ([Chuẩn Manifest gói](package-manifest-standard.md) D15).
+- Category thuộc **taxonomy registry được Store/Core quản trị và phiên bản hóa** (ID ổn định, tên hiển thị được địa phương hóa, trạng thái deprecated/alias). Không lấy chuỗi category tùy ý từ một package không tin cậy để tạo quyền hệ thống hoặc tự tạo nhóm chính thức.
+- Một App Package có nhiều module vẫn dùng category ở mức **ứng dụng người dùng nhìn thấy**; chi tiết module/handler có `moduleId` riêng. `type: ui` hoặc `agent-capsule` không bắt buộc có app categories.
+- Bộ category khởi đầu để khám phá Store (có thể bổ sung sau khi review): `productivity`, `documents`, `development`, `design-media`, `web-research`, `automation`, `data-knowledge`, `communication`, `utilities`. Đây là **đề xuất danh mục**, không phải dữ liệu registry đang chạy.
+- Ví dụ: Tomny Editor thuộc `["documents", "productivity"]`; IDE thuộc `["development", "productivity"]`. Category không quyết định app có mở được `.docx` hay không.
+- Khi không biết category, giữ nguyên metadata và hiển thị ở “Khác” thay vì coi unknown là quyền hợp lệ. Cài/gỡ app không đổi category của app khác.
+
+### 0.2. Khả năng công khai khác với tính năng nội bộ
+
+- **Public capability:** hành động mà Hub, app khác hoặc Agent có thể khám phá và gọi qua **ABI có version, schema và lifecycle**. ID hoặc là interface chung trong registry Core (ví dụ `document.export-pdf`, schema do Tomni sở hữu), hoặc là capability riêng `<packageId>/<tên>`. Khai báo capability không tạo ra khả năng chạy nếu host chưa chấp nhận handler tương ứng.
+- **File handler:** đóng góp chuyên biệt gồm định dạng được hỗ trợ và `actions` (`view`/`edit`/`create`; xuất/chuyển đổi là capability), tham chiếu `moduleId`, phiên bản hợp đồng mở file, mức hỗ trợ (`fidelity`) và trạng thái sẵn sàng. Chỉ handler có `edit` mới đủ điều kiện cho nút **Edit**, sau khi host kiểm tra thực thi và quyền.
+- **Internal feature:** toolbar, in đậm, shortcut, theme editor, bộ lọc trong ứng dụng... do app sở hữu. Không bắt buộc đưa từng nút vào Manifest.
+- **Permission:** giấy phép thao tác tài nguyên, là lớp **khác** capability; ví dụ `workspace.write` không chứng minh app có UI Edit. ID quyền thuộc registry quyền của Core; chuỗi không có trong registry không bao giờ được cấp. AI còn cần capability có `exposure: agent` và consent/broker riêng.
+- Khả năng đăng ký phải có hợp đồng kiểm tra được; host không suy đoán `edit` theo tên app, category, tags hoặc quyền ghi.
+
+### 0.3. Ví dụ phân loại một ứng dụng (TARGET, rút gọn)
+
+Bốn trục của Tomny Editor đọc từ một manifest v2:
+
+| Trục                  | Giá trị                                                                                                         |
+| --------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Package type          | `type: "app"`                                                                                                   |
+| Operational archetype | IDE / Document Viewer (mục 2, nhóm 3), chạy như một Package App Surface                                         |
+| App categories        | đề xuất `["documents", "productivity"]`, `primaryCategory: "documents"`; hiệu lực do Store gán                  |
+| Capabilities          | `provides`: `app:document`, `file-handler:office` (`.docx`, `.xlsx`, `.pptx`), `capability:document.export-pdf` |
+
+Manifest đầy đủ ở [Chuẩn Manifest gói §14](package-manifest-standard.md), ví dụ A. Schema strict v1 hiện tại chưa nhận các trường này. Đổi tên hiển thị thành **Tomny Editor** không mặc nhiên đổi package ID `com.tomni.document-studio`: mọi đổi ID cần kế hoạch nâng cấp/migration để không làm mất dữ liệu, trạng thái cài đặt hoặc liên kết.
+
+**Chủ sở hữu hợp đồng:** [Chuẩn Manifest gói](package-manifest-standard.md) định nghĩa hình dạng manifest và các registry; [Package ABI](packages.md) định nghĩa registration, security và file-opening UX; [Product vision](../product/vision.md) định nghĩa hành vi người dùng; bảng bảy archetype phía dưới tiếp tục phục vụ Repo-to-Package, **không thay thế app categories**.
+
+---
+
 ## 1. Nguyên Tắc Thiết Kế Cốt Lõi (Core Design Invariants)
 
 Hệ sinh thái ứng dụng của TomniHubOS được xây dựng trên 3 ranh giới kỹ thuật bất di bất dịch:
@@ -25,9 +73,9 @@ Hệ sinh thái ứng dụng của TomniHubOS được xây dựng trên 3 ranh 
 
 ---
 
-## 2. Bảng Ma Trận Phân Loại Toàn Diện (7 Nhóm Package)
+## 2. Bảy operational archetype của Repo-to-Package (không phải App Category)
 
-Toàn bộ thế giới Package trong TomniHubOS được chia thành 3 tầng chức năng với 7 nhóm định danh rõ ràng:
+Bảng dưới mô tả **cách chạy/đóng góp** theo ba tầng kỹ thuật. Nó không phải taxonomy Store, không bắt buộc một app chỉ thuộc một nhóm và **không bổ sung giá trị mới cho `manifest.type`**. Một số archetype còn là TARGET hoặc chưa được host chấp nhận; không được đóng gói/gán runtime giả để đi vòng qua schema hiện tại:
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -63,7 +111,7 @@ Toàn bộ thế giới Package trong TomniHubOS được chia thành 3 tầng c
 - **Entrypoint & Runtime:** `index.html` trong Iframe `sandboxed-web`.
 - **Quyền hạn mặc định:** `[]` (Chạy offline, zero-permission; tùy chọn xin `clipboard.read/write`).
 
-#### 2. UI Theme & Shell Package (`type: "ui"`, `runtime: "in-process"`)
+#### 2. UI Theme & Shell Package (`type: "ui"`; data-only contribution, không có manifest runtime `in-process`)
 
 - **Bản chất:** Gói tùy biến giao diện, diện mạo, bảng màu và bố cục của chính hệ điều hành TomniHubOS.
 - **Nơi xuất hiện:** Áp dụng trực tiếp vào Shell của Hub OS (Menu Cài đặt Giao diện).
@@ -74,17 +122,18 @@ Toàn bộ thế giới Package trong TomniHubOS được chia thành 3 tầng c
 - **Ví dụ thực tế:** _Dracula Theme, Tokyo Night Dark, Retro MacOS 9 Skin, Cyberpunk Neon Layout_.
 - **Quyền hạn:** `ui.theme` (Không có quyền can thiệp vào dữ liệu chat hay file của người dùng).
 
-#### 3. IDE & Document Viewer (`type: "ui"`, `contributions.ide.subtabs`)
+#### 3. IDE / Document Viewer (archetype; không đồng nghĩa với Home File Handler)
 
-- **Bản chất:** Trình xem hoặc trình soạn thảo file chuyên dụng nhúng vào Workspace của IDE.
-- **Nơi xuất hiện:** Tự động mở ra một Subtab trong IDE khi người dùng click vào một file có phần mở rộng tương ứng trong cây thư mục.
+- **Bản chất:** Trình xem hoặc editor có thể tích hợp vào một workspace. `contributions.ide.subtabs` là hook riêng của IDE, **không** là hợp đồng xử lý file toàn Hub.
+- **Nơi xuất hiện:** Với IDE extension, host IDE có thể mở subtab theo hợp đồng riêng; **Home Explorer** dùng File Handler Registry của Core và Quick View mặc định, editor chuyên dụng mở **Package App Surface**. Không suy luận tất cả file đều mở trong IDE.
+- **TARGET:** `contributions.fileHandlers` cho ứng dụng khai báo định dạng/hành động và điểm mở, độc lập với IDE; xem [Package ABI](packages.md).
 - **Ví dụ thực tế:**
   - `mermaid-js/mermaid-live-editor`: Xem và render đồ họa file sơ đồ `.mmd`, `.mermaid`.
   - `mrdoob/three.js Viewer`: Xem và xoay lật mô hình 3D cho các file `.stl`, `.gltf`, `.obj`.
   - `SheetJS Viewer`: Xem và lọc dữ liệu file bảng tính `.xlsx`, `.csv`.
-- **Quyền hạn:** `workspace.read` (Chỉ cấp quyền đọc nội dung file cụ thể đang mở).
+- **Quyền hạn:** viewer cần quyền đọc trong phạm vi file được cấp; editor muốn lưu thay đổi cần quyền ghi **riêng biệt** và giao thức commit an toàn. Không phải cứ có `workspace.write` là tự động trở thành editor.
 
-#### 4. Chat Stage Package (`type: "chat-stage-package"`, `contributions.chatStage`)
+#### 4. Chat Stage Package (archetype TARGET; `chat-stage-package` chưa phải giá trị `manifest.type` hợp lệ)
 
 - **Bản chất:** Trạm trung chuyển (Middleware Stage) can thiệp và làm giàu dữ liệu trên dây chuyền Chat Pipeline.
 - **Nơi xuất hiện:** **Không có icon trên Dock!** Xuất hiện dưới dạng một thẻ chức năng trong ngăn kéo **Chat Pipeline Drawer** của cửa sổ chat. Người dùng có thể kéo thả để thay đổi thứ tự thực thi hoặc gạt công tắc bật/tắt.
@@ -102,9 +151,9 @@ Toàn bộ thế giới Package trong TomniHubOS được chia thành 3 tầng c
     execute(input: ChatStageInput): Promise<ChatStageOutput>;
   }
   ```
-- **Quyền hạn:** Tùy thuộc vào pha (Ví dụ: Context7 cần `network.egress` để cào tài liệu; Laya chạy offline 100% không cần quyền).
+- **Quyền hạn:** Tùy thuộc vào pha (Ví dụ: Context7 cần `network.access` để cào tài liệu; Laya chạy offline 100% không cần quyền).
 
-#### 5. MCP Tool Server (`type: "agent-capsule"`, `runtime: "loopback-mcp"`)
+#### 5. MCP Tool Server (`type: "agent-capsule"`, `contributions.mcpServers`; `loopback-mcp` không phải manifest runtime)
 
 - **Bản chất:** Máy chủ cung cấp các công cụ thực thi (Tools / Function Calling) cho AI Agent thông qua giao thức chuẩn Model Context Protocol.
 - **Nơi xuất hiện:** Hiển thị trong danh mục Tool của Agent trong hộp thoại Chat; Agent tự động kích hoạt khi cần giải quyết tác vụ.
@@ -112,9 +161,9 @@ Toàn bộ thế giới Package trong TomniHubOS được chia thành 3 tầng c
   - `SQLite MCP Server`: Cho phép Agent đọc cấu trúc và truy vấn dữ liệu từ file database `.db`.
   - `Git MCP Server`: Cho phép Agent xem diff, kiểm tra log commit, tạo branch.
   - `Brave Search MCP`: Cho phép Agent tra cứu thông tin thời sự mới nhất trên Internet.
-- **Quyền hạn:** `workspace.read`, `workspace.write`, `network.egress` (cần khai báo rõ ràng).
+- **Quyền hạn:** `workspace.read`, `workspace.write`, `network.access` (cần khai báo rõ ràng).
 
-#### 6. Workflow Capsule Package (`type: "agent-capsule"`, `runtime: "in-process" / "automation"`)
+#### 6. Workflow Capsule Package (`type: "agent-capsule"`; quy trình thực thi do host quản trị, không dùng manifest runtime `automation`)
 
 - **Bản chất cốt lõi (Kiến trúc n8n-style Workflow Pipeline):**
   - **Không phải đưa cho Agent một prompt khổng lồ rồi để Agent tự bơi!**
@@ -142,7 +191,7 @@ Toàn bộ thế giới Package trong TomniHubOS được chia thành 3 tầng c
      - Bấm **[Kích hoạt]** $\rightarrow$ Hệ thống đưa các biến số qua các Node Deterministic (nạp template), sau đó Node AI điền nội dung sáng tạo, và Node cuối tự động xuất bản file.
 - **Khả năng Tùy biến:** Người dùng luôn có thể bấm **[Mở Workflow Editor / Mở Code]** để kéo thả thêm bớt các node, chỉnh sửa prompt của Node AI hoặc thay đổi mã script của Node Deterministic.
 
-#### 7. Service Daemon Package (`type: "service"`, `runtime: "supervised-process"`)
+#### 7. Service Daemon Package (archetype TARGET; `service` và `supervised-process` chưa phải manifest type/runtime hợp lệ)
 
 - **Bản chất:** Ứng dụng máy chủ chạy ngầm liên tục, mở cổng mạng nội bộ TCP để phục vụ các phần mềm bên ngoài kết nối vào.
 - **Ví dụ thực tế:**
@@ -197,15 +246,17 @@ Repo có thư mục chứa `SKILL.md` (ví dụ `skills/<tên>/SKILL.md`, địn
 
 ## 4. Bảng So Sánh Quyền Hạn Hệ Thống (Least Privilege Matrix)
 
-| Nhóm Package               |  Quyền Mặc Định  |                Quyền Tối Đa Có Thể Xin                |             Môi Trường Thực Thi             |
-| :------------------------- | :--------------: | :---------------------------------------------------: | :-----------------------------------------: |
-| **1. Web Surface App**     |   `[]` (Zero)    |                `clipboard.read/write`                 |          `sandboxed-web` (Iframe)           |
-| **2. UI Theme & Shell**    |    `ui.theme`    |                      `ui.theme`                       |        `in-process` (CSS Variables)         |
-| **3. IDE Document Viewer** | `workspace.read` |                   `workspace.read`                    |          `sandboxed-web` (Iframe)           |
-| **4. Chat Stage Package**  |   `chat.stage`   |          `network.egress` (nếu cần cào docs)          | `worker-thread` / `in-process` (Timeout 5s) |
-| **5. MCP Tool Server**     |    `mcp.tool`    | `workspace.read`, `workspace.write`, `network.egress` |       `loopback-mcp` (Child Process)        |
-| **6. Workflow Capsule**    |   `[]` (Zero)    |     `workspace.write` (nếu sinh code vào project)     |   `automation-pipeline` (Node Execution)    |
-| **7. Service Daemon**      | `network.listen` |         `network.listen`, `process.keepalive`         |  `supervised-process` (Cần Admin Confirm)   |
+**Lưu ý:** bảng dưới là **ma trận archetype định hướng**, không phải các quyền mặc định tự cấp khi cài. Các dòng chưa có ABI được host triển khai là **TARGET**; mọi quyền thực tế phải qua manifest schema hợp lệ, review và consent. Với MCP source package hiện tại, quyền đăng ký dùng `mcp.server.stdio`, không phải một `mcp.tool` runtime tùy ý. Tên quyền trong bảng theo registry quyền của [Chuẩn Manifest gói §5.2](package-manifest-standard.md) (ví dụ `network.access`; `network.egress` chỉ còn là alias khi đọc); `clipboard.read/write` và `chat.stage` là TARGET, chưa có nơi thực thi trong mã.
+
+| Nhóm Package               |   Quyền Mặc Định   |                Quyền Tối Đa Có Thể Xin                |             Môi Trường Thực Thi             |
+| :------------------------- | :----------------: | :---------------------------------------------------: | :-----------------------------------------: |
+| **1. Web Surface App**     |    `[]` (Zero)     |                `clipboard.read/write`                 |          `sandboxed-web` (Iframe)           |
+| **2. UI Theme & Shell**    |     `ui.theme`     |                      `ui.theme`                       |        `in-process` (CSS Variables)         |
+| **3. IDE Document Viewer** |  `workspace.read`  |                   `workspace.read`                    |          `sandboxed-web` (Iframe)           |
+| **4. Chat Stage Package**  |    `chat.stage`    |          `network.access` (nếu cần cào docs)          | `worker-thread` / `in-process` (Timeout 5s) |
+| **5. MCP Tool Server**     | `mcp.server.stdio` | `workspace.read`, `workspace.write`, `network.access` |       `loopback-mcp` (Child Process)        |
+| **6. Workflow Capsule**    |    `[]` (Zero)     |     `workspace.write` (nếu sinh code vào project)     |   `automation-pipeline` (Node Execution)    |
+| **7. Service Daemon**      |  `network.listen`  |         `network.listen`, `process.keepalive`         |  `supervised-process` (Cần Admin Confirm)   |
 
 ---
 

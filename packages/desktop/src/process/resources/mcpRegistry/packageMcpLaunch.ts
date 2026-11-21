@@ -1,7 +1,7 @@
-import type { IMcpServerTransport } from '@/common/config/storage';
+import type { IMcpServer, IMcpServerTransport, IMcpTool } from '@/common/config/storage';
 import type { CoreMcpServer } from '@process/experimentalCore/adapters/coreAdapter';
 import type { McpRegistry } from './mcpRegistry';
-import { resolvePackageMcpTransport, type PackageMcpSecretPort } from './packageMcpSync';
+import { isPackageOwnedMcpServer, resolvePackageMcpTransport, type PackageMcpSecretPort } from './packageMcpSync';
 
 /*
  * The moment a connection server is actually launched (docs/platform/repotopackage-design.md sections 10.2 and 15).
@@ -12,8 +12,10 @@ import { resolvePackageMcpTransport, type PackageMcpSecretPort } from './package
  */
 
 export type PackageMcpLaunchDeps = Readonly<{
-  registry: Pick<McpRegistry, 'list'>;
+      registry: Pick<McpRegistry, 'list' | 'recordDiscoveredTools'>;
   portFor: (packageId: string) => PackageMcpSecretPort;
+  /** Optional test seam. In production an enabled, attached package is probed on its first run. */
+  probeToolGuide?: (entry: IMcpServer, transport: IMcpServerTransport) => Promise<IMcpTool[] | undefined>;
 }>;
 
 /** Main's own wiring, loaded on first use so that importing this module pulls in neither Electron nor the vault. */
@@ -105,7 +107,27 @@ const sameShape = (left: Shape, right: Shape): boolean =>
   left.pairs === right.pairs &&
   JSON.stringify(left.args) === JSON.stringify(right.args);
 
+/** Learn the list of tools only after the user enables and attaches a package server.
+ * Never probe an unapproved install; failure is non-blocking and does not poison registry health.
+ */
+const probeAttachedPackageGuide = async (
+  entry: IMcpServer,
+  resolvedTransport: IMcpServerTransport
+): Promise<IMcpTool[] | undefined> => {
+  const { NativeMcpProbe } = await import('@process/resources/nativePlatform/mcpDrivers');
+  const probe = new NativeMcpProbe(
+    15_000,
+    async () => ({ transport: resolvedTransport, secrets: [] }),
+    () => undefined,
+    15_000
+  );
+  const result = await probe.test(entry);
+  return result.success ? result.tools : undefined;
+};
+
 const withValues = (
+
+
   items: ReadonlyArray<{ name: string; value: string }> | undefined,
   filled: Record<string, string> | undefined
 ): Array<{ name: string; value: string }> =>
@@ -121,31 +143,62 @@ export const resolveCoreMcpServers = async (
   deps?: PackageMcpLaunchDeps
 ): Promise<CoreMcpServer[]> => {
   if (servers.length === 0) return [];
-  const { registry, portFor } = deps ?? (await mainDeps());
+      const { registry, portFor, probeToolGuide } = deps ?? (await mainDeps());
   const catalog = await registry.list();
   const result: CoreMcpServer[] = [];
   for (const server of servers) {
     const wanted = server.name.trim().toLowerCase();
-    const entry = catalog.find((item) => item.name.trim().toLowerCase() === wanted);
-    if (!entry || !entry.id.startsWith('pkgconn:')) {
-      result.push(server);
-      continue;
+        const entry = catalog.find((item) => item.name.trim().toLowerCase() === wanted);
+    // A conversation may still hold a package snapshot after its registry entry was deleted.
+    if (server.registryId && /^(?:package:|pkgconn:)/u.test(server.registryId) && entry?.id !== server.registryId) continue;
+    const isPackage = entry !== undefined && isPackageOwnedMcpServer(entry);
+    // A previously attached snapshot may outlive a package being disabled or uninstalled.
+    if (isPackage && !entry.enabled) continue;
+    const matches = entry && sameShape(shapeOfCore(server), shapeOfCatalog(entry.transport));
+    if (isPackage && !matches) throw new Error(`The connection of "${entry.name}" differs from the catalog.`);
+
+    // Only an attached, enabled package may start a discovery probe. The normal MCP
+    // launch still happens through the same scoped run and its existing permission gate.
+    const resolved = entry?.id.startsWith('pkgconn:') && matches
+      // oxlint-disable-next-line no-await-in-loop -- secret transport is resolved per attached server
+      ? await resolvePackageMcpTransport(registry, { name: entry.name, transport: entry.transport }, portFor)
+      : undefined;
+
+    let knownTools = matches && entry?.enabled ? entry.tools : undefined;
+    if (isPackage && !server.toolGuide && !knownTools?.length && matches) {
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- a package is probed once, then cached in the registry
+        const discovered = await (probeToolGuide ?? (deps ? undefined : probeAttachedPackageGuide))?.(
+          entry,
+          resolved ?? entry.transport
+        );
+                if (discovered) {
+          // Atomic with uninstall, disable and launch updates: never save schemas for the wrong package.
+          // oxlint-disable-next-line no-await-in-loop -- the registry serializes updates
+          const saved = await registry.recordDiscoveredTools(entry.id, entry.transport, discovered);
+          if (saved) knownTools = discovered;
+        }
+      } catch {
+        // Discovery is advisory. The connected runtime can still discover schemas normally.
+      }
     }
-    if (!sameShape(shapeOfCore(server), shapeOfCatalog(entry.transport))) {
-      throw new Error(`The connection of "${entry.name}" differs from the catalog.`);
-    }
-    // oxlint-disable-next-line no-await-in-loop -- a handful of servers, resolved one at a time
-    const resolved = await resolvePackageMcpTransport(
-      registry,
-      { name: entry.name, transport: entry.transport },
-      portFor
-    );
+
+    const guided: CoreMcpServer =
+      !server.toolGuide && knownTools?.length
+        ? {
+            ...server,
+            toolGuide: knownTools.map(({ name, description }) => ({
+              name,
+              ...(description !== undefined ? { description } : {}),
+            })),
+          }
+        : server;
     result.push(
-      resolved.type === 'stdio' && server.transport === 'stdio'
-        ? { ...server, cwd: resolved.cwd, env: withValues(server.env, resolved.env) }
-        : resolved.type !== 'stdio' && server.transport !== 'stdio'
-          ? { ...server, headers: withValues(server.headers, resolved.headers) }
-          : server
+      resolved?.type === 'stdio' && server.transport === 'stdio'
+        ? { ...guided, cwd: resolved.cwd, env: withValues(server.env, resolved.env) }
+        : resolved && resolved.type !== 'stdio' && server.transport !== 'stdio'
+          ? { ...guided, headers: withValues(server.headers, resolved.headers) }
+          : guided
     );
   }
   return result;

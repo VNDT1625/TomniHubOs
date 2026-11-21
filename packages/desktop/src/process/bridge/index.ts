@@ -10,6 +10,9 @@ import { initUpdateBridge } from './updateBridge';
 import { initSystemSettingsBridge } from './systemSettingsBridge';
 import { initWindowControlsBridge } from './windowControlsBridge';
 import { initNotificationBridge } from './notificationBridge';
+import { initLocalTtsBridge } from '../voice/localTtsBridge';
+import { initRichUiExportBridge } from '../visualArtifact/richUiExportBridge';
+import { initSceneAssetBridge } from '../scene3d/sceneAssetBridge';
 import { createWebUIAccountExecutionLease, initWebuiBridge } from './webuiBridge';
 import { clearSentryDiagnosticsScope, setSentryDiagnosticsConsent } from '@/sentry';
 import { hasDiagnosticsConsent } from '@process/utils/analyticsId';
@@ -137,7 +140,10 @@ import {
   registerNativeSnapshotBridge,
 } from '@process/resources/nativePlatform';
 
-import { registerExperimentalCoreBridge } from '@process/experimentalCore/experimentalCoreBridge';
+import {
+  registerExperimentalCoreBridge,
+  sharedSessionPlaceholderStores,
+} from '@process/experimentalCore/experimentalCoreBridge';
 import { registerAgentMeshBridge } from '@process/agentRuntime/agentMesh/ipc';
 import { getSharedAgentMeshService } from '@process/agentRuntime/agentMesh/mcp/meshService';
 import {
@@ -415,6 +421,9 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
   initUpdateBridge();
   initSystemSettingsBridge();
   initNotificationBridge();
+  initLocalTtsBridge();
+  initRichUiExportBridge();
+  initSceneAssetBridge();
   initWebuiBridge({ requireAuthenticatedAccount: () => accountSession.requireOnlineSession() });
   try {
     registerMcpRegistryBridge();
@@ -823,6 +832,8 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
             accountId: resolveCurrentAccountId,
             store: createElectronContextServices().vault,
             requests: getSecretRequestStore(),
+            // The chat placeholders of each conversation: the same stores the send path and the tool gate use (AP-16/AP-17).
+            placeholderStore: (conversationId) => sharedSessionPlaceholderStores()?.storeFor(conversationId),
             packageInstalled: async (packageId) => {
               await packageStore.ensureReady();
               return (await packageStore.list({ type: 'app', installedOnly: true })).some(
@@ -1158,6 +1169,9 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
 export {
   initApplicationBridge,
   initDialogBridge,
+  initLocalTtsBridge,
+  initRichUiExportBridge,
+  initSceneAssetBridge,
   initNotificationBridge,
   initSystemSettingsBridge,
   initUpdateBridge,

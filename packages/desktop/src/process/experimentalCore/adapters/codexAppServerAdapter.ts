@@ -396,8 +396,10 @@ export class CodexAppServerAdapter implements CoreAdapter {
       const item = isRecord(params.item) ? params.item : params;
       const itemType = stringProp(item, 'type');
       if (!shouldDisplayCodexItemStep(itemType)) return;
-      const title = stringProp(item, 'title') || stringProp(item, 'name') || stringProp(item, 'command') || itemType;
-      if (/tool|command|exec|mcp/iu.test(itemType) || /tool|command|exec|mcp/iu.test(title)) {
+            // A raw shell command is an argument, never a safe tool title.
+      const title = stringProp(item, 'title') || stringProp(item, 'name') || itemType;
+      if (/tool|command|exec|mcp|filechange|fileread|websearch|applypatch|file_search/iu.test(itemType)
+        || /tool|command|exec|mcp/iu.test(title)) {
         if (method === 'item/started') {
           const event: CoreAdapterEvent = {
             type: 'tool-call',

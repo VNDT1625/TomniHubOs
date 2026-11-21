@@ -24,15 +24,24 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as path from 'node:path';
 import { z } from 'zod';
+import { registerOmniBlenderTools, type OmniBlenderBridge } from './omniBlenderTools';
+
 import { createIdeServer, type IdeServerDeps } from '@package-apps/ide/process/mcp/ideServer';
 import type { ToolGuard, ToolGuardResult } from '@package-apps/ide/process/mcp/ideServerToolGuard';
+import { previewOmniToolInput, previewOmniToolOutput } from './omniToolPreview';
 import { createOmniArtifactStore } from '@package-apps/ide/process/mcp/omniArtifactStore';
 import { loadProjectRules } from '@package-apps/ide/process/workspace/rulesLoader';
+import { buildWorkspacePrimer } from '@package-apps/ide/process/workspace/workspacePrimer';
 import { buildOmniBootstrapResult } from './omniBootstrap';
+import { runOmniWorkflowSmokeTest } from './omniWorkflowSmokeTest';
+import { registerOmniWorkflowTools } from './omniWorkflowBridge';
 import { OMNI_IDE_BASE_ALLOWLIST, OMNI_IDE_DANGEROUS_TOOLS, type OmniIdeAllowlistEntry } from './omniIdeAllowlist';
 import type { OmniGatewayState } from './omniGatewayState';
 import type { OmniRequestMode } from './omniGatewayHost';
 import type { OmniToolPermissions } from './auth/authTypes';
+import type { IResourceCoordinator } from '@process/resource/resourceCoordinator';
+import type { LayaPredictor } from '@process/services/security/layaSemanticEgressModel';
+import type { WorkflowLayaReadiness } from '@process/agentRuntime/agentMesh/workflow/workflowLayaDecision';
 
 /** Canonical name advertised in the MCP `initialize` handshake. */
 export const OMNI_IDE_SERVER_NAME = 'tomny-omni-ide';
@@ -40,11 +49,10 @@ export const OMNI_IDE_SERVER_NAME = 'tomny-omni-ide';
 /** Cross-tool guidance returned in the MCP server's `instructions` field. */
 export const OMNI_IDE_SERVER_INSTRUCTIONS =
   'This server exposes Tomny IDE tools powered by the Tomny Agentic core. Before calling any tomny_/ide_/team_/db_ tool, ' +
-  'call omni_bootstrap_session (with an EMPTY {} arguments object) to receive the active ' +
-  'workspace guide, project rules, session id, and allowed-tool list. Pass the returned ' +
-  'sessionId as the `sessionId` argument on every subsequent tool call. Do not send optional ' +
-  'fields you do not need (e.g. omit planningEnabled rather than sending false). Do not infer ' +
-  'filesystem or terminal behavior — use only the tools this server lists.';
+  'call omni_bootstrap_session with clientName and chatName to obtain a sessionId and short usage guide. ' +
+  'Pass sessionId with every later tool call. Use MCP tool schemas instead of guessing arguments. ' +
+  'Detailed rules are available separately through omni_get_project_context or omni_get_active_guide. ' +
+  'Tool permissions are enforced on every call.';
 
 /** Per-connection deps the profile uses to build a server. */
 export type OmniIdeProfileDeps = {
@@ -57,7 +65,11 @@ export type OmniIdeProfileDeps = {
   /** Idle TTL surfaced in bootstrap policy. */
   sessionTtlMs: number;
   /** IDE server deps (already wired with all service singletons). */
-  ideDeps: Omit<IdeServerDeps, 'toolGuard'>;
+    ideDeps: Omit<IdeServerDeps, 'toolGuard'>;
+  /** Optional desktop-only adapter; rescue sidecars never bypass the Main connector gate. */
+    blenderBridge?: OmniBlenderBridge;
+  getToolPermission?: (tool: string) => boolean | undefined;
+
   /**
    * Which auth mode authorised this server's transport. `external` connections
    * are restricted to the tighter {@link OMNI_IDE_EXTERNAL_ALLOWLIST_NAMES}
@@ -70,6 +82,10 @@ export type OmniIdeProfileDeps = {
    * (even for a base/safe tool); absent falls back to the default policy.
    */
   toolPermissions?: OmniToolPermissions;
+  /** Optional injection for controlled MCP integration tests. Production uses the global ResourceCoordinator. */
+  workflowCoordinator?: Pick<IResourceCoordinator, 'requestLease' | 'releaseLease'>;
+  workflowLayaPredictor?: LayaPredictor;
+  workflowLayaPrepare?: (waitMs: number) => Promise<WorkflowLayaReadiness>;
 };
 
 export type OmniIdeResolvedAllowlist = {
@@ -114,6 +130,17 @@ export const buildOmniIdeServer = (deps: OmniIdeProfileDeps): McpServer => {
   const ideDeps: Omit<IdeServerDeps, 'toolGuard'> = {
     ...deps.ideDeps,
     artifactStore: deps.ideDeps.artifactStore ?? createOmniArtifactStore({ rootPath: deps.rootPath }),
+        onToolActivity: (sessionId, tool, args) => {
+      const done = deps.state.beginTool(sessionId, tool, previewOmniToolInput(args));
+      return done
+        ? {
+                        done: (failed: boolean, result?: unknown) => {
+              if (failed) deps.state.failTool(sessionId);
+              done(failed, result === undefined ? undefined : previewOmniToolOutput(result));
+            },
+          }
+        : undefined;
+    },
   };
   const effectiveDeps: OmniIdeProfileDeps = { ...deps, ideDeps };
   // The tool-guard is the only thing that makes the underlying ideServer
@@ -127,7 +154,47 @@ export const buildOmniIdeServer = (deps: OmniIdeProfileDeps): McpServer => {
   // can't retrofit a different one onto the same instance, so the host wraps
   // the SDK constructor below and registers the omni_* tools directly on the
   // already-built server (which is supported).
-  registerOmniTools(server, effectiveDeps);
+    registerOmniTools(server, effectiveDeps);
+  registerOmniBlenderTools(server, {
+    state: deps.state,
+    bridge: deps.blenderBridge,
+        permissions: deps.toolPermissions,
+    getToolPermission: deps.getToolPermission,
+  });
+
+  registerOmniWorkflowTools({
+    server,
+    ideDeps,
+    state: deps.state,
+    rootPath: deps.rootPath,
+    mode: deps.mode,
+    coordinator: deps.workflowCoordinator,
+    layaPredictor: deps.workflowLayaPredictor,
+    layaPrepare: deps.workflowLayaPrepare,
+    authorizeChild: (tool, args) => evaluateExternalTool(tool, args, effectiveDeps),
+  });
+
+  // Registered AFTER createIdeServer patches server.tool with the external
+  // session/tool-permission guard; this does not bypass gateway policy.
+  server.tool(
+    'tomny_workflow_smoke_test',
+    'Run a read-only end-to-end Workflow v2 smoke test on the already-bound IDE workspace. It performs parallel MTUI reads, intentionally catches a missing-file error, tests custom JavaScript + DSL conditions, checkpoint, mailbox, resume and compact result delivery. Does not change files, run commands, or accept arbitrary scripts.',
+    {
+      sessionId: z
+        .string()
+        .optional()
+        .describe(
+          'Session ID returned by omni_bootstrap_session. Required to execute; missing values are rejected by the Gateway session guard.'
+        ),
+    },
+    async () => {
+      try {
+        return jsonResult(await runOmniWorkflowSmokeTest(deps.rootPath, deps.ideDeps.ide));
+      } catch (error) {
+        return textErr(`Workflow smoke test failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  );
   return server;
 };
 
@@ -137,41 +204,26 @@ const registerOmniTools = (server: McpServer, deps: OmniIdeProfileDeps): void =>
 
   server.tool(
     'omni_bootstrap_session',
-    `Bind this MCP session to the Tomny workspace and receive the active guide, project rules,
-session id, and allowed-tool list. CALL THIS FIRST — every other tomny_/ide_/team_/db_ tool is gated
-until you have a sessionId from this call and pass it back as the sessionId argument.
-
-IMPORTANT: call this with an EMPTY arguments object {} (pass NO arguments). Only include the
-optional planningEnabled field when you explicitly want Planning Mode AND its value is true;
-never send planningEnabled:false — omit it instead. Some hosts (e.g. the ChatGPT connector)
-block tool calls that carry unnecessary optional fields, so the empty-payload form is the most
-reliable.
-
-The returned activeGuide explains how the workspace expects you to work (Strict IDE Mode,
-semantic tomny_* tools, including lease-guarded team writes). Read it before acting.`,
+    'CALL FIRST with clientName and chatName. Identify the client platform and the current conversation. If the exact title is unavailable use a short descriptive topic label; do not pretend it is the exact title. Sessions remain distinct even if labels match. Returns sessionId, workspace and guide. Pass sessionId on later calls.',
     {
       planningEnabled: z
         .boolean()
         .optional()
-        .describe(
-          'Optional: set to true ONLY to opt into Planning Mode guidance. Otherwise omit this field entirely — do not send false. Prefer calling with an empty {} arguments object.'
-        ),
+                .describe('Legacy compatibility only. Fetch detailed guidance separately.'),
+      clientName: z.string().trim().min(1).max(80).describe('REQUIRED client platform, e.g. ChatGPT, Claude or Codex. Use Unknown if not known.'),
+      chatName: z.string().trim().min(1).max(120).describe('REQUIRED conversation title if available, otherwise a concise topic label or Untitled Chat. Not a unique identifier.'),
     },
-    async ({ planningEnabled }) => {
-      const rules = await loadProjectRules(deps.rootPath).catch(() => [] as string[]);
-      const result = buildOmniBootstrapResult({
-        rootPath: deps.rootPath,
-        rules,
-        planningEnabled: planningEnabled === true,
-        allowDangerous: deps.allowDangerous,
-        baseAllowlist: allowlist.baseAllowlist,
-        dangerousTools: allowlist.dangerousTools,
-        serverInstructions: OMNI_IDE_SERVER_INSTRUCTIONS,
-        sessionTtlMs: deps.sessionTtlMs,
-        state: deps.state,
-      });
-      return jsonResult(result);
-    }
+    async ({ clientName, chatName }) =>
+      jsonResult(
+        buildOmniBootstrapResult({
+          rootPath: deps.rootPath,
+          allowDangerous: deps.allowDangerous,
+                    sessionTtlMs: deps.sessionTtlMs,
+          state: deps.state,
+          clientName,
+          chatName,
+        })
+      )
   );
 
   server.tool(
@@ -184,20 +236,13 @@ unchanged).`,
       const session = deps.state.getSession(sessionId);
       if (!session) return textErr('Unknown or expired sessionId. Call omni_bootstrap_session again.');
       const rules = await loadProjectRules(session.rootPath).catch(() => [] as string[]);
-      const result = buildOmniBootstrapResult({
+      const activeGuide = buildWorkspacePrimer({
         rootPath: session.rootPath,
         rules,
         planningEnabled: false,
-        allowDangerous: session.allowDangerous,
-        baseAllowlist: allowlist.baseAllowlist,
-        dangerousTools: allowlist.dangerousTools,
-        serverInstructions: OMNI_IDE_SERVER_INSTRUCTIONS,
-        sessionTtlMs: deps.sessionTtlMs,
-        state: deps.state,
+        sessionMemoryId: sessionId,
       });
-      // Replace the freshly-issued sessionId with the caller's existing one so
-      // the response is stable for the host.
-      return jsonResult({ ...result, sessionId });
+      return jsonResult({ sessionId, activeGuide });
     }
   );
 
@@ -240,7 +285,7 @@ const normalizeWorkspaceRoot = (rootPath: string): string => {
 };
 
 /** Per-call guard: refuses tool calls until bootstrap + allowlist hold. */
-const evaluateExternalTool = (toolName: string, args: unknown, deps: OmniIdeProfileDeps): ToolGuardResult => {
+export const evaluateExternalTool = (toolName: string, args: unknown, deps: OmniIdeProfileDeps): ToolGuardResult => {
   if (toolName.startsWith('omni_')) return { allow: true };
 
   // Per-tool explicit DENY takes precedence over everything else (even a base
@@ -297,7 +342,7 @@ const evaluateExternalTool = (toolName: string, args: unknown, deps: OmniIdeProf
   if (requestedRoot && normalizeWorkspaceRoot(requestedRoot) !== normalizeWorkspaceRoot(session.rootPath)) {
     return {
       allow: false,
-      reason: 'The requested rootPath does not match the workspace bound to this MCP session.',
+      reason: `The requested rootPath does not match the workspace bound to this MCP session. Use rootPath=${session.rootPath} and narrow with glob or a path filter.`,
     };
   }
 

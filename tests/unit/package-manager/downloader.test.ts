@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import { access, mkdtemp, rm } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
@@ -37,7 +37,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const signedManifest = (): {
+const signedManifest = (validPayload = false): {
   manifest: PackageManifest;
   trustedKeys: Readonly<Record<string, string>>;
   privateKey: string;
@@ -58,7 +58,9 @@ const signedManifest = (): {
     dependencies: [],
     tags: ['security'],
     artifact: {
-      integrity: `sha256-${'0'.repeat(64)}`,
+            integrity: validPayload
+        ? `sha256-${createHash('sha256').update('payload.txt').update('\\0').update('x').update('\\0').digest('hex')}`
+        : `sha256-${'0'.repeat(64)}`,
       sizeBytes: 1,
       signature: { algorithm: 'ed25519', keyId: 'download-test-key', value: '' },
     },
@@ -413,7 +415,7 @@ describe('package artifact downloader security', () => {
     await expect(access(destination)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('rejects every redirect from a verified Store artifact before a second request', async () => {
+    it('rejects redirects from a non-pinned GitHub repository, even to GitHub CDN', async () => {
     const destination = path.join(await tempRoot(), 'download');
     const { manifest, trustedKeys, privateKey } = signedManifest();
     const cancelRedirectBody = vi.fn();
@@ -445,6 +447,82 @@ describe('package artifact downloader security', () => {
     );
     expect(cancelRedirectBody).toHaveBeenCalledOnce();
     await expect(access(destination)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+    it('downloads a signed release from the pinned GitHub CDN and still verifies its payload', async () => {
+    const destination = path.join(await tempRoot(), 'download');
+    const { manifest, trustedKeys, privateKey } = signedManifest(true);
+    const artifactUrl =
+      'https://github.com/VNDT1625/Tomny-Store/releases/download/tomni-store-v1/com.tomni.example-1.0.0.tomni-package.json';
+    const cdnUrl =
+      'https://release-assets.githubusercontent.com/github-production-release-asset/123/abc?sig=opaque';
+    const bytes = Buffer.from(
+      JSON.stringify({
+        format: 'tomni-package-bundle-v1',
+        manifest,
+        files: { 'payload.txt': Buffer.from('x').toString('base64') },
+      })
+    );
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: cdnUrl } }))
+      .mockResolvedValueOnce(new Response(bytes, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await downloadPackageArtifact(
+      artifactUrl,
+      destination,
+      verificationFor(manifest, trustedKeys, privateKey, artifactUrl)
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]?.[0].toString()).toBe(cdnUrl);
+    expect(await readFile(path.join(destination, 'payload.txt'), 'utf8')).toBe('x');
+  });
+
+  it('rejects a second redirect after the pinned GitHub CDN handoff', async () => {
+    const destination = path.join(await tempRoot(), 'download');
+    const { manifest, trustedKeys, privateKey } = signedManifest();
+    const artifactUrl =
+      'https://github.com/VNDT1625/Tomny-Store/releases/download/tomni-store-v1/example.tomny';
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, {
+        status: 302,
+        headers: { location: 'https://release-assets.githubusercontent.com/github-production-release-asset/123/a' },
+      }))
+      .mockResolvedValueOnce(new Response(null, {
+        status: 302,
+        headers: { location: 'https://attacker.example/replaced.tomny' },
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(
+      downloadPackageArtifact(
+        artifactUrl,
+        destination,
+        verificationFor(manifest, trustedKeys, privateKey, artifactUrl)
+      )
+    ).rejects.toThrow(/redirects are not allowed/i);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+    it('rejects a lookalike CDN host even when the original GitHub URL was signed', async () => {
+    const destination = path.join(await tempRoot(), 'download');
+    const { manifest, trustedKeys, privateKey } = signedManifest();
+    const artifactUrl =
+      'https://github.com/VNDT1625/Tomny-Store/releases/download/tomni-store-v1/example.tomny';
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, {
+      status: 302,
+      headers: {
+        location: 'https://release-assets.githubusercontent.com.attacker.example/github-production-release-asset/123/a',
+      },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(
+      downloadPackageArtifact(
+        artifactUrl,
+        destination,
+        verificationFor(manifest, trustedKeys, privateKey, artifactUrl)
+      )
+    ).rejects.toThrow(/redirects are not allowed/i);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('blocks an HTTPS redirect to a loopback address before the second request', async () => {

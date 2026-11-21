@@ -6,6 +6,8 @@ import {
   buildAllAppCards,
 
     isPackageListingInstalled,
+  isPackageListingUsable,
+
   isAvailableSignedAppPackage,
 
   webEmbedAppsOf,
@@ -134,21 +136,56 @@ describe('installed package app state', () => {
     expect(buildInstalledPackageCards([{ ...local, state: 'quarantined' }], () => [])).toEqual([]);
   });
 
-    it('always renders the five defaults plus distinct installed apps without faking installations', () => {
-    const defaults = ['browser', 'ide', 'document', 'automation', 'calculator'].map((id) => ({
-      packageId: `com.tomni.${id}`, moduleId: id, title: id,
-    }));
+      it('shows zero apps on an empty installation and counts unique installed packages only', () => {
     const browser = { packageId: 'com.tomni.browser', moduleId: 'browser', title: 'Browser',
       pinnable: true, localBuilt: false, enabled: true, revoked: false };
     const local = { ...browser, packageId: 'org.example.local', title: 'Local', localBuilt: true };
-    const cards = buildAllAppCards(defaults, [browser, local]);
-    expect(cards).toHaveLength(6);
-    expect(cards.map((item) => item.packageId)).toEqual([...defaults.map((item) => item.packageId), 'org.example.local']);
-    expect(cards[0]).toMatchObject({ installed: true, enabled: true });
-    expect(cards[1]).toMatchObject({ installed: false, enabled: false });
-    expect(cards[5]).toMatchObject({ installed: true, localBuilt: true });
+    expect(buildAllAppCards([])).toEqual([]);
+    const cards = buildAllAppCards([browser, browser, local]);
+    expect(cards).toHaveLength(2);
+    expect(cards.map((item) => item.packageId)).toEqual(['com.tomni.browser', 'org.example.local']);
+    expect(cards.every((item) => item.installed)).toBe(true);
+    expect(cards[1]).toMatchObject({ installed: true, localBuilt: true });
   });
 
+  it('treats only installed, enabled, compatible and unrevoked packages as usable', () => {
+    const base = listing('com.tomni.browser', { trust: 'signed-first-party' });
+    expect(isPackageListingUsable(base)).toBe(true);
+    expect(isPackageListingUsable({ ...base, enabled: false })).toBe(false);
+    expect(isPackageListingUsable({ ...base, compatible: false })).toBe(false);
+    expect(isPackageListingUsable({ ...base, revoked: true })).toBe(false);
+    expect(isPackageListingUsable({ ...base, installedTrust: 'unsigned-revoked' })).toBe(false);
+    expect(isPackageListingUsable({ ...base, state: 'quarantined' })).toBe(false);
+    expect(isPackageListingUsable({ ...base, state: 'needs-download' })).toBe(false);
+    expect(isPackageListingUsable({ ...base, state: 'available', installedManifest: undefined })).toBe(false);
+  });
+
+  it('lists no default app in the sidebar model until its package is installed and usable', () => {
+    const defaults = [
+      { id: 'com.tomni.browser:browser', packageId: 'com.tomni.browser', moduleId: 'browser', title: 'Browser' },
+    ];
+    const browser = listing('com.tomni.browser', { trust: 'signed-first-party' });
+    const modules = () => [{ id: 'browser', title: 'Browser', pinnable: true }];
+    const pinnedFor = (items: PackageListing[]) =>
+      buildLauncherModel(defaults, items, modules).pinnedPackageApps.map((app) => app.id);
+
+    expect(pinnedFor([])).toEqual([]);
+    expect(pinnedFor([{ ...browser, state: 'available', installedManifest: undefined }])).toEqual([]);
+    expect(pinnedFor([{ ...browser, enabled: false }])).toEqual([]);
+    expect(pinnedFor([{ ...browser, compatible: false }])).toEqual([]);
+    expect(pinnedFor([{ ...browser, state: 'quarantined' }])).toEqual([]);
+    expect(pinnedFor([{ ...browser, state: 'needs-download' }])).toEqual([]);
+    expect(pinnedFor([browser])).toEqual(['com.tomni.browser:browser']);
+  });
+
+  it('keeps disabled or incompatible packages out of the sidebar, search and web-embed lists', () => {
+    const notes = listing('org.example.notes', { enabled: false });
+    const board = { id: 'web-embed:org.example.notes:board', packageId: 'org.example.notes', connectionId: 'board', title: 'Board' };
+    const model = buildLauncherModel(builtIns, [notes, listing('org.example.old', { compatible: false })], modulesOf, [board]);
+    expect(model.pinnedPackageApps).toEqual([]);
+    expect(model.packageApps).toEqual([]);
+    expect(model.webEmbedApps).toEqual([]);
+  });
   it('counts web-embed apps once and drops those of a package that is no longer installed', () => {
     const apps = [
       {

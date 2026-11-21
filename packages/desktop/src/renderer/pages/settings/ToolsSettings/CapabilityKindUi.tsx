@@ -272,6 +272,142 @@ export const HubPluginCard: React.FC<HubPluginCardProps> = ({
   );
 };
 
+/** The translation keys of the reasons a package can be quarantined or failed. */
+export type QuarantineReasonKey =
+  | 'settings.capabilitiesTab.quarantineReasonPayload'
+  | 'settings.capabilitiesTab.quarantineReasonRevoked'
+  | 'settings.capabilitiesTab.quarantineReasonFailed'
+  | 'settings.capabilitiesTab.quarantineReasonCore'
+  | 'settings.capabilitiesTab.quarantineReasonGeneric';
+
+/** The reason a person can read, from the public error code of the record. Unknown codes get the generic reason. */
+export const quarantineReasonKey = (state: 'quarantined' | 'failed', code: string | undefined): QuarantineReasonKey => {
+  if (code === 'PACKAGE_PAYLOAD_INCONSISTENT') return 'settings.capabilitiesTab.quarantineReasonPayload';
+  if (code === 'PACKAGE_CATALOG_REVOKED') return 'settings.capabilitiesTab.quarantineReasonRevoked';
+  if (code === 'PACKAGE_CORE_REPAIR_REQUIRED') return 'settings.capabilitiesTab.quarantineReasonCore';
+  if (state === 'failed') return 'settings.capabilitiesTab.quarantineReasonFailed';
+  return 'settings.capabilitiesTab.quarantineReasonGeneric';
+};
+
+type NeedsDownloadPluginCardProps = {
+  packageId: string;
+  name: string;
+  description?: string;
+  pending: boolean;
+  onDownload: () => void;
+  onRemove: () => void;
+};
+
+/**
+ * A Store package whose files are missing from this device. Nothing runs from it. The person can download it again
+ * from the Store, or remove the record.
+ */
+export const NeedsDownloadPluginCard: React.FC<NeedsDownloadPluginCardProps> = ({
+  packageId,
+  name,
+  description,
+  pending,
+  onDownload,
+  onRemove,
+}) => {
+  const { t } = useTranslation();
+  return (
+    <li className='plugin-hub-plugin plugin-hub-plugin--quarantined' data-testid={`plugin-needs-download-${packageId}`}>
+      <div className='plugin-hub-plugin__head'>
+        <div className='plugin-hub-plugin__text'>
+          <div className='plugin-hub-plugin__title'>
+            <span className='plugin-hub-plugin__name'>{name}</span>
+            <span
+              className='plugin-hub-plugin__badge'
+              role='status'
+              data-testid={`plugin-needs-download-badge-${packageId}`}
+            >
+              {t('settings.capabilitiesTab.needsDownloadBadge')}
+            </span>
+          </div>
+          {description ? <p className='plugin-hub-plugin__desc'>{description}</p> : null}
+          <p className='plugin-hub-plugin__reason'>{t('settings.capabilitiesTab.needsDownloadReason')}</p>
+        </div>
+      </div>
+      <div className='plugin-hub-plugin__actions'>
+        <button
+          type='button'
+          className='capability-group__link'
+          data-testid={`plugin-redownload-${packageId}`}
+          disabled={pending}
+          onClick={onDownload}
+        >
+          {t('settings.capabilitiesTab.needsDownloadAction')}
+        </button>
+        <button
+          type='button'
+          className='capability-group__link plugin-hub-plugin__remove'
+          data-testid={`plugin-needs-download-remove-${packageId}`}
+          disabled={pending}
+          onClick={onRemove}
+        >
+          {t('settings.capabilitiesTab.quarantineRemove')}
+        </button>
+      </div>
+    </li>
+  );
+};
+
+type QuarantinedPluginCardProps = {
+  packageId: string;
+  name: string;
+  description?: string;
+  reason: QuarantineReasonKey;
+  onRemove: () => void;
+};
+
+/**
+ * A plugin Tomny stopped because its content no longer matches what was signed, or its last install failed. It runs
+ * nothing and has no switch. The only action is removal.
+ */
+export const QuarantinedPluginCard: React.FC<QuarantinedPluginCardProps> = ({
+  packageId,
+  name,
+  description,
+  reason,
+  onRemove,
+}) => {
+  const { t } = useTranslation();
+  return (
+    <li className='plugin-hub-plugin plugin-hub-plugin--quarantined' data-testid={`plugin-quarantined-${packageId}`}>
+      <div className='plugin-hub-plugin__head'>
+        <div className='plugin-hub-plugin__text'>
+          <div className='plugin-hub-plugin__title'>
+            <span className='plugin-hub-plugin__name'>{name}</span>
+            <span
+              className='plugin-hub-plugin__badge'
+              role='status'
+              data-testid={`plugin-quarantined-badge-${packageId}`}
+            >
+              {t('settings.capabilitiesTab.quarantinedBadge')}
+            </span>
+          </div>
+          {description ? <p className='plugin-hub-plugin__desc'>{description}</p> : null}
+          <p className='plugin-hub-plugin__reason' data-testid={`plugin-quarantined-reason-${packageId}`}>
+            {t(reason)}
+          </p>
+          <p className='plugin-hub-plugin__caption'>{t('settings.capabilitiesTab.quarantinedHint')}</p>
+        </div>
+      </div>
+      <div className='plugin-hub-plugin__actions'>
+        <button
+          type='button'
+          className='capability-group__link plugin-hub-plugin__remove'
+          data-testid={`plugin-quarantine-remove-${packageId}`}
+          onClick={onRemove}
+        >
+          {t('settings.capabilitiesTab.quarantineRemove')}
+        </button>
+      </div>
+    </li>
+  );
+};
+
 /** Items grouped by the installed plugin that owns them, in first-seen order. Items with no owner are left out. */
 export function groupByPlugin<T>(
   items: readonly T[],

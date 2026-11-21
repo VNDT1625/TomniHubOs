@@ -1,5 +1,55 @@
 {
-  "pipeline": {
+  "securityConfirm": {
+    "title": "送信前に確認",
+    "reason": {
+      "financial_transfer": "メッセージに銀行または支払いの情報が含まれています。",
+      "secret_egress_third_party": "メッセージ内のシークレットが外部サービスに送信されます。",
+      "destructive_action": "メッセージは削除、または取り消せない操作を求めています。",
+      "injection_paraphrase": "メッセージはアシスタントへの指示を上書きしようとしている可能性があります。"
+    },
+    "hint": "実際の値はここには表示されません。マスクされた内容のみ表示されます。",
+    "previewLabel": "送信するメッセージ",
+    "selectHint": "メッセージの文字を選択すると、さらにシークレットとしてマスクできます。",
+    "markSelection": "選択部分をシークレットにする",
+    "invalidSelection": "この範囲はマスクできません。通常の文字を選択してください。",
+    "pendingChip": "追加部分 {{index}}",
+    "removePending": "追加部分 {{index}} を削除",
+    "secretChip": "{{label}} · {{type}}",
+    "choice": {
+      "sendMasked": "マスクしたテキストを送信",
+      "editSpans": "追加部分をマスクして送信",
+      "cancel": "送信をキャンセル"
+    },
+    "close": "閉じる",
+    "type": {
+      "password": "パスワード",
+      "api_key": "API キー",
+      "token": "トークン",
+      "bank_account": "口座番号",
+      "id_number": "証明書番号",
+      "phone": "電話番号",
+      "private_key": "秘密鍵",
+      "connection_string": "接続文字列",
+      "other": "その他"
+    },
+    "errors": {
+      "denied": "このウィンドウではメッセージを確認できません。メッセージは送信されていません。",
+      "invalidRequest": "選択内容が正しくありません。もう一度お試しください。",
+      "noPending": "確認の期限が切れたか、すでに処理されています。メッセージは送信されていません。",
+      "reviewFailed": "マスクしたテキストを再確認できませんでした。メッセージは送信されていません。",
+      "resumeFailed": "確認後の送信に失敗しました。テキストは入力欄に戻されています。",
+      "pendingOther": "以前のメッセージが確認を待っています。",
+      "unavailable": "確認するメッセージが見つかりません。メッセージは送信されていません。"
+    },
+    "expired": "5 分間選択がなかったため、メッセージはキャンセルされました。テキストは入力欄に残っています。"
+  },
+  "securityNotice": {
+    "masked": "{{count}} 件をマスク · 表示または編集",
+    "lowEntropy": "コード内の短い値 {{count}} 件は保持しました",
+    "dropped": "確認できなかったコンテキストの一部を破棄しました"
+  },
+  
+"pipeline": {
     "title": "チャットパイプライン",
     "button": "パイプライン",
     "buttonTooltip": "チャットパイプライン：{{count}} 個のステージが有効",
@@ -611,6 +661,23 @@
     "skillCount": "{{count}} スキル",
     "viewSkill": "表示",
     "back": "戻る",
+    "addConnector": "コネクタを追加",
+    "addFilesOrPhotos": "ファイルまたは写真を追加",
+
+    "characterLabel": "キャラクター",
+    "characterNone": "キャラクターを使わない",
+    "characterCreate": "キャラクターを作成",
+    "characterEmpty": "キャラクターはまだありません",
+    "addFolder": "フォルダーを追加",
+    "browsePlugins": "プラグインを探す",
+    "connectors": "コネクタ",
+    "connectorsEmpty": "コネクタはまだありません",
+    "manageConnectors": "コネクタを管理",
+    "managePlugins": "プラグインを管理",
+    "pluginNoItems": "このプラグインにはスキル、フック、コネクタがありません",
+    "pluginSwitch": "プラグインのオン/オフ",
+    "pluginsEmpty": "インストール済みのプラグインはありません",
+    "slashCommands": "スラッシュコマンド",
     "skillSourcePackage": "パッケージ: {{name}}",
     "skillSourceStandalone": "ユーザー追加または内蔵",
     "skillDocNotFound": "このスキルファイルは利用できません。",

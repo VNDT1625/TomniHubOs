@@ -5,6 +5,14 @@
  */
 
 import { ipcBridge } from '@/common';
+import type { WorkspaceReferenceRequest } from '@/common/chat/workspaceReference';
+import { withResponseLanguageDirective } from '@/renderer/services/i18n/responseLanguage';
+import { buildDisplayMessage } from '@/renderer/utils/file/messageFiles';
+import { emitter } from '@/renderer/utils/emitter';
+import { serializeAttachmentReferences } from '@/common/chat/semanticAttachmentReference';
+import CommandQueuePanel from '@/renderer/components/chat/CommandQueuePanel';
+import { useConversationCommandQueue } from '@/renderer/pages/conversation/platforms/useConversationCommandQueue';
+
 import type { AttachmentQuickView } from '@/common/chat/attachmentQuickView';
 import type { SemanticAttachmentReference } from '@/common/chat/semanticAttachmentReference';
 import AttachmentInventoryRail from '@/renderer/components/chat/AttachmentInventoryRail';
@@ -29,11 +37,11 @@ import { useGuidAgentSelection } from './hooks/useGuidAgentSelection';
 import { useGuidInput } from './hooks/useGuidInput';
 import { useGuidMention } from './hooks/useGuidMention';
 import { useGuidModelSelection } from './hooks/useGuidModelSelection';
+import { getGuidReasoningEfforts } from './utils/modelUtils';
 import { useGuidSend } from './hooks/useGuidSend';
 import { useTypewriterPlaceholder } from './hooks/useTypewriterPlaceholder';
 import { isTomnyAgentBackend } from '@/common/utils/buildAgentConversationParams';
 import { ensureBackendMcpCatalog } from '@/renderer/hooks/mcp/catalog';
-import { BROWSER_CONTROL_MCP_NAME } from '@/renderer/pages/conversation/hooks/useSuperMode';
 import { resolveAgentLogo } from '@/renderer/utils/model/agentLogo';
 import { Button, ConfigProvider, Dropdown, Menu, Message } from '@arco-design/web-react';
 import { Down, Left, Robot, Write } from '@icon-park/react';
@@ -135,29 +143,7 @@ const GuidPage: React.FC = () => {
     };
     window.addEventListener('tomni-packages-changed', refresh);
     return () => window.removeEventListener('tomni-packages-changed', refresh);
-  }, [loadSkillCatalog, loadMcpCatalog]);
-
-  // --- Super (first-turn) ---
-  // "Super" grants the new conversation's agent the Browser-Control tool set so
-  // it can drive a live browser from the VERY FIRST message. Mechanically it is
-  // the built-in `tomny-browser-control` MCP server (registered at boot as an
-  // in-process SSE host) added to the conversation's selected servers — the same
-  // mechanism as the in-conversation Super switch, but applied here so the first
-  // turn already has the tools (the user does not have to send one message first).
-  const superServerId = useMemo(
-    () => availableMcpServers.find((s) => s.name === BROWSER_CONTROL_MCP_NAME)?.id ?? null,
-    [availableMcpServers]
-  );
-  const superEnabled = Boolean(superServerId && (guidSelectedMcpServerIds ?? []).includes(superServerId));
-  const handleToggleSuper = useCallback(() => {
-    if (!superServerId) return;
-    setGuidSelectedMcpServerIds((prev) => {
-      const current = prev ?? [];
-      return current.includes(superServerId)
-        ? current.filter((id) => id !== superServerId)
-        : [...current, superServerId];
-    });
-  }, [superServerId]);
+    }, [loadSkillCatalog, loadMcpCatalog]);
 
   const handleToggleSkill = useCallback((skillName: string, isAuto: boolean) => {
     if (isAuto) {
@@ -188,6 +174,9 @@ const GuidPage: React.FC = () => {
   const navState = location.state as { resetAssistant?: boolean; selectedAgentKey?: string } | null;
   const resetAssistantRequested = navState?.resetAssistant === true;
   const preselectAgentKey = navState?.selectedAgentKey;
+    const guidInput = useGuidInput({
+    locationState: location.state as { workspace?: string } | null,
+  });
   const agentSelection = useGuidAgentSelection({
     modelList: modelSelection.modelList,
     isGoogleAuth: modelSelection.isGoogleAuth,
@@ -195,21 +184,19 @@ const GuidPage: React.FC = () => {
     resetAssistant: resetAssistantRequested,
     preselectAgentKey,
     locationKey: location.key,
+    workspace: guidInput.dir,
   });
 
   const { capabilityMode, autoSelect, onToggleAutoSelect } = useCapabilityAutoSelect();
-  const guidInput = useGuidInput({
-    locationState: location.state as { workspace?: string } | null,
-  });
 
-  const attachmentQuickViews = useMemo<Readonly<Record<string, () => Promise<AttachmentQuickView>>>>(() => {
+  const attachmentQuickViews = useMemo<Readonly<Record<string, (offset?: number, search?: string, copyAll?: boolean) => Promise<AttachmentQuickView>>>>(() => {
     const nativeSelections = Object.entries(guidInput.attachmentQuickViewIds).map(([path, attachmentId]) => [
       path,
-      () => ipcBridge.fs.attachmentQuickView.invoke({ attachment_id: attachmentId }),
+            (offset?: number, search?: string, copyAll?: boolean) => ipcBridge.fs.attachmentQuickView.invoke({ attachment_id: attachmentId, ...(offset !== undefined ? { offset } : {}), ...(search !== undefined ? { search } : {}), ...(copyAll ? { copyAll: true } : {}) }),
     ] as const);
     const explorerSelections = Object.entries(guidInput.workspaceQuickViewRequests).map(([attachmentKey, request]) => [
       attachmentKey,
-      () => window.electronAPI?.explorer?.quickView(request).then((result) => {
+            (offset?: number, search?: string, copyAll?: boolean) => window.electronAPI?.explorer?.quickView({ ...request, ...(offset !== undefined ? { offset } : {}), ...(search !== undefined ? { search } : {}), ...(copyAll ? { copyAll: true } : {}) }).then((result) => {
         if (result?.ok === true) return result.data;
         throw new Error(result && 'code' in result ? result.code : 'EXPLORER_QUICK_VIEW_UNAVAILABLE');
       }) ?? Promise.reject(new Error('EXPLORER_QUICK_VIEW_UNAVAILABLE')),
@@ -241,6 +228,25 @@ const GuidPage: React.FC = () => {
   // Set by selecting a live agent tile on Home: the next send continues that conversation
   // instead of creating a second tile for the same command.
   const [replyConversationId, setReplyConversationId] = useState<string | undefined>(undefined);
+  const [replyConversationRunning, setReplyConversationRunning] = useState(false);
+
+  useEffect(() => {
+    if (!replyConversationId) {
+      setReplyConversationRunning(false);
+      return;
+    }
+    let cancelled = false;
+    const refresh = async (): Promise<void> => {
+      const conversation = await ipcBridge.conversation.get.invoke({ id: replyConversationId }).catch((): undefined => undefined);
+      if (!cancelled) setReplyConversationRunning(conversation?.status === 'running');
+    };
+    void refresh();
+    const interval = window.setInterval((): void => void refresh(), 1_500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [replyConversationId]);
 
   const mention = useGuidMention({
     availableAgents: agentSelection.availableAgents,
@@ -301,6 +307,60 @@ const GuidPage: React.FC = () => {
     continueConversationId: replyConversationId,
     t,
   });
+
+  const executeQueuedHomeMessage = useCallback(
+    async (item: { input: string; model_input?: string; files: string[]; workspace_references?: WorkspaceReferenceRequest[] }) => {
+      if (!replyConversationId) throw new Error('HOME_QUEUE_CONVERSATION_UNAVAILABLE');
+      const result = await ipcBridge.conversation.sendMessage.invoke({
+        conversation_id: replyConversationId,
+        input: item.input,
+        model_input: item.model_input,
+        files: item.files,
+        workspace_references: item.workspace_references,
+      });
+      if (!result?.msg_id) throw new Error('HOME_SEND_NOT_ACCEPTED');
+      setReplyConversationRunning(true);
+      emitter.emit('chat.history.refresh');
+    },
+    [replyConversationId]
+  );
+
+  const homeQueue = useConversationCommandQueue({
+    conversation_id: replyConversationId ?? '__home-no-agent__',
+    enabled: Boolean(replyConversationId),
+    isBusy: replyConversationRunning,
+    onExecute: executeQueuedHomeMessage,
+  });
+
+  const sendFromHomeComposer = useCallback(() => {
+    if (!replyConversationId || !replyConversationRunning) {
+      send.sendMessageHandler();
+      return;
+    }
+    const displayInput = serializeAttachmentReferences(guidInput.input, guidInput.attachmentReferences, 'display');
+    const modelInput = serializeAttachmentReferences(guidInput.input, guidInput.attachmentReferences, 'model');
+    const input = buildDisplayMessage(displayInput, guidInput.files, guidInput.dir);
+    const model_input = withResponseLanguageDirective(
+      buildDisplayMessage(modelInput, guidInput.files, guidInput.dir),
+      replyConversationId
+    );
+    const queued = homeQueue.enqueue({
+      input,
+      model_input,
+      files: guidInput.files,
+      workspace_references: guidInput.workspaceReferences,
+    });
+    if (!queued) return;
+    guidInput.setInput('');
+    guidInput.setFiles([]);
+    guidInput.setWorkspaceReferences([]);
+  }, [
+    guidInput,
+    homeQueue,
+    replyConversationId,
+    replyConversationRunning,
+    send.sendMessageHandler,
+  ]);
 
   // --- Coordinated handlers (depend on multiple hooks) ---
 
@@ -403,10 +463,10 @@ const GuidPage: React.FC = () => {
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault();
         if (!guidInput.input.trim()) return;
-        send.sendMessageHandler();
+        sendFromHomeComposer();
       }
     },
-    [mention, guidInput.input, send.sendMessageHandler]
+    [mention, guidInput.input, sendFromHomeComposer]
   );
 
   const handleSelectAgentFromPillBar = useCallback(
@@ -809,9 +869,9 @@ const GuidPage: React.FC = () => {
       modelList={modelSelection.modelList}
       current_model={modelSelection.current_model}
       setCurrentModel={modelSelection.setCurrentModel}
-      setReasoningEffort={modelSelection.setReasoningEffort}
-
       currentAcpCachedModelInfo={agentSelection.currentAcpCachedModelInfo}
+      cliModelStatus={agentSelection.cliModelStatus}
+      refreshCliModels={agentSelection.refreshCliModels}
       selectedAcpModel={agentSelection.selectedAcpModel}
       setSelectedAcpModel={agentSelection.setSelectedAcpModel}
     />
@@ -821,15 +881,17 @@ const GuidPage: React.FC = () => {
   const actionRowNode = (
     <GuidActionRow
       assistantPicker={assistantPickerProps}
-      variant={agentSelection.is_presetAgent ? 'default' : 'hub'}
-      onOpenCollaboration={() => navigate('/company')}
-      onOpenCapabilities={() => navigate('/settings/capabilities')}
-      onOpenCodeApp={() => navigate('/studio')}
+            variant={agentSelection.is_presetAgent ? 'default' : 'hub'}
       onSelectWorkspace={(dir) => guidInput.setDir(dir)}
             files={guidInput.files}
       attachmentCount={guidInput.attachmentReferences.length}
-      attachmentExpanded={attachmentInventoryExpanded}
+            attachmentExpanded={attachmentInventoryExpanded}
       onToggleAttachments={() => setAttachmentInventoryExpanded((value) => !value)}
+            reasoningEfforts={isGeminiMode ? getGuidReasoningEfforts(modelSelection.current_model) : []}
+      reasoningEffort={isGeminiMode ? modelSelection.current_model?.reasoning_effort : undefined}
+      onReasoningEffortChange={(effort) => {
+        void modelSelection.setReasoningEffort(effort).catch((error) => console.error('Failed to set reasoning effort:', error));
+      }}
       onFilesUploaded={guidInput.handleFilesUploaded}
       modelSelectorNode={modelSelectorNode}
       selectedAgent={agentSelection.selectedAgent}
@@ -858,14 +920,11 @@ const GuidPage: React.FC = () => {
       selectedMcpServerIds={guidSelectedMcpServerIds ?? []}
       onToggleMcpServer={handleToggleMcpServer}
       autoSelect={autoSelect}
-      onToggleAutoSelect={onToggleAutoSelect}
-      superAvailable={Boolean(superServerId)}
-      superEnabled={superEnabled}
-      onToggleSuper={handleToggleSuper}
+            onToggleAutoSelect={onToggleAutoSelect}
       hidePresetTag
       loading={guidInput.loading}
       isButtonDisabled={send.isButtonDisabled}
-      onSend={send.sendMessageHandler}
+       onSend={sendFromHomeComposer}
     />
   );
 
@@ -874,12 +933,31 @@ const GuidPage: React.FC = () => {
       <ConfigProvider getPopupContainer={() => guidContainerRef.current || document.body}>
         <div ref={guidContainerRef} className='size-full min-h-0 overflow-hidden'>
           <HubHome
-            composer={
-              <GuidInputCard
+             composer={
+               <>
+                 <CommandQueuePanel
+                   items={homeQueue.items}
+                   paused={homeQueue.isPaused}
+                   interactionLocked={homeQueue.isInteractionLocked}
+                   onPause={homeQueue.pause}
+                   onResume={homeQueue.resume}
+                   onInteractionLock={homeQueue.lockInteraction}
+                   onInteractionUnlock={homeQueue.unlockInteraction}
+                   onReorder={homeQueue.reorder}
+                   onRemove={homeQueue.remove}
+                   onClear={homeQueue.clear}
+                   onSendNow={(commandId) =>
+                     void homeQueue.sendNow(commandId, async () => {
+                       if (replyConversationId) await ipcBridge.conversation.stop.invoke({ conversation_id: replyConversationId });
+                     })
+                   }
+                 />
+                 <GuidInputCard
                 variant='hub'
                 input={guidInput.input}
                 onInputChange={handleInputChange}
                 onAttachmentCaretChange={guidInput.setAttachmentCaret}
+                attachmentCaret={guidInput.attachmentCaret}
                 onRemoveAttachmentReference={guidInput.removeAttachmentReference}
                 onKeyDown={handleInputKeyDown}
                 onPaste={guidInput.onPaste}
@@ -901,8 +979,9 @@ const GuidPage: React.FC = () => {
                     agentLabel={mention.selectedAgentLabel}
                     mentionMenu={mentionDropdownNode}
                     onResetQuery={() => mention.setMentionQuery(null)}
-                  />
-                }
+                 />
+                 }
+ 
                 mentionDropdown={mentionDropdownNode}
                 attachmentReferences={guidInput.attachmentReferences}
                 quickViews={attachmentQuickViews}
@@ -911,9 +990,10 @@ const GuidPage: React.FC = () => {
                 onSelectWorkspace={(dir) => guidInput.setDir(dir)}
                 onClearWorkspace={() => guidInput.setDir('')}
               />
-            }
-            onNavigate={(path, state) => navigate(path, state ? { state } : undefined)}
-            onFocusComposer={focusComposer}
+               </>
+             }
+             onNavigate={(path, state) => navigate(path, state ? { state } : undefined)}
+             onFocusComposer={focusComposer}
             onPromptSelect={handleHubPromptSelect}
             agentCount={agentSelection.availableAgents?.length}
             capabilityCount={activeCapabilityCount}
@@ -929,7 +1009,8 @@ const GuidPage: React.FC = () => {
               // Selecting a tile retargets the composer at that agent: its folder becomes the
               // workspace shown on the chat input bar, and the next send continues its
               // conversation rather than minting a new agent tile for the same command.
-              setReplyConversationId(item?.kind === 'agent' ? item.sourceId : undefined);
+               setReplyConversationId(item?.kind === 'agent' ? item.sourceId : undefined);
+               setReplyConversationRunning(item?.kind === 'agent' && item.status === 'running');
               if (item?.workspace) guidInput.setDir(item.workspace);
             }}
           />
@@ -1096,6 +1177,7 @@ const GuidPage: React.FC = () => {
             onInputChange={handleInputChange}
             onKeyDown={handleInputKeyDown}
             onAttachmentCaretChange={guidInput.setAttachmentCaret}
+                attachmentCaret={guidInput.attachmentCaret}
             onRemoveAttachmentReference={guidInput.removeAttachmentReference}
             onPaste={guidInput.onPaste}
             onFocus={guidInput.handleTextareaFocus}

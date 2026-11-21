@@ -6,10 +6,14 @@
 
 /**
  * Main-thread watchdog (2026-10-16). The pure parts are checked with fakes: frame formatting, the block threshold,
- * lag arithmetic and the enable rules. The worker start is checked only for the disabled and clean-stop paths, because
- * a real stall would block the test runner.
+ * lag arithmetic, the enable rules and the daily report path. The worker is started only for the disabled and
+ * clean-stop paths here; a real stall that the report must capture is tested in a child process
+ * (mainThreadWatchdogChild.test.ts).
  */
-import { describe, expect, it } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   WATCHDOG_BLOCK_MS,
   currentWatchdogBreadcrumb,
@@ -19,6 +23,7 @@ import {
   setWatchdogBreadcrumb,
   shouldEnableWatchdog,
   startMainThreadWatchdog,
+  watchdogReportPath,
 } from '@process/services/diagnostics/mainThreadWatchdog';
 
 describe('mainThreadWatchdog pure helpers', () => {
@@ -60,13 +65,29 @@ describe('mainThreadWatchdog pure helpers', () => {
     expect(currentWatchdogBreadcrumb()).toHaveLength(120);
     setWatchdogBreadcrumb('tool:plugin');
   });
+
+  it('writes the daily report under the logs folder with the local date', () => {
+    const file = watchdogReportPath(path.join('C:', 'data', 'Tomny-Dev'), new Date(2026, 9, 6, 3, 24));
+    expect(file).toBe(path.join('C:', 'data', 'Tomny-Dev', 'logs', 'watchdog-2026-10-06.log'));
+  });
 });
 
 describe('startMainThreadWatchdog', () => {
+  let directory = '';
+
+  beforeEach(async () => {
+    directory = await mkdtemp(path.join(os.tmpdir(), 'tomny-watchdog-'));
+  });
+
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
   it('starts nothing when disabled', () => {
     const warnings: string[] = [];
     const handle = startMainThreadWatchdog({
       isPackaged: true,
+      reportFile: path.join(directory, 'logs', 'watchdog.log'),
       env: {} as NodeJS.ProcessEnv,
       warn: (message) => warnings.push(message),
     });
@@ -74,15 +95,19 @@ describe('startMainThreadWatchdog', () => {
     expect(warnings).toEqual([]);
   });
 
-  it('starts and stops cleanly when enabled, without throwing', async () => {
+  it('starts and stops cleanly when enabled, without throwing, and creates the report folder', async () => {
     const warnings: string[] = [];
+    const reportFile = path.join(directory, 'logs', 'watchdog.log');
     const handle = startMainThreadWatchdog({
       isPackaged: false,
+      reportFile,
       env: { TOMNY_WATCHDOG: '1' } as NodeJS.ProcessEnv,
       warn: (message) => warnings.push(message),
     });
     await new Promise((resolve) => setTimeout(resolve, 300));
     handle.stop();
     expect(warnings.filter((line) => line.includes('blocked'))).toEqual([]);
+    const { readFile } = await import('node:fs/promises');
+    expect(await readFile(reportFile, 'utf8')).toContain('[Watchdog] started');
   });
 });

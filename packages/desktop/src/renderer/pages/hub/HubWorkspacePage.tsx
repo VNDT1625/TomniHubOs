@@ -447,6 +447,8 @@ const StoreContent: React.FC = () => {
                 ? 'guid.hubHome.storeDetail.incompatible'
                 : item.state === 'quarantined'
                   ? 'guid.hubHome.storeDetail.quarantined'
+                  : item.state === 'needs-download'
+                    ? 'guid.hubHome.storeDetail.needsDownload'
                   : item.state === 'failed'
                     ? 'common.failed'
                     : installed

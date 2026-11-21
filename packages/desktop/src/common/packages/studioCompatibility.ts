@@ -140,7 +140,7 @@ export type StudioCompatibilityResolution =
 
 export type StudioCompatibilityPackageState = {
   id: string;
-  state: 'available' | 'installing' | 'installed' | 'uninstalling' | 'failed' | 'quarantined';
+  state: 'available' | 'installing' | 'installed' | 'uninstalling' | 'failed' | 'quarantined' | 'needs-download';
   enabled: boolean;
   compatible: boolean;
 };

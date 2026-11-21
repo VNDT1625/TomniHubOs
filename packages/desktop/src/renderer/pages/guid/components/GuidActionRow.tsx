@@ -5,12 +5,13 @@
  */
 
 import { ipcBridge } from '@/common';
+import type { Router9ReasoningEffort } from '@/common/router9';
 import type { IMcpServer } from '@/common/config/storage';
 import AgentModeSelector from '@/renderer/components/agent/AgentModeSelector';
 import { rememberApprovedWorkspace } from '@/renderer/components/workspace';
 import { supportsModeSwitch, type AgentModeOption } from '@/renderer/utils/model/agentModes';
 import { useLayoutContext } from '@/renderer/hooks/context/LayoutContext';
-import { getCleanFileNames, FileService } from '@/renderer/services/FileService';
+import { getCleanFileNames, type FileMetadata } from '@/renderer/services/FileService';
 import { iconColors } from '@/renderer/styles/colors';
 import { isElectronDesktop } from '@/renderer/utils/platform';
 import type { AvailableAgent } from '../types';
@@ -19,22 +20,19 @@ import PresetAgentTag, { type AgentSwitcherItem } from './PresetAgentTag';
 import AssistantPickerButton, {
   type AssistantPickerButtonProps,
 } from '@/renderer/components/agent/AssistantPickerButton';
-import ToolsSelectMenu from '@/renderer/components/media/attachMenu/ToolsSelectMenu';
-import { Button, Dropdown, Menu, Message, Tooltip } from '@arco-design/web-react';
+import FileAttachButton from '@/renderer/components/media/FileAttachButton';
+import { Button, Dropdown, Menu, Tooltip } from '@arco-design/web-react';
 import {
-  ArrowUp,
-  Code,
-  Cube,
+    ArrowUp,
+  Brain,
   Down,
-  FolderOpen,
-  Lightning,
-  More,
-  People,
+    FolderOpen,
+    More,
   Plus,
   Robot,
   Shield,
 } from '@icon-park/react';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import styles from '../index.module.css';
 
@@ -79,24 +77,18 @@ type GuidActionRowProps = {
   onToggleMcpServer: (serverId: string) => void;
   /** Auto mode for the tools menu; the switch row renders only when onToggleAutoSelect is provided. */
   autoSelect?: boolean;
-  onToggleAutoSelect?: () => void;
+    onToggleAutoSelect?: () => void;
 
-  /** Whether the Browser-Control (Super) server is registered/available. */
-  superAvailable?: boolean;
-  /** Whether Super is enabled for the conversation being created. */
-  superEnabled?: boolean;
-  /** Toggle Super for the new conversation (grants the agent the live-browser tools). */
-  onToggleSuper?: () => void;
-
-  variant?: 'default' | 'hub';
-  onOpenCollaboration?: () => void;
-  onOpenCapabilities?: () => void;
-  onOpenCodeApp?: () => void;
+    variant?: 'default' | 'hub';
   onSelectWorkspace?: (dir: string) => void;
 
-  attachmentCount?: number;
+    attachmentCount?: number;
   attachmentExpanded?: boolean;
   onToggleAttachments?: () => void;
+    /** Supported effort levels for the currently selected model (Auto is always offered). */
+  reasoningEfforts?: readonly Router9ReasoningEffort[];
+  reasoningEffort?: Router9ReasoningEffort;
+  onReasoningEffortChange?: (effort?: Router9ReasoningEffort) => void;
 
   // Send button
   loading: boolean;
@@ -122,27 +114,20 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
   agentLogo,
   agentSwitcherItems,
   onAgentSwitch,
-  allSkills,
-  disabledBuiltinSkills,
-  enabledSkills,
-  onToggleSkill,
   mcpServers,
   selectedMcpServerIds,
   onToggleMcpServer,
   autoSelect = false,
-  onToggleAutoSelect,
-  superAvailable = false,
-  superEnabled = false,
-  onToggleSuper,
-  variant = 'default',
-  onOpenCollaboration,
-  onOpenCapabilities,
-  onOpenCodeApp,
+    onToggleAutoSelect,
+    variant = 'default',
   onSelectWorkspace,
   hidePresetTag = false,
   attachmentCount = 0,
   attachmentExpanded = false,
-  onToggleAttachments,
+    onToggleAttachments,
+    reasoningEfforts = [],
+  reasoningEffort,
+  onReasoningEffortChange,
   loading,
   isButtonDisabled,
   speechInputNode,
@@ -151,42 +136,27 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
   const { t } = useTranslation();
   const layout = useLayoutContext();
   const isMobile = layout?.isMobile ?? false;
-  const [isPlusDropdownOpen, setIsPlusDropdownOpen] = useState(false);
+      const [isPlusDropdownOpen, setIsPlusDropdownOpen] = useState(false);
   const modeBackend = effectiveModeAgent || selectedAgent;
   const showModeSwitch = supportsModeSwitch(modeBackend);
   const configOptionCount = (modelSelectorNode ? 1 : 0) + (showModeSwitch ? 1 : 0);
-
-  // Browser file picker ref (WebUI only)
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
-
-  const handleLocalFileChange = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const fileList = e.target.files;
-      if (!fileList || fileList.length === 0) return;
-      setUploading(true);
-      try {
-        const processed = await FileService.processDroppedFiles(fileList);
-        if (processed.length > 0) {
-          onFilesUploaded(processed.map((f) => f.path));
-        }
-      } catch {
-        Message.error(t('common.fileAttach.failed'));
-      } finally {
-        setUploading(false);
-      }
-      // Reset so the same file can be re-selected
-      e.target.value = '';
-    },
-    [onFilesUploaded, t]
-  );
 
   const getModeDisplayLabel = (mode: AgentModeOption): string =>
     t(`agentMode.${mode.value}`, { defaultValue: mode.label });
 
   const isWebUI = !isElectronDesktop();
 
-  const currentAgentItem = agentSwitcherItems?.find((item) => item.isCurrent) ?? agentSwitcherItems?.[0];
+    const currentAgentItem = agentSwitcherItems?.find((item) => item.isCurrent) ?? agentSwitcherItems?.[0];
+
+      const effortIndex = reasoningEffort && reasoningEfforts.includes(reasoningEffort)
+    ? reasoningEfforts.indexOf(reasoningEffort) + 1
+    : 0;
+  const effortSteps: ReadonlyArray<Router9ReasoningEffort | undefined> = [undefined, ...reasoningEfforts];
+  const autoEffortLabel = t('settings.router9.reasoning.auto').replace(/\s*\([^)]*\)\s*$/u, '');
+  const effortLabel = effortIndex > 0
+    ? t(`settings.router9.reasoning.${reasoningEffort}`)
+        : autoEffortLabel;
+
 
   const combinedAgentModelMenu =
     currentAgentItem && agentSwitcherItems && agentSwitcherItems.length > 0 && onAgentSwitch ? (
@@ -212,10 +182,91 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
             ))}
           </Menu>
         </section>
-        {modelSelectorNode && (
+                {modelSelectorNode && (
           <section className={styles.actionHubAgentModelSection}>
             <span className={styles.actionHubAgentModelHeading}>{t('common.defaultModel')}</span>
             <div className={styles.actionHubAgentModelControl}>{modelSelectorNode}</div>
+          </section>
+        )}
+                {modelSelectorNode && (
+          <section className={styles.actionHubAgentModelSection} data-testid='guid-effort-section'>
+            <div className={styles.actionHubEffortHeader}>
+              <span className={styles.actionHubAgentModelHeading}>{t('settings.router9.reasoningLabel')}</span>
+              <span className={styles.actionHubEffortValue} data-testid='guid-effort-current'>
+                {effortLabel}
+              </span>
+            </div>
+                        {reasoningEfforts.length === 0 ? (
+              <div className={styles.actionHubEffortAutoHint} data-testid='guid-effort-auto-only'>
+                {t('settings.router9.reasoningAutoHint')}
+              </div>
+            ) : (
+              <>
+              <div className={styles.actionHubEffortSliderWrap}>
+                <div
+                  className={styles.actionHubEffortTrack}
+                  aria-hidden='true'
+                  style={{ '--effort-fill': `${reasoningEfforts.length > 0 ? (effortIndex / reasoningEfforts.length) * 100 : 0}%` } as React.CSSProperties}
+                >
+                  {effortSteps.map((level, index) => (
+                    <span
+                      key={level ?? 'auto'}
+                      className={styles.actionHubEffortTick}
+                      data-selected={index === effortIndex}
+                    />
+                  ))}
+                </div>
+                <input
+                  type='range'
+                  className={styles.actionHubEffortSlider}
+                  min={0}
+                  max={Math.max(1, reasoningEfforts.length)}
+                  step={1}
+                  value={effortIndex}
+                  disabled={reasoningEfforts.length === 0}
+                  aria-label={t('settings.router9.reasoningLabel')}
+                  aria-valuetext={effortLabel}
+                  data-testid='guid-effort-slider'
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => event.stopPropagation()}
+                  onChange={(event) => {
+                    const index = Number(event.currentTarget.value);
+                    onReasoningEffortChange?.(index === 0 ? undefined : reasoningEfforts[index - 1]);
+                  }}
+                />
+              </div>
+              <div
+                className={styles.actionHubEffortLabels}
+                style={{ gridTemplateColumns: `repeat(${effortSteps.length}, minmax(0, 1fr))` }}
+              >
+                {effortSteps.map((level, index) => {
+                  const label = level ? t(`settings.router9.reasoning.${level}`) : autoEffortLabel;
+                  const compactLabel = !level
+                    ? 'Auto'
+                    : localeKey.startsWith('vi')
+                      ? ({ medium: 'TB', minimal: 'T.thiểu', xhigh: 'R.cao' } as Record<string, string>)[level] ?? label
+                      : ({ medium: 'Med', minimal: 'Min', xhigh: 'XHigh' } as Record<string, string>)[level] ?? label;
+                  return (
+                    <button
+                      key={level ?? 'auto'}
+                      type='button'
+                      className={styles.actionHubEffortMark}
+                      aria-label={label}
+                      aria-pressed={index === effortIndex}
+                      title={label}
+                      data-testid={`guid-effort-option-${level ?? 'auto'}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onReasoningEffortChange?.(level);
+                      }}
+                    >
+                      {compactLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              </>
+            )}
           </section>
         )}
       </div>
@@ -256,49 +307,21 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
     });
   }, [isWebUI, onFilesUploaded]);
 
-  const handleMyDevice = useCallback(() => {
-    fileInputRef.current?.click();
-  }, []);
-
-  /** Shared by the "+" and "..." triggers: one click-only menu with skill and MCP columns. */
-  const toolsMenuProps = {
-    allSkills,
-    disabledBuiltinSkills,
-    enabledSkills,
-    onToggleSkill,
+  const homeAttachProps = {
+    openFileSelector: handleAddFiles,
+    onLocalFilesAdded: (picked: FileMetadata[]) => onFilesUploaded(picked.map((file) => file.path)),
     mcpServers,
     selectedMcpServerIds,
     onToggleMcpServer,
-    onAddFiles: handleAddFiles,
-    onMyDevice: isWebUI ? handleMyDevice : undefined,
     autoSelect,
     onToggleAutoSelect,
+    assistantPicker,
   };
 
   if (variant === 'hub') {
     return (
       <div className={[styles.actionRow, styles.actionRowHub].join(' ')}>
-        <div className={styles.actionHubPrimary}>
-          <Tooltip
-            content={
-              superAvailable
-                ? superEnabled
-                  ? t('workspace.super.onHint')
-                  : t('workspace.super.offHint')
-                : t('guid.hubHome.shell.storeHint')
-            }
-          >
-            <Button
-              size='small'
-              type='primary'
-              className={styles.actionHubSuper}
-              data-spotlight-id='super'
-              icon={<Lightning theme={superEnabled ? 'filled' : 'outline'} size='14' />}
-              onClick={superAvailable ? onToggleSuper : onOpenCapabilities}
-            >
-              {t('workspace.super.label')}
-            </Button>
-          </Tooltip>
+                <div className={styles.actionHubPrimary}>
           {currentAgentItem && combinedAgentModelMenu ? (
             <Tooltip content={t('guid.agentSwitcherLabel')}>
               <span className='inline-flex min-w-0' data-agent-switcher-tooltip-target>
@@ -323,8 +346,9 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
               </span>
             </Tooltip>
           ) : (
-            modelSelectorNode && <span className={styles.actionConfigItem}>{modelSelectorNode}</span>
+                        modelSelectorNode && <span className={styles.actionConfigItem}>{modelSelectorNode}</span>
           )}
+
           {showModeSwitch && (
             <span
               className={[styles.actionConfigItem, styles.actionConfigMode].join(' ')}
@@ -337,46 +361,17 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
                 onModeSelect={onModeSelect}
                 compactLeadingIcon={<Shield theme='outline' size='14' fill={iconColors.secondary} />}
                 modeLabelFormatter={getModeDisplayLabel}
+                compactLabelPrefix={t('agentMode.permission')}
+                openUpward
               />
             </span>
           )}
         </div>
 
-        <div className={styles.actionHubSecondary}>
-          {assistantPicker && <AssistantPickerButton {...assistantPicker} />}
-          <Tooltip content={t('guid.hubHome.shell.nav.company')}>
-            <Button
-              type='text'
-              shape='circle'
-              size='small'
-              className={styles.actionHubIcon}
-              icon={<People theme='outline' size='15' fill='currentColor' />}
-              onClick={onOpenCollaboration}
-              aria-label={t('guid.hubHome.shell.nav.company')}
-            />
-          </Tooltip>
-          <Tooltip content={t('guid.hubHome.shell.nav.products')}>
-            <Button
-              type='text'
-              shape='circle'
-              size='small'
-              className={styles.actionHubIcon}
-              icon={<Cube theme='outline' size='15' fill='currentColor' />}
-              onClick={onOpenCapabilities}
-              aria-label={t('guid.hubHome.shell.nav.products')}
-            />
-          </Tooltip>
-          <Tooltip content={t('guid.hubHome.apps.ide.title')}>
-            <Button
-              type='text'
-              shape='circle'
-              size='small'
-              className={styles.actionHubIcon}
-              icon={<Code theme='outline' size='15' fill='currentColor' />}
-              onClick={onOpenCodeApp}
-              aria-label={t('guid.hubHome.apps.ide.title')}
-            />
-          </Tooltip>
+                <div className={styles.actionHubSecondary}>
+                    {assistantPicker && <AssistantPickerButton {...assistantPicker} />}
+
+
           <Tooltip content={t('guid.workspace.specifyWorkspace')}>
             <Button
               type='text'
@@ -388,29 +383,10 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
               aria-label={t('guid.workspace.specifyWorkspace')}
             />
           </Tooltip>
-          <ToolsSelectMenu {...toolsMenuProps}>
-            <Button
-              type='text'
-              shape='circle'
-              size='small'
-              className={styles.actionHubIcon}
-              icon={<More theme='outline' size='15' fill='currentColor' />}
-              aria-label={t('guid.hubHome.shell.more')}
-            />
-          </ToolsSelectMenu>
-          {isWebUI && (
-            <input
-              ref={fileInputRef}
-              type='file'
-              multiple
-              style={{ display: 'none' }}
-              onChange={handleLocalFileChange}
-            />
-          )}
-          {attachmentCount > 0 && onToggleAttachments && (
+                    {attachmentCount > 0 && onToggleAttachments && (
             <button
               type='button'
-              className='attachment-inventory__toggle'
+              className='attachment-inventory__toggle hub-attachment-toggle'
               onClick={onToggleAttachments}
               aria-expanded={attachmentExpanded}
               aria-controls='attachment-inventory-rail'
@@ -421,10 +397,25 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
                 { count: attachmentCount }
               )}
             >
-              📎 {attachmentCount} {attachmentExpanded ? '⌃' : '⌄'}
+              <span aria-hidden='true'>📄</span>
+              <span>{attachmentCount}</span>
+              <span aria-hidden='true'>{attachmentExpanded ? '⌃' : '⌄'}</span>
             </button>
           )}
-          {speechInputNode}
+          <FileAttachButton
+            {...homeAttachProps}
+            trigger={
+              <Button
+                type='text'
+                shape='circle'
+                size='small'
+                className={styles.actionHubIcon}
+                icon={<More theme='outline' size='15' fill='currentColor' />}
+                aria-label={t('guid.hubHome.shell.more')}
+              />
+            }
+          />
+                              {speechInputNode}
           <Button
             shape='circle'
             type='primary'
@@ -445,51 +436,32 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
     <div className={styles.actionRow}>
       <div className={styles.actionTools}>
         <div className={styles.actionEntry}>
-          <ToolsSelectMenu {...toolsMenuProps} onVisibleChange={setIsPlusDropdownOpen}>
-            <span className='flex items-center gap-4px cursor-pointer lh-[1]'>
-              <Button
-                type='secondary'
-                shape='circle'
-                className={isPlusDropdownOpen ? styles.plusButtonRotate : ''}
-                icon={<Plus theme='outline' size='14' strokeWidth={2} fill={iconColors.primary} />}
-                loading={uploading}
-                disabled={uploading}
-                data-testid='file-upload-btn'
-              />
-              {files.length > 0 && (
-                <Tooltip
-                  className={'!max-w-max'}
-                  content={<span className='whitespace-break-spaces'>{getCleanFileNames(files).join('\n')}</span>}
-                >
-                  <span className='text-t-primary'>File({files.length})</span>
-                </Tooltip>
-              )}
-            </span>
-          </ToolsSelectMenu>
-          {isWebUI && (
-            <input
-              ref={fileInputRef}
-              type='file'
-              multiple
-              style={{ display: 'none' }}
-              onChange={handleLocalFileChange}
-            />
-          )}
-        </div>
+          <FileAttachButton
+            {...homeAttachProps}
+            onVisibleChange={setIsPlusDropdownOpen}
+            trigger={
+              <span className='flex items-center gap-4px cursor-pointer lh-[1]'>
+                <Button
+                  type='secondary'
+                  shape='circle'
+                  className={isPlusDropdownOpen ? styles.plusButtonRotate : ''}
+                  icon={<Plus theme='outline' size='14' strokeWidth={2} fill={iconColors.primary} />}
+                  data-testid='file-upload-btn'
+                />
+                {files.length > 0 && (
+                  <Tooltip
+                    className={'!max-w-max'}
+                    content={<span className='whitespace-break-spaces'>{getCleanFileNames(files).join('\n')}</span>}
+                  >
+                    <span className='text-t-primary'>File({files.length})</span>
+                  </Tooltip>
+                )}
+              </span>
+            }
+          />
+                                 </div>
       </div>
-      <div className={styles.actionSubmit}>
-        {superAvailable && onToggleSuper && (
-          <Tooltip content={superEnabled ? t('workspace.super.onHint') : t('workspace.super.offHint')}>
-            <Button
-              size='small'
-              type={superEnabled ? 'primary' : 'secondary'}
-              icon={<Lightning theme={superEnabled ? 'filled' : 'outline'} size='14' />}
-              onClick={onToggleSuper}
-            >
-              {t('workspace.super.label')}
-            </Button>
-          </Tooltip>
-        )}
+            <div className={styles.actionSubmit}>
         {configOptionCount > 0 && (
           <div className={styles.actionConfigGroup} data-mobile={isMobile ? 'true' : undefined}>
             {modelSelectorNode}
@@ -502,6 +474,8 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
                 onModeSelect={onModeSelect}
                 compactLeadingIcon={<Shield theme='outline' size='14' fill={iconColors.secondary} />}
                 modeLabelFormatter={getModeDisplayLabel}
+                compactLabelPrefix={t('agentMode.permission')}
+                openUpward
               />
             )}
           </div>
@@ -522,7 +496,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
           </div>
         )}
 
-        {speechInputNode}
+                        {speechInputNode}
         <Button
           shape='circle'
           type='primary'

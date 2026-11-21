@@ -113,6 +113,22 @@ const MVP_MAIN_OPTIONAL_OWNERSHIP: readonly OptionalPackageOwnershipDeclaration[
 ];
 
 describe('optional package ownership audit', () => {
+  it('keeps downloadable Package App archives out of the Core installer and disables local fallback', () => {
+    const builder = readFileSync(resolve(PROJECT_ROOT, 'packages/desktop/electron-builder.yml'), 'utf8');
+    const bridge = readFileSync(
+      resolve(PROJECT_ROOT, 'packages/desktop/src/process/extensions/package-manager/packageBridge.ts'),
+      'utf8'
+    );
+    const manager = readFileSync(
+      resolve(PROJECT_ROOT, 'packages/desktop/src/process/extensions/package-manager/PackageManagerService.ts'),
+      'utf8'
+    );
+    expect(builder).not.toMatch(/first-party-packages|from:\s*store-artifacts\/com\.tomni\./u);
+    expect(bridge).not.toContain('bundledFirstPartyArtifact');
+    expect(manager).not.toContain('readBundledFirstPartyArtifact');
+    expect(manager).toContain('downloadPackageArtifact(artifactUrl, downloadedSource');
+  });
+
   it('allows core-only imports and artifact inputs', () => {
     const result = scanOptionalPackageOwnership({
       denylist: createOptionalPackageOwnershipDenylist([IDE_OWNERSHIP]),

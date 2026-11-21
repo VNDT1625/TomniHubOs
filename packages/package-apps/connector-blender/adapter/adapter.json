@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "generatedBy": "user",
+  "connections": [
+    {
+      "kind": "launcher",
+      "id": "blender",
+      "title": "Blender",
+      "target": {
+        "kind": "installed",
+        "executable": "blender.exe",
+        "downloadUrl": "https://www.blender.org/download/"
+      }
+    },
+    {
+      "kind": "mcp",
+      "id": "blender-mcp",
+      "title": "Tomny Blender Support",
+      "description": "Thirty package-local structured Blender tools through Tomny's authenticated local bridge. No arbitrary Python execution, network download, or telemetry. Requires the Blender 3.6+ add-on and a separate connection approval.",
+      "command": "node",
+      "args": [
+        "source/server/index.mjs"
+      ],
+      "env": [
+        {
+          "name": "TOMNI_BLENDER_AGENT_KEY",
+          "required": true,
+          "hint": "Agent-only bridge pairing key provisioned when you approve Connect"
+        }
+      ],
+      "toolClasses": {
+        "ops_search": "read",
+        "op_describe": "read",
+        "rna_describe": "read",
+        "rna_get": "read",
+        "data_query": "read",
+        "viewport_capture": "read",
+        "render_preview": "read",
+        "mesh_stats": "read",
+        "ui_state": "read",
+        "scene_summary": "read",
+        "modifier": "write",
+        "node_graph": "write",
+        "mesh_edit": "write",
+        "uv_edit": "write",
+        "material_edit": "write",
+        "anim_edit": "write",
+        "physics_bake": "write",
+        "render_settings": "write",
+        "collection_edit": "write",
+        "file_import": "write",
+        "context_set": "write",
+        "view_set": "write",
+        "undo_mark": "write",
+        "checkpoint_create": "write",
+        "op_call": "destructive",
+        "prop_set": "destructive",
+        "batch": "destructive",
+        "file_export": "destructive",
+        "undo_to": "destructive",
+        "checkpoint_restore": "destructive"
+      },
+      "connector": {
+        "category": "connector",
+        "localPorts": [
+          9877
+        ],
+        "setupSteps": [
+          "detect-app",
+          "check-runner",
+          "install-addon",
+          "start-server",
+          "verify",
+          "keys"
+        ],
+        "addon": {
+          "file": "source/addon/tomni_bridge/__init__.py",
+          "sha256": "f13a3755d865db27c78fbc14e958f9a92fe0fff92a3ab9086ff05fafbb10f1e7",
+          "dir": "source/addon/tomni_bridge",
+          "dirSha256": "88cc87fcfcc6829337063fc09489ce452615b81e5bd3ba4dfb25a84e7b90aa0c",
+          "version": "0.1.0"
+        }
+      }
+    }
+  ]
+}

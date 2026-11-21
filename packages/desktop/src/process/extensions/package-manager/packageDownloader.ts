@@ -23,6 +23,17 @@ const PACKAGE_DOWNLOAD_TIMEOUT_MS = 60_000;
 const SAFE_ARCHIVE_PATH = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\\:]+$/;
 const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const TOMNY_GITHUB_RELEASE_PREFIX = '/VNDT1625/Tomny-Store/releases/download/tomni-store-v1/';
+
+/** The signed catalog pins the GitHub URL, but GitHub serves release bytes via its dedicated CDN. */
+const isPinnedGithubReleaseCdnRedirect = (originalUrl: URL, nextUrl: URL, hop: number): boolean =>
+  hop === 0 &&
+  originalUrl.hostname === 'github.com' &&
+  originalUrl.port === '' &&
+  originalUrl.pathname.startsWith(TOMNY_GITHUB_RELEASE_PREFIX) &&
+  nextUrl.hostname === 'release-assets.githubusercontent.com' &&
+  nextUrl.port === '' &&
+  nextUrl.pathname.startsWith('/github-production-release-asset/');
 
 export type PublisherTomnyArtifactPrincipal = Readonly<{
   publisherId: string;
@@ -155,11 +166,13 @@ const fetchArtifact = async (initialUrl: URL, signal: AbortSignal, requiresExact
     const response = await fetch(currentUrl, { redirect: 'manual', signal });
     if (!REDIRECT_STATUSES.has(response.status)) return response;
     try {
-      if (requiresExactUrl) throw new Error('Signed Store artifact redirects are not allowed.');
-      if (redirectCount >= MAX_REDIRECTS) throw new Error(`Package download exceeded ${MAX_REDIRECTS} redirects.`);
+            if (redirectCount >= MAX_REDIRECTS) throw new Error(`Package download exceeded ${MAX_REDIRECTS} redirects.`);
       const location = response.headers.get('location');
       if (!location) throw new Error(`Package redirect ${response.status} is missing a Location header.`);
       const nextUrl = new URL(location, currentUrl);
+      if (requiresExactUrl && !isPinnedGithubReleaseCdnRedirect(initialUrl, nextUrl, redirectCount)) {
+        throw new Error('Signed Store artifact redirects are not allowed outside the pinned GitHub release CDN.');
+      }
       validateArtifactUrl(nextUrl, false);
       currentUrl = nextUrl;
     } finally {
@@ -507,6 +520,25 @@ const extractZipBundle = async (
   await writeFile(path.join(destination, PACKAGE_MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`, {
     mode: 0o600,
   });
+};
+
+/**
+ * Extracts a signed artifact the app already holds (a first-party artifact shipped with the build). The bytes pass the
+ * same manifest, signature and size checks as a download, so a different or unsigned artifact is refused.
+ */
+export const extractVerifiedArtifactBytes = async (
+  bytes: Buffer,
+  destination: string,
+  verification: PackageDownloadVerification
+): Promise<void> => {
+  const expectedManifest = parsePackageManifest(verification.expectedManifest);
+  verifyArtifactSignature(expectedManifest, verification.trustedKeys);
+  if ((expectedManifest.artifact?.sizeBytes ?? 0) > MAX_PACKAGE_BYTES) {
+    throw new Error('Signed package payload exceeds the size limit.');
+  }
+  const verifiedDownload = { ...verification, expectedManifest };
+  if (await extractJsonBundle(bytes, destination, verifiedDownload)) return;
+  await extractZipBundle(bytes, destination, verifiedDownload);
 };
 
 export const downloadPackageArtifact = async (

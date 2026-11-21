@@ -3,8 +3,7 @@
  * Copyright 2025 Tomny (github.com/VNDT1625/OmniAgent)
  * SPDX-License-Identifier: Apache-2.0
  */
-
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
@@ -13,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   listAvailableSkills: vi.fn(),
   packageList: vi.fn(),
   listServers: vi.fn(),
+  packageConnections: vi.fn(),
+  setPackageEnabled: vi.fn(),
   emit: vi.fn(),
 }));
 
@@ -22,29 +23,24 @@ vi.mock('@/common', () => ({
     packagePlatform: { list: { invoke: mocks.packageList } },
   },
 }));
-
 vi.mock('@/common/adapter/ipcBridge', () => ({
   mcpService: { listServers: { invoke: mocks.listServers } },
 }));
-
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, options?: Record<string, unknown>) => {
-      const base = typeof options?.defaultValue === 'string' ? options.defaultValue : key;
-      return base.replace('{{count}}', String(options?.count ?? '')).replace('{{name}}', String(options?.name ?? ''));
-    },
+    t: (key: string, options?: Record<string, unknown>) =>
+      typeof options?.defaultValue === 'string'
+        ? options.defaultValue.replace('{{count}}', String(options.count ?? ''))
+        : key,
     i18n: { language: 'en-US' },
   }),
 }));
-
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('@/renderer/hooks/context/ConversationContext', () => ({ useConversationContextSafe: () => undefined }));
 vi.mock('@/renderer/utils/platform', () => ({ isElectronDesktop: () => true }));
 vi.mock('@/renderer/services/FileService', () => ({ FileService: { processDroppedFiles: vi.fn() } }));
 vi.mock('@/renderer/utils/emitter', () => ({ emitter: { emit: mocks.emit } }));
-vi.mock('@/renderer/components/Markdown', () => ({
-  default: ({ children }: { children: string }) => <div data-testid='markdown-body'>{children}</div>,
-}));
+vi.mock('@/renderer/components/skills/SkillDocumentModal', () => ({ SkillDocumentModal: () => null }));
 
 import FileAttachButton, {
   ATTACH_MENU_TRIGGER,
@@ -52,8 +48,11 @@ import FileAttachButton, {
   packageIdOfMcp,
 } from '@/renderer/components/media/FileAttachButton';
 
-const SKILL_DOC = '---\nname: ctx-skill\ndescription: Package skill\n---\n# Package body';
-
+const PACKAGE = 'context-mode';
+const pluginConnections = [
+  { key: 'mcp:main', kind: 'mcp', title: 'Context Mode MCP', enabled: true, status: 'on', runsCode: true },
+  { key: 'hook:after', kind: 'hook', title: 'Post action', enabled: true, status: 'on', runsCode: true },
+];
 const skillIndex = [
   {
     name: 'ctx-skill',
@@ -61,29 +60,31 @@ const skillIndex = [
     location: '/x',
     is_custom: false,
     source: 'package',
-    packageId: 'context-mode',
+    packageId: PACKAGE,
   },
   { name: 'my-skill', description: 'Standalone skill', location: '/y', is_custom: true, source: 'custom' },
 ];
-const packageRows = [{ manifest: { id: 'context-mode', name: 'Context Mode' } }];
 const servers = [
   { id: 'pkgconn:context-mode:main', name: 'Context Mode MCP', extension: { name: 'package:context-mode' } },
   { id: 'my-mcp-id', name: 'My MCP' },
 ];
 
-const renderButton = (): void => {
+const renderButton = (props: Partial<React.ComponentProps<typeof FileAttachButton>> = {}) => {
+  const openFileSelector = vi.fn();
+  const onToggleMcpServer = vi.fn();
   render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <FileAttachButton
-        openFileSelector={vi.fn()}
-        loadedSkills={['ctx-skill', 'my-skill']}
+        openFileSelector={openFileSelector}
         loadedMcpStatuses={[
           { id: 'pkgconn:context-mode:main', name: 'Context Mode MCP', status: 'loaded' },
           { id: 'my-mcp-id', name: 'My MCP', status: 'loaded' },
         ]}
+        {...props}
       />
     </SWRConfig>
   );
+  return { openFileSelector, onToggleMcpServer };
 };
 
 const openMenu = async (): Promise<void> => {
@@ -93,143 +94,99 @@ const openMenu = async (): Promise<void> => {
 
 beforeEach(() => {
   mocks.listAvailableSkills.mockResolvedValue(skillIndex);
-  mocks.packageList.mockResolvedValue(packageRows);
+  mocks.packageList.mockResolvedValue([{ manifest: { id: PACKAGE, name: 'Context Mode' }, state: 'installed' }]);
   mocks.listServers.mockResolvedValue(servers);
-  mocks.emit.mockClear();
-  const readDocument = vi.fn(async () => ({
-    ok: true,
-    data: { name: 'ctx-skill', description: 'Package skill', packageId: 'context-mode', content: SKILL_DOC },
-  }));
-  (window as unknown as { electronAPI: unknown }).electronAPI = { skillDocuments: { read: readDocument } };
+  mocks.packageConnections.mockResolvedValue({ ok: true, data: pluginConnections });
+  mocks.setPackageEnabled.mockResolvedValue({ ok: true, data: { enabled: [], stayedOff: [] } });
+  (window as unknown as { electronAPI: unknown }).electronAPI = {
+    packageConnections: { list: mocks.packageConnections, setPackageEnabled: mocks.setPackageEnabled },
+  };
 });
 
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  delete (window as unknown as { electronAPI?: unknown }).electronAPI;
 });
 
-describe('FileAttachButton menu placement and interaction', () => {
-  it('opens upward on click and stays closed on hover', async () => {
+describe('FileAttachButton menu placement and interaction (2026-10 design)', () => {
+  it('opens upward only on click and provides files, slash, Plugin and Connectors', async () => {
     expect(ATTACH_MENU_TRIGGER).toMatchObject({
       position: 'tl',
       trigger: 'click',
       clickToClose: true,
       autoFitPosition: true,
     });
-    renderButton();
-    expect(screen.queryByTestId('attach-menu')).toBeNull();
+    const { openFileSelector } = renderButton();
     fireEvent.mouseEnter(screen.getByTestId('tomnyagentic-attach-folder-btn'));
     expect(screen.queryByTestId('attach-menu')).toBeNull();
     await openMenu();
-    expect(screen.getByTestId('attach-category-mcp').textContent).toContain('· 2');
-    expect(screen.getByTestId('attach-category-skills').textContent).toContain('· 2');
-    expect(screen.queryByTestId('attach-menu-panel')).toBeNull();
-  });
-
-  it('opens the MCP column beside the main menu and switches it without hiding the main menu', async () => {
-    renderButton();
-    await openMenu();
-    fireEvent.click(screen.getByTestId('attach-category-mcp'));
-    const panel = await screen.findByTestId('attach-menu-panel');
-    expect(panel.getAttribute('data-category')).toBe('mcp');
-    expect(screen.getByTestId('attach-open-mcp-settings')).toBeTruthy();
-    expect(screen.getByTestId('attach-category-skills')).toBeTruthy();
-
-    fireEvent.click(screen.getByTestId('attach-category-skills'));
-    expect(screen.getByTestId('attach-menu-panel').getAttribute('data-category')).toBe('skills');
-    expect(screen.getByTestId('attach-category-mcp')).toBeTruthy();
-    expect(screen.getByTestId('attach-category-skills')).toBeTruthy();
-  });
-
-  it('groups package items under the package and keeps standalone items as flat rows outside any group', async () => {
-    renderButton();
-    await openMenu();
-    fireEvent.click(screen.getByTestId('attach-category-mcp'));
-    const group = await screen.findByTestId('attach-menu-group-context-mode');
-    expect(within(group).getByText('Context Mode')).toBeTruthy();
-    expect(group.textContent).toMatch(/1 plugin\s+·\s+1 skill/);
-    expect(within(group).getByTestId('attach-mcp-pkgconn:context-mode:main')).toBeTruthy();
-
-    // Standalone MCP stays flat: not inside any package group, and not renamed or hidden.
-    const standalone = screen.getByTestId('attach-mcp-my-mcp-id');
-    expect(standalone.closest('[data-testid^="attach-menu-group-"]')).toBeNull();
-    expect(standalone.textContent).toContain('My MCP');
-
-    fireEvent.click(screen.getByTestId('attach-category-skills'));
-    const skillGroup = await screen.findByTestId('attach-menu-group-context-mode');
-    expect(within(skillGroup).getByTestId('attach-skill-ctx-skill')).toBeTruthy();
-    expect(screen.getByTestId('attach-skill-my-skill').closest('[data-testid^="attach-menu-group-"]')).toBeNull();
-  });
-
-  it('collapses and expands a package group', async () => {
-    renderButton();
-    await openMenu();
-    fireEvent.click(screen.getByTestId('attach-category-skills'));
-    const toggle = await screen.findByTestId('attach-menu-group-toggle-context-mode');
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByTestId('attach-skill-ctx-skill')).toBeTruthy();
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByTestId('attach-skill-ctx-skill')).toBeNull();
-    fireEvent.click(toggle);
-    expect(screen.getByTestId('attach-skill-ctx-skill')).toBeTruthy();
-  });
-
-  it('opens the read-only viewer from the Xem action without filling the sendbox', async () => {
-    renderButton();
-    await openMenu();
-    fireEvent.click(screen.getByTestId('attach-category-skills'));
-    const view = await screen.findByTestId('attach-skill-view-ctx-skill');
-    await act(async () => {
-      fireEvent.click(view);
-    });
-    expect(mocks.emit).not.toHaveBeenCalled();
-    const bridge = (window as unknown as { electronAPI: { skillDocuments: { read: ReturnType<typeof vi.fn> } } })
-      .electronAPI.skillDocuments.read;
-    expect(bridge).toHaveBeenCalledWith({ name: 'ctx-skill', packageId: 'context-mode' });
-    const modal = await screen.findByTestId('skill-document-modal');
-    expect(modal.textContent).toContain('Package: Context Mode');
-    await waitFor(() => expect(screen.getByTestId('markdown-body').textContent).toContain('# Package body'));
-    expect(screen.getByTestId('markdown-body').textContent).not.toContain('description: Package skill');
-  });
-
-  it('shows the Auto switch when a toggle is given and hides the manual lists while auto is on', async () => {
-    const onToggleAutoSelect = vi.fn();
-    const tree = (autoSelect: boolean) => (
-      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <FileAttachButton
-          openFileSelector={vi.fn()}
-          loadedSkills={['ctx-skill', 'my-skill']}
-          loadedMcpStatuses={[{ id: 'my-mcp-id', name: 'My MCP', status: 'loaded' }]}
-          autoSelect={autoSelect}
-          onToggleAutoSelect={onToggleAutoSelect}
-        />
-      </SWRConfig>
-    );
-    const { rerender } = render(tree(false));
-    await openMenu();
-    fireEvent.click(screen.getByTestId('attach-auto-select'));
-    expect(onToggleAutoSelect).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('attach-category-mcp')).toBeTruthy();
-
-    rerender(tree(true));
-    expect(screen.getByTestId('attach-auto-hint').textContent).toContain('Laya will pick');
-    expect(screen.queryByTestId('attach-category-mcp')).toBeNull();
+    expect(screen.getByTestId('attach-add-files')).toBeTruthy();
+    expect(screen.getByTestId('attach-slash-commands')).toBeTruthy();
+    expect(screen.getByTestId('attach-category-plugins')).toBeTruthy();
+    expect(screen.getByTestId('attach-category-connectors')).toBeTruthy();
     expect(screen.queryByTestId('attach-category-skills')).toBeNull();
+    expect(screen.queryByTestId('attach-category-hooks')).toBeNull();
+    expect(screen.queryByTestId('attach-add-folder')).toBeNull();
+    expect(openFileSelector).not.toHaveBeenCalled();
   });
 
-
-  it('still fills the sendbox when the skill row body is clicked', async () => {
+  it('keeps a package skill, hook and MCP connector inside one plugin, not separate root menus', async () => {
     renderButton();
     await openMenu();
-    fireEvent.click(screen.getByTestId('attach-category-skills'));
-    fireEvent.click(await screen.findByText('my-skill'));
-    expect(mocks.emit).toHaveBeenCalledWith('sendbox.fill', '/my-skill ');
+    fireEvent.click(screen.getByTestId('attach-category-plugins'));
+    const group = await screen.findByTestId('attach-plugin-context-mode-toggle');
+    fireEvent.click(group);
+    expect(screen.getByTestId('attach-plugin-skill-ctx-skill')).toBeTruthy();
+    expect(screen.getByTestId('attach-plugin-hook-hook:after')).toBeTruthy();
+    expect(screen.getByTestId('attach-plugin-connector-mcp:main')).toBeTruthy();
+    expect(screen.queryByTestId('attach-plugin-skill-my-skill')).toBeNull();
+  });
+
+  it('lists standalone connectors in their separate column', async () => {
+    renderButton();
+    await openMenu();
+    fireEvent.click(screen.getByTestId('attach-category-connectors'));
+    expect(await screen.findByTestId('attach-connector-my-mcp-id')).toBeTruthy();
+    expect(screen.queryByTestId('attach-connector-pkgconn:context-mode:main')).toBeNull();
+  });
+
+  it('inserts the slash prefix and opens the file selector only on its explicit row', async () => {
+    const { openFileSelector } = renderButton();
+    await openMenu();
+    fireEvent.click(screen.getByTestId('attach-slash-commands'));
+    expect(mocks.emit).toHaveBeenCalledWith('sendbox.fill', '/');
+    expect(openFileSelector).not.toHaveBeenCalled();
+    await openMenu();
+    fireEvent.click(screen.getByTestId('attach-add-files'));
+    expect(openFileSelector).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps plugin groups hidden while Auto is selected', async () => {
+    renderButton({ autoSelect: true, onToggleAutoSelect: vi.fn() });
+    await openMenu();
+    expect(screen.queryByTestId('attach-category-plugins')).toBeNull();
+    expect(screen.queryByTestId('attach-category-connectors')).toBeNull();
+    expect(screen.getByTestId('attach-auto-select')).toBeTruthy();
+  });
+
+  it('switches a plugin through the package-level switch', async () => {
+    renderButton();
+    await openMenu();
+    fireEvent.click(screen.getByTestId('attach-category-plugins'));
+    await screen.findByTestId('attach-plugin-switch-context-mode');
+    fireEvent.click(screen.getByTestId('attach-plugin-switch-context-mode'));
+    await waitFor(() =>
+      expect(mocks.setPackageEnabled).toHaveBeenCalledWith({
+        packageId: PACKAGE,
+        enabled: false,
+      })
+    );
   });
 });
 
 describe('FileAttachButton model helpers', () => {
-  it('reads the owning package from connection ids and from extension provenance only', () => {
+  it('reads owning package from connection ids and extension provenance only', () => {
     expect(packageIdOfMcp({ id: 'pkgconn:context-mode:main', name: 'x', status: 'loaded' })).toBe('context-mode');
     expect(
       packageIdOfMcp({ id: 'legacy', name: 'Legacy', status: 'loaded' }, [

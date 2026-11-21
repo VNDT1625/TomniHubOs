@@ -6,7 +6,13 @@
  * This module does not grant capabilities: callers must resolve and authorize
  * each tool invocation through the existing governed tool boundary.
  */
+import * as nodePath from 'node:path';
 import type { IResourceCoordinator } from '@process/resource/resourceCoordinator';
+import {
+  validateWorkflowLayaDecision,
+  type WorkflowLayaDecision,
+  type WorkflowLayaDecisionOutput,
+} from './workflow/workflowLayaDecision';
 import type { LeaseOwner, TaskKind } from '@process/resource/leaseTypes';
 import { evaluateWorkflowExpression, validateWorkflowExpression, type WorkflowExpression } from './workflowCondition';
 import {
@@ -37,12 +43,23 @@ export type WorkflowOutputBinding = Readonly<{
   decode?: 'mcpText' | 'mcpJson';
 }>;
 
+/** A strictly read-only map operation driven by an earlier verified tomny_glob result. */
+export type WorkflowFileFanout = Readonly<{
+  stepId: string;
+  source: 'files';
+  inputKey?: 'filePath';
+  /** Fail closed rather than silently skipping excess files. */
+  maxItems?: number;
+}>;
+
 export type WorkflowToolStep = Readonly<{
   id: string;
   tool: string;
   input: Readonly<Record<string, unknown>>;
   /** Map top-level input fields to bounded scalar values from prerequisite tool results. */
-  inputFrom?: Readonly<Record<string, WorkflowOutputBinding>>;
+    inputFrom?: Readonly<Record<string, WorkflowOutputBinding>>;
+  /** Expands verified glob paths into individually authorized read calls, without an Agent turn. */
+  foreach?: WorkflowFileFanout;
   dependsOn?: readonly string[];
   /** All conditions must hold after dependencies terminate. */
   when?: readonly WorkflowCondition[];
@@ -50,6 +67,11 @@ export type WorkflowToolStep = Readonly<{
   whenExpr?: WorkflowExpression;
   /** Agent-authored JS predicate in a short-lived isolated worker; never runs in Main. */
   whenScript?: WorkflowCustomCondition;
+  /** Trusted host-only decision step; never dispatched to an IDE tool. */
+  type?: 'decision';
+  decision?: WorkflowLayaDecision;
+  /** Optional Agent-authored one-time progress notice when this step settles. */
+  notify?: Readonly<{ message: string; on?: 'succeeded' | 'settled' }>;
 }>;
 
 export type WorkflowToolResult = Readonly<{
@@ -87,6 +109,12 @@ export type WorkflowAdmission = (
 
 export type WorkflowExecutionOptions = Readonly<{
   invoke: WorkflowToolExecutor;
+  /** Host-controlled choice inference. A decision node must never call an arbitrary child MCP tool. */
+  decide?: (
+    step: WorkflowToolStep,
+    prior: ReadonlyMap<string, WorkflowToolResult>,
+    signal: AbortSignal
+  ) => Promise<WorkflowLayaDecisionOutput>;
   admit: WorkflowAdmission;
   /** Independent, Main-controlled resource gate for custom condition workers. */
   admitCondition?: WorkflowAdmission;
@@ -94,6 +122,8 @@ export type WorkflowExecutionOptions = Readonly<{
   now?: () => number;
   /** A nonblocking, host-owned event hook. Never starts another model turn. */
   onStepSettled?: (result: WorkflowToolResult) => void;
+  onStepQueued?: (step: WorkflowToolStep) => void;
+  onStepRunning?: (step: WorkflowToolStep) => void;
 }>;
 
 const MAX_STEPS = 64;
@@ -103,6 +133,10 @@ const MAX_DEPENDENCIES = 64;
 const MAX_CONDITIONS = 16;
 const MAX_OUTPUT_CHARS = 2_000_000;
 const MAX_ERROR_CHARS = 2_000;
+const MAX_FANOUT_FILES = 32;
+const MAX_FANOUT_CONCURRENT = 4;
+const MAX_FANOUT_FILE_BYTES = 48_000;
+const DEFAULT_FANOUT_FILE_BYTES = 24_000;
 const SAFE_ID = /^[A-Za-z][A-Za-z0-9_:-]*$/u;
 const hasOwn = (value: Record<string, unknown>, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(value, key);
@@ -123,6 +157,33 @@ const validateWorkflow = (steps: readonly WorkflowToolStep[]): void => {
     if ((step.dependsOn?.length ?? 0) > MAX_DEPENDENCIES || (step.when?.length ?? 0) > MAX_CONDITIONS) {
       throw new Error('WORKFLOW_DEPENDENCIES_EXCEEDED');
     }
+        if (step.foreach) {
+      const fanout = step.foreach;
+      if (step.type || step.tool !== 'tomny_read' || fanout.source !== 'files' ||
+          (fanout.inputKey !== undefined && fanout.inputKey !== 'filePath') ||
+          step.inputFrom || step.whenScript || hasOwn(step.input as Record<string, unknown>, 'filePath') ||
+          !step.dependsOn?.includes(fanout.stepId) ||
+          (fanout.maxItems !== undefined && (!Number.isInteger(fanout.maxItems) || fanout.maxItems < 1 || fanout.maxItems > MAX_FANOUT_FILES)) ||
+          (step.input.maxBytes !== undefined &&
+            (!Number.isInteger(step.input.maxBytes) || (step.input.maxBytes as number) < 1 ||
+             (step.input.maxBytes as number) > MAX_FANOUT_FILE_BYTES))) {
+        throw new Error('WORKFLOW_FANOUT_INVALID');
+      }
+    }
+    if (step.type === 'decision') {
+      if (
+        step.tool !== 'laya_decision' ||
+        !step.decision ||
+        Object.keys(step.input).length > 0 ||
+        step.inputFrom ||
+        step.whenScript
+      ) {
+        throw new Error('WORKFLOW_LAYA_STEP_INVALID');
+      }
+      validateWorkflowLayaDecision(step.decision, step.dependsOn ?? []);
+    } else if (step.decision || step.tool === 'laya_decision') {
+      throw new Error('WORKFLOW_LAYA_STEP_TYPE_REQUIRED');
+    }
     ids.add(step.id);
   }
   const visiting = new Set<string>();
@@ -136,8 +197,11 @@ const validateWorkflow = (steps: readonly WorkflowToolStep[]): void => {
     const dependencies = step.dependsOn ?? [];
     if (new Set(dependencies).size !== dependencies.length) throw new Error('WORKFLOW_DUPLICATE_DEPENDENCY');
     for (const dependency of dependencies) {
-      if (!byId.has(dependency)) throw new Error('WORKFLOW_DEPENDENCY_NOT_FOUND');
+            if (!byId.has(dependency)) throw new Error('WORKFLOW_DEPENDENCY_NOT_FOUND');
       walk(dependency);
+    }
+        if (step.foreach && byId.get(step.foreach.stepId)?.tool !== 'tomny_glob') {
+      throw new Error('WORKFLOW_FANOUT_REQUIRES_GLOB');
     }
     for (const condition of step.when ?? []) {
       if (!dependencies.includes(condition.stepId)) throw new Error('WORKFLOW_CONDITION_NOT_DEPENDENCY');
@@ -164,9 +228,11 @@ const validateWorkflow = (steps: readonly WorkflowToolStep[]): void => {
       if (binding.decode && !['mcpText', 'mcpJson'].includes(binding.decode)) {
         throw new Error('WORKFLOW_BINDING_DECODER_INVALID');
       }
-      if (binding.select && binding.decode) throw new Error('WORKFLOW_BINDING_MODE_INVALID');
+                  if (binding.select && binding.decode) {
+        throw new Error(`WORKFLOW_BINDING_MODE_INVALID: inputFrom.${key} select=singleFile cannot be combined with decode; remove decode.`);
+      }
       if ((binding.select === 'singleFile') === (binding.path !== undefined)) {
-        throw new Error('WORKFLOW_BINDING_MODE_INVALID');
+        throw new Error(`WORKFLOW_BINDING_MODE_INVALID: inputFrom.${key} must specify EITHER select=singleFile OR path (not both or neither).`);
       }
       if (
         binding.path &&
@@ -233,15 +299,91 @@ const safeFileMatches = (tool: string, output: unknown): string[] | undefined =>
       (file) =>
         !file ||
         file !== file.trim() ||
+                                // Core glob returns relative paths; the IDE MCP also returns Windows absolute paths.
+        // Path authorization remains mandatory on each read, including fan-out children.
         file.startsWith('/') ||
         file.startsWith('\\') ||
-        /^[A-Za-z]:/u.test(file) ||
-        file.split(/[\\/]/u).some((part) => part === '..' || part === '.' || !part) ||
+        (/^[A-Za-z]:/u.test(file) && !/^[A-Za-z]:[\\/]/u.test(file)) ||
+        file.replace(/^[A-Za-z]:[\\/]/u, '').split(/[\\/]/u)
+          .some((part) => part === '..' || part === '.' || !part) ||
         Array.from(file).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
     )
   )
     return undefined;
   return matches;
+};
+
+class WorkflowFanoutFailure extends Error {
+  constructor(message: string, public readonly partialOutput: unknown) { super(message); }
+}
+
+/**
+ * The IDE tomny_glob reports paths relative to its own `dir`. Anchor them to
+ * that absolute directory so each follow-up read is authorized against a real
+ * path. Matches were already vetted by safeFileMatches (no `..`, no control
+ * characters); path authorization still runs again for every read.
+ */
+const anchorGlobMatches = (origin: WorkflowToolStep | undefined, matches: readonly string[]): string[] => {
+  const dir = origin?.input.dir;
+  if (typeof dir !== 'string' || !nodePath.isAbsolute(dir)) return [...matches];
+  return matches.map((file) => (nodePath.isAbsolute(file) ? file : nodePath.join(dir, file)));
+};
+
+/** Per-file leases AND per-file tool authorization happen before every read. The
+ * fan-out never turns a glob result into an unchecked filesystem read. */
+const executeFileFanout = async (
+  step: WorkflowToolStep,
+  prior: ReadonlyMap<string, WorkflowToolResult>,
+  options: WorkflowExecutionOptions,
+  originStep?: WorkflowToolStep
+): Promise<unknown> => {
+  const origin = prior.get(step.foreach!.stepId);
+  const rawMatches = origin?.status === 'succeeded' ? safeFileMatches(origin.tool, origin.output) : undefined;
+  if (!rawMatches) throw new Error('WORKFLOW_FANOUT_SOURCE_UNAVAILABLE');
+  const matches = anchorGlobMatches(originStep, rawMatches);
+  const limit = step.foreach!.maxItems ?? MAX_FANOUT_FILES;
+  if (matches.length > limit) throw new Error(`WORKFLOW_FANOUT_LIMIT_EXCEEDED: ${matches.length} > ${limit}`);
+  const maxBytes = (step.input.maxBytes as number | undefined) ?? DEFAULT_FANOUT_FILE_BYTES;
+  const files: Array<{ filePath: string; status: 'succeeded' | 'failed' | 'cancelled' | 'truncated'; output?: unknown; error?: string }> = new Array(matches.length);
+  let cursor = 0;
+  const worker = async (): Promise<void> => {
+    while (cursor < matches.length && !options.signal.aborted) {
+      const index = cursor++;
+      const filePath = matches[index]!;
+      const child: WorkflowToolStep = {
+        id: `${step.id}_file_${index + 1}`, tool: 'tomny_read',
+        input: { ...step.input, maxBytes, filePath },
+      };
+      let release: (() => void) | undefined;
+      try {
+        const lease = await options.admit(child, options.signal);
+        release = lease.release;
+        if (options.signal.aborted) throw new Error('WORKFLOW_CANCELLED');
+        const output = boundedOutput(await options.invoke(child, { signal: options.signal, results: prior }));
+        const truncated = Array.isArray(output) && output.some((item) =>
+          item && typeof item === 'object' && typeof item.text === 'string' && item.text.includes('...[truncated]'));
+        files[index] = { filePath, status: truncated ? 'truncated' : 'succeeded', output };
+      } catch (error) {
+        files[index] = {
+          filePath, status: options.signal.aborted ? 'cancelled' : 'failed',
+          error: (error instanceof Error ? error.message : String(error)).slice(0, MAX_ERROR_CHARS),
+        };
+      } finally {
+        release?.();
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(MAX_FANOUT_CONCURRENT, matches.length) }, () => worker()));
+  for (let index = 0; index < matches.length; index++) {
+    files[index] ??= { filePath: matches[index]!, status: 'cancelled', error: 'WORKFLOW_CANCELLED' };
+  }
+  const completed = files.filter((file) => file.status === 'succeeded').length;
+  const output = boundedOutput({ total: matches.length, completed,
+    failed: files.length - completed, files });
+  if (completed !== matches.length) {
+    throw new WorkflowFanoutFailure('WORKFLOW_FANOUT_INCOMPLETE', output);
+  }
+  return output;
 };
 
 const matchesCondition = (condition: WorkflowCondition, result: WorkflowToolResult): boolean => {
@@ -283,6 +425,11 @@ export const executeToolWorkflow = async (
       for (const step of steps) {
         if (scheduled.has(step.id) || !(step.dependsOn ?? []).every((id) => results.has(id))) continue;
         scheduled.add(step.id);
+        try {
+          options.onStepQueued?.(step);
+        } catch {
+          /* Monitoring must not block scheduling. */
+        }
         const prior = new Map(results);
         const run = async (): Promise<WorkflowToolResult> => {
           const base = { id: step.id, tool: step.tool };
@@ -320,8 +467,16 @@ export const executeToolWorkflow = async (
               const previous = prior.get(binding.stepId);
               if (binding.select === 'singleFile') {
                 const matches = previous && safeFileMatches(previous.tool, previous.output);
-                if (!matches || matches.length !== 1) throw new Error('WORKFLOW_UNIQUE_FILE_UNAVAILABLE');
-                resolvedInput[key] = matches[0];
+                                if (!matches) {
+                  throw new Error(`WORKFLOW_UNIQUE_FILE_UNAVAILABLE: inputFrom.${key} expected a verified tomny_glob text result from step ${binding.stepId}.`);
+                }
+                if (matches.length !== 1) {
+                  throw new Error(`WORKFLOW_UNIQUE_FILE_UNAVAILABLE: inputFrom.${key} needs exactly 1 file from ${binding.stepId}, received ${matches.length}. For multiple files use tomny_read foreach.`);
+                }
+                resolvedInput[key] = anchorGlobMatches(
+                  steps.find((candidate) => candidate.id === binding.stepId),
+                  matches
+                )[0];
               } else {
                 let source = previous?.output;
                 if (binding.decode) {
@@ -348,12 +503,47 @@ export const executeToolWorkflow = async (
                 resolvedInput[key] = selected.value;
               }
             }
-            const readyStep: WorkflowToolStep = { ...step, input: resolvedInput };
+                        const readyStep: WorkflowToolStep = { ...step, input: resolvedInput };
+            if (step.foreach) {
+                            const began = now();
+              try { options.onStepRunning?.(step); } catch {
+                // Monitoring must not change whether an authorized fan-out can execute.
+              }
+              const output = await executeFileFanout(
+                readyStep,
+                prior,
+                options,
+                steps.find((candidate) => candidate.id === step.foreach!.stepId)
+              );
+              return { ...base, status: 'succeeded', output, queuedMs: 0, durationMs: now() - began };
+            }
             const admitted = await options.admit(readyStep, options.signal);
             release = admitted.release;
             if (options.signal.aborted) return { ...base, status: 'cancelled' };
             const began = now();
-            const output = boundedOutput(await options.invoke(readyStep, { signal: options.signal, results: prior }));
+            try {
+              options.onStepRunning?.(step);
+            } catch {
+              /* Monitoring must not block execution. */
+            }
+            const output = boundedOutput(
+              step.type === 'decision'
+                ? await (async () => {
+                    if (!options.decide) throw new Error('WORKFLOW_LAYA_UNAVAILABLE');
+                    return options.decide(readyStep, prior, options.signal);
+                  })()
+                : await options.invoke(readyStep, { signal: options.signal, results: prior })
+            );
+            if (step.type === 'decision' && (output as WorkflowLayaDecisionOutput).needsAgent) {
+              return {
+                ...base,
+                status: 'failed',
+                output,
+                error: 'WORKFLOW_DECISION_NEEDS_AGENT',
+                queuedMs: admitted.waitMs ?? began - queuedAt,
+                durationMs: now() - began,
+              };
+            }
             const matchingFiles = safeFileMatches(step.tool, output);
             return {
               ...base,
@@ -367,7 +557,8 @@ export const executeToolWorkflow = async (
             return {
               ...base,
               status: options.signal.aborted ? 'cancelled' : 'failed',
-              error: (error instanceof Error ? error.message : String(error)).slice(0, MAX_ERROR_CHARS),
+                            error: (error instanceof Error ? error.message : String(error)).slice(0, MAX_ERROR_CHARS),
+              ...(error instanceof WorkflowFanoutFailure ? { output: error.partialOutput } : {}),
             };
           } finally {
             release?.();

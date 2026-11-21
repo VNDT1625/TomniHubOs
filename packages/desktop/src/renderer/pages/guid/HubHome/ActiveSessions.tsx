@@ -17,7 +17,7 @@ const STATUS_TEXT_KEY: Record<LiveSessionDisplay, string> = {
 
 const AppIcon: React.FC<{ icon: string }> = ({ icon }) => {
   const props = { theme: 'outline' as const, size: 14, fill: 'currentColor' };
-  if (icon === 'chat') return <MessageOne {...props} />;
+  if (icon === 'chat' || icon === 'telegram') return <MessageOne {...props} />;
   if (icon === 'browser') return <Compass {...props} />;
   if (icon === 'terminal') return <Terminal {...props} />;
   return <AllApplication {...props} />;

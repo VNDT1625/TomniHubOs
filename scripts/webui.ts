@@ -62,6 +62,11 @@ const LOCAL_PACKAGE_ARTIFACTS = new Map(
   })
 );
 const USE_LOCAL_DEVELOPMENT_STORE_ARTIFACTS = process.env.TOMNI_STORE_LOCAL_ARTIFACTS === '1';
+if (USE_LOCAL_DEVELOPMENT_STORE_ARTIFACTS) {
+  const filename = 'com.tomni.connector.blender-0.1.0.dev.tomny';
+  const artifact = path.join(repoRoot, 'store-artifacts', filename);
+  if (fs.existsSync(artifact)) LOCAL_PACKAGE_ARTIFACTS.set(filename, artifact);
+}
 
 const args = process.argv.slice(2);
 const has = (name: string): boolean => args.includes(name);

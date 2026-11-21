@@ -20,11 +20,17 @@ import { VoiceSetupError, type VoiceAudio, type VoiceTranscriber } from './voice
  * `scripts/setup-local-whisper.py` is the one step that downloads, and the user runs it.
  */
 
-export type LocalWhisperSize = 'tiny' | 'base' | 'small' | 'medium';
+export type LocalWhisperSize = 'tiny' | 'base' | 'small' | 'medium' | 'pho-medium';
+
+/** PhoWhisper is Vietnamese-optimized; standard multilingual Whisper can detect English or Vietnamese. */
+export const localWhisperLanguageFor = (size: LocalWhisperSize): string | undefined =>
+  size === 'pho-medium' ? 'vi' : undefined;
 
 export type LocalWhisperOptions = Readonly<{
   modelDir: string;
   scriptPath: string;
+  /** Replaces the default `<modelDir> <language>` arguments, for sidecars that load several models. */
+  scriptArgs?: readonly string[];
   pythonPath?: string;
   /** Spoken language as a Whisper code, for example `vi`. Unset lets the model detect it. */
   language?: string;
@@ -41,16 +47,21 @@ export type LocalWhisperOptions = Readonly<{
 type Pending = { resolve: (text: string) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 
 const SETUP_HINT =
-  'Chưa cài Whisper cục bộ. Chạy một lần: python scripts/setup-local-whisper.py (tải khoảng 145 MB), rồi gửi lại tin nhắn thoại.';
+  'Chưa cài model STT cục bộ. Chạy python scripts/setup-local-whisper.py --size pho-medium (PhoWhisper medium), rồi gửi lại tin nhắn thoại.';
 
 /** Folders where a model of this size may be, in order of preference. */
 export const localWhisperModelDirs = (size: LocalWhisperSize, userDataDir?: string): string[] => {
   const fromEnv = process.env.TOMNY_WHISPER_MODEL_DIR?.trim();
-  return [
+  // The explicit setup script installs to %APPDATA%/Tomny, while dev builds
+  // intentionally isolate userData under Tomny-Dev / Tomny-Dev-2.
+  // Probe the shared installer destination as a read-only fallback.
+  const sharedInstall = process.env.APPDATA?.trim();
+  return [...new Set([
     ...(fromEnv ? [fromEnv] : []),
     ...(userDataDir ? [path.join(userDataDir, 'models', `whisper-${size}`)] : []),
+    ...(sharedInstall ? [path.join(sharedInstall, 'Tomny', 'models', `whisper-${size}`)] : []),
     path.resolve(process.cwd(), 'resources', 'models', `whisper-${size}`),
-  ];
+  ])];
 };
 
 export const findLocalWhisperModel = (size: LocalWhisperSize, userDataDir?: string): string | undefined =>
@@ -93,7 +104,7 @@ export class LocalWhisperSidecar {
     const ready = new Promise<void>((resolve, reject) => {
       const child = spawn(
         this.options.pythonPath ?? 'python',
-        [this.options.scriptPath, this.options.modelDir, this.options.language ?? ''],
+        [this.options.scriptPath, ...(this.options.scriptArgs ?? [this.options.modelDir, this.options.language ?? ''])],
         { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PYTHONUNBUFFERED: '1' } }
       );
       this.child = child;
@@ -192,7 +203,7 @@ export class LocalWhisperSidecar {
   }
 
   /** One request at a time: the model is not shared between threads, and a queue keeps memory flat. */
-  public transcribe(audio: VoiceAudio, signal?: AbortSignal): Promise<string> {
+  public transcribe(audio: VoiceAudio, signal?: AbortSignal, hints?: { prompt?: string }): Promise<string> {
     const run = async (): Promise<string> => {
       if (signal?.aborted) throw new Error('WHISPER_ABORTED');
       if (this.idleTimer) clearTimeout(this.idleTimer);
@@ -235,7 +246,7 @@ export class LocalWhisperSidecar {
             timer,
           });
           child.stdin.write(
-            `${JSON.stringify({ id, action: 'transcribe', path: file, language: this.options.language ?? null, prompt: this.options.initialPrompt ?? null })}\n`
+            `${JSON.stringify({ id, action: 'transcribe', path: file, language: this.options.language ?? null, prompt: hints?.prompt ?? this.options.initialPrompt ?? null })}\n`
           );
         });
       } finally {
@@ -254,6 +265,6 @@ export const createLocalWhisperTranscriber = (
   options: LocalWhisperOptions
 ): VoiceTranscriber & { stop: () => void } => {
   const sidecar = new LocalWhisperSidecar(options);
-  const transcribe: VoiceTranscriber = (audio, signal) => sidecar.transcribe(audio, signal);
+  const transcribe: VoiceTranscriber = (audio, signal, hints) => sidecar.transcribe(audio, signal, hints);
   return Object.assign(transcribe, { stop: () => sidecar.stop() });
 };

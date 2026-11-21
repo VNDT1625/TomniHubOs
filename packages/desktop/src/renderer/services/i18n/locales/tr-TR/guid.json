@@ -361,7 +361,10 @@
       "reinstall": "Yeniden yükle",
       "updateAvailable": "Güncelleme mevcut",
       "incompatible": "Uyumlu değil",
-      "quarantined": "Güvenlik denetimi başarısız",
+      "needsDownload": "İndirme gerekli",
+      "redownload": "Store'dan yeniden indir",
+      
+"quarantined": "Güvenlik denetimi başarısız",
       "removeTitle": "{{name}} kaldırılsın mı?",
       "removeDescription": "İndirilen paket ve yerel dosyaları bu cihazdan silinecek.",
       "empty": "Eşleşen Store paketi yok. Kataloğu yenileyin veya aramanızı değiştirin.",
@@ -651,13 +654,143 @@
           }
         },
 
-        "connections": {
+        "connectors": {
+          "title": "Bağlayıcı kurulumu",
+          "intro": "{{name}} uygulamasını bağlamak için bu adımları izleyin. Otomatik, adım adım kurulum için Bağlan’a basın veya adımları kendiniz yapın.",
+          "unavailable": "Bağlayıcı kurulumu burada kullanılamıyor.",
+          "failed": "Kurulum durumu okunamadı ({{code}}).",
+          "recheck": "Yeniden kontrol et",
+          "command": "Çalıştırılacak komut",
+          "fixedSettings": "Sabit ayarlar (gizli değil)",
+          "localPort": "Yerel bağlantı noktası (yalnızca bu bilgisayar)",
+          "riskTitle": "Bu bağlayıcı sizin adınıza kod çalıştırabilir",
+          "riskBody": "Betikler, dosyalarınız ve izinlerinizle Blender içinde çalışır. Önce çalışmanızı kaydedin ve projenin bir kopyasını kullanmayı düşünün. Blender projesi sanal makine veya hassas veri içermeyen bir bilgisayar önerir.",
+          "appCandidates": "{{count}} kurulum bulundu. Yukarıdaki uygulama denetimleriyle birini bağlayın.",
+          "step": {
+            "detectApp": "Blender’ı bul",
+            "checkRunner": "uv çalıştırıcısını kontrol et",
+            "installAddon": "Blender’a eklentiyi kur",
+            "startServer": "Eklenti sunucusunu başlat",
+            "verify": "Bağlantıyı doğrula",
+            "keys": "İsteğe bağlı anahtarlar"
+          },
+          "state": {
+            "done": "Tamam",
+            "todo": "Yapılacak",
+            "blocked": "Engellendi",
+            "unknown": "Kontrol edilmedi"
+          },
+          "hint": {
+            "appFoundLinkNeeded": "Blender bulundu. Çalıştırılabilir dosyasını uygulama denetimlerinde bağlayın.",
+            "appNotFound": "Blender bulunamadı. Kurun veya çalıştırılabilir dosyasını seçin.",
+            "runnerMissing": "uvx bulunamadı. uv’yi resmi sayfasından kurun; Tomny sizin yerinize kurmaz.",
+            "addonVerifiedInstallNeeded": "Eklenti dosyası imzalı özetle eşleşiyor. Blender’da Edit > Preferences > Add-ons > Install... yolunu açın, bu dosyayı seçip etkinleştirin.",
+            "addonNotPinned": "Bu pakette henüz doğrulanmış bir eklenti dosyası yok. Başka bir yerden eklenti kurmayın.",
+            "addonMissing": "Eklenti dosyası pakette yok.",
+            "addonTooLarge": "Eklenti dosyası izin verilenden büyük.",
+            "addonHashMismatch": "Eklenti dosyası imzalı özetle eşleşmiyor. Kurmayın.",
+            "portClosed": "Bu bağlantı noktası yanıt vermiyor. Bağlan’a basın veya Blender’da N tuşuna basıp MCP for Blender sekmesini açın ve Start’a basın.",
+            "connectionOff": "Önce bağlantıyı açın.",
+            "identityUnchecked": "Bağlantı noktası yanıt veriyor ancak Tomny bunun eklenti olduğunu henüz doğrulamadı.",
+            "optional": "Yalnızca varlık veya yapay zeka hizmetleri için gerekir. Atlayabilirsiniz."
+          },
+          "addon": {
+            "file": "Eklenti dosyası",
+            "install": "Bu dosyayı Blender’da seçin: Edit > Preferences > Add-ons > Install...",
+            "reveal": "Dosyayı göster"
+          },
+          "serverStart": "Bağlan’a basınca Tomny Blender’ı açar ve eklenti sunucuyu kendisi başlatır. Elle: Blender’da 3B görünümde N tuşuna basın, MCP for Blender sekmesini açın ve Start’a basın.",
+          "probe": "Bağlantı noktasını kontrol et",
+          "exposed": "Bu bağlantı noktası bir ağ adresinde de yanıt veriyor. Sunucuyu durdurun ve eklenti ayarlarını kontrol edin.",
+          "reachable": "{{port}} bağlantı noktası 127.0.0.1 üzerinde yanıt veriyor.",
+          "connect": {
+            "button": "Bağlan",
+            "checking": "Bu bilgisayar kontrol ediliyor...",
+            "starting": "Başlatılıyor...",
+            "cancel": "İptal",
+            "continue": "Devam",
+            "stop": "Durdur",
+            "close": "Kapat",
+            "error": "Bağlantı çalıştırılamadı ({{code}}).",
+            "success": "Bağlandı. Blender {{version}}, MCP for Blender olarak yanıt verdi. Sıradaki adım: aracıların kullanabilmesi için bağlantı listesinde bağlantıyı açın. Betikler her seferinde yine onayınızı ister.",
+            "dialog": {
+              "title": "{{name}} bağlantısı",
+              "intro": "Devam’a bastığınızda Tomny bu bilgisayarda aşağıdakileri tekrar sormadan yapar. İptal hiçbir şeyi değiştirmez.",
+              "blender": "{{path}} konumundaki Blender {{version}} kullanılacak.",
+              "download": "Önbellekte yoksa sabitlenmiş sunucu paketi {{package}}, uv aracılığıyla Python paket dizininden (PyPI) indirilir. Başka hiçbir şey indirilmez.",
+              "install": "Sabitlenmiş eklenti {{version}} (sha256 {{hash}}, kopyalamadan önce ve sonra doğrulanır) Blender’ın eklenti klasörüne yazılır: {{folder}}. Oradaki farklı eski bir dosya .bak kopyası olarak saklanır.",
+              "installCurrent": "Sabitlenmiş eklenti {{version}} (sha256 {{hash}}) zaten {{folder}} içinde; yeniden doğrulanır.",
+              "enable": "Eklentiyi açmak ve Blender tercihlerini kaydetmek için Blender arka planda bir kez çalıştırılır.",
+              "start": "Blender normal bir pencere olarak açılır. Eklenti yerel sunucusunu kendisi başlatır.",
+              "port": "Yerel 127.0.0.1:{{port}} bağlantı noktası açılır. Yalnızca bu bilgisayar erişebilir ama parolası yoktur: Blender açıkken bu bilgisayardaki her program kullanabilir.",
+              "portBusy": "{{port}} bağlantı noktasında zaten bir şey yanıt veriyor. Tomny ne olduğunu sorar (salt okunur) ve sabitlenmiş eklenti değilse durur.",
+              "consent": "Bundan sonra yalnızca bir aracı betik çalıştırmak veya sahneyi değiştirmek istediğinde yeniden sorulursunuz: betikler her seferinde onay ister."
+            },
+            "step": {
+              "check": "Blender’ı, bağlantı noktasını ve sabit dosyayı kontrol et",
+              "download": "Sabitlenmiş sunucu paketini getir",
+              "installAddon": "Sabitlenmiş eklentiyi kur",
+              "enableAddon": "Eklentiyi aç",
+              "startServer": "Blender’ı ve yerel sunucuyu başlat",
+              "verify": "Bağlantıyı doğrula"
+            },
+            "state": {
+              "pending": "Bekliyor",
+              "running": "Çalışıyor",
+              "done": "Bitti",
+              "skipped": "Atlandı",
+              "failed": "Başarısız"
+            },
+            "failure": {
+              "runnerMissing": "uvx bulunamadı. uv’yi resmi sayfasından kurun (Tomny kurmaz), sonra Bağlan’a yeniden basın.",
+              "blenderNotFound": "Blender bulunamadı. Blender 3.1 veya daha yenisini kurun ya da yukarıdaki uygulama denetimlerinden çalıştırılabilir dosyasını bağlayın, sonra yeniden deneyin.",
+              "blenderTooOld": "Bu Blender, eklentinin gerektirdiği 3.1 sürümünden eski. Daha yeni bir Blender kurup yeniden deneyin.",
+              "blenderRunning": "Blender açık olduğu için eklenti güvenle açılamıyor. Blender’ı kapatıp Bağlan’a yeniden basın. Elle: Blender’da Edit > Preferences > Add-ons bölümünden ‘Dosyayı göster’deki blender_mcp.py dosyasını kurun ve açın.",
+              "addonUnverified": "Bu paketteki eklenti dosyası imzalı özetle eşleşmiyor veya eksik. Başka yerden eklenti kurmayın; paketi yeniden kurun.",
+              "downloadFailed": "Sabitlenmiş sunucu paketi alınamadı. İnternet bağlantınızı ve uv’nin çalıştığını kontrol edip yeniden deneyin. Elle: bağlayıcı panelinde gösterilen komutu bir terminalde bir kez çalıştırın.",
+              "installFailed": "Eklenti Blender’a yazılamadı. Elle: Blender’da Edit > Preferences > Add-ons > Install... seçin, ‘Dosyayı göster’deki dosyayı seçin ve açın.",
+              "enableFailed": "Eklenti açılmadı. Bu Blender sürümü hiç açılmadıysa bir kez açıp ayarlarınızı seçin. Sonra Edit > Preferences > Add-ons içinde MCP for Blender’ı açın.",
+              "startFailed": "Blender başlamadı veya sunucusu zamanında yanıt vermedi. Blender’ı kendiniz açın, 3B görünümde N’ye basın, MCP for Blender sekmesini açın ve Start’a basın.",
+              "portBusy": "Bu bağlantı noktasını başka bir program kullanıyor ve sabitlenmiş eklenti değil. Onu kapatın (örneğin farklı bir eklentili başka bir Blender) ve yeniden deneyin.",
+              "portExposed": "Bağlantı noktası bir ağ adresinde de yanıt veriyor; yani yalnızca yerel değil. Blender’da sunucuyu durdurun ve devam etmeyin.",
+              "identityFailed": "Bağlantı noktasındaki program, sabitlenmiş MCP for Blender eklentisi olarak kendini tanıtmadı. Blender’da N’ye basın ve MCP for Blender sekmesinde başlatıldığını kontrol edin.",
+              "cancelled": "Durduruldu. Sonrasında hiçbir şey değiştirilmedi. Zaten açılmış bir Blender penceresi açık kalır.",
+              "unexpected": "Beklenmedik bir sorun oldu. Yeniden deneyin; tekrarlarsa bağlayıcı panelindeki elle adımları kullanın."
+            }
+          },
+          "session": {
+            "label": "Bu sohbette betiklere izin ver",
+            "hint": "Aracının Blender’da Python çalıştırmayı istemesine izin verir. Her çalıştırma yine onayınızı gerektirir, zamanlanmış görevler asla betik çalıştıramaz ve bu anahtar uygulama kapanınca kapanır.",
+            "failed": "Ayar değiştirilemedi ({{code}})."
+          }
+        },
+        
+"connections": {
 
       "autoStart": "Uygulama yeniden açıldığında otomatik başlat",
       "autoStartHint": "Kapalıysa kod çalıştıran bağlantılar yalnızca bu oturumda açık kalır ve uygulama kapanınca kapanır.",
       "activationTitle": "Yeni paketin bağlantılarını onayla",
       "activationMessage": "{{package}} paketinde kod çalıştıran {{total}} bağlantı var. Açılsın mı? Kapalı tutmak için İptal'i seçin.",
-      "chooseExecutable": "Choose executable",
+      "serviceActiveTitle": "Paket hizmetleri",
+      "serviceHideLogs": "Günlüğü gizle",
+      "serviceLogLabel": "{{name}} çıktısı",
+      "serviceLogs": "Günlük",
+      "serviceNoLogs": "Henüz çıktı yok.",
+      "serviceStart": "Başlat",
+      "serviceStartFailed": "Başlatılamadı. Nedenini görmek için günlüğü açın.",
+      "serviceState": {
+        "error": "Hatayla durdu",
+        "running": "Çalışıyor",
+        "starting": "Başlatılıyor",
+        "stopped": "Çalışmıyor"
+      },
+      "serviceStop": "Durdur",
+      "serviceStopNamed": "{{name}} durdur",
+      "serviceTurnOnFirst": "Önce açın. Başlamadan önce tam olarak neyi çalıştıracağını göreceksiniz.",
+      "serviceUnsupported": "Bu bilgisayar bunu henüz çalıştıramıyor. Docker'ın veya gereken programın kurulu olduğunu kontrol edin.",
+      
+
+"chooseExecutable": "Choose executable",
       "downloadApp": "Download page",
       "openApp": "Open app",
 
@@ -703,6 +836,30 @@
 "confirmEnable": "{{package}} paketinin \"{{title}}\" bağlantısı açılsın mı? Bu bilgisayarda kod çalıştırabilir. İzin vermeden önce aşağıdaki ayrıntıları kontrol edin."
     },
     "secrets": {
+
+      "placeholder": {
+        "title": "Bu sohbette maskelenen değerler",
+        "hint": "Değerler yalnızca uygulamanın belleğinde tutulur. Bu tabloda ad ve tür görünür, değer görünmez.",
+        "empty": "Bu sohbette henüz maskelenmiş değer yok.",
+        "colName": "Ad",
+        "colType": "Tür",
+        "colState": "Durum",
+        "colActions": "İşlemler",
+        "stateMasked": "Maskeli",
+        "stateForgotten": "Unutuldu",
+        "rename": "Yeniden adlandır",
+        "renameLabel": "Yeni ad",
+        "renameSave": "Adı kaydet",
+        "renameInvalid": "Ad yalnızca harf, rakam, boşluk ve _ . - içerebilir; en fazla 40 karakter olmalı.",
+        "forget": "Değeri unut",
+        "confirmForget": "Bu değer unutulsun mu? Sohbetten silinir ve geri getirilemez.",
+        "saveToVault": "Kasaya kaydet",
+        "saveToVaultDisabled": "Kaydetmek için önce Yerel Anahtar Kasası’nı kurun.",
+        "reveal": "Değeri göster",
+        "revealDisabled": "Değeri göstermek için Yerel Anahtar Kasası’nın ikinci parolası gerekir; henüz kurulmadı.",
+        "loadError": "Maskelenmiş değerler listesi yüklenemedi.",
+        "actionError": "Bu değer güncellenemedi. Yeniden deneyin."
+      },
       "title": "Secret keys",
       "titleSession": "Temporary secrets for this conversation",
       "titleCompany": "Company secrets",
@@ -892,7 +1049,19 @@
         "AUDIT_FAILED": "Unable to save the operation receipt"
       }
     },
+    "sync": {
+      "suggestTitle": "Eksik uygulamalar indirilsin mi?",
+      "suggestDescription": "Hesabınızdaki {{count}} uygulama bu cihazda yok.",
+      "suggestConfirm": "Seçili uygulamaları indir",
+      "suggestDecline": "Şimdi değil",
+      "extrasNotice": "Bu cihazdaki {{count}} uygulama hesap listenizde yok.",
+      "queuedOffline": "Uygulama listesi henüz eşitlenmedi. Çevrimiçi olunca yeniden denenecek.",
+      "entitlementNeeded": "{{name}} uygulamasını indirmek için satın alma hakkınızı doğrulayın.",
+      "uninstallNotice": "{{name}} kaldırılsın mı? Uygulama otomatik olarak yeniden indirilmeyecek. İstediğiniz zaman Store'dan yeniden indirebilirsiniz."
+    },
     "layout": {
+      "firstLoginTitle": "Varsayılan 5 uygulamayı yükle",
+      "firstLoginDescription": "Tomny'ye hoş geldiniz. İndirmek istediğiniz varsayılan uygulamaları seçin. Daha sonra kaldırıp yeniden yükleyebilirsiniz.",
       "startAgent": "Start a new agent",
       "statusInProgress": "Running",
       "statusTodo": "Queued",

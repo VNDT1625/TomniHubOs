@@ -125,7 +125,9 @@
     "inspectElementEnable": "Bật trình kiểm tra phần tử",
     "inspectElementDisable": "Tắt trình kiểm tra phần tử"
   },
-  "ppt": {
+    "ppt": {
+    "previousSlide": "Trang trước",
+    "nextSlide": "Trang sau",
     "loading": "Đang khởi động xem trước PPT...",
     "installing": "Đang cài đặt thành phần xem trước...",
     "startFailed": "Khởi động xem trước PPT thất bại",

@@ -10,6 +10,7 @@ import type {
   IResponseMessage,
 } from '@/common/adapter/ipcBridge';
 import type { TChatConversation } from '@/common/config/storage';
+import { connectorConsentStore } from '@process/connectors/consent';
 import { scopeAllowsTool } from './runtimeRunner';
 import type { CoreScheduleRunInput, CoreScheduleRunner, CoreScheduledTask } from './types';
 
@@ -112,10 +113,13 @@ export const createScheduledConversationRunner = (options: ScheduledConversation
       const prompt = input.target.prompt;
 
       await new Promise<void>((resolve, reject) => {
+        // This turn is unattended: connector tools that run code or delete data are refused until it ends.
+        const endAutomation = connectorConsentStore.beginAutomationConversation(conversation.id);
         let settled = false;
         const finish = (error?: Error): void => {
           if (settled) return;
           settled = true;
+          endAutomation();
           input.signal.removeEventListener('abort', abort);
           unsubscribe();
           if (error) reject(error);

@@ -71,6 +71,42 @@ function extensionShimPreloadPlugin(): Plugin {
   };
 }
 
+/** Serve only the reviewed Blender dev artifact when Electron is not using the WebUI proxy.
+ * Enabling the full web Package API here would expose mutation endpoints in a desktop-only dev session.
+ * The Store installer still verifies the archive's signed manifest and payload bytes in Electron Main.
+ */
+function devBlenderArtifactPlugin(): Plugin {
+  const filename = 'com.tomni.connector.blender-0.1.0.dev.tomny';
+  const route = `/api/packages/artifacts/${filename}`;
+  return {
+    name: 'vite-plugin-tomny-blender-dev-artifact',
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use((request, response, next) => {
+        if (request.url?.split('?')[0] !== route) return next();
+        const host = request.headers.host?.split(':')[0]?.toLowerCase();
+        if (request.method !== 'GET' || (host !== 'localhost' && host !== '127.0.0.1')) {
+          response.writeHead(403);
+          response.end();
+          return;
+        }
+        try {
+          const archive = readFileSync(resolve('store-artifacts', filename));
+          response.writeHead(200, {
+            'content-type': 'application/octet-stream',
+            'content-length': String(archive.byteLength),
+            'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
+          });
+          response.end(archive);
+        } catch {
+          response.writeHead(404);
+          response.end();
+        }
+      });
+    },
+  };
+}
+
 const packageApiModule = './src/process/extensions/package-manager/packageHttpApi';
 const packageManagerServiceModule = './src/process/extensions/package-manager/PackageManagerService';
 const remoteCatalogModule = './src/process/extensions/package-manager/remoteCatalog';
@@ -87,7 +123,11 @@ function devPackageApiPlugin(): Plugin {
       ? [
           [
             'com.tomni.pet-1.0.0.dev.tomni-package.json',
-            resolve('store-artifacts', 'com.tomni.pet-1.0.0.dev.tomni-package.json'),
+                                    resolve('store-artifacts', 'com.tomni.pet-1.0.0.dev.tomni-package.json'),
+          ] as const,
+          [
+            'com.tomni.connector.blender-0.1.0.dev.tomny',
+            resolve('store-artifacts', 'com.tomni.connector.blender-0.1.0.dev.tomny'),
           ] as const,
         ]
       : ([] as const)),
@@ -475,6 +515,9 @@ export default defineConfig(({ mode }) => {
         rollupOptions: {
           input: {
             index: resolve('packages/desktop/src/index.ts'),
+            // Utility-process entry for the on-device narration voice; resolved by
+            // LocalTtsService from the built main bundle directory.
+            localTtsWorker: resolve('packages/desktop/src/process/voice/localTtsWorker.ts'),
             // Built-in MCP server entry points (compiled by scripts/build-mcp-servers.js via esbuild,
             // not vite — esbuild bundles all deps for self-contained execution by external node processes)
           },
@@ -576,7 +619,10 @@ export default defineConfig(({ mode }) => {
         iconParkPlugin(),
 
         ...(process.env.TOMNI_RENDERER_GRAPH_EVIDENCE === '1' ? [rendererGraphEvidencePlugin()] : []),
-        ...(isDevelopment && webDevProxy ? [devPackageApiPlugin()] : []),
+                        ...(isDevelopment && webDevProxy ? [devPackageApiPlugin()] : []),
+        ...(isDevelopment && !webDevProxy && process.env.TOMNI_STORE_LOCAL_ARTIFACTS === '1'
+          ? [devBlenderArtifactPlugin()]
+          : []),
         ...(enableSentrySourceMaps ? [sentryVitePlugin(sentryPluginOptions)] : []),
       ],
       build: {

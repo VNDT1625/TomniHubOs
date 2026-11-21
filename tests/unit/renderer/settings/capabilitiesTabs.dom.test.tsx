@@ -48,6 +48,18 @@ vi.mock('@/renderer/pages/settings/ToolsSettings/PluginsSettingsTab', async () =
   };
 });
 
+vi.mock('@/renderer/pages/settings/ToolsSettings/ConnectorsSettingsTab', async () => {
+  const { createElement } = await vi.importActual<typeof import('react')>('react');
+  return {
+    default: ({ openExternal }: { openExternal?: boolean }) =>
+      createElement(
+        'div',
+        { 'data-testid': 'connectors-stub', 'data-external': String(openExternal ?? false) },
+        'connectors'
+      ),
+  };
+});
+
 import CapabilitiesSettings, { resolveCapabilitiesTab } from '@/renderer/pages/settings/CapabilitiesSettings';
 
 const renderAt = (entry: string) =>
@@ -71,13 +83,14 @@ afterEach(() => {
 });
 
 describe('Settings > Customize tabs', () => {
-  it('shows exactly four tabs in the agreed order', () => {
+  it('shows five tabs including Connectors', () => {
     renderAt('/settings/capabilities');
     expect(tabLabels()).toEqual([
       'settings.capabilitiesTab.assistants',
       'settings.capabilitiesTab.skills',
       'settings.capabilitiesTab.hooks',
       'settings.capabilitiesTab.plugins',
+      'settings.capabilitiesTab.connectors',
     ]);
   });
 
@@ -87,14 +100,14 @@ describe('Settings > Customize tabs', () => {
     expect(screen.getByTestId('assistants-stub')).toBeTruthy();
   });
 
-  it('maps the legacy ?tab=tools link to Plugins without opening the external section', () => {
+  it('keeps legacy ?tab=tools in Plugins without opening the external gateway', () => {
     renderAt('/settings/capabilities?tab=tools');
     expect(selectedLabel()).toBe('settings.capabilitiesTab.plugins');
     expect(screen.getByTestId('plugins-stub')).toBeTruthy();
     expect(probe.pluginsOpenExternal).toBe(false);
   });
 
-  it('maps the legacy ?tab=mcp-gateway link to Plugins and asks it to open the external section', () => {
+  it('opens external MCP gateway only in the advanced Plugins area', () => {
     renderAt('/settings/capabilities?tab=mcp-gateway');
     expect(selectedLabel()).toBe('settings.capabilitiesTab.plugins');
     expect(probe.pluginsOpenExternal).toBe(true);
@@ -126,6 +139,8 @@ describe('resolveCapabilitiesTab', () => {
     expect(resolveCapabilitiesTab('skills')).toBe('skills');
     expect(resolveCapabilitiesTab('tools')).toBe('plugins');
     expect(resolveCapabilitiesTab('mcp-gateway')).toBe('plugins');
+    expect(resolveCapabilitiesTab('connections')).toBe('connectors');
+    expect(resolveCapabilitiesTab('connectors')).toBe('connectors');
     expect(resolveCapabilitiesTab('assistants')).toBe('assistants');
   });
 

@@ -78,6 +78,26 @@ Refund is a compensating transition tied to the original Order and PaymentEvent.
 
 The MVP production path sells one paid first-party product. The third-party 15/85 path is an accounting fixture only and cannot enable seller onboarding or payout.
 
+## Paid app binding (account scope)
+
+Source: decision 9 of [store-app-sync-design.md](store-app-sync-design.md) (Tier 1 app sync). **Status:** TARGET rule; no runtime path exists yet.
+
+- A paid purchase binds its Entitlement to the **account**. The app can be downloaded on that account's devices.
+- An entitlement cannot be transferred to another account. The design does not try to prevent sharing or rental; the user accepts that risk.
+- Every device still runs the full install gate (signature, compatibility, consent, isolation). Account ownership never bypasses that gate.
+
+**Current implementation (2026-10-16):**
+
+- No paid product exists. Account-library rows with `entitlement = paid` are suggestions only. The client never installs them automatically and shows that purchase verification is needed.
+- Paid restore is **BLOCKED** until a remote entitlement API exists (P1). The Main SQLite `StoreCommerceLedger` is per device and cannot prove an account-level entitlement on another device.
+- Paid download on a second device is **NOT verified**: no two-device E2E has run.
+
+**Session material (F1 follow-up, non-blocking):**
+
+- Section 1 requires the account session to live in Main or OS storage. The renderer still keeps the Supabase session in `localStorage` (key `tomni_supabase_session`, `renderer/services/supabaseAuth.ts`). This conflicts with section 1; it is tracked as F1 and is **not started**.
+- Library sync reads the Main-held online session on each call (`deps.session.requireOnlineSession()` in `packageBridge.ts`) and keeps no token after the call returns. Whether that Main session is populated from the renderer sign-in path is part of F1 and is **NOT verified**.
+
+
 ## Package interoperability
 
 Packages cooperate through the capability broker, never direct implementation imports.

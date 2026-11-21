@@ -33,7 +33,9 @@ const pick = (obj: unknown, keys: string[], depth = 0): string | undefined => {
 };
 
 export const toolActionDescription = (call: HubActivityToolTrace): string => {
-  const tool = call.name.toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+    // Providers may send human titles ("Read fixture file") rather than MCP identifiers.
+  // Classify only the verb/type, never publish the untrusted title or shell text.
+  const tool = call.name.toLowerCase().replace(/[^a-z0-9_.-]+/g, '_');
   let input: unknown;
   try {
     input = call.input ? JSON.parse(call.input) : undefined;
@@ -58,19 +60,19 @@ export const toolActionDescription = (call: HubActivityToolTrace): string => {
   if (/toolsearch|tool_search|schema_search|find_tools|tool_lookup|tool_discovery/.test(tool)) {
     doing = lookup ? `Đang tìm công cụ: ${lookup}` : 'Đang tìm công cụ phù hợp';
     finished = lookup ? `Đã tìm công cụ: ${lookup}` : 'Đã tìm công cụ';
-  } else if (/read(_file)?$|\.read$|^readfile$|read_file|file_read|cat_file/.test(tool)) {
+    } else if (/(?:^|[_.-])(?:read|reading|readfile|read_file|file_read|cat_file)(?:$|[_.-])|^read(?:ing)?_|^fileread$/u.test(tool)) {
     doing = path ? `Đang đọc ${path}` : 'Đang đọc tệp';
     finished = path ? `Đã đọc ${path}` : 'Đã đọc tệp';
-  } else if (/write|edit|patch|replace|update_file|save_file/.test(tool)) {
+    } else if (/write|edit|patch|replace|update_file|save_file|filechange|file_change|applypatch/u.test(tool)) {
     doing = path ? `Đang chỉnh sửa ${path}` : 'Đang chỉnh sửa tệp';
     finished = path ? `Đã chỉnh sửa ${path}` : 'Đã chỉnh sửa tệp';
-  } else if (/search|grep|find_file|find_in_files|rg$/.test(tool)) {
+    } else if (/search|grep|find_file|find_in_files|rg$|^find_/u.test(tool)) {
     doing = lookup ? `Đang tìm: ${lookup}` : 'Đang tìm trong dự án';
     finished = lookup ? `Đã tìm: ${lookup}` : 'Đã tìm trong dự án';
-  } else if (/browser|navigate|open_url|webpage|visit_page/.test(tool)) {
+    } else if (/browser|navigate|open_url|webpage|visit_page|^computer[_.-]/u.test(tool)) {
     doing = 'Đang thao tác trong Browser';
     finished = 'Đã thao tác trong Browser';
-  } else if (/terminal|command|execute|shell|run_code|\bexec\b/.test(tool)) {
+    } else if (/terminal|command|execute|shell|run_code|\bexec\b|^exec_|^running_command$/u.test(tool)) {
     doing = 'Đang chạy lệnh';
     finished = 'Đã chạy lệnh';
   } else {

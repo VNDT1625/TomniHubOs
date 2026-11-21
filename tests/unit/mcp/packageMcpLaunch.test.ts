@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IMcpServer, IMcpServerTransport } from '@/common/config/storage';
 import type { CoreMcpServer } from '@process/experimentalCore/adapters/coreAdapter';
+import { renderComposedToolGuide } from '@process/toolselect/builtinToolCatalog';
 import { McpRegistry } from '@process/resources/mcpRegistry/mcpRegistry';
 import {
   redactResolvedSecrets,
@@ -215,6 +216,93 @@ const coreRemote = (overrides: Partial<Extract<CoreMcpServer, { url: string }>> 
 });
 
 describe('MCP servers handed to an agent run', () => {
+  it('discovers a newly enabled package toolset once and persists its Guide Map', async () => {
+    const { registry, deps } = await setup(remote);
+        const probeToolGuide = vi.fn(async () => [
+      { name: 'create_cube', description: 'Create a Blender cube', input_schema: { type: 'object', properties: { size: { type: 'number' } } } },
+      { name: 'render_scene', description: 'Render the Blender scene' },
+    ]);
+    const runDeps = { ...deps, probeToolGuide };
+    const [first] = await resolveCoreMcpServers([coreRemote()], runDeps);
+    expect(first?.toolGuide).toEqual([
+      { name: 'create_cube', description: 'Create a Blender cube' },
+      { name: 'render_scene', description: 'Render the Blender scene' },
+    ]);
+        expect(probeToolGuide).toHaveBeenCalledOnce();
+    expect(renderComposedToolGuide({ mode: 'surface', patterns: ['mcp__Docs__*'] }, [first!]))
+      .toContain('mcp__Docs__create_cube');
+    expect(probeToolGuide.mock.calls[0]?.[1].headers?.Authorization).toBe(SECRET_VALUE);
+    const [entry] = await registry.list();
+        expect(entry?.tools?.map((tool) => tool.name)).toEqual(['create_cube', 'render_scene']);
+    expect(entry?.tools?.[0]).not.toHaveProperty('input_schema');
+    expect(JSON.stringify(entry)).not.toContain(SECRET_VALUE);
+    const [second] = await resolveCoreMcpServers([coreRemote()], runDeps);
+    expect(second?.toolGuide).toEqual(first?.toolGuide);
+    expect(probeToolGuide).toHaveBeenCalledOnce();
+  });
+
+    it('drops a package from a pre-existing conversation snapshot after uninstall', async () => {
+    const { registry, entry, deps } = await setup(remote);
+    await registry.remove(entry.id);
+    const stale = coreRemote({ registryId: entry.id });
+    expect(await resolveCoreMcpServers([stale], deps)).toEqual([]);
+  });
+
+  it('never probes a disabled package or permits a stale attachment to launch it', async () => {
+    const { registry, entry, deps } = await setup(remote);
+    await registry.toggle(entry.id);
+    const probeToolGuide = vi.fn(async () => [{ name: 'create_cube' }]);
+    expect(await resolveCoreMcpServers([coreRemote()], { ...deps, probeToolGuide })).toEqual([]);
+    expect(probeToolGuide).not.toHaveBeenCalled();
+  });
+
+  it('does not persist a discovery result when the package changes during the probe', async () => {
+    const { registry, entry, deps } = await setup(remote);
+    const probeToolGuide = vi.fn(async () => {
+      await registry.update(entry.id, {
+        transport: { ...remote, url: 'https://mcp.example.test/updated' },
+      });
+      return [{ name: 'old_tool' }];
+    });
+    const [launched] = await resolveCoreMcpServers([coreRemote()], { ...deps, probeToolGuide });
+    expect(launched?.toolGuide).toBeUndefined();
+    const [stored] = await registry.list();
+    expect(stored?.tools).toBeUndefined();
+  });
+
+  it('keeps transient discovery failures non-blocking without marking a plugin unusable', async () => {
+    const { registry, deps } = await setup(remote);
+    const [launched] = await resolveCoreMcpServers([coreRemote()], {
+      ...deps,
+      probeToolGuide: async () => { throw new Error('temporary timeout'); },
+    });
+    expect(launched?.name).toBe('Docs');
+    expect(launched?.toolGuide).toBeUndefined();
+    const [stored] = await registry.list();
+    expect(stored?.last_test_status).toBeUndefined();
+  });
+
+
+    it('injects a probed registry tool Guide Map only for an attached matching MCP', async () => {
+    const { registry, deps } = await setup(remote);
+    const [entry] = await registry.list();
+    if (!entry) throw new Error('MCP catalog entry missing');
+    await registry.recordTest(entry.id, { success: true, tools: [
+      { name: 'lookup', description: 'Find documentation' },
+      { name: 'read', description: 'Read documentation' },
+    ] });
+    const [launched] = await resolveCoreMcpServers([coreRemote()], deps);
+    expect(launched?.toolGuide).toEqual([
+      { name: 'lookup', description: 'Find documentation' },
+      { name: 'read', description: 'Read documentation' },
+    ]);
+    expect(coreRemote()).not.toHaveProperty('toolGuide');
+    const [outside] = await resolveCoreMcpServers([{
+      name: 'Unregistered', url: 'https://other.example.test/mcp',
+    }], deps);
+    expect(outside?.toolGuide).toBeUndefined();
+  });
+
   it('fills the header at launch and leaves the catalog and the input snapshot with the placeholder', async () => {
     const { registry, port, deps } = await setup(remote);
     const snapshot = [coreRemote()];

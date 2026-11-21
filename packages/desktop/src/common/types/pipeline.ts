@@ -90,6 +90,26 @@ export type PipelineModelCallTrace = Readonly<{
   errorCode?: ModelCallErrorCode;
 }>;
 
+/** Security evidence for the inspector: counts, types and placeholder refs only. Never a value. */
+export type SecurityNoticeTrace =
+  | Readonly<{
+      kind: 'mask';
+      maskedSpans: number;
+      analysis: 'ok' | 'degraded';
+      types: Readonly<Record<string, number>>;
+    }>
+  | Readonly<{ kind: 'low_entropy'; values: number }>
+  | Readonly<{ kind: 'dropped'; chunk: 'context' }>;
+
+/** A held send awaiting the user's choice. `maskedText` is the preview; `choices` are the wire choices. */
+export type SecurityOutcomeTrace = Readonly<{
+  kind: 'ask';
+  reason: string;
+  maskedText: string;
+  spans: readonly Readonly<{ type: string; start: number; end: number; ref: string }>[];
+  choices: readonly string[];
+}>;
+
 export type PipelineStageTrace = Readonly<{
   stageId: string;
   stageRegistryId: string;
@@ -99,6 +119,8 @@ export type PipelineStageTrace = Readonly<{
   modelCallIds: readonly string[];
   /** Primitive evidence values only, masked and clipped in Main. */
   evidence?: Readonly<Record<string, string | number | boolean>>;
+  securityNotices?: readonly SecurityNoticeTrace[];
+  securityOutcome?: SecurityOutcomeTrace;
 }>;
 
 export type PipelineRunTrace = Readonly<{

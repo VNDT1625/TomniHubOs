@@ -6,6 +6,7 @@ import type {
   LibraryNativeAPI,
 } from '@/common/integrations/library/libraryContracts';
 import FileViewerPage from '@/renderer/pages/integrations/fileViewer';
+import { findFileEditors, loadFileAssociations, saveFileAssociations } from '@/renderer/pages/integrations/fileViewer/fileAssociations';
 import { fileViewerPath, parseFileViewerSearch } from '@/renderer/pages/integrations/fileViewer/fileViewerRoute';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
@@ -16,6 +17,16 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: Record<string, string>) => (options ? `${key} ${JSON.stringify(options)}` : key),
   }),
+}));
+vi.mock('@/renderer/pages/integrations/fileViewer/fileAssociations', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/renderer/pages/integrations/fileViewer/fileAssociations')>()),
+  loadFileAssociations: vi.fn(),
+  findFileEditors: vi.fn(),
+  saveFileAssociations: vi.fn(),
+}));
+vi.mock('@/renderer/pages/hub/PackageAppHost', () => ({
+  PackageAppHost: ({ packageId, moduleId }: { packageId: string; moduleId: string }) =>
+    <div data-testid='embedded-package-app'>{packageId}:{moduleId}</div>,
 }));
 vi.mock('@renderer/components/Markdown', () => ({
   default: ({ children }: { children: string }) => <div data-testid='markdown'>{children}</div>,
@@ -36,7 +47,15 @@ let viewer: { [K in keyof FileViewerNativeAPI]: ReturnType<typeof vi.fn> };
 let library: { [K in keyof LibraryNativeAPI]: ReturnType<typeof vi.fn> };
 
 beforeEach(() => {
-  viewer = { openFromExplorer: vi.fn(), read: vi.fn(), openExternal: vi.fn().mockResolvedValue(ok(null)) };
+  vi.clearAllMocks();
+  vi.mocked(loadFileAssociations).mockResolvedValue({ defaults: {}, editors: {}, declined: {} });
+  vi.mocked(findFileEditors).mockResolvedValue([]);
+  vi.mocked(saveFileAssociations).mockResolvedValue(undefined);
+
+    viewer = {
+    openFromExplorer: vi.fn(), read: vi.fn(), openExternal: vi.fn().mockResolvedValue(ok(null)),
+    prepareEditor: vi.fn(), consumeEditor: vi.fn(),
+  };
   library = {
     list: vi.fn(),
     add: vi.fn(),
@@ -191,6 +210,43 @@ describe('centre file viewer', () => {
     fireEvent.click(await screen.findByText('guid.hubHome.fileViewer.addToLibrary'));
     expect(library.addFromView).toHaveBeenCalledWith({ viewId: 'view-1' });
     expect(await screen.findByText('guid.hubHome.fileViewer.addedToLibrary')).toBeTruthy();
+  });
+
+    it('offers an installed editor and asks before changing the Quick View default', async () => {
+    viewer.read.mockResolvedValue(ok(documentOf({ kind: 'unsupported' }, { name: 'report.docx', extension: '.docx' })));
+    viewer.prepareEditor.mockResolvedValue(ok({ launchId: 'one-use-token' }));
+    vi.mocked(findFileEditors).mockResolvedValue([{
+      opener: 'package:com.tomni.document-studio:document', packageId: 'com.tomni.document-studio',
+      moduleId: 'document', name: 'Tomny Editor',
+    }]);
+    renderAt(VIEW_URL);
+    fireEvent.click(await screen.findByTestId('file-viewer-edit'));
+    expect(await screen.findByText(/Open \.docx files with/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep Quick View' }));
+    await waitFor(() => expect(viewer.prepareEditor).toHaveBeenCalledWith({
+      ref: { kind: 'view', id: 'view-1' },
+      packageId: 'com.tomni.document-studio', moduleId: 'document',
+    }));
+    expect((await screen.findByTestId('embedded-package-app')).textContent).toBe('com.tomni.document-studio:document');
+    expect(saveFileAssociations).toHaveBeenCalledWith(expect.objectContaining({
+      defaults: {}, declined: { '.docx': 'package:com.tomni.document-studio:document' },
+    }));
+  });
+
+  it('opens an explicit installed default on double-click without changing it again', async () => {
+    viewer.read.mockResolvedValue(ok(documentOf({ kind: 'unsupported' }, { name: 'report.docx', extension: '.docx' })));
+    viewer.prepareEditor.mockResolvedValue(ok({ launchId: 'token-2' }));
+    vi.mocked(findFileEditors).mockResolvedValue([{
+      opener: 'package:com.tomni.document-studio:document', packageId: 'com.tomni.document-studio',
+      moduleId: 'document', name: 'Tomny Editor',
+    }]);
+    vi.mocked(loadFileAssociations).mockResolvedValue({
+      defaults: { '.docx': 'package:com.tomni.document-studio:document' }, editors: {}, declined: {},
+    });
+    renderAt(VIEW_URL + '&open=default');
+    await waitFor(() => expect(viewer.prepareEditor).toHaveBeenCalledTimes(1));
+    expect((await screen.findByTestId('embedded-package-app')).textContent).toBe('com.tomni.document-studio:document');
+    expect(saveFileAssociations).not.toHaveBeenCalled();
   });
 
   it('keeps working when the bridge is missing', async () => {

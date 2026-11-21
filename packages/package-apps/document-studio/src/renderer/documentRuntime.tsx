@@ -18,7 +18,10 @@ export type DocumentPackageMountOptions = {
   locale: string;
   onBack: () => void;
   openPackageModule: (packageId: string, moduleId: string) => void;
-  openDefaultSurface: (surface: 'ide') => void;
+    openDefaultSurface: (surface: 'ide') => void;
+  /** One-use trusted file handoff, never a route/query parameter. */
+    initialFilePath?: string;
+  initialFileSession?: { sessionRef: string; revision: string; name: string; mode: 'edit'; maxChunkBytes: number };
 };
 
 type DocumentPackageComponent = React.ComponentType<{ options: DocumentPackageMountOptions }>;

@@ -46,8 +46,9 @@ describe('native file gateway', () => {
 
     await expect(gateway.attachmentQuickView(selection.id)).resolves.toEqual({
       kind: 'text',
-      content: 'a'.repeat(16_000),
+            content: 'a'.repeat(16_000),
       truncated: true,
+      nextOffset: 16_000,
     });
   });
 

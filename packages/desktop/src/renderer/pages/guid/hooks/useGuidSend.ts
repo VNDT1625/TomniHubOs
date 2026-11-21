@@ -16,6 +16,7 @@ import { toSessionMcpServer } from '@/renderer/hooks/mcp/catalog';
 import { emitter } from '@/renderer/utils/emitter';
 import { buildDisplayMessage } from '@/renderer/utils/file/messageFiles';
 import { withResponseLanguageDirective } from '@/renderer/services/i18n/responseLanguage';
+import { expandMediaCommand } from '@/common/chat/mediaGeneration';
 import { updateWorkspaceTime } from '@/renderer/utils/workspace/workspaceHistory';
 import {
   BROWSER_CONTROL_MCP_NAME,
@@ -148,7 +149,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
   const sendingRef = useRef(false);
 
   const displayInput = serializeAttachmentReferences(input, attachmentReferences, 'display');
-  const modelInput = serializeAttachmentReferences(input, attachmentReferences, 'model');
+  const modelInput = serializeAttachmentReferences(expandMediaCommand(input) ?? input, attachmentReferences, 'model');
 
   const handleSend = useCallback(async () => {
     // /guide points at a control instead of starting a conversation.
@@ -198,6 +199,10 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
 
     const isCustomWorkspace = !!dir;
     const finalWorkspace = dir || '';
+    // The folder the user attached is remembered for chats that later start without one.
+    if (finalWorkspace) {
+      void ipcBridge.systemSettings.rememberLastUsedWorkspace.invoke({ path: finalWorkspace }).catch(() => {});
+    }
 
     const agentInfo = selectedAgentInfo;
     const is_preset = is_presetAgent;
@@ -466,7 +471,10 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
               }
             : undefined,
         session_mode: selectedMode,
-        current_model_id: selectedAcpModel || currentAcpCachedModelInfo?.current_model_id || undefined,
+                // Unselected CLI model = native session default; do not force a set_model request.
+                current_model_id: selectedAcpModel && currentAcpCachedModelInfo?.available_models.some((model) => model.id === selectedAcpModel)
+          ? selectedAcpModel
+          : undefined,
         extra: {
           default_files: files,
           exclude_auto_inject_skills: excludeBuiltinSkills,

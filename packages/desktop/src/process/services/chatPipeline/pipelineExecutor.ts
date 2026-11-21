@@ -16,12 +16,15 @@ import type {
   PipelineExecutionResult,
   PipelineSimulationResult,
   PipelineStageMetric,
+  SecurityTextOrigin,
   SimulatePipelineParams,
   StageExecutionTelemetry,
 } from './types';
 
 const DEFAULT_STAGE_TIMEOUT_MS = 5_000;
 const MAX_STAGE_TIMEOUT_MS = 5_000;
+/** A guard's model call has its own budget (up to 10 s) and falls back to deterministic checks, so its outer limit is higher. */
+const MAX_GUARD_STAGE_TIMEOUT_MS = 10_000;
 const DEFAULT_RUN_TIMEOUT_MS = 30_000;
 const MAX_RUN_TIMEOUT_MS = 30_000;
 const MAX_STAGES_LIMIT = 32;
@@ -42,6 +45,10 @@ export type ExecutePipelineParams = Readonly<{
   direction?: PipelineDirectionOptions['direction'];
   runId: string;
   query: string;
+  /** Who produced `query`. Required: each caller states it, the executor never assumes the user typed it. */
+  origin: SecurityTextOrigin;
+  /** Resumes a held run after a confirmation: stages up to and including this one are not run again. */
+  resumeAfterStageId?: string;
   context?: string;
   grounding?: Record<string, unknown>;
   artifacts?: readonly string[];
@@ -52,6 +59,8 @@ export type ExecutePipelineParams = Readonly<{
 export type ChatPipelineExecutorOptions = Readonly<{
   /** The shared decision model (Laya). Without one, stages use their deterministic fallbacks. */
   predictor?: LayaPredictor;
+  /** Wait budget for one model call, from the characters it reads. Defaults to analysisDeadlineMs. */
+  analysisDeadlineMs?: (boundedChars: number) => number;
 }>;
 
 /** Stages that inspect security. They fail closed; the legacy id check keeps older security stages safe. */
@@ -71,7 +80,12 @@ export class ChatPipelineExecutor {
       if (!ref.enabled) continue;
       for (const task of this.registry.getStage(ref.stageRegistryId)?.decisionTasks ?? []) planned.add(task);
     }
-    return createDecisionSession({ predictor: this.options.predictor, plannedTasks: [...planned], signal });
+    return createDecisionSession({
+      predictor: this.options.predictor,
+      plannedTasks: [...planned],
+      signal,
+      callDeadlineMs: this.options.analysisDeadlineMs,
+    });
   }
 
   /** Validate enabled references before filtering, so relabelling cannot bypass a stage. */
@@ -140,7 +154,8 @@ export class ChatPipelineExecutor {
     }
     const session = this.createSession(definition, params.signal);
     const result = await this.executeWithSession(params, definition, session);
-    return { ...result, modelCalls: session.calls() };
+    const analysisDegraded = result.executedStages.some((stage) => stage.evidence?.analysis === 'degraded');
+    return { ...result, modelCalls: session.calls(), analysisDegraded };
   }
 
   private async executeWithSession(
@@ -162,6 +177,24 @@ export class ChatPipelineExecutor {
       };
     }
 
+    if (
+      params.resumeAfterStageId !== undefined &&
+      !definition.stages
+        .slice(0, definition.limits?.maxStages ?? MAX_STAGES_LIMIT)
+        .some((ref) => ref.id === params.resumeAfterStageId)
+    ) {
+      return {
+        status: 'blocked',
+        finalQuery: params.query,
+        finalContext: params.context,
+        grounding: params.grounding,
+        artifacts: params.artifacts,
+        executedStages: [],
+        blockedReasonCode: 'RESUME_STAGE_NOT_FOUND',
+        totalDurationMs: Date.now() - startTime,
+      };
+    }
+    let resumeSkipping = params.resumeAfterStageId !== undefined;
     let currentQuery = params.query;
     let currentContext = params.context;
     let currentGrounding = params.grounding ? { ...params.grounding } : undefined;
@@ -202,6 +235,11 @@ export class ChatPipelineExecutor {
         };
       }
 
+      if (resumeSkipping) {
+        resumeSkipping = stageRef.id !== params.resumeAfterStageId;
+        continue;
+      }
+
       if (!stageRef.enabled) {
         continue;
       }
@@ -230,7 +268,11 @@ export class ChatPipelineExecutor {
 
       const stageTimeoutMs = Math.max(
         1,
-        Math.min(stage.defaultTimeoutMs ?? DEFAULT_STAGE_TIMEOUT_MS, MAX_STAGE_TIMEOUT_MS, deadline - Date.now())
+        Math.min(
+          stage.defaultTimeoutMs ?? DEFAULT_STAGE_TIMEOUT_MS,
+          isGuard(stage) ? MAX_GUARD_STAGE_TIMEOUT_MS : MAX_STAGE_TIMEOUT_MS,
+          deadline - Date.now()
+        )
       );
       const stageStart = Date.now();
       const callsBefore = session.calls().length;
@@ -263,6 +305,7 @@ export class ChatPipelineExecutor {
                 artifacts: currentArtifacts,
                 config: stageRef.config,
                 signal: params.signal,
+                origin: params.origin,
                 decision: session,
               },
               Math.max(1, Math.min(stageTimeoutMs, deadline - Date.now())),
@@ -582,7 +625,11 @@ export class ChatPipelineExecutor {
 
       const stageTimeoutMs = Math.max(
         1,
-        Math.min(stage.defaultTimeoutMs ?? DEFAULT_STAGE_TIMEOUT_MS, MAX_STAGE_TIMEOUT_MS, deadline - Date.now())
+        Math.min(
+          stage.defaultTimeoutMs ?? DEFAULT_STAGE_TIMEOUT_MS,
+          isGuard(stage) ? MAX_GUARD_STAGE_TIMEOUT_MS : MAX_STAGE_TIMEOUT_MS,
+          deadline - Date.now()
+        )
       );
       const stageStart = Date.now();
       const prevBytes = getByteLength(currentContext);
@@ -601,6 +648,7 @@ export class ChatPipelineExecutor {
             config: stageRef.config,
             signal: params.signal,
             isDryRun: true,
+            origin: 'user',
             decision: session,
           },
           stageTimeoutMs,

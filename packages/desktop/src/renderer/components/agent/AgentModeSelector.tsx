@@ -13,9 +13,13 @@ import { useLayoutContext } from '@/renderer/hooks/context/LayoutContext';
 import { AgentLogoIcon } from './AgentBadge';
 import { Button, Dropdown, Menu, Message } from '@arco-design/web-react';
 import { Down } from '@icon-park/react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import MarqueePillLabel from './MarqueePillLabel';
+import {
+  computeAttachMenuPlacement,
+  readAttachMenuArea,
+} from '@/renderer/components/media/attachMenu/attachMenuPlacement';
 
 /**
  * Extract mode options from cached ACP config_options.
@@ -66,6 +70,8 @@ export interface AgentModeSelectorProps {
   onModeChanged?: (mode: string) => void;
   /** Dynamic modes from capabilities (overrides static list when non-empty) */
   dynamicModes?: AgentModeOption[];
+  /** Open the popup above the trigger (Home composer), placed inside the free area beside the side panes */
+  openUpward?: boolean;
 }
 
 /**
@@ -93,6 +99,7 @@ const AgentModeSelector: React.FC<AgentModeSelectorProps> = ({
   hideCompactLabelPrefixOnMobile = false,
   onModeChanged,
   dynamicModes,
+  openUpward = false,
 }) => {
   const { t } = useTranslation();
   const layout = useLayoutContext();
@@ -139,6 +146,8 @@ const AgentModeSelector: React.FC<AgentModeSelectorProps> = ({
   const [current_mode, setCurrentMode] = useState<string>(validInitialMode);
   const [isLoading, setIsLoading] = useState(false);
   const [dropdownVisible, setDropdownVisible] = useState(false);
+  const anchorRef = useRef<HTMLSpanElement | null>(null);
+  const [upwardPosition, setUpwardPosition] = useState<'tl' | 'tr'>('tl');
   const getDisplayModeLabel = useCallback(
     (mode: AgentModeOption) => modeLabelFormatter?.(mode) ?? mode.label,
     [modeLabelFormatter]
@@ -227,6 +236,23 @@ const AgentModeSelector: React.FC<AgentModeSelectorProps> = ({
     [backend, conversation_id, current_mode, onModeChanged, onModeSelect]
   );
 
+  /** Opens or closes the popup; for upward menus, picks tl/tr from the room beside the trigger at open time. */
+  const handleDropdownVisibleChange = useCallback(
+    (visible: boolean) => {
+      if (isLoading) return;
+      if (visible && openUpward) {
+        const rect = anchorRef.current?.getBoundingClientRect();
+        setUpwardPosition(
+          rect && rect.width > 0
+            ? computeAttachMenuPlacement({ left: rect.left, right: rect.right }, readAttachMenuArea()).position
+            : 'tl'
+        );
+      }
+      setDropdownVisible(visible);
+    },
+    [isLoading, openUpward]
+  );
+
   const renderLogo = () => (
     <AgentLogoIcon
       backend={backend}
@@ -283,7 +309,7 @@ const AgentModeSelector: React.FC<AgentModeSelectorProps> = ({
     }
 
     const compactContent = (
-      <span data-testid='mode-selector' data-current-mode={current_mode} className='inline-flex'>
+      <span ref={anchorRef} data-testid='mode-selector' data-current-mode={current_mode} className='inline-flex'>
         <Button
           data-testid={backend ? `agent-mode-selector-${backend}` : 'agent-mode-selector'}
           className={`sendbox-model-btn agent-mode-compact-pill ${canInteract ? '' : 'agent-mode-compact-pill--readonly'}`}
@@ -313,8 +339,9 @@ const AgentModeSelector: React.FC<AgentModeSelectorProps> = ({
     return (
       <Dropdown
         trigger='click'
+        position={openUpward ? upwardPosition : 'bl'}
         popupVisible={dropdownVisible}
-        onVisibleChange={(visible) => !isLoading && setDropdownVisible(visible)}
+        onVisibleChange={handleDropdownVisibleChange}
         droplist={dropdownMenu}
       >
         {compactContent}
@@ -349,8 +376,9 @@ const AgentModeSelector: React.FC<AgentModeSelectorProps> = ({
     <div className='ml-16px'>
       <Dropdown
         trigger='click'
+        position={openUpward ? upwardPosition : 'bl'}
         popupVisible={dropdownVisible}
-        onVisibleChange={(visible) => !isLoading && setDropdownVisible(visible)}
+        onVisibleChange={handleDropdownVisibleChange}
         droplist={dropdownMenu}
       >
         {content}

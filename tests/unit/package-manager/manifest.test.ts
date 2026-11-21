@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   assertCommerceOrderTransition,
   createCapabilityActivationProposal,
+  FIRST_PARTY_PACKAGE_CATALOG,
   isPackageCompatible,
   packageSignaturePayload,
   parseAcquisitionGrant,
@@ -41,6 +42,25 @@ const validManifest = {
 } as const;
 
 describe('package manifest validation', () => {
+  it('admits bounded file handlers only with valid module and file permissions', () => {
+    const handler = {
+      id: 'documents', moduleId: 'main', apiVersion: 1,
+      types: [{ extensions: ['.docx'], actions: ['view', 'edit'], fidelity: 'full', maxBytes: 1000000 }],
+    };
+    const manifest = {
+      ...validManifest, permissions: ['workspace.read', 'workspace.write'],
+      contributions: { version: 1, fileHandlers: [handler] },
+    };
+    expect(parsePackageManifest(manifest).contributions?.fileHandlers?.[0]?.types[0]?.actions).toContain('edit');
+    expect(() => parsePackageManifest({ ...manifest, permissions: ['workspace.read'] })).toThrow();
+    expect(() => parsePackageManifest({ ...manifest, contributions: { version: 1,
+      fileHandlers: [{ ...handler, moduleId: 'missing' }] } })).toThrow();
+    expect(() => parsePackageManifest({ ...manifest, contributions: { version: 1,
+      fileHandlers: [{ ...handler, types: [{ ...handler.types[0], extensions: ['.docx', '.docx'] }] }] } })).toThrow();
+    expect(() => parsePackageManifest({ ...manifest, contributions: { version: 1,
+      fileHandlers: [handler, handler] } })).toThrow();
+  });
+
   it('keeps user-created app groups outside package manifests and preserves core versus optional members', () => {
     const document = parsePackageAppGroupDocument({
       schemaVersion: 1,
@@ -293,6 +313,22 @@ describe('package manifest validation', () => {
     expect(isPackageCompatible(baseline, '0.0.1')).toBe(true);
     const legacy = parsePackageManifest({ ...validManifest, engines: { tomni: '>=1.0.0' } });
     expect(isPackageCompatible(legacy, '0.0.0')).toBe(false);
+  });
+
+  it('keeps the first-party >=1.0.0 packages compatible with the 1.0.0 app release', () => {
+    const ids = [
+      'com.tomni.browser',
+      'com.tomni.document-studio',
+      'com.tomni.automation-studio',
+      'com.tomni.design-studio',
+    ];
+    for (const id of ids) {
+      const entry = FIRST_PARTY_PACKAGE_CATALOG.find((candidate) => candidate.manifest.id === id);
+      expect(entry, id).toBeDefined();
+      expect(entry!.manifest.engines.tomni, id).toBe('>=1.0.0');
+      expect(isPackageCompatible(entry!.manifest, '1.0.0'), id).toBe(true);
+      expect(isPackageCompatible(entry!.manifest, '0.0.0'), id).toBe(false);
+    }
   });
 
   it('resolves compatible active dependencies before their dependent package', () => {

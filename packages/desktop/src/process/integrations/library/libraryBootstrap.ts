@@ -8,7 +8,9 @@ import { app, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEven
 import path from 'node:path';
 import i18n, { i18nReady } from '@process/services/i18n';
 import { registerFileViewerBridge } from '../fileViewer/fileViewerBridge';
+import { getPackageManagerService } from '@process/extensions/package-manager/packageBridge';
 import { createViewGrants } from '../fileViewer/viewGrants';
+import { createFileSessionStore } from '../fileViewer/fileSessions';
 import { registerLibraryBridge } from './libraryBridge';
 import { createLibraryPort, setActiveLibraryPort, type LibraryPort } from './libraryPort';
 import { createLibraryService } from './libraryService';
@@ -38,7 +40,8 @@ export const registerDesktopLibrary = (options: DesktopLibraryOptions): DesktopL
   // Every service call waits for the store to load, so an early call never sees a Library that is still being read.
   const service = createLibraryService(store, ready);
   const grants = createViewGrants();
-  const port = createLibraryPort(service);
+    const port = createLibraryPort(service);
+  const fileSessions = createFileSessionStore(path.join(app.getPath('userData'), 'tomny-core', 'runs', 'file-sessions.jsonl'));
 
   const verifySender = (event: IpcMainInvokeEvent): boolean => {
     const window = options.getWindow();
@@ -53,10 +56,34 @@ export const registerDesktopLibrary = (options: DesktopLibraryOptions): DesktopL
   const unregisterViewer = registerFileViewerBridge({
     ipcMain,
     verifySender,
-    grants,
+        grants,
+    fileSessions,
     resolveExplorerFile: options.resolveExplorerFile,
     resolveLibraryPath: (entryId) => service.resolvePath(entryId),
-    openPath: (absolutePath) => shell.openPath(absolutePath),
+        openPath: (absolutePath) => shell.openPath(absolutePath),
+        verifyEditor: async (packageId, moduleId, extension, sizeBytes) => {
+      if (sizeBytes > 32 * 1024 * 1024) return false;
+      const listings = await getPackageManagerService().list({ installedOnly: true });
+      const listing = listings.find((item) => item.installedManifest?.id === packageId);
+      if (!listing || listing.state !== 'installed' || !listing.enabled || !listing.compatible ||
+                    listing.revoked || !['signed-first-party', 'signed-store', 'local-built'].includes(listing.installedTrust ?? '')) return false;
+      const manifest = listing.installedManifest;
+            if (!manifest || !manifest.permissions.includes('workspace.read') ||
+          !manifest.permissions.includes('workspace.write')) return false;
+      const module = manifest.modules.find((item) => item.id === moduleId);
+      if (!module || !(
+        module.runtime === 'trusted-react' && listing.installedTrust === 'signed-first-party' ||
+        module.runtime === 'sandboxed-web' && module.entrypoint?.endsWith('.html')
+      )) return false;
+      const handlers = manifest.contributions?.fileHandlers ?? [];
+      if (handlers.length > 0) return handlers.some((handler) => handler.moduleId === moduleId &&
+        handler.types.some((type) => type.extensions.includes(extension) && type.actions.includes('edit') &&
+          sizeBytes <= type.maxBytes));
+      // Migration-only exception for the existing signed v1 Document Studio artifact.
+            return listing.installedTrust === 'signed-first-party' &&
+        packageId === 'com.tomni.document-studio' && moduleId === 'document' &&
+        ['.docx', '.xlsx', '.pptx'].includes(extension);
+    },
   });
   const unregisterLibrary = registerLibraryBridge({
     ipcMain,

@@ -296,6 +296,13 @@ export const assertPublicStoreVisibility = (requestedVisibility: string | undefi
   }
 };
 
+/** The Store's public catalog cannot point to a release in a private repository. */
+export const assertPublicReleaseRepository = (visibility: string): void => {
+  if (visibility.trim().toLowerCase() !== 'public') {
+    throw new Error('Tomny Store artifact repository must be PUBLIC before publishing downloadable packages.');
+  }
+};
+
 /** Generate a non-discoverable staging asset name without accepting shell or URL delimiters. */
 export const createStagedReleaseAssetName = (artifactName: string, attemptId: string): string => {
   if (!STORE_RELEASE_ASSET_NAME.test(artifactName)) {

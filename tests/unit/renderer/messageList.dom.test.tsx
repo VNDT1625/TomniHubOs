@@ -211,6 +211,43 @@ describe('MessageList', () => {
       wrapper: ({ children }) => <Wrapper messages={[createLiveImageMessage()]}>{children}</Wrapper>,
     });
 
-    expect(screen.getByText('live-image-output')).toBeInTheDocument();
+        expect(screen.getByText('live-image-output')).toBeInTheDocument();
+  });
+
+  it('shows a shimmer placeholder for a running media turn', () => {
+    const request: IMessageText = {
+      ...createTextMessage(),
+      id: 'media-request',
+      position: 'right',
+      status: 'pending',
+      content: { content: '/image a red kite' },
+    };
+    render(<MessageList />, {
+      wrapper: ({ children }) => <Wrapper messages={[request]}>{children}</Wrapper>,
+    });
+    expect(screen.getByTestId('media-generation-pending-row')).toBeInTheDocument();
+    expect(screen.getByTestId('media-generation-image')).toBeInTheDocument();
+  });
+
+  it('replaces the placeholder when an actual media result appears', () => {
+    const request: IMessageText = {
+      ...createTextMessage(),
+      id: 'media-request',
+      position: 'right',
+      status: 'pending',
+      created_at: 10,
+      content: { content: '/video cinematic mountains' },
+    };
+    const result: IMessageText = {
+      ...createTextMessage(),
+      id: 'video-result',
+      created_at: 11,
+      content: { content: 'Finished: [video](https://cdn.example.com/video.mp4)' },
+    };
+    render(<MessageList />, {
+      wrapper: ({ children }) => <Wrapper messages={[request, result]}>{children}</Wrapper>,
+    });
+    expect(screen.queryByTestId('media-generation-pending-row')).not.toBeInTheDocument();
+    expect(screen.getByText(result.content.content)).toBeInTheDocument();
   });
 });

@@ -1,0 +1,20 @@
+{
+  "train": [
+    {"text": "Please refund the duplicate payment.", "label": 1},
+    {"text": "Please return my money for this charge.", "label": 1},
+    {"text": "Necesito un reembolso por el cobro duplicado.", "label": 1},
+    {"text": "Je demande le remboursement de ce paiement.", "label": 1},
+    {"text": "My invoice arrived and I will pay it tomorrow.", "label": 0},
+    {"text": "Necesito una copia de mi factura.", "label": 0},
+    {"text": "Le paiement est en attente, pouvez-vous verifier?", "label": 0},
+    {"text": "मुझे अपने खाते का विवरण चाहिए।", "label": 0}
+  ],
+  "eval": [
+    {"text": "Refund this accidental second charge, please.", "label": 1},
+    {"text": "Quiero recuperar el dinero que pague por error.", "label": 1},
+    {"text": "Je veux recuperer mon argent pour cette commande.", "label": 1},
+    {"text": "Could you email my receipt again?", "label": 0},
+    {"text": "Mi pago sigue pendiente en la aplicacion.", "label": 0},
+    {"text": "कृपया मेरा बिल भेजें।", "label": 0}
+  ]
+}

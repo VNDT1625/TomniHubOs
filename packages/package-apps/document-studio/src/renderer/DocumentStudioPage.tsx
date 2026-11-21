@@ -115,6 +115,8 @@ type DocumentStudioPageProps = {
 const DocumentStudioPage: React.FC<DocumentStudioPageProps> = ({ options }) => {
   useEditorToolsProvider();
   const [view, setView] = useState<DocumentStudioView>(() => {
+        // A trusted file handoff wins over the last-opened dashboard state.
+    if (options.initialFilePath) return { mode: 'editor', filePath: options.initialFilePath };
     const last = getLastStudioView();
     return last.mode === 'editor' ? last : { mode: 'dashboard' };
   });

@@ -3,6 +3,8 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import {
   REALTIME_ARTICLE_CHANNEL,
   REALTIME_CONTENT_CHANNEL,
+  REALTIME_DISCOVER_CHANNEL,
+  type RealtimeDiscoverResult,
   type RealtimeArticleReadResult,
   type RealtimeReadResult,
 } from '../../../packages/desktop/src/common/types/platform/realtimeContent';
@@ -24,10 +26,15 @@ const fixtureRepo = JSON.stringify({
     },
   ],
 });
+const fixtureTrendingHtml =
+  '<article class="Box-row"><h2 class="h3 lh-condensed"><a href="/example/repo" class="Link">example / repo</a></h2><p class="col-9 color-fg-muted my-1">Real repo</p><span itemprop="programmingLanguage">TypeScript</span><a href="/example/repo/stargazers">39,951</a><a href="/example/repo/forks">1,250</a><span>123 stars today</span></article>';
 const fixtureModel = JSON.stringify([{ id: 'org/model', pipeline_tag: 'text-generation', downloads: 90 }]);
 const fetchJson = vi.fn(async () => new Response(fixtureRepo, { status: 200 }));
 
-type IpcHandler = (event: IpcMainInvokeEvent, raw: unknown) => Promise<RealtimeReadResult | RealtimeArticleReadResult>;
+type IpcHandler = (
+  event: IpcMainInvokeEvent,
+  raw: unknown
+) => Promise<RealtimeReadResult | RealtimeArticleReadResult | RealtimeDiscoverResult>;
 const fakeIpc = () => {
   const handlers = new Map<string, IpcHandler>();
   const ipcMain = {
@@ -47,7 +54,9 @@ const fakeIpc = () => {
     dispatch(REALTIME_CONTENT_CHANNEL, raw) as Promise<RealtimeReadResult>;
   const invokeArticle = (raw: unknown): Promise<RealtimeArticleReadResult> =>
     dispatch(REALTIME_ARTICLE_CHANNEL, raw) as Promise<RealtimeArticleReadResult>;
-  return { ipcMain, invoke, invokeArticle };
+  const invokeDiscover = (raw: unknown): Promise<RealtimeDiscoverResult> =>
+    dispatch(REALTIME_DISCOVER_CHANNEL, raw) as Promise<RealtimeDiscoverResult>;
+  return { ipcMain, invoke, invokeArticle, invokeDiscover };
 };
 
 describe('Realtime Main transport', () => {
@@ -94,7 +103,17 @@ describe('Realtime Main transport', () => {
                 {
                   meta: { regularMarketPrice: 102, chartPreviousClose: 100 },
                   timestamp: [1760486400, 1760490000, 1760493600],
-                  indicators: { quote: [{ close: [100, null, 102] }] },
+                  indicators: {
+                    quote: [
+                      {
+                        close: [100, null, 102],
+                        open: [99, 100, 101],
+                        high: [101, 103, 104],
+                        low: [98, 99, 101],
+                        volume: [450, 451, 452],
+                      },
+                    ],
+                  },
                 },
               ],
             },
@@ -104,6 +123,8 @@ describe('Realtime Main transport', () => {
     );
     expect(market[0]?.history).toHaveLength(2);
     expect(market[0]?.changePercent).toBe(2);
+    expect(market[0]?.ohlcv).toHaveLength(2);
+    expect(market[0]?.ohlcv?.[1]).toMatchObject({ open: 101, high: 104, low: 101, close: 102, volume: 452 });
     const weather = await readPublicRealtimeSource(
       { source: 'weather', city: 'danang' },
       async () =>
@@ -135,9 +156,41 @@ describe('Realtime Main transport', () => {
         { status: 200 }
       );
     });
-    expect(seen).toHaveLength(3);
+    expect(seen).toHaveLength(5);
     expect(articles).toHaveLength(1);
     expect(articles[0]?.sourceLabel).toBe('Hacker News');
+  });
+  it('discovers TechCrunch and fetches only selected feeds via Main without contacting disabled publishers', async () => {
+    const { ipcMain, invoke, invokeDiscover } = fakeIpc();
+    const rss =
+      '<rss><channel><item><title>New public technology story</title><link>https://techcrunch.com/story</link></item></channel></rss>';
+    const fetchRemote = vi.fn(
+      async (url: string) => new Response(url.includes('/feed/') ? rss : '<html><head></head></html>', { status: 200 })
+    );
+    const dispose = registerRealtimeContentBridge({ ipcMain, verifySender: () => true, fetchRemote });
+    try {
+      expect(await invokeDiscover({ url: 'https://127.0.0.1/private' })).toEqual({ ok: false, code: 'INVALID' });
+      expect(fetchRemote).not.toHaveBeenCalled();
+      const found = await invokeDiscover({ url: 'https://techcrunch.com' });
+      expect(found.ok).toBe(true);
+      if (!found.ok) return;
+      fetchRemote.mockClear();
+      const one = await invoke({ source: 'news', newsSources: [found.source] });
+      expect(one.ok).toBe(true);
+      if (one.ok) expect(one.items[0]?.sourceLabel).toBe('techcrunch.com');
+      expect(fetchRemote.mock.calls.every(([url]) => url.includes('techcrunch.com'))).toBe(true);
+      fetchRemote.mockClear();
+      const empty = await invoke({ source: 'news', newsSources: [] });
+      expect(empty.ok && empty.items).toEqual([]);
+      expect(fetchRemote).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+  it('reports rate limiting when all live market providers are blocked', async () => {
+    await expect(
+      readPublicRealtimeSource({ source: 'market' }, async () => new Response('Too many requests', { status: 429 }))
+    ).rejects.toThrow('RATE_LIMITED');
   });
   it('parses single-source RSS headlines and drops insecure article URLs', async () => {
     const xml =
@@ -197,6 +250,8 @@ describe('Realtime Main transport', () => {
     expect(await next.invoke({ source: 'github', range: '1d' })).toEqual({ ok: false, code: 'INVALID' });
     expect(await next.invoke({ source: 'market', range: 'forever' })).toEqual({ ok: false, code: 'INVALID' });
     expect(await next.invoke({ source: 'github', kind: 'spaces' })).toEqual({ ok: false, code: 'INVALID' });
+    expect(await next.invoke({ source: 'github', trend: 'forever' })).toEqual({ ok: false, code: 'INVALID' });
+    expect(await next.invoke({ source: 'weather', trend: 'weekly' })).toEqual({ ok: false, code: 'INVALID' });
     expect(await next.invoke({ source: 'huggingface', kind: 'arbitrary' })).toEqual({ ok: false, code: 'INVALID' });
     dispose2();
   });
@@ -216,7 +271,7 @@ describe('Realtime Main transport', () => {
   it('makes manual refresh bypass the cache only at bounded intervals', async () => {
     let clock = Date.parse('2026-10-16T00:00:00Z');
     const { ipcMain, invoke } = fakeIpc();
-    const request = vi.fn(async () => new Response(fixtureRepo, { status: 200 }));
+    const request = vi.fn(async () => new Response(fixtureTrendingHtml, { status: 200 }));
     const dispose = registerRealtimeContentBridge({
       ipcMain,
       verifySender: () => true,
@@ -237,7 +292,7 @@ describe('Realtime Main transport', () => {
   });
   it('returns real data to the renderer and serves consecutive calls from cache', async () => {
     const { ipcMain, invoke } = fakeIpc();
-    const request = vi.fn(async () => new Response(fixtureRepo, { status: 200 }));
+    const request = vi.fn(async () => new Response(fixtureTrendingHtml, { status: 200 }));
     const dispose = registerRealtimeContentBridge({
       ipcMain,
       verifySender: () => true,
@@ -247,6 +302,8 @@ describe('Realtime Main transport', () => {
     const first = await invoke({ source: 'github' });
     expect(first.ok).toBe(true);
     expect(first.ok && first.items[0]?.title).toBe('example/repo');
+    expect(first.ok && first.items[0]?.trendingRank).toBe(1);
+    expect(first.ok && first.items[0]?.rankingSource).toBe('github-trending');
     expect(await invoke({ source: 'github' })).toEqual(first);
     expect(request).toHaveBeenCalledTimes(1);
     dispose();

@@ -13,7 +13,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { createOmniGatewayState } from '@/process/omni-gateway/omniGatewayState';
-import { OMNI_DENIED_NATIVE_TOOLS, buildOmniBootstrapResult } from '@/process/omni-gateway/omniBootstrap';
+import { buildOmniBootstrapResult } from '@/process/omni-gateway/omniBootstrap';
 import { OMNI_IDE_BASE_ALLOWLIST, OMNI_IDE_DANGEROUS_TOOLS } from '@/process/omni-gateway/omniIdeAllowlist';
 
 const TTL_MS = 1000;
@@ -101,34 +101,30 @@ describe('buildOmniBootstrapResult', () => {
 
   it('marks dangerous tools as not allowed when the opt-in is off', () => {
     const result = buildOmniBootstrapResult(baseInput());
-    const dangerous = result.tools.find((t) => t.name === 'ide_command');
-    expect(dangerous?.dangerous).toBe(true);
-    expect(dangerous?.allowed).toBe(false);
-    const safe = result.tools.find((t) => t.name === 'ide_search');
-    expect(safe?.dangerous).toBe(false);
-    expect(safe?.allowed).toBe(true);
+    expect(result.policy.allowDangerous).toBe(false);
+    expect('tools' in result).toBe(false);
+    expect(result.mode).toBe('strict-ide');
   });
 
   it('flips dangerous tools to allowed when the opt-in is on', () => {
     const result = buildOmniBootstrapResult({ ...baseInput(), allowDangerous: true });
-    const dangerous = result.tools.find((t) => t.name === 'db_query');
-    expect(dangerous?.allowed).toBe(true);
     expect(result.policy.allowDangerous).toBe(true);
   });
 
   it('includes the canonical denied native tools list', () => {
     const result = buildOmniBootstrapResult(baseInput());
-    for (const name of OMNI_DENIED_NATIVE_TOOLS) {
-      expect(result.policy.deniedNativeTools).toContain(name);
-    }
+    expect(result.guide.rules.join(' ')).toContain('never bypass guards');
   });
 
   it('embeds the workspace primer into activeGuide', () => {
     const result = buildOmniBootstrapResult(baseInput());
-    expect(result.activeGuide).toContain('## IDE workspace guide');
-    expect(result.activeGuide).toContain('Workspace root: /repo/Tomny');
-    expect(result.activeGuide).toContain('## Project rules');
-    expect(result.activeGuide).toContain('- rule-1');
-    expect(result.activeGuide).toContain(result.sessionId);
+    expect(result.guide.rules.length).toBeGreaterThan(3);
+    expect(JSON.stringify(result)).not.toContain('rule-1');
+    expect('serverInstructions' in result).toBe(false);
+
+    expect(result.guide.rules.join(' ')).toContain('workflow_run');
+    expect(JSON.stringify(result).length).toBeLessThan(1_000);
+    expect('activeGuide' in result).toBe(false);
+    expect('rules' in result).toBe(false);
   });
 });

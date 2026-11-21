@@ -4,16 +4,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { IChannelPairingRequest, IChannelPluginStatus, IChannelUser } from '@/common/types/channel/channel';
+import type { IChannelPairingRequest, IChannelPendingVerification, IChannelPluginStatus, IChannelUser } from '@/common/types/channel/channel';
 import { telegramChannel as channel } from '@/common/adapter/ipcBridge';
+import { ipcBridge } from '@/common';
 import { getAgents } from '@/renderer/hooks/agent/useAgents';
 import { configService } from '@/common/config/configService';
 
 import { getAgentModes, getFullAutoMode } from '@/renderer/utils/model/agentModes';
 import GoogleModelSelector from '@/renderer/pages/conversation/platforms/gemini/GoogleModelSelector';
 import type { GoogleModelSelection } from '@/renderer/pages/conversation/platforms/gemini/useGoogleModelSelection';
-import { Button, Dropdown, Empty, Input, Menu, Message, Select, Spin, Switch, Tooltip } from '@arco-design/web-react';
+import { Button, Dropdown, Empty, Input, Menu, Message, Modal, Select, Spin, Switch, Tooltip } from '@arco-design/web-react';
 import { useConfig } from '@/renderer/hooks/config/useConfig';
+import { useDefaultWorkspace } from '@/renderer/hooks/system/useDefaultWorkspace';
 import { CheckOne, CloseOne, Copy, Delete, Down, Refresh } from '@icon-park/react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -67,6 +69,10 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
 }) => {
   const { t } = useTranslation();
   const [localVoice, setLocalVoice] = useConfig('assistant.telegram.sttLocal');
+    const [telegramWorkspace, setTelegramWorkspace] = useConfig('assistant.telegram.workspace');
+    const [fileTransfer, setFileTransfer] = useConfig('assistant.telegram.fileTransfer');
+  const [computerControl, setComputerControl] = useConfig('assistant.telegram.computerControl');
+  const { status: defaultWorkspace } = useDefaultWorkspace();
 
   const [telegramToken, setTelegramToken] = useState('');
   const [testLoading, setTestLoading] = useState(false);
@@ -74,7 +80,9 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
   const [testedBotUsername, setTestedBotUsername] = useState<string | null>(null);
   const [pairingLoading, setPairingLoading] = useState(false);
   const [usersLoading, setUsersLoading] = useState(false);
-  const [pendingPairings, setPendingPairings] = useState<IChannelPairingRequest[]>([]);
+    const [pendingPairings, setPendingPairings] = useState<IChannelPairingRequest[]>([]);
+  const [pendingVerifications, setPendingVerifications] = useState<IChannelPendingVerification[]>([]);
+  const [revealingUserId, setRevealingUserId] = useState<string | null>(null);
   const [authorizedUsers, setAuthorizedUsers] = useState<IChannelUser[]>([]);
   const [manualPairingCode, setManualPairingCode] = useState('');
   const [manualApproving, setManualApproving] = useState(false);
@@ -107,6 +115,15 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
     }
   }, []);
 
+    // Only metadata is loaded; six-digit codes stay in Main until an explicit Desktop reveal.
+  const loadPendingVerifications = useCallback(async () => {
+    try {
+      setPendingVerifications(await channel.getPendingVerifications.invoke() ?? []);
+    } catch (error) {
+      console.warn('[TelegramConfig] Could not load pending verification metadata:', error);
+    }
+  }, []);
+
   // Load authorized users
   const loadAuthorizedUsers = useCallback(async () => {
     setUsersLoading(true);
@@ -124,9 +141,10 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
 
   // Initial load
   useEffect(() => {
-    void loadPendingPairings();
+        void loadPendingPairings();
+    void loadPendingVerifications();
     void loadAuthorizedUsers();
-  }, [loadPendingPairings, loadAuthorizedUsers]);
+  }, [loadPendingPairings, loadPendingVerifications, loadAuthorizedUsers]);
 
   // Load available agents + saved selection
   useEffect(() => {
@@ -202,7 +220,11 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
       name: agent.name,
     };
     try {
-      const nextPermissionMode = getFullAutoMode(agent.backend ?? agent.agent_type);
+            // OpenClaw ACP uses Tomny's permission gate, not OpenCode Build/Plan modes.
+      // Never grant remote full-access merely by switching the selected Agent.
+      const nextPermissionMode = agent.agent_type === 'acp' && agent.backend === 'openclaw'
+        ? 'default'
+        : getFullAutoMode(agent.backend ?? agent.agent_type);
       await configService.set('assistant.telegram.agent', payload);
       await configService.set('assistant.telegram.permissionMode', nextPermissionMode);
       setPermissionMode(nextPermissionMode);
@@ -325,6 +347,39 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
     onTokenChange?.(value);
   };
 
+      const showVerificationCode = (challenge: { verificationCode: string; expiresAt: number }) => {
+    if (challenge.expiresAt <= Date.now()) {
+      Message.warning('Mã đã hết hạn. Hãy gửi /start trong Telegram để ghép cặp lại.');
+      void loadPendingVerifications();
+      return;
+    }
+    Modal.info({
+      title: 'Xác minh Telegram — bước cuối',
+      content: (
+        <div className='flex flex-col gap-8px'>
+          <p>Chỉ nhập mã này trong cuộc chat riêng với Telegram Bot.</p>
+          <strong className='text-28px tracking-4px text-center'>{challenge.verificationCode}</strong>
+          <p>Mã có hiệu lực đến {formatTime(challenge.expiresAt)}. Người dùng chưa được cấp quyền tới khi nhập đúng mã.</p>
+        </div>
+      ),
+      okText: 'Đã hiểu',
+    });
+  };
+
+  const handleRevealVerification = async (platformUserId: string) => {
+    setRevealingUserId(platformUserId);
+    try {
+      const challenge = await channel.revealVerification.invoke({ platformUserId });
+      showVerificationCode(challenge);
+      await loadPendingVerifications();
+    } catch (error: unknown) {
+      Message.warning(error instanceof Error ? error.message : String(error));
+      await loadPendingVerifications();
+    } finally {
+      setRevealingUserId(null);
+    }
+  };
+
   // Approve pairing
   const handleApprovePairing = async (code: string) => {
     const trimmed = code?.trim();
@@ -333,9 +388,10 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
       return;
     }
     setManualApproving(true);
-    try {
-      await channel.approvePairing.invoke({ code: trimmed });
-      Message.success(t('settings.assistant.pairingApproved', 'Pairing approved'));
+              try {
+      const challenge = await channel.approvePairing.invoke({ code: trimmed });
+      showVerificationCode(challenge);
+      await loadPendingVerifications();
       await loadPendingPairings();
       await loadAuthorizedUsers();
       setManualPairingCode('');
@@ -387,10 +443,14 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
 
   const showModelSelector = selectedAgent.agent_type === 'tomnyagentic';
 
-  const permissionOptions = getAgentModes(selectedAgent.backend ?? selectedAgent.agent_type);
+    const isOpenClawAcp = selectedAgent.agent_type === 'acp' && selectedAgent.backend === 'openclaw';
+  const permissionOptions = isOpenClawAcp ? [
+    { value: 'default', label: 'Hỏi quyền', description: 'Các yêu cầu quyền ACP cần được phê duyệt.' },
+    { value: 'full-access', label: 'Toàn quyền', description: 'Tự chấp thuận yêu cầu ACP; chỉ bật khi chủ máy đồng ý.' },
+  ] : getAgentModes(selectedAgent.backend ?? selectedAgent.agent_type);
   const activePermissionMode = permissionOptions.some((option) => option.value === permissionMode)
     ? permissionMode
-    : getFullAutoMode(selectedAgent.backend ?? selectedAgent.agent_type);
+    : isOpenClawAcp ? 'default' : getFullAutoMode(selectedAgent.backend ?? selectedAgent.agent_type);
   const agentOptions: Array<{
     agent_type: string;
     backend?: string;
@@ -564,7 +624,18 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
                     key={option.value}
                     title={option.description}
                     onClick={() => {
-                      if (option.value !== activePermissionMode) void persistPermissionMode(option.value);
+                                             if (option.value === activePermissionMode) return;
+                       if (isOpenClawAcp && option.value === 'full-access') {
+                         Modal.confirm({
+                           title: 'Cho phép OpenClaw thực thi công cụ qua Telegram?',
+                           content: 'Chỉ bật trên máy của bạn. OpenClaw có thể thực thi lệnh hệ thống khi nhận yêu cầu từ người dùng Telegram đã ghép cặp. Quyền ACP sẽ được tự chấp thuận, nhưng chính sách exec riêng của OpenClaw vẫn áp dụng. Gửi /new để dùng quyền mới.',
+                           okText: 'Tôi đồng ý',
+                           cancelText: 'Hủy',
+                           onOk: () => persistPermissionMode('full-access'),
+                         });
+                         return;
+                       }
+                       void persistPermissionMode(option.value);
                     }}
                   >
                     {option.label}
@@ -588,6 +659,105 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
         )}
       </PreferenceRow>
 
+             {/* Desktop-only consent; Telegram callers cannot self-enable Computer Use. */}
+       <PreferenceRow
+         label={t('settings.assistant.telegramComputerControl', 'Điều khiển Browser và Windows từ Telegram')}
+         description={t('settings.assistant.telegramComputerControlDesc',
+           'Mặc định tắt. Cần Tomny Agentic và Permission Mode YOLO. Mở ứng dụng hoặc điều khiển cửa sổ vẫn cần xác nhận trên máy. Gửi /new sau khi đổi quyền.')}
+       >
+         <Switch
+           checked={computerControl === true}
+           onChange={(checked) => {
+             if (!checked) {
+               void setComputerControl(false);
+               return;
+             }
+             if (selectedAgent.agent_type !== 'tomnyagentic'
+               || !['yolo', 'full-access'].includes(activePermissionMode)) {
+               Message.warning('Chọn Tomny Agentic và Permission Mode YOLO trước khi bật điều khiển máy tính.');
+               return;
+             }
+             Modal.confirm({
+               title: 'Cấp quyền điều khiển máy tính cho Agent Telegram?',
+               content: 'Chỉ người dùng Telegram đã ghép cặp mới gửi lệnh. Agent có thể dùng Browser và yêu cầu điều khiển Windows, nhưng mỗi ứng dụng/cửa sổ vẫn cần xác nhận tại máy. Dùng /new để tạo phiên mới.',
+               okText: 'Tôi đồng ý',
+               cancelText: 'Hủy',
+               onOk: () => setComputerControl(true),
+             });
+           }}
+         />
+       </PreferenceRow>
+
+       {/* Telegram workspace is independent of any previously opened chat. */}
+      <PreferenceRow
+        label='Workspace Telegram'
+        description='Workspace cho chat Telegram mới. Nếu chưa chọn, dùng workspace mặc định của Tomny. Gửi /new trong Telegram để áp dụng thay đổi.'
+      >
+        <div className='flex flex-col items-end gap-6px'>
+          <span className='text-12px text-t-tertiary max-w-300px truncate' title={telegramWorkspace || defaultWorkspace?.path || ''}>
+            {telegramWorkspace || defaultWorkspace?.path || 'Đang tải workspace mặc định…'}
+          </span>
+          <div className='flex items-center gap-8px'>
+            <Button size='small' type='outline' onClick={() => {
+              void (async () => {
+                try {
+                  const folders = await ipcBridge.dialog.showOpen.invoke({ properties: ['openDirectory'] });
+                  if (folders?.[0]) await setTelegramWorkspace(folders[0]);
+                } catch {
+                  Message.error('Không thể chọn workspace Telegram.');
+                }
+              })();
+            }}>Chọn thư mục</Button>
+            <Button size='small' type='text' disabled={!telegramWorkspace}
+              onClick={() => void setTelegramWorkspace('')}>Dùng mặc định</Button>
+          </div>
+        </div>
+      </PreferenceRow>
+            <PreferenceRow
+        label={t('settings.assistant.telegramFileMode', 'Truyền file Telegram')}
+        description={t('settings.assistant.telegramFileModeDesc',
+          'Cloud: nhận 20 MB, gửi 50 MB/file. Local Bot API: tối đa 2.000 MB/file nếu bạn tự chạy server ở máy này. Hãy tắt bot trước khi đổi chế độ.')}
+      >
+        <Select size='small' style={{ width: 190 }} value={fileTransfer?.mode ?? 'cloud'}
+          disabled={pluginStatus?.enabled === true}
+          onChange={(mode: 'cloud' | 'local') =>
+            void setFileTransfer({ ...fileTransfer, mode })}>
+          <Select.Option value='cloud'>Cloud Bot API</Select.Option>
+          <Select.Option value='local'>Local Bot API (2 GB)</Select.Option>
+        </Select>
+      </PreferenceRow>
+      {fileTransfer?.mode === 'local' && (
+        <>
+          <PreferenceRow
+            label={t('settings.assistant.telegramLocalEndpoint', 'Local Bot API URL')}
+            description={t('settings.assistant.telegramLocalEndpointDesc',
+              'Chỉ cho phép localhost / 127.0.0.1 và cổng HTTP. Cần chạy telegram-bot-api --local với API ID và API hash riêng, rồi gọi logOut ở cloud trước khi chuyển.')}
+          >
+            <Input style={{ width: 220 }} value={fileTransfer.localApiUrl ?? 'http://127.0.0.1:8081'}
+              disabled={pluginStatus?.enabled === true}
+              onChange={(localApiUrl) => void setFileTransfer({ ...fileTransfer, mode: 'local', localApiUrl })} />
+          </PreferenceRow>
+          <PreferenceRow
+            label={t('settings.assistant.telegramLocalFilesRoot', 'Thư mục file Bot API Server')}
+            description={t('settings.assistant.telegramLocalFilesRootDesc',
+              'Chọn thư mục dữ liệu do Local Bot API Server quản lý, chỉ file từ thư mục này mới được đọc.')}
+          >
+            <div className='flex items-center gap-8px'>
+              <span className='text-12px max-w-180px truncate' title={fileTransfer.localFilesRoot ?? ''}>
+                {fileTransfer.localFilesRoot || 'Chưa chọn'}
+              </span>
+              <Button size='small' type='outline' disabled={pluginStatus?.enabled === true} onClick={() => {
+                void (async () => {
+                  try {
+                    const folders = await ipcBridge.dialog.showOpen.invoke({ properties: ['openDirectory'] });
+                    if (folders?.[0]) await setFileTransfer({ ...fileTransfer, mode: 'local', localFilesRoot: folders[0] });
+                  } catch { Message.error('Không chọn được thư mục Local Bot API.'); }
+                })();
+              }}>Chọn</Button>
+            </div>
+          </PreferenceRow>
+        </>
+      )}
       {/* Default Model Selection */}
       <PreferenceRow
         label={t('settings.assistant.defaultModel', 'Default Model')}
@@ -622,27 +792,28 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
         label={t('settings.assistant.voiceLocal', 'Local Whisper (INT8)')}
         description={t(
           'settings.assistant.voiceLocalDesc',
-          'Recognise voice messages on this computer, so the audio never leaves it. Needs a one-time setup: run python scripts/setup-local-whisper.py (about 145 MB for base). When this is on it is used instead of the voice model above.'
+          'Nhận dạng giọng nói trên máy. PhoWhisper-medium mặc định cố định tiếng Việt, nên các tên tiếng Anh như Chrome có thể bị nghe thành từ tiếng Việt. Để nghe Việt/Anh xen kẽ, chọn Whisper đa ngôn ngữ (khuyến nghị thử small/medium), cài model bằng scripts/setup-local-whisper.py. Vẫn phải xác nhận câu trước khi Agent thực thi.'
         )}
       >
         <div className='flex items-center gap-8px'>
           <Select
             size='small'
-            style={{ width: 110 }}
-            disabled={!localVoice?.enabled}
-            value={localVoice?.size ?? 'base'}
-            onChange={(size: 'tiny' | 'base' | 'small' | 'medium') =>
-              void setLocalVoice({ ...localVoice, enabled: localVoice?.enabled ?? false, size })
+            style={{ width: 170 }}
+            disabled={localVoice?.enabled === false}
+            value={localVoice?.size ?? 'pho-medium'}
+            onChange={(size: 'tiny' | 'base' | 'small' | 'medium' | 'pho-medium') =>
+              void setLocalVoice({ ...localVoice, enabled: localVoice?.enabled !== false, size })
             }
           >
             <Select.Option value='tiny'>tiny · ~75 MB</Select.Option>
             <Select.Option value='base'>base · ~145 MB</Select.Option>
             <Select.Option value='small'>small · ~480 MB</Select.Option>
             <Select.Option value='medium'>medium · ~1.5 GB</Select.Option>
+            <Select.Option value='pho-medium'>{t('settings.assistant.phoMediumModel', 'PhoWhisper medium (temporary default)')}</Select.Option>
           </Select>
           <Switch
-            checked={localVoice?.enabled === true}
-            onChange={(enabled) => void setLocalVoice({ ...localVoice, enabled, size: localVoice?.size ?? 'base' })}
+            checked={localVoice?.enabled !== false}
+            onChange={(enabled) => void setLocalVoice({ ...localVoice, enabled, size: localVoice?.size ?? 'pho-medium' })}
           />
         </div>
       </PreferenceRow>
@@ -656,29 +827,54 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
         <Input
           size='small'
           style={{ width: 260 }}
-          disabled={!localVoice?.enabled}
+          disabled={localVoice?.enabled === false}
           placeholder='Chrome, VS Code, Telegram'
           defaultValue={localVoice?.prompt ?? ''}
           onBlur={(event) =>
             void setLocalVoice({
               ...localVoice,
-              enabled: localVoice?.enabled ?? false,
-              size: localVoice?.size ?? 'base',
+              enabled: localVoice?.enabled !== false,
+              size: localVoice?.size ?? 'pho-medium',
               prompt: event.target.value.trim() || undefined,
             })
           }
         />
       </PreferenceRow>
+      <PreferenceRow
+        label={t('settings.assistant.voiceVocabularyHints', 'Experimental STT vocabulary hints')}
+        description={t('settings.assistant.voiceVocabularyHintsDesc', 'Off by default: the latest 49-voice test found worse WER with prompt bias. Enable only for A/B testing.')}
+      >
+        <Switch
+          checked={localVoice?.enableVocabularyHints === true}
+          onChange={(enableVocabularyHints) =>
+            void setLocalVoice({ ...localVoice, enabled: localVoice?.enabled !== false, size: localVoice?.size ?? 'pho-medium', enableVocabularyHints })
+          }
+        />
+      </PreferenceRow>
+      <PreferenceRow
+        label={t('settings.assistant.voiceAppVocabulary', 'Learn words from desktop chats')}
+        description={t(
+          'settings.assistant.voiceAppVocabularyDesc',
+          'Optional: learn only vocabulary (not full messages) from your recent desktop chat inputs. Only used when exactly one Telegram user is paired; stored locally and deleted when that user is revoked.'
+        )}
+      >
+        <Switch
+          checked={localVoice?.includeAppChatVocabulary === true}
+          onChange={(includeAppChatVocabulary) =>
+            void setLocalVoice({ ...localVoice, enabled: localVoice?.enabled !== false, size: localVoice?.size ?? 'pho-medium', includeAppChatVocabulary })
+          }
+        />
+      </PreferenceRow>
       {/* Next Steps Guide - show when bot is enabled and no authorized users yet */}
       {pluginStatus?.enabled && pluginStatus?.connected && authorizedUsers.length === 0 && (
-        <div className='bg-blue-50 dark:bg-blue-900/20 rd-12px p-16px border border-blue-200 dark:border-blue-800'>
+        <div className='telegram-next-steps'>
           <SectionHeader title={t('settings.assistant.nextSteps', 'Next Steps')} />
-          <div className='text-14px text-t-secondary space-y-8px'>
+          <div className='telegram-next-steps__content space-y-8px'>
             <p className='m-0'>
               <strong>1.</strong> {t('settings.assistant.step1', 'Open Telegram and search for your bot')}
               {pluginStatus.botUsername && (
                 <span className='ml-4px'>
-                  <code className='bg-fill-2 px-6px py-2px rd-4px'>@{pluginStatus.botUsername}</code>
+                  <code className='telegram-next-steps__username'>@{pluginStatus.botUsername}</code>
                 </span>
               )}
             </p>
@@ -707,12 +903,12 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
           <SectionHeader
             title={t('settings.assistant.pendingPairings', 'Pending Pairing Requests')}
             action={
-              <Button
+                            <Button
                 size='mini'
                 type='text'
                 icon={<Refresh size={14} />}
                 loading={pairingLoading}
-                onClick={loadPendingPairings}
+                onClick={() => { void loadPendingPairings(); void loadPendingVerifications(); }}
               >
                 {t('common.refresh', 'Refresh')}
               </Button>
@@ -724,7 +920,7 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
             <div className='flex-1 text-13px text-t-secondary'>
               {t(
                 'settings.assistant.manualPairingTip',
-                'Enter the 6-digit pairing code sent by the Telegram Bot to authorize access:'
+                'Duyệt mã ghép cặp trong Telegram; sau đó ứng dụng sẽ hiển thị mã xác minh mới để người dùng nhập trên Telegram:'
               )}
             </div>
             <div className='flex items-center gap-8px'>
@@ -801,6 +997,30 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+                  {/* Desktop-recoverable OTPs; no code is fetched until the user clicks to reveal it. */}
+      {pluginStatus?.enabled && pendingVerifications.length > 0 && (
+        <div className='bg-fill-1 rd-12px p-16px'>
+          <SectionHeader
+            title='Đang chờ xác minh Telegram'
+            action={<Button size='mini' type='text' icon={<Refresh size={14} />}
+              onClick={() => void loadPendingVerifications()}>{t('common.refresh', 'Refresh')}</Button>}
+          />
+          <p className='text-12px text-t-tertiary mb-12px'>Đóng hộp thoại không làm mất mã xác minh còn hiệu lực.</p>
+          {pendingVerifications.map((pending) => (
+            <div key={pending.platformUserId} className='flex items-center justify-between gap-12px bg-fill-2 rd-8px p-12px mb-8px'>
+              <div className='flex-1 min-w-0'>
+                <div className='text-14px text-t-primary truncate'>{pending.display_name || pending.platformUserId}</div>
+                <div className='text-12px text-t-tertiary'>Hết hạn: {formatTime(pending.expiresAt)}</div>
+              </div>
+              <Button type='outline' size='small' loading={revealingUserId === pending.platformUserId}
+                onClick={() => void handleRevealVerification(pending.platformUserId)}>
+                Xem lại mã xác minh
+              </Button>
+            </div>
+          ))}
         </div>
       )}
 

@@ -7,6 +7,7 @@
 import React, { useState } from 'react';
 import { Card, Divider, Input, Switch, Tag, Button } from '@arco-design/web-react';
 import { useTranslation } from 'react-i18next';
+import { ipcBridge } from '@/common';
 import { getApprovedWorkspaces, revokeApprovedWorkspace } from '@/renderer/components/workspace';
 import NotActiveNotice from './components/NotActiveNotice';
 import SettingsPageWrapper from './components/SettingsPageWrapper';
@@ -27,6 +28,8 @@ const PrivacySecuritySettings: React.FC = () => {
 
   const revokeWorkspace = (path: string): void => {
     revokeApprovedWorkspace(path);
+    // A revoked folder must not stay the remembered default for new chats.
+    void ipcBridge.systemSettings.forgetRememberedWorkspace.invoke({ path }).catch(() => {});
     setApprovedWorkspaces((current) => current.filter((workspace) => workspace.path !== path));
   };
 

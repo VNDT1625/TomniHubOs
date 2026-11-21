@@ -57,7 +57,14 @@ describe('slash modes', () => {
     expect(SLASH_MODES.find((mode) => mode.name === 'mermaid')?.instruction).toContain('language is mermaid');
         expect(SLASH_MODES.find((mode) => mode.name === 'guide-me')?.instruction).toContain('language is spotlight');
         expect(SLASH_MODES.find((mode) => mode.name === 'visual')?.instruction).toContain('language is tomni-ui');
-    expect(SLASH_MODES.find((mode) => mode.name === 'lesson')?.instruction).toContain('correctIndex');
+            expect(SLASH_MODES.find((mode) => mode.name === 'lesson')?.instruction).toContain('correctIndex');
+    expect(SLASH_MODES.find((mode) => mode.name === 'motion')?.instruction).toContain('native tomni-ui');
+    expect(expandSlashModes('/motion minh họa abc tách thành token').applied).toEqual(['motion']);
+    const showcase = SLASH_MODES.find((mode) => mode.name === 'showcase')?.instruction ?? '';
+    for (const kind of ['feature-list', 'callouts', 'timeline', 'accordion', 'tabs', 'mermaid', 'chart', 'latex', 'lesson', 'gallery']) {
+      expect(showcase.toLowerCase()).toContain(kind.toLowerCase());
+    }
+    expect(expandSlashModes('/showcase Chạy demo toàn bộ. Chủ đề ảnh: tên lửa NASA').applied).toEqual(['showcase']);
     expect(expandSlashModes('/visual giải thích MCP').applied).toEqual(['visual']);
   });
 

@@ -81,7 +81,7 @@ describe('native file gateway bridge containment', () => {
     expect(gateway.imageDataUrl).toHaveBeenCalledWith('/workspace/safe.png');
     expect(gateway.fetchRemoteImage).toHaveBeenCalledWith('https://images.example/safe.png');
     expect(gateway.readText).toHaveBeenCalledWith('/workspace/safe.txt');
-    expect(gateway.attachmentQuickView).toHaveBeenCalledWith('attachment-1');
+        expect(gateway.attachmentQuickView).toHaveBeenCalledWith('attachment-1', undefined, undefined, undefined);
     expect(gateway.readBase64).toHaveBeenCalledWith('/workspace/safe.txt');
     expect(gateway.metadata).toHaveBeenCalledWith('/workspace/safe.txt');
   });

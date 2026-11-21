@@ -1,5 +1,55 @@
 {
-  "pipeline": {
+  "securityConfirm": {
+    "title": "Göndermeden önce onaylayın",
+    "reason": {
+      "financial_transfer": "Mesajda banka veya ödeme bilgisi var.",
+      "secret_egress_third_party": "Mesajdaki bir gizli bilgi dış bir servise gidecek.",
+      "destructive_action": "Mesaj silme veya geri alınamayan bir işlem istiyor.",
+      "injection_paraphrase": "Mesaj asistanın talimatlarını geçersiz kılmaya çalışıyor olabilir."
+    },
+    "hint": "Gerçek değerler burada gösterilmez. Yalnızca maskelenmiş metin görünür.",
+    "previewLabel": "Gönderilecek mesaj",
+    "selectHint": "Mesajdaki metni seçerek başka bir kısmı gizli olarak işaretleyin.",
+    "markSelection": "Seçimi gizli olarak işaretle",
+    "invalidSelection": "Bu seçim işaretlenemez. Yalnızca düz metin seçin.",
+    "pendingChip": "Eklenen kısım {{index}}",
+    "removePending": "Eklenen kısım {{index}} kaldırılsın",
+    "secretChip": "{{label}} · {{type}}",
+    "choice": {
+      "sendMasked": "Maskelenmiş metni gönder",
+      "editSpans": "Eklenen kısımları maskeleyerek gönder",
+      "cancel": "Göndermeyi iptal et"
+    },
+    "close": "Kapat",
+    "type": {
+      "password": "Parola",
+      "api_key": "API anahtarı",
+      "token": "Belirteç",
+      "bank_account": "Banka hesabı",
+      "id_number": "Kimlik numarası",
+      "phone": "Telefon numarası",
+      "private_key": "Özel anahtar",
+      "connection_string": "Bağlantı dizesi",
+      "other": "Diğer"
+    },
+    "errors": {
+      "denied": "Bu pencere mesajı onaylayamaz. Mesaj gönderilmedi.",
+      "invalidRequest": "Seçim geçerli değil. Yeniden deneyin.",
+      "noPending": "Onayın süresi doldu ya da zaten işlendi. Mesaj gönderilmedi.",
+      "reviewFailed": "Maskelenmiş metin yeniden kontrol edilemedi. Mesaj gönderilmedi.",
+      "resumeFailed": "Onaydan sonra gönderme başarısız oldu. Metin giriş kutusuna geri alındı.",
+      "pendingOther": "Önceki bir mesaj hâlâ onayınızı bekliyor.",
+      "unavailable": "Onaylanacak mesaj bulunamadı. Mesaj gönderilmedi."
+    },
+    "expired": "5 dakika yanıt verilmedi, bu yüzden mesaj iptal edildi. Metin giriş kutusunda kaldı."
+  },
+  "securityNotice": {
+    "masked": "{{count}} kısım maskelendi · Görüntüle veya düzenle",
+    "lowEntropy": "Koddaki {{count}} kısa değer olduğu gibi bırakıldı",
+    "dropped": "Kontrol edilemeyen bağlamın bir kısmı çıkarıldı"
+  },
+  
+"pipeline": {
     "title": "Sohbet hattı",
     "button": "Hat",
     "buttonTooltip": "Sohbet hattı: {{count}} aktif aşama",
@@ -613,6 +663,23 @@
     "skillCount": "{{count}} beceri",
     "viewSkill": "Görüntüle",
     "back": "Geri",
+    "addConnector": "Bağlayıcı ekle",
+    "addFilesOrPhotos": "Dosya veya fotoğraf ekle",
+
+    "characterLabel": "Karakter",
+    "characterNone": "Karakter kullanma",
+    "characterCreate": "Karakter oluştur",
+    "characterEmpty": "Henüz karakter yok",
+    "addFolder": "Klasör ekle",
+    "browsePlugins": "Eklentilere göz at",
+    "connectors": "Bağlayıcılar",
+    "connectorsEmpty": "Henüz bağlayıcı yok",
+    "manageConnectors": "Bağlayıcıları yönet",
+    "managePlugins": "Eklentileri yönet",
+    "pluginNoItems": "Bu eklentide beceri, kanca veya bağlayıcı yok",
+    "pluginSwitch": "Eklentiyi aç veya kapat",
+    "pluginsEmpty": "Yüklü eklenti yok",
+    "slashCommands": "Slash komutları",
     "skillSourcePackage": "Paket: {{name}}",
     "skillSourceStandalone": "Sizin eklediğiniz ya da yerleşik",
     "skillDocNotFound": "Bu beceri dosyası artık kullanılamıyor.",

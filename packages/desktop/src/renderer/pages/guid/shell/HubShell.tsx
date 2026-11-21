@@ -9,6 +9,8 @@ import { useLayoutContext } from '@/renderer/hooks/context/LayoutContext';
 import { getFirstRunnablePackageModule, getRunnablePackageModules } from '@/renderer/pages/hub/PackageAppHost';
 import { packageClient } from '@/renderer/pages/hub/packageClient';
 import { flushCloudPackageOutbox } from '@/renderer/pages/hub/cloudPackageLibrary';
+import { ipcBridge } from '@/common';
+import { isElectronDesktop } from '@renderer/utils/platform';
 import { PackageRestoreOnboarding } from '@/renderer/pages/hub/PackageRestoreOnboarding';
 import { requestPackagePermissionUpdateConsent } from '@/renderer/pages/hub/StoreProductDetail/permissionConsent';
 import {
@@ -34,7 +36,7 @@ import { useOpenCompanyAgent } from '../HubHome/company/useCompanyTree';
 import { HubRail } from '../HubHome/HubRail';
 import { HumanTerminalProvider } from '../HubHome/terminal/HumanTerminalContext';
 import { HubSidebar, type HubNavId } from '../HubHome/HubSidebar';
-import { DEFAULT_APP_PINS, DEFAULT_NAV_PINS, DEFAULT_PACKAGE_SHORTCUTS, getDefaultAppBaseRoute, normalizeSidebarPins, pinStorageKey, reorderSidebarEntries, toggleSidebarPin } from '../HubHome/sidebarPins';
+import { DEFAULT_APP_PINS, DEFAULT_NAV_PINS, getDefaultAppBaseRoute, normalizeSidebarPins, pinStorageKey, reorderSidebarEntries, toggleSidebarPin } from '../HubHome/sidebarPins';
 import { useHubActivity } from '../HubHome/useHubActivity';
 import { HubShellContext, type HubRailTarget, type HubShellContextValue } from './hubShellContext';
 import { requestActiveTab, requestTabsRefresh } from './browserTabHandoff';
@@ -153,6 +155,8 @@ const HubShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   );
       const [installedPackages, setInstalledPackages] = useState<PackageListing[]>([]);
   const [packageLibraryReady, setPackageLibraryReady] = useState(false);
+  /** True while Main reports account-library intents still queued after a failed flush (design section 4.6.6). */
+  const [cloudSyncQueued, setCloudSyncQueued] = useState(false);
     const [navOrder, setNavOrder] = useState<readonly string[]>(DEFAULT_NAV_PINS);
   const [pinnedAppIds, setPinnedAppIds] = useState<readonly string[]>(DEFAULT_APP_PINS);
   useEffect(() => {
@@ -390,15 +394,13 @@ const HubShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   useEffect(() => {
     loadInstalledPackages();
   }, [loadInstalledPackages, pathname]);
-      useEffect(() => {
-    const warnOnCloudFailure = (): void => {
-      Message.warning(t('guid.hubHome.layout.cloudSyncFailed', {
-        defaultValue: 'Ứng dụng đã thay đổi trên máy, nhưng chưa đồng bộ danh sách với Supabase. Hãy kiểm tra kết nối và thử lại sau.',
-      }));
-    };
-    window.addEventListener('tomni-package-cloud-sync-failed', warnOnCloudFailure);
-    return () => window.removeEventListener('tomni-package-cloud-sync-failed', warnOnCloudFailure);
-  }, [t]);
+      // Main sends the queue state after every flush: queued=true keeps the notice, a flush that leaves nothing clears it.
+  useEffect(() => {
+    if (!isElectronDesktop()) return undefined;
+    return ipcBridge.packagePlatform.libraryQueueChanged.on((event): void => {
+      setCloudSyncQueued(event.queued);
+    });
+  }, []);
 
   useEffect(() => {
     window.addEventListener('tomni-packages-changed', loadInstalledPackages);
@@ -424,27 +426,23 @@ const HubShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       // Browser, IDE and every other app must be package-owned; never expose static routes
   // as installed apps in the launcher. Core route support is not an installed artifact.
   const availableApps = launcherModel.builtInApps;
-    const pinnedPackageApps: readonly PinnedPackageApp[] = useMemo(() => {
-    const installedById = new Map(launcherModel.pinnedPackageApps.map((app) => [app.id, app]));
-    const defaults = DEFAULT_PACKAGE_SHORTCUTS.map((app) => ({
-      ...app,
-            installed: installedById.has(app.id),
-      baseRoute: getDefaultAppBaseRoute(app.packageId),
-      ...(installedById.has(app.id) ? installedById.get(app.id) : {}),
-    }));
-    return [...defaults, ...launcherModel.pinnedPackageApps.filter((app) =>
-      !DEFAULT_PACKAGE_SHORTCUTS.some((defaultApp) => defaultApp.id === app.id))];
-  }, [launcherModel.pinnedPackageApps]);
+  // Sidebar entries exist only for usable installed packages (see buildLauncherModel). A default app that is
+  // not installed is offered by the Store and the All Apps launcher, never pinned in the sidebar.
+  const pinnedPackageApps: readonly PinnedPackageApp[] = useMemo(
+    () => launcherModel.pinnedPackageApps.map((app) => ({ ...app, baseRoute: getDefaultAppBaseRoute(app.packageId) })),
+    [launcherModel.pinnedPackageApps]
+  );
   // Optional apps are package-owned. The pinned sidebar must only contain
   // installed package surfaces; static routes would escape the shell centre.
       const pinnedApps = useMemo<readonly HubAppDefinition[]>(() => [], []);
   const displayPackageApps = useMemo(() => pinnedPackageApps.filter((app) => pinnedAppIds.includes(app.id)), [pinnedPackageApps, pinnedAppIds]);
       // Home, Git, Chat, Company and Manager routes are not downloaded applications.
-  // The launcher mirrors every default-pinned package module; the sidebar itself supplies its scroll viewport.
-    const launcherInstalledPackages = useMemo(() =>
-        buildAllAppCards(DEFAULT_PACKAGE_SHORTCUTS, buildInstalledPackageCards(installedPackages, getRunnablePackageModules)),
-    [installedPackages]);
-    const totalApps = launcherInstalledPackages.length;
+    // The All Apps count comes from installed packages only; Store-only defaults never inflate it.
+  const launcherInstalledPackages = useMemo(
+    () => buildAllAppCards(buildInstalledPackageCards(installedPackages, getRunnablePackageModules)),
+    [installedPackages]
+  );
+  const totalApps = launcherInstalledPackages.length;
   const toggleAppPin = useCallback((id: string): void => {
     const selectable = [...DEFAULT_APP_PINS, ...launcherModel.pinnedPackageApps.map((app) => app.id)];
     setPinnedAppIds((current) => {
@@ -847,7 +845,12 @@ const HubShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           </span>
         </footer>
 
-                <PackageRestoreOnboarding userId={user?.id} ready={packageLibraryReady} />
+                {user?.id && packageLibraryReady ? <PackageRestoreOnboarding userId={user.id} ready={packageLibraryReady} /> : null}
+        {cloudSyncQueued && (
+          <div className='hub-library-notice' role='status' data-testid='hub-library-queued-notice'>
+            <span>{t('guid.hubHome.sync.queuedOffline', { defaultValue: 'Chưa đồng bộ danh sách ứng dụng. Sẽ thử lại khi có mạng.' })}</span>
+          </div>
+        )}
         <Modal
           visible={launcherScope !== null}
           title={launcherTitle}
@@ -880,12 +883,9 @@ const HubShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                         : app.packageId === 'com.tomni.calculator' ? <Calculator size={26} /> : <Package size={26} />}
                     </span>
                     <span className='hub-launcher-app-label'>{app.title}</span>
-                                        <span className='hub-launcher-app-meta'>
+                                                            <span className='hub-launcher-app-meta'>
                       {app.revoked ? t('guid.hubHome.layout.revokedPackage', { defaultValue: 'Package đã thu hồi' })
-
-
-                                                                           : !app.installed ? t('guid.hubHome.layout.notInstalledPackage', { defaultValue: 'Chưa cài · chọn để tải và mở' })
-                         : !app.enabled ? t('guid.hubHome.layout.disabledPackage', { defaultValue: 'Package đang tắt' })
+                        : !app.enabled ? t('guid.hubHome.layout.disabledPackage', { defaultValue: 'Package đang tắt' })
                           : app.localBuilt ? t('guid.hubHome.layout.localPackage', { defaultValue: 'Tạo trên máy này' })
                             : t('guid.hubHome.layout.installedPackage', { defaultValue: 'Đã cài trên máy' })}
                     </span>

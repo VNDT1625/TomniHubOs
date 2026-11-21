@@ -16,13 +16,21 @@ import { sessionChannels } from '@/common/types/agent/sessionChannels';
 import type { ExperimentalCoreEvent } from '@process/experimentalCore/experimentalCoreRuntime';
 import { publishTomniRemoteEvent } from '@process/services/remoteGateway/registry';
 import {
-  createChatTemporarySecretStore,
   createKeyedSecretIndex,
   createLayaPipelinePredictor,
   getSharedLayaSidecarClient,
   executeAfterOutboundInspection,
-  type ChatSecretCodec,
 } from '@process/services/security';
+import type { SessionSecretVault } from '@process/agentRuntime/secretVault';
+import {
+  createSessionPlaceholderStores,
+  type SessionPlaceholderStores,
+} from '@process/services/agentChat/permission/sessionPlaceholderStores';
+import type { SecurityConfirmRequest, SecurityConfirmResult } from '@/common/security/securityConfirmContract';
+import { readHeldAsk, traceResultFor, type HeldAsk } from '@process/services/securityConfirm/applyChoice';
+import { resumeHeldSend } from '@process/services/securityConfirm/resumeHeld';
+import { createSecurityConfirmHolds } from '@process/services/securityConfirm/holds';
+import { registerSecurityConfirmIpc } from '@process/services/securityConfirm/ipc';
 import { getSessionMemoryStore } from '@process/userUnderstanding/sessionMemoryStore';
 import type { UserUnderstandingConsumer } from '@process/userUnderstanding/userUnderstandingConsumer';
 import {
@@ -30,6 +38,10 @@ import {
   DirectActionStage,
   getChatStageRegistry,
   LayaSecurityStage,
+  createPredictorCandidateScorer,
+  type ChatPipelineDefinition,
+  type ChatPipelineStageRef,
+  type PipelineExecutionResult,
   ModelRoutingStage,
   OutputSecurityStage,
   RtkKnowledgeStage,
@@ -43,8 +55,9 @@ import {
 } from '@process/services/chatPipeline';
 import type { PipelineRunTrace } from '@/common/types/pipeline';
 import { applyModesToModelInput } from '@/common/chat/slash/modes';
-import { decideCliSlashCommand, parseSlashCommandName } from '@/common/chat/slash/compatibility';
-import { addPresentationGuidance } from '@/common/chat/presentationGuidance';
+import { decideCliSlashCommand, parseSlashCommandName, isNativeClearRequest, NATIVE_CLEAR_RECEIPT_ID } from '@/common/chat/slash/compatibility';
+import { addPresentationGuidance, isPresentationContinuationTurn } from '@/common/chat/presentationGuidance';
+import { gallerySourceContext } from '@process/services/chatPipeline/gallerySourceSearch';
 import {
   applyPackageCommandToModelInput,
   createPackageCommandService,
@@ -60,12 +73,34 @@ import {
   resolvePackageAttachmentTurn,
 } from '@process/toolselect/wiring';
 import type { LiveImageOutputStore } from '@process/services/liveImageOutputStore';
+import { renderAttachedMcpHint } from '@process/services/chatPipeline/stages/capabilitySelect';
 import { createProductionTurnNotePolicy } from './turnNotesWiring';
 import {
   NativeConversationService,
+  manualAttachedServerNames,
   type NativeConversationRuntime,
   type NativeConversationWorkspaceProvisioner,
 } from './service';
+
+/** The renderer's send parameters, as the conversation provider receives them. */
+type SendParams = Parameters<Parameters<typeof ipcBridge.conversation.sendMessage.provider>[0]>[0];
+
+/** What a held send needs to finish: the send parameters and the pipeline plan it was built from. */
+type SendContext = Readonly<{
+  params: SendParams;
+  activeDefinition: ChatPipelineDefinition;
+  outputRefs: ChatPipelineStageRef[];
+  outputHasGuard: boolean;
+  sendMark: (label: string) => void;
+}>;
+
+type HeldSend = SendContext &
+  Readonly<{
+    conversationId: string;
+    ask: HeldAsk;
+    grounding: Record<string, unknown> | undefined;
+    artifacts: readonly string[] | undefined;
+  }>;
 
 let registered = false;
 const MAX_TRACKED_CONVERSATIONS = 200;
@@ -129,6 +164,10 @@ export const registerNativeConversationBridge = (input: {
   e2eCapture?: ConstructorParameters<typeof NativeConversationService>[6];
   /** Wipes everything scoped to a session (for example temporary secrets) when its conversation ends. */
   onSessionEnded?: (sessionId: string) => void;
+  /** Session scope of the secret vault that holds chat placeholders. Required: masking has no store without it. */
+  sessionSecretVault: SessionSecretVault;
+  /** Per-conversation placeholder stores, shared with the Tomny adapter's gate. Absent: built over the vault. */
+  placeholderStores?: SessionPlaceholderStores;
 }): NativeConversationService => {
   if (registered) throw new Error('Native conversation bridge is already registered.');
   registered = true;
@@ -138,6 +177,15 @@ export const registerNativeConversationBridge = (input: {
   const pipelineStore = createPipelineDefinitionStore(path.join(path.dirname(input.filePath), 'chat-pipelines.json'), {
     defaultDefinition: () => getChatStageRegistry().createDefaultDefinition(),
   });
+  // Session placeholders live in the vault's session scope: one store per conversation, shared with the Tomny gate.
+  const placeholders = input.placeholderStores ?? createSessionPlaceholderStores(input.sessionSecretVault);
+  const placeholderStoreFor = placeholders.storeFor;
+  const securityHolds = createSecurityConfirmHolds();
+  const handleSessionEnded = (sessionId: string): void => {
+    placeholders.end(sessionId);
+    securityHolds.cancel(sessionId);
+    input.onSessionEnded?.(sessionId);
+  };
   const service = new NativeConversationService(
     repository,
     input.runtime,
@@ -161,7 +209,7 @@ export const registerNativeConversationBridge = (input: {
     // Turns worth remembering become session notes; Laya helps judge, a heuristic decides without it.
     createProductionTurnNotePolicy(createLayaPipelinePredictor()),
     input.e2eCapture,
-    input.onSessionEnded
+    handleSessionEnded
   );
   void service.initialize().catch((error) => console.error('[NativeConversation] Initialization failed:', error));
   input.subscribeCore((event) => service.handleCoreEvent(event));
@@ -233,13 +281,7 @@ export const registerNativeConversationBridge = (input: {
     authenticated(({ conversation_id }) => service.getCliCommands(conversation_id))
   );
 
-  // Setup Temporary Secret Store & Keyed Secret Index for Session-Safe Chat Pipeline
-  const chatSecretCodec: ChatSecretCodec = {
-    available: () => true,
-    encrypt: (value: string) => Buffer.from(value, 'utf8').toString('base64'),
-    decrypt: (value: string) => Buffer.from(value, 'base64').toString('utf8'),
-  };
-  const secretStore = createChatTemporarySecretStore(chatSecretCodec);
+  // Keyed index of secret fingerprints for the chat pipeline. Values never sit here: they are session placeholders.
   const keyedSecretIndex = createKeyedSecretIndex('native-session');
   // A person is waiting on this path, so a model that is still loading answers "not ready" at once.
   getSharedLayaSidecarClient().setWarmup(LAYA_WARMUP.state, LAYA_WARMUP.questions);
@@ -255,7 +297,10 @@ export const registerNativeConversationBridge = (input: {
     pipelineRegistry.registerBuiltin(
       new LayaSecurityStage({
         predictor: layaPredictor,
-        secretStore,
+        // Production: placeholders {{secret:N:type}} in the session vault, the shared sidecar and the Laya scorer.
+        sidecar: getSharedLayaSidecarClient(),
+        candidateScorer: createPredictorCandidateScorer(layaPredictor),
+        placeholderStoreFor,
         keyedSecretIndex,
       })
     );
@@ -281,6 +326,17 @@ export const registerNativeConversationBridge = (input: {
   if (!pipelineRegistry.getStage('builtin:output-security')) {
     pipelineRegistry.registerBuiltin(new OutputSecurityStage());
   }
+  registerSecurityConfirmIpc({
+    holds: securityHolds,
+    isAuthenticated: () => {
+      try {
+        input.requireAuthenticatedAccount?.();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  });
   const lastPipelineRuns = new Map<string, PipelineRunTrace>();
   const remember = <T>(map: Map<string, T>, key: string, value: T): void => {
     map.delete(key);
@@ -291,6 +347,215 @@ export const registerNativeConversationBridge = (input: {
   const pipelineExecutor = new ChatPipelineExecutor(pipelineRegistry, { predictor: layaPredictor });
   // A stop received while Main is resolving or inspecting the prompt must prevent model dispatch.
   const preflightControllers = new Map<string, AbortController>();
+
+  /**
+   * The send after the pipeline: outbound inspection, the service send and the observation. A direct send and a resumed
+   * held send both end here, so neither can skip the outbound checks.
+   */
+  const completeSend = async (
+    params: SendParams,
+    pipelineResult: PipelineExecutionResult,
+    activeDefinition: ChatPipelineDefinition,
+    outputRefs: ChatPipelineStageRef[],
+    outputHasGuard: boolean,
+    sendSignal: AbortSignal,
+    sendMark: (label: string) => void
+  ) => {
+    // A pipeline stage may also have recognised the command; the early check above normally wins first.
+    if (
+      pipelineResult.status === 'direct_action' &&
+      pipelineResult.directActionPayload?.actionType === 'repotopackage'
+    ) {
+      return startRepoToPackageTurn({
+        repository,
+        conversationId: params.conversation_id,
+        input: params.input,
+        target: String(pipelineResult.directActionPayload.target || '.'),
+      });
+    }
+
+    const toolSelection = toolSelectionMemory.next(params.conversation_id, pipelineResult.grounding);
+    // A stage's string is only a proposal; Main checks the current target's model catalog.
+    const autoAdvisorEnabled = activeDefinition.stages.some(
+      (ref) =>
+        ref.enabled &&
+        ref.stageRegistryId === 'builtin:model-router' &&
+        (ref.config?.mode === 'auto' || ref.config?.autoModelSelection === true)
+    );
+    const candidate = pipelineResult.grounding?.modelRouting;
+    const recommendation =
+      candidate && typeof candidate === 'object' && !Array.isArray(candidate)
+        ? (candidate as Record<string, unknown>).recommendedModel
+        : undefined;
+    const proposedModel =
+      autoAdvisorEnabled &&
+      pipelineResult.executedStages.some(
+        (stage) => stage.stageRegistryId === 'builtin:model-router' && stage.decision === 'continue'
+      ) &&
+      typeof recommendation === 'string' &&
+      recommendation.length <= 160
+        ? recommendation
+        : undefined;
+    const requestId = `conversation:${params.conversation_id}:${crypto.randomUUID()}`;
+    // The pipeline's rewrite and the context its stages gathered leave as inspectable parts, so retrieved
+    // text is checked at the send step like everything else.
+    // Auto select: only a conversation in `auto` mode gets a turn choice, so manual sends are unchanged.
+    // The query is the pipeline's redacted one. The hint joins the pipeline context, so it is inspected with it.
+    const turnConversation = await repository.getConversation(params.conversation_id);
+    const capabilityTurn = await resolveConversationCapabilityTurn(turnConversation, pipelineResult.finalQuery);
+    // Enabled package plugins attach in every capability mode. Their block joins the context like the auto hint.
+        const packageAttachment = await resolvePackageAttachmentTurn(turnConversation, capabilityTurn, pipelineResult.finalQuery);
+    // A manual chat's (+) servers load eagerly, so they get a hint; package servers are already named by their block.
+    const attachedHint = renderAttachedMcpHint(
+      manualAttachedServerNames(turnConversation, packageAttachment?.mcpServers.map((server) => server.name) ?? [])
+    );
+        // Explicit gallery requests get actual, bounded Commons image candidates before model dispatch.
+    // No external fetch is performed for ordinary conversation turns.
+    const sourcedGallery = await gallerySourceContext(params.input);
+    sendSignal.throwIfAborted();
+    const parts = buildOutboundParts(
+      {
+        finalQuery: pipelineResult.finalQuery,
+        finalContext: [pipelineResult.finalContext, capabilityTurn?.hint, attachedHint, packageAttachment?.hint, sourcedGallery]
+          .filter(Boolean)
+          .join('\n\n'),
+      },
+      params
+    );
+    const result = await executeAfterOutboundInspection(
+      {
+        schemaVersion: 1,
+        requestId,
+        runId: params.conversation_id,
+        actorId: 'local-user',
+        surface: 'chat',
+        target: { kind: 'conversation-provider', id: 'native-runtime' },
+        parts,
+        requestedCapability: 'outbound.text.send',
+        sensitivity: 'normal',
+      },
+      {
+        allowSanitize: true,
+        requireApprovalForFindings: false,
+        policyVersion: 'outbound-text-v1',
+      },
+      async (safeParts) => {
+        sendSignal.throwIfAborted();
+        return service.send(
+          {
+            ...composeSendParams(params, safeParts, toolSelection),
+            capabilitySelection: capabilityTurn ?? null,
+            packageAttachment: packageAttachment ?? null,
+          },
+          outputRefs.length
+            ? async (text, signal) => {
+                const output = await pipelineExecutor.execute({
+                  runId: requestId,
+                  direction: 'output',
+                  origin: 'model_output',
+                  query: text,
+                  definition: activeDefinition,
+                  context: pipelineResult.finalContext,
+                  grounding: structuredClone(pipelineResult.grounding),
+                  signal,
+                });
+                if (output.status !== 'completed' || output.executedStages.some((stage) => stage.error)) {
+                  throw new Error('CHAT_OUTPUT_PROCESSING_FAILED');
+                }
+                return output.finalQuery;
+              }
+            : undefined,
+          sendSignal,
+          proposedModel,
+          outputHasGuard
+        );
+      }
+    );
+    sendSignal.throwIfAborted();
+    sendMark(`inspection+send(${result.inspection.decision})`);
+    if (!result.value) throw new Error(`OUTBOUND_SECURITY_${result.inspection.reasonCode.toUpperCase()}`);
+
+    input.userUnderstandingConsumer?.observe({
+      requestId,
+      userQuery: params.input,
+      surfaceId: 'chat',
+      provenance: `conversation:${params.conversation_id}:${requestId}`,
+    });
+
+    return {
+      ...result.value,
+      inspection: {
+        decision: result.inspection.decision as 'allow' | 'sanitize',
+        reasonCode: result.inspection.reasonCode as 'no_sensitive_data' | 'sanitized_secret',
+        findingTypes: result.inspection.findings.map((finding) => finding.type),
+      },
+    };
+  };
+
+  /**
+   * Settles a held send with the user's choice. Only the placeholder store and the resumed pipeline run here; the logic
+   * is resumeHeldSend (securityConfirm/resumeHeld.ts). The conversation's preflight lock covers the resumed run.
+   */
+  const settleHeldSend = async (held: HeldSend, choice: SecurityConfirmRequest): Promise<SecurityConfirmResult> => {
+    if (preflightControllers.has(held.conversationId)) return { ok: false, error: 'RESUME_FAILED' };
+    const preflight = new AbortController();
+    preflightControllers.set(held.conversationId, preflight);
+    try {
+      return await resumeHeldSend(held, choice, {
+        placeholders: placeholderStoreFor(held.conversationId),
+        signal: preflight.signal,
+        runPipeline: (run) =>
+          pipelineExecutor.execute({
+            runId: held.conversationId,
+            origin: 'user',
+            query: run.query,
+            grounding: run.grounding,
+            artifacts: run.artifacts,
+            definition: held.activeDefinition,
+            signal: run.signal,
+            resumeAfterStageId: run.resumeAfterStageId,
+          }),
+        complete: async (resumed) => {
+          remember(lastPipelineRuns, held.conversationId, buildRunTrace(held.conversationId, resumed));
+          await completeSend(
+            held.params,
+            resumed,
+            held.activeDefinition,
+            held.outputRefs,
+            held.outputHasGuard,
+            preflight.signal,
+            held.sendMark
+          );
+        },
+      });
+    } finally {
+      if (preflightControllers.get(held.conversationId) === preflight) preflightControllers.delete(held.conversationId);
+    }
+  };
+
+  /** Holds a send the security stage asked about, until the user answers on the securityConfirm channel. */
+  const holdSecurityAsk = (
+    conversationId: string,
+    ask: HeldAsk,
+    pipelineResult: PipelineExecutionResult,
+    send: SendContext
+  ): void => {
+    // A run that carries retrieved context is not held: that context would need its own masking pass first.
+    if (pipelineResult.finalContext) return;
+    const held: HeldSend = {
+      ...send,
+      conversationId,
+      ask,
+      grounding: pipelineResult.grounding,
+      artifacts: pipelineResult.artifacts,
+    };
+    securityHolds.hold(conversationId, {
+      runId: conversationId,
+      stageId: ask.stageId,
+      reason: ask.reason,
+      settle: (choice) => settleHeldSend(held, choice),
+    });
+  };
 
   ipcBridge.conversation.getPipelineAvailableStages.provider(
     authenticated(async () => [...pipelineRegistry.listMetadata()])
@@ -330,13 +595,17 @@ export const registerNativeConversationBridge = (input: {
   ipcBridge.conversation.stop.provider(
     authenticated(async ({ conversation_id }) => {
       preflightControllers.get(conversation_id)?.abort(new Error('CHAT_PIPELINE_CANCELLED'));
+      securityHolds.cancel(conversation_id);
       await service.cancel(conversation_id);
     })
   );
-  ipcBridge.conversation.activeCount.provider(authenticated(() => Promise.resolve({ count: service.activeCount() })));
+    ipcBridge.conversation.activeCount.provider(authenticated(() => Promise.resolve({ count: service.activeCount() })));
+  ipcBridge.conversation.getPlan.provider(authenticated(({ conversation_id }) => service.getPlan(conversation_id)));
+  ipcBridge.conversation.decidePlan.provider(authenticated(({ conversation_id, revision, approved }) => service.decidePlan(conversation_id, revision, approved)));
   ipcBridge.conversation.sendMessage.provider(
     authenticated(async (params) => {
       const conversationId = params.conversation_id;
+      if (securityHolds.isHeld(conversationId)) throw new Error('CHAT_SECURITY_CONFIRMATION_PENDING');
       if (preflightControllers.has(conversationId)) throw new Error('CHAT_PIPELINE_ALREADY_RUNNING');
       const preflight = new AbortController();
       preflightControllers.set(conversationId, preflight);
@@ -345,11 +614,23 @@ export const registerNativeConversationBridge = (input: {
         // Provider-advertised commands MUST reach ACP as the exact one-block prompt.
         // Unknown commands are refused instead of silently becoming an ordinary model question.
         const conversation = await repository.getConversation(conversationId);
-        if (conversation?.type === 'acp' && parseSlashCommandName(params.input)) {
+                if (conversation?.type === 'acp' && parseSlashCommandName(params.input) && !['plan', 'plan-run'].includes(parseSlashCommandName(params.input) ?? '')) {
+          // /clear is a Tomni-owned host action; it works even while CLI discovery/auth is unavailable.
+          // It is never forwarded as a natural-language or shell command.
+          if (parseSlashCommandName(params.input) === 'clear') {
+                        if (!isNativeClearRequest(
+              params.input, params.files?.length ?? 0, params.workspace_references?.length ?? 0
+            )) {
+              throw new Error('CLI_CLEAR_NO_ARGUMENTS_OR_ATTACHMENTS');
+            }
+            preflight.signal.throwIfAborted();
+            await service.reset(conversationId);
+            return { msg_id: NATIVE_CLEAR_RECEIPT_ID };
+          }
           const catalog = await service.getCliCommands(conversationId);
           preflight.signal.throwIfAborted();
           const decision = decideCliSlashCommand(params.input, catalog);
-          if (decision.kind === 'native') {
+                    if (decision.kind === 'native') {
             if ((params.files?.length ?? 0) > 0 || (params.workspace_references?.length ?? 0) > 0) {
               throw new Error('CLI_COMMAND_ATTACHMENTS_UNSUPPORTED');
             }
@@ -394,6 +675,7 @@ export const registerNativeConversationBridge = (input: {
                     ? async (text, signal) => {
                         const result = await pipelineExecutor.execute({
                           runId: requestId,
+                          origin: 'model_output',
                           direction: 'output',
                           query: text,
                           definition,
@@ -448,8 +730,18 @@ export const registerNativeConversationBridge = (input: {
         // A mode at the start (/boost, /mermaid, ...) is explained to the model without changing what the bubble shows.
         const modeModelInput = applyModesToModelInput(params.input, params.model_input);
         if (modeModelInput !== undefined) params = { ...params, model_input: modeModelInput };
-        // Give all native conversation providers the same lightweight display capability guidance.
-        const presentationInput = addPresentationGuidance(params.input, params.model_input);
+                // A short "làm đi" or "video/motion đâu?" must retain the preceding
+        // native renderer acceptance contract, not revert to generic prose.
+        // Read only recent USER prompts and only for explicit continuation turns.
+        const previousPresentationPrompts = isPresentationContinuationTurn(params.input)
+          ? await repository.pageMessages(params.conversation_id, 0, 12, true)
+            .then((page) => page.items
+              .filter((message) => message.position === 'right' && message.type === 'text')
+              .map((message) => message.content.content)
+              .filter((content): content is string => typeof content === 'string'))
+            .catch((): string[] => [])
+          : [];
+        const presentationInput = addPresentationGuidance(params.input, params.model_input, previousPresentationPrompts);
         if (presentationInput !== undefined) params = { ...params, model_input: presentationInput };
 
         const sendStartedAt = performance.now();
@@ -491,6 +783,7 @@ export const registerNativeConversationBridge = (input: {
 
         const pipelineResult = await pipelineExecutor.execute({
           runId: params.conversation_id,
+          origin: 'user',
           query: params.input,
           definition: activeDefinition,
           signal: preflight.signal,
@@ -498,136 +791,39 @@ export const registerNativeConversationBridge = (input: {
         preflight.signal.throwIfAborted();
         if (pipelineResult.status === 'aborted') throw new Error('CHAT_PIPELINE_CANCELLED');
         sendMark(
-          `pipeline(${pipelineResult.status}, laya=${getSharedLayaSidecarClient().ready ? 'ready' : 'loading'})`
+          `pipeline(${pipelineResult.status}${pipelineResult.analysisDegraded ? ', analysis-degraded' : ''}, laya=${getSharedLayaSidecarClient().ready ? 'ready' : 'loading'})`
         );
         if (params.conversation_id) {
-          remember(lastPipelineRuns, params.conversation_id, buildRunTrace(params.conversation_id, pipelineResult));
+          remember(
+            lastPipelineRuns,
+            params.conversation_id,
+            buildRunTrace(params.conversation_id, traceResultFor(pipelineResult))
+          );
+        }
+        const askToHold = readHeldAsk(pipelineResult);
+        if (askToHold) {
+          holdSecurityAsk(params.conversation_id, askToHold, pipelineResult, {
+            params,
+            activeDefinition,
+            outputRefs,
+            outputHasGuard,
+            sendMark,
+          });
         }
 
         if (pipelineResult.status === 'blocked') {
           throw new Error(`CHAT_PIPELINE_BLOCKED_${pipelineResult.blockedReasonCode ?? 'REJECTED'}`);
         }
 
-        // A pipeline stage may also have recognised the command; the early check above normally wins first.
-        if (
-          pipelineResult.status === 'direct_action' &&
-          pipelineResult.directActionPayload?.actionType === 'repotopackage'
-        ) {
-          return startRepoToPackageTurn({
-            repository,
-            conversationId: params.conversation_id,
-            input: params.input,
-            target: String(pipelineResult.directActionPayload.target || '.'),
-          });
-        }
-
-        const toolSelection = toolSelectionMemory.next(params.conversation_id, pipelineResult.grounding);
-        // A stage's string is only a proposal; Main checks the current target's model catalog.
-        const autoAdvisorEnabled = activeDefinition.stages.some(
-          (ref) =>
-            ref.enabled &&
-            ref.stageRegistryId === 'builtin:model-router' &&
-            (ref.config?.mode === 'auto' || ref.config?.autoModelSelection === true)
+        return completeSend(
+          params,
+          pipelineResult,
+          activeDefinition,
+          outputRefs,
+          outputHasGuard,
+          preflight.signal,
+          sendMark
         );
-        const candidate = pipelineResult.grounding?.modelRouting;
-        const recommendation =
-          candidate && typeof candidate === 'object' && !Array.isArray(candidate)
-            ? (candidate as Record<string, unknown>).recommendedModel
-            : undefined;
-        const proposedModel =
-          autoAdvisorEnabled &&
-          pipelineResult.executedStages.some(
-            (stage) => stage.stageRegistryId === 'builtin:model-router' && stage.decision === 'continue'
-          ) &&
-          typeof recommendation === 'string' &&
-          recommendation.length <= 160
-            ? recommendation
-            : undefined;
-        const requestId = `conversation:${params.conversation_id}:${crypto.randomUUID()}`;
-        // The pipeline's rewrite and the context its stages gathered leave as inspectable parts, so retrieved
-        // text is checked at the send step like everything else.
-        // Auto select: only a conversation in `auto` mode gets a turn choice, so manual sends are unchanged.
-        // The query is the pipeline's redacted one. The hint joins the pipeline context, so it is inspected with it.
-        const turnConversation = await repository.getConversation(params.conversation_id);
-        const capabilityTurn = await resolveConversationCapabilityTurn(turnConversation, pipelineResult.finalQuery);
-        // Enabled package plugins attach in every capability mode. Their block joins the context like the auto hint.
-        const packageAttachment = await resolvePackageAttachmentTurn(turnConversation, capabilityTurn);
-        const parts = buildOutboundParts(
-          {
-            finalQuery: pipelineResult.finalQuery,
-            finalContext: [pipelineResult.finalContext, capabilityTurn?.hint, packageAttachment?.hint]
-              .filter(Boolean)
-              .join('\n\n'),
-          },
-          params
-        );
-        const result = await executeAfterOutboundInspection(
-          {
-            schemaVersion: 1,
-            requestId,
-            runId: params.conversation_id,
-            actorId: 'local-user',
-            surface: 'chat',
-            target: { kind: 'conversation-provider', id: 'native-runtime' },
-            parts,
-            requestedCapability: 'outbound.text.send',
-            sensitivity: 'normal',
-          },
-          {
-            allowSanitize: true,
-            requireApprovalForFindings: false,
-            policyVersion: 'outbound-text-v1',
-          },
-          async (safeParts) => {
-            preflight.signal.throwIfAborted();
-            return service.send(
-              {
-                ...composeSendParams(params, safeParts, toolSelection),
-                capabilitySelection: capabilityTurn ?? null,
-                packageAttachment: packageAttachment ?? null,
-              },
-              outputRefs.length
-                ? async (text, signal) => {
-                    const output = await pipelineExecutor.execute({
-                      runId: requestId,
-                      direction: 'output',
-                      query: text,
-                      definition: activeDefinition,
-                      context: pipelineResult.finalContext,
-                      grounding: structuredClone(pipelineResult.grounding),
-                      signal,
-                    });
-                    if (output.status !== 'completed' || output.executedStages.some((stage) => stage.error)) {
-                      throw new Error('CHAT_OUTPUT_PROCESSING_FAILED');
-                    }
-                    return output.finalQuery;
-                  }
-                : undefined,
-              preflight.signal,
-              proposedModel,
-              outputHasGuard
-            );
-          }
-        );
-        preflight.signal.throwIfAborted();
-        sendMark(`inspection+send(${result.inspection.decision})`);
-        if (!result.value) throw new Error(`OUTBOUND_SECURITY_${result.inspection.reasonCode.toUpperCase()}`);
-
-        input.userUnderstandingConsumer?.observe({
-          requestId,
-          userQuery: params.input,
-          surfaceId: 'chat',
-          provenance: `conversation:${params.conversation_id}:${requestId}`,
-        });
-
-        return {
-          ...result.value,
-          inspection: {
-            decision: result.inspection.decision as 'allow' | 'sanitize',
-            reasonCode: result.inspection.reasonCode as 'no_sensitive_data' | 'sanitized_secret',
-            findingTypes: result.inspection.findings.map((finding) => finding.type),
-          },
-        };
       } finally {
         if (preflightControllers.get(conversationId) === preflight) preflightControllers.delete(conversationId);
       }

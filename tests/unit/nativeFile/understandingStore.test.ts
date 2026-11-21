@@ -1,13 +1,23 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { readUnderstandingReference } from '@/process/resources/nativeFile/understandingStore';
+
+const tempRoots: string[] = [];
+
+const createTempRoot = async (): Promise<string> => {
+  const root = await mkdtemp(path.join(process.cwd(), '.tmp-understand-'));
+  tempRoots.push(root);
+  return root;
+};
+
+afterAll(async () => {
+  await Promise.all(tempRoots.map((root) => rm(root, { recursive: true, force: true })));
+});
 
 describe('readUnderstandingReference', () => {
   it('reads the canonical MTUI-format file summary', async () => {
-    const root = await import('node:fs/promises').then(({ mkdtemp }) =>
-      mkdtemp(path.join(process.cwd(), '.tmp-understand-'))
-    );
+    const root = await createTempRoot();
     const directory = path.join(root, '.tomni', 'understand');
     await mkdir(directory, { recursive: true });
     await writeFile(
@@ -25,9 +35,7 @@ describe('readUnderstandingReference', () => {
   });
 
   it('migrates a legacy cache before reading the canonical summary', async () => {
-    const root = await import('node:fs/promises').then(({ mkdtemp }) =>
-      mkdtemp(path.join(process.cwd(), '.tmp-understand-'))
-    );
+    const root = await createTempRoot();
     const directory = path.join(root, '.omni', 'understand');
     await mkdir(directory, { recursive: true });
     await writeFile(
@@ -45,9 +53,7 @@ describe('readUnderstandingReference', () => {
   });
 
   it('reads canonical Understanding after preserving a conflicting legacy summary', async () => {
-    const root = await import('node:fs/promises').then(({ mkdtemp }) =>
-      mkdtemp(path.join(process.cwd(), '.tmp-understand-'))
-    );
+    const root = await createTempRoot();
     const canonical = path.join(root, '.tomni', 'understand');
     const legacy = path.join(root, '.omni', 'understand');
     await mkdir(canonical, { recursive: true });

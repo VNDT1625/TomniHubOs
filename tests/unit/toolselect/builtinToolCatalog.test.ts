@@ -1,6 +1,44 @@
 import { describe, expect, it } from 'vitest';
-import { listBuiltinMcpToolCatalog } from '@/process/toolselect/builtinToolCatalog';
+import { listBuiltinMcpToolCatalog, renderComposedToolGuide } from '@/process/toolselect/builtinToolCatalog';
 import { keywordFilter } from '@/process/toolselect/keywordFilter';
+
+describe('composed per-toolset guide map', () => {
+  const servers = [
+    { name: 'Docs', url: 'https://docs.example.test/mcp', toolGuide: [
+      ...Array.from({ length: 12 }, (_, index) => ({ name: `fetch_${index}`, description: `Fetch document ${index}` })),
+      { name: 'private', description: 'Must stay hidden' },
+    ] },
+    { name: 'Another Source', url: 'https://other.example.test/mcp', toolGuide: [
+      { name: 'lookup', description: 'Look up articles' },
+    ] },
+  ];
+
+  it('combines all authorized MCP toolsets without a top-5 or top-8 truncation', () => {
+    const guide = renderComposedToolGuide(
+      { mode: 'surface', patterns: ['tomny_read', 'mcp__Docs__fetch_*', 'mcp__Another_Source__*'] },
+      servers
+    );
+    expect(guide).toContain('tomny_read');
+    expect(guide).toContain('- MCP Docs:');
+    for (let index = 0; index < 12; index++) expect(guide).toContain(`mcp__Docs__fetch_${index}`);
+    expect(guide).toContain('mcp__Another_Source__lookup');
+    expect(guide).not.toContain('mcp__Docs__private');
+  });
+
+  it('respects the active surface, deduplicates and uses the Super alias namespace', () => {
+    const guide = renderComposedToolGuide(
+      { mode: 'super', patterns: ['mcp__Docs__fetch_1'] },
+      [servers[0]!, { ...servers[0]!, toolGuide: [{ name: 'fetch_1' }] }]
+    );
+    expect(guide).toContain('tomny_mcp__Docs__fetch_1');
+    expect(guide.match(/tomny_mcp__Docs__fetch_1/g)).toHaveLength(1);
+    expect(guide).not.toContain('fetch_2');
+  });
+
+  it('does not advertise unregistered or out-of-scope toolsets', () => {
+    expect(renderComposedToolGuide({ mode: 'surface', patterns: [] }, servers)).toBe('');
+  });
+});
 
 describe('built-in MCP tool catalog', () => {
   it('makes child-agent orchestration discoverable through tools_search metadata', () => {

@@ -146,7 +146,7 @@ describe('Tomny JSON stream adapter', () => {
     expect(tomnySurfaceSystemPrompt('ide', 'C:/workspace')).not.toContain('tomni-ui JSON fences');
   });
 
-  it('keeps the repository rules out of a prompt whose surface cannot load IDE tools', () => {
+    it('keeps the repository rules out of a prompt whose surface cannot load IDE tools', () => {
     const chat = tomnySurfaceSystemPrompt('chat', 'C:/workspace', {
       mode: 'surface',
       patterns: ['tomny_read', 'tomny_secret_*'],
@@ -158,13 +158,15 @@ describe('Tomny JSON stream adapter', () => {
       expect(ide).toContain(rule);
     }
     expect(chat).toContain('tomny_secret_*');
-    expect(chat.length).toBeLessThan(ide.length);
+    // Chat has its own rich-UI guidance; total prompt length is not a valid IDE-isolation check.
+    expect(chat).toContain('Chat display supports');
   });
 
   it('lists the exact tools the surface allows and tells the model to load them with one search', () => {
     const patterns = ['tomny_read', 'tomny_glob', 'tomny_search'];
     const prompt = tomnySurfaceSystemPrompt('chat', 'C:/workspace', { mode: 'surface', patterns });
-    expect(prompt).toContain('ONE ToolSearch');
+        expect(prompt).toContain('ONE ToolSearch');
+    expect(prompt).toContain('no artificial count limit');
         expect(prompt).toContain('space-separated');
         expect(prompt).toContain('Preloaded tools');
         expect(prompt).not.toContain('workflow_run');
@@ -174,13 +176,24 @@ describe('Tomny JSON stream adapter', () => {
     });
     expect(workflowPrompt).toContain('workflow_run is already eagerly loaded');
         expect(workflowPrompt).toContain('Prefer one workflow_run');
-    expect(workflowPrompt).toContain('ANY authorized MCP tools');
+        expect(workflowPrompt).toContain('ANY authorized MCP tools');
+    expect(workflowPrompt).toContain('WORKFLOW-FIRST when effective');
+        expect(workflowPrompt).toContain('"foreach":{"stepId":"find"');
+    expect(workflowPrompt).toContain('two or more authorized tool calls');
     expect(workflowPrompt).toContain('fileCount:1');
     expect(workflowPrompt).toContain('select:"singleFile"');
     expect(workflowPrompt).toContain('without ToolSearch');
     expect(prompt).toContain('Tool guide (exact names):');
     for (const name of patterns) expect(prompt).toContain(name);
-    expect(prompt).not.toContain('browser_open');
+        expect(prompt).not.toContain('browser_open');
+    const dynamicPrompt = tomnySurfaceSystemPrompt(
+      'chat', 'C:/workspace',
+      { mode: 'surface', patterns: [...patterns, 'mcp__New_Source__*'] },
+      [{ name: 'New Source', url: 'https://new.example.test/mcp',
+        toolGuide: [{ name: 'new_tool', description: 'New capability from a future MCP' }] }]
+    );
+    expect(dynamicPrompt).toContain('mcp__New_Source__new_tool');
+    expect(dynamicPrompt).toContain('New capability from a future MCP');
     // The same surface always gives the same text, so the prompt can be cached.
     expect(tomnySurfaceSystemPrompt('chat', 'C:/workspace', { mode: 'surface', patterns })).toBe(prompt);
     expect(tomnySurfaceSystemPrompt('chat', 'C:/workspace', { mode: 'surface', patterns: [] })).not.toContain(

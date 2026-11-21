@@ -1,5 +1,6 @@
 /** Searchable short metadata for built-in MCP tools available on Core surfaces. */
 import type { CatalogEntry } from './catalogTypes';
+import type { CoreMcpServer, CoreToolCatalogPolicy } from '@process/experimentalCore/adapters/coreAdapter';
 
 const tool = (name: string, server: string, description: string, keywords: string[]): CatalogEntry => ({
   id: `mcp:${server}:${name}`,
@@ -37,7 +38,7 @@ export const BUILTIN_MCP_TOOL_CATALOG: readonly CatalogEntry[] = [
   tool(
     'tomny_secret_request_access',
     'tomny-secret-context',
-    "Ask the person to let the active Package App use one of their general app secrets; they approve or deny and you never receive the value.",
+    'Ask the person to let the active Package App use one of their general app secrets; they approve or deny and you never receive the value.',
     ['secret', 'package', 'access', 'permission', 'grant', 'quyền', 'cấp khóa']
   ),
   tool(
@@ -52,17 +53,29 @@ export const BUILTIN_MCP_TOOL_CATALOG: readonly CatalogEntry[] = [
     'Generate a random key in the main process, store it in the vault and return only a handle.',
     ['secret', 'generate', 'random', 'key', 'fernet', 'api key', 'tạo khóa']
   ),
-    tool(
+  tool(
+    'workflow_setup',
+    'tomny-workflow',
+    'Optional early warm-up/readiness check for the Laya decision model. workflow_run auto-starts Laya when needed.',
+    ['workflow setup', 'laya readiness', 'preflight', 'warmup', 'khởi động model']
+  ),
+  tool(
     'workflow_run',
     'tomny-workflow',
     'Prefer for two or more granted tool calls, such as parallel reads of attached paths; resource-queued DAG returns one aggregate result.',
     ['workflow', 'parallel', 'queue', 'multiple tools', 'dependency', 'DAG', 'batch', 'điều phối', 'song song']
   ),
-        tool(
+  tool(
     'workflow_mailbox_poll',
     'tomny-workflow',
     'Read session-scoped queued workflow errors and completed steps without waking an extra model turn.',
     ['workflow', 'mailbox', 'checkpoint', 'resume', 'progress', 'queue']
+  ),
+  tool(
+    'workflow_status',
+    'tomny-workflow',
+    'Check currently running/queued/waiting workflow steps and completed counts without acknowledging Mailbox events.',
+    ['workflow', 'status', 'progress', 'running', 'pending', 'đến đâu', 'tiến độ']
   ),
   tool(
     'workflow_adapter_get',
@@ -154,6 +167,8 @@ export const BUILTIN_MCP_TOOL_CATALOG: readonly CatalogEntry[] = [
       'logic',
       'purpose',
       'file',
+      'used',
+      'what',
       'codebase',
       'điều tra',
       'lỗi',
@@ -252,7 +267,7 @@ export const BUILTIN_MCP_TOOL_CATALOG: readonly CatalogEntry[] = [
   tool(
     'tomny_team_apply_patch',
     'tomny-ide',
-    'Apply a unified diff to the workspace with leases; a hunk that no longer matches is refused with the file\'s current lines.',
+    "Apply a unified diff to the workspace with leases; a hunk that no longer matches is refused with the file's current lines.",
     ['patch', 'diff', 'apply', 'unified', 'vá', 'áp dụng']
   ),
   tool(
@@ -285,12 +300,12 @@ export const BUILTIN_MCP_TOOL_CATALOG: readonly CatalogEntry[] = [
     'Read a big source file compressed, keeping the parts that matter for a query.',
     ['compass', 'compress', 'large file', 'source', 'đọc gọn']
   ),
-  tool(
-    'tomny_diff',
-    'tomny-core-workspace',
-    'Show the diff of one MTUI file operation or the most recent one.',
-    ['diff', 'changes', 'what changed', 'thay đổi']
-  ),
+  tool('tomny_diff', 'tomny-core-workspace', 'Show the diff of one MTUI file operation or the most recent one.', [
+    'diff',
+    'changes',
+    'what changed',
+    'thay đổi',
+  ]),
   tool(
     'tomny_compact',
     'tomny-core-workspace',
@@ -362,6 +377,34 @@ export const BUILTIN_MCP_TOOL_CATALOG: readonly CatalogEntry[] = [
   ]),
   tool('db_list_tables', 'tomny-ide', 'List tables of a connected database.', ['database', 'tables', 'sql']),
   tool('exp_search', 'tomny-ide', 'Search saved debugging experience.', ['experience', 'debug', 'kinh nghiệm']),
+  tool('web_search', 'tomny-public-search', 'Search public web content and return attributed source URLs.', [
+    'search',
+    'web',
+    'find',
+    'research',
+    'tìm kiếm',
+    'trực tuyến',
+  ]),
+  tool('image_search', 'tomny-public-search', 'Find real Wikimedia Commons image URLs for a Gallery.', [
+    'image',
+    'gallery',
+    'photos',
+    'pictures',
+    'ảnh',
+    'hình',
+  ]),
+  tool(
+    'video_search',
+    'tomny-public-search',
+    'Discover indexed YouTube and Vimeo video metadata with real watch URLs. Embedding is not guaranteed.',
+    ['video', 'youtube', 'vimeo', 'movie', 'tutorial', 'clip', 'phim', 'xem nhanh', 'video hướng dẫn']
+  ),
+  tool(
+    'article_read',
+    'tomny-public-search',
+    'Read bounded plaintext from a public Wikipedia article via a fixed origin.',
+    ['wikipedia', 'article', 'source', 'reading', 'read web', 'đọc nguồn', 'tham khảo', 'bài viết']
+  ),
   tool('browser_open', 'tomny-browser-control', 'Open a URL in a browser tab.', [
     'browser',
     'open',
@@ -369,6 +412,99 @@ export const BUILTIN_MCP_TOOL_CATALOG: readonly CatalogEntry[] = [
     'web',
     'mở trang',
   ]),
+  tool('browser_open_external', 'tomny-browser-control', 'Ask permission to open a URL in the system browser.', [
+    'browser',
+    'external',
+    'system',
+    'default browser',
+    'mở trình duyệt ngoài',
+  ]),
+  tool('desktop_windows', 'tomny-desktop-control', 'List available Windows application windows.', [
+    'windows',
+    'desktop',
+    'cửa sổ',
+  ]),
+  tool(
+    'desktop_session_start',
+    'tomny-desktop-control',
+    'Request approval to control one window with an agent virtual cursor.',
+    ['computer use', 'control', 'agent mouse', 'chuột ảo']
+  ),
+  tool('desktop_session_status', 'tomny-desktop-control', 'Get desktop control permission and target status.', [
+    'desktop',
+    'session',
+    'status',
+  ]),
+  tool('desktop_session_stop', 'tomny-desktop-control', 'Immediately stop agent control of a Windows window.', [
+    'desktop',
+    'stop',
+    'revoke',
+    'dừng',
+  ]),
+  tool('desktop_focus', 'tomny-desktop-control', 'Focus the already-approved Windows application.', [
+    'focus',
+    'window',
+    'cửa sổ',
+  ]),
+  tool('desktop_move', 'tomny-desktop-control', 'Move the visible virtual agent mouse.', [
+    'mouse',
+    'cursor',
+    'move',
+    'chuột',
+  ]),
+  tool('desktop_click', 'tomny-desktop-control', 'Left/right/middle or double-click at a window coordinate.', [
+    'mouse',
+    'click',
+    'chuột',
+  ]),
+  tool('desktop_drag', 'tomny-desktop-control', 'Drag/drop with the agent mouse in the approved window.', [
+    'drag',
+    'drop',
+    'kéo thả',
+  ]),
+  tool('desktop_scroll', 'tomny-desktop-control', 'Scroll with the agent mouse.', ['scroll', 'wheel', 'cuộn']),
+  tool('desktop_type', 'tomny-desktop-control', 'Type Unicode text into the selected app.', [
+    'type',
+    'keyboard',
+    'nhập',
+  ]),
+  tool('desktop_key', 'tomny-desktop-control', 'Press a shortcut or keyboard key in the selected app.', [
+    'key',
+    'shortcut',
+    'bàn phím',
+  ]),
+  tool('desktop_screenshot', 'tomny-desktop-control', 'Capture an approved Windows window.', [
+    'screenshot',
+    'screen',
+    'chụp',
+  ]),
+  tool('desktop_launch_app', 'tomny-desktop-control', 'Ask approval before launching a Windows application.', [
+    'open app',
+    'launch',
+    'mở ứng dụng',
+  ]),
+  tool(
+    'desktop_file_pick',
+    'tomny-desktop-control',
+    'Let the person select a local file and return an opaque handle.',
+    ['file', 'picker', 'choose', 'chọn file']
+  ),
+  tool('desktop_file_read', 'tomny-desktop-control', 'Read a user-selected UTF-8 file by opaque handle.', [
+    'file',
+    'read',
+    'đọc file',
+  ]),
+  tool('desktop_file_edit', 'tomny-desktop-control', 'Request confirmation before an anchored file edit and backup.', [
+    'file',
+    'edit',
+    'sửa file',
+  ]),
+  tool(
+    'desktop_file_send',
+    'tomny-desktop-control',
+    'Request confirmation to stage a selected file for conversation sharing.',
+    ['file', 'send', 'gửi file']
+  ),
   tool('browser_read_text', 'tomny-browser-control', 'Read the visible text of a page.', [
     'browser',
     'read',
@@ -545,6 +681,19 @@ export const BUILTIN_MCP_TOOL_CATALOG: readonly CatalogEntry[] = [
 /** Tool groups a person or the pipeline can ask about: Surface capability id, short alias and the server that serves it. */
 const GUIDE_GROUPS = [
   {
+    capabilityId: 'core.desktop-control',
+    alias: 'desktop',
+    aliases: ['computer-use', 'computer use', 'windows'],
+    server: 'tomny-desktop-control',
+    label: 'Windows Computer Use (full-access; on-device approval)',
+  },
+  {
+    capabilityId: 'core.public-search',
+    alias: 'search',
+    server: 'tomny-public-search',
+    label: 'Public web and sourced Gallery images (read-only)',
+  },
+  {
     capabilityId: 'surface.ide',
     alias: 'ide',
     server: 'tomny-ide',
@@ -563,7 +712,7 @@ const GUIDE_GROUPS = [
     label: 'Word, Excel and PowerPoint documents',
   },
   {
-        capabilityId: 'core.tool-workflow',
+    capabilityId: 'core.tool-workflow',
     alias: 'workflow',
     server: 'tomny-workflow',
     label: 'Parallel tools and conditional workflows',
@@ -619,7 +768,12 @@ const GUIDE_GROUPS = [
  */
 export const renderToolNameGuide = (groups?: readonly string[], allowedPatterns?: readonly string[]): string => {
   const wanted = new Set((groups ?? []).map((group) => group.trim().toLowerCase()).filter(Boolean));
-  const matched = GUIDE_GROUPS.filter((group) => wanted.has(group.capabilityId) || wanted.has(group.alias));
+  const matched = GUIDE_GROUPS.filter(
+    (group) =>
+      wanted.has(group.capabilityId) ||
+      wanted.has(group.alias) ||
+      ('aliases' in group && group.aliases.some((alias) => wanted.has(alias)))
+  );
   const selected = matched.length > 0 ? matched : GUIDE_GROUPS;
   // A tool a selected group names itself is listed only there, so no name appears twice.
   const claimed = new Set<string>(selected.flatMap((group) => ('names' in group ? [...group.names] : [])));
@@ -687,6 +841,42 @@ export const renderSurfaceToolGuide = (patterns: readonly string[]): string => {
   return [...byServer.entries()]
     .map(([server, items]) => `- ${labels.get(server) ?? server}: ${items.join('; ')}`)
     .join('\n');
+};
+
+/**
+ * One Guide Map per attached MCP toolset, merged with the active Surface's built-in guide.
+ * Providers can contribute CoreMcpServer.toolGuide without adding entries to a central catalog.
+ * This is descriptive metadata only: the actual tool policy and live schema still control execution.
+ */
+export const renderComposedToolGuide = (
+  policy: CoreToolCatalogPolicy,
+  servers: readonly CoreMcpServer[] = []
+): string => {
+  const builtin = renderSurfaceToolGuide(policy.patterns);
+  const seen = new Set(
+    BUILTIN_MCP_TOOL_CATALOG.filter((entry) => toolNameAllowed(entry.name, policy.patterns)).map((entry) => entry.name)
+  );
+  const lines = builtin ? [builtin] : [];
+  for (const server of servers) {
+    if (!server.toolGuide?.length || !/^[A-Za-z0-9_. -]{1,64}$/u.test(server.name)) continue;
+    const serverId = server.name.trim().replaceAll(/[^A-Za-z0-9_-]/gu, '_');
+    const entries: string[] = [];
+    for (const hint of server.toolGuide) {
+      if (!/^[A-Za-z0-9_.-]{1,128}$/u.test(hint.name)) continue;
+      const fullName = `mcp__${serverId}__${hint.name}`;
+      if (!toolNameAllowed(fullName, policy.patterns) || seen.has(fullName)) continue;
+      seen.add(fullName);
+      const visible = policy.mode === 'super' ? `tomny_${fullName}` : fullName;
+      const description = (hint.description ?? '')
+        .replaceAll(/[\r\n\t]+/gu, ' ')
+        .replaceAll(/\s+/gu, ' ')
+        .trim()
+        .slice(0, 140);
+      entries.push(`${visible}${description ? ` (${description})` : ''}`);
+    }
+    if (entries.length) lines.push(`- MCP ${server.name.trim()}: ${entries.join('; ')}`);
+  }
+  return lines.join('\n');
 };
 
 export const listBuiltinMcpToolCatalog = (): CatalogEntry[] =>

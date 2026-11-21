@@ -2,6 +2,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { toolNameAllowed } from '@process/toolselect/builtinToolCatalog';
 import type { CoreMcpServer } from '@process/experimentalCore/adapters/coreAdapter';
+import { hasPlaceholderRef } from '@process/services/security/sessionTempSecrets';
+import { workflowBlocksConnectorTool } from '@process/connectors/gate';
 
 /** A run's tool set is resolved by the Surface Registry BEFORE this dispatcher is constructed. */
 export type WorkflowDispatchDeps = Readonly<{
@@ -71,6 +73,42 @@ const connect = async (server: CoreMcpServer): Promise<Client> => {
   }
 };
 
+/** A connection that misses this budget is abandoned, so a silent server cannot hold the whole run's tool map. */
+const CONNECT_TIMEOUT_MS = 10_000;
+
+/**
+ * Connects one server within {@link CONNECT_TIMEOUT_MS}. Failure or timeout yields undefined and only this server's
+ * tools become unavailable. A connection that completes after the budget is closed at once, never leaked.
+ */
+const connectOrUndefined = async (server: CoreMcpServer): Promise<Client | undefined> => {
+  let expired = false;
+  const attempt = connect(server).then(
+    (client): Client | undefined => {
+      if (!expired) return client;
+      void client.close().catch((): void => undefined);
+      return undefined;
+    },
+    (): undefined => {
+      console.warn(`[WorkflowTool] MCP server ${server.name} is unavailable for this run.`);
+      return undefined;
+    }
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const budget = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      expired = true;
+      console.warn(`[WorkflowTool] MCP server ${server.name} did not connect in time.`);
+      resolve(undefined);
+    }, CONNECT_TIMEOUT_MS);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([attempt, budget]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 /**
  * Only Main-resolved local MCP servers may be contacted. Each name is verified
  * against the exact Surface tool patterns AND live server tool enumeration.
@@ -99,11 +137,17 @@ export const createWorkflowToolDispatcher = (deps: WorkflowDispatchDeps): Workfl
         }
         if (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') continue;
         // oxlint-disable-next-line no-await-in-loop -- deterministic first-authorized host wins a colliding tool name.
-        const client = await connect(server);
+        const client = await connectOrUndefined(server);
+        // One unreachable or silent server must not disable the healthy servers of the same run.
+        if (!client) continue;
         clients.add(client);
         // oxlint-disable-next-line no-await-in-loop -- list only after connecting this same scoped host.
-        const listed = await client.listTools();
+        const listed = await client.listTools().catch((): undefined => undefined);
+        if (!listed) continue;
         for (const tool of listed.tools) {
+          // A connector tool that runs code or deletes data is never offered to a workflow: no person can approve it.
+          // oxlint-disable-next-line no-await-in-loop -- one cached lookup per listed tool
+          if (await workflowBlocksConnectorTool(server.name, tool.name)) continue;
           if (!forbidden(tool.name) && toolNameAllowed(tool.name, deps.patterns) && !tools.has(tool.name)) {
             tools.set(tool.name, client);
             descriptions.set(tool.name, {
@@ -150,6 +194,8 @@ export const createWorkflowToolDispatcher = (deps: WorkflowDispatchDeps): Workfl
       const client = (await mapTools()).get(tool);
       if (!client) throw new Error('WORKFLOW_TOOL_NOT_AVAILABLE');
       if (signal.aborted || closed) throw new Error('WORKFLOW_CANCELLED');
+      // A child has no channel for the per-use approval a secret placeholder needs, so the call is refused (AP-17).
+      if (hasPlaceholderRef(input)) throw new Error('WORKFLOW_PLACEHOLDER_REFUSED');
       const reply = await client.callTool({ name: tool, arguments: input }, undefined, { signal, timeout: 60_000 });
       if (reply.isError) {
         throw new Error(JSON.stringify(reply.content).slice(0, 2_000));

@@ -8,6 +8,8 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { IMcpServer, IMcpServerTransport } from '@/common/config/storage';
+import { isLoopbackMcpUrl } from '@/common/packages/adapter';
+import { connectorAnnotationCache } from '@process/connectors/toolClass';
 import { redactResolvedSecrets, resolveCatalogTransport } from '@process/resources/mcpRegistry/packageMcpLaunch';
 
 export type McpTestResult = {
@@ -166,7 +168,12 @@ const createTransport = (transport: IMcpServerTransport): ProbeTransport => {
   const url = new URL(transport.url);
   if (transport.type === 'sse')
     return { transport: new SSEClientTransport(url, { requestInit: httpHeaders(transport) }) };
-  return { transport: new StreamableHTTPClientTransport(url, { requestInit: httpHeaders(transport) }) };
+  // A loopback server (http://127.0.0.1:<port>) never follows a redirect: a hostile local answer could send the
+  // request, and any header, to another host. The connection fails instead.
+  const requestInit: RequestInit = isLoopbackMcpUrl(transport.url)
+    ? { ...httpHeaders(transport), redirect: 'error' }
+    : httpHeaders(transport);
+  return { transport: new StreamableHTTPClientTransport(url, { requestInit }) };
 };
 
 /**
@@ -236,6 +243,8 @@ export class NativeMcpProbe {
       // is passed to every request so that the SDK does not cut the first run short.
       await Promise.race([client.connect(transport, { timeout: timeoutMs }), timeout]);
       const response = await Promise.race([client.listTools(undefined, { timeout: timeoutMs }), timeout]);
+      // Hints (readOnlyHint, destructiveHint) are kept for the connector gate; they can raise a tool's risk class.
+      connectorAnnotationCache.note(server.name, response.tools);
       return {
         success: true,
         tools: response.tools.map((tool) => ({

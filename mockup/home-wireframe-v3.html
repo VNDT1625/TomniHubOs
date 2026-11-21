@@ -5,11 +5,39 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>TomniHubOS — Home v3 Wireframe (Agent Grid + Tabs Rail)</title>
         <!-- 2026-10-15 Right rail System Monitor: opened via the existing + tab chooser, alongside Console/Activity/Explorer; compact CPU/RAM charts, per-core CPU, hardware facts, active Tomni tasks, sortable/filterable Windows OS-wide and Tomni Electron processes. Windows CIM shows GPU engine peak proxy, disk read/write and network send/receive with unavailable states for missing counters. No OS task termination or fabricated counters. -->
+                <!-- 2026-10-17 Home composer toolbar: keep Assistant/Personal, current Agent/Model, Permission, Workspace, More (attachments/Skills/MCP/Plugins), and Send. Remove redundant Super and Company/Products/IDE navigation shortcuts; Browser-Control stays available through governed MCP selection. Mic remains a target until a safe working STT path exists. -->
+                <!-- 2026-10-30 composer correction: Effort in the Hub agent dropdown is an always-visible discrete slider below Default Model. The selected value is labeled above; drag or click snap ticks for Auto and the selected model's supported levels. No nested Effort menu or separate Home composer icon; Folder, More (...) and Send (up-arrow) remain unchanged. -->
         <!-- 2026-10-17 UCON CLI visual reference: retain existing Tomny/Core mascot, add 11 CLI identity overlays (Claude/Codex/Gemini/DeepSeek/Cursor/OpenCode/Kiro/Antigravity/Hermes/OpenClaw/Grok). Neutral black-white shell, CLI accent on emblem and trim, runtime status color only for eyes/halo. `uconcli:<id>` is an opt-in avatar marker; automatic recognition uses CLI identity, not model. -->
         <!-- 2026-10-17 Display UCON gallery reference: Settings > Display has persistent enable/animation/placement switches, Gallery (10 Core, 11 CLI + Grok, verified installed package skins), status and eye preview, and Studio Core/package accessory preview. Readonly model-independent identity; only display prefs are reset. -->
+        <!-- 2026-10-30 System Settings detail: Blender data folder picker exists only while com.tomni.connector.blender is installed; no extra project-folder entry is added to the composer + menu. This is a visibility rule, not a change to colors, spacing or shell layout. -->
     <!-- 2026-10-15 Terminal workspace reference: footer Terminal switches Home centre Agent Overview/Chat composer to Human Terminal Overview/interactive xterm; Console is a selectable tab inside the existing right rail, not a Chat/Agent tile. Rail Console is interactive when Chat Mode is active, while Terminal Mode uses the full main PTY and the rail becomes a read-only mirror. Chat and Terminal are mutually exclusive in the centre. Runtime layout and styles live in the desktop global stylesheet. -->
-    <!-- Rich assistant message cards and horizontal image galleries use v3 card/text tokens; temporary Preview document tabs live within the existing right rail without altering shell layout. Realtime route reuses this very same tabbed/resizable rail for user-customizable Weather/Market/GitHub/Hugging Face widgets; the center remains a full-width 1-3-1 news stream, and clicking a widget loads its focused center route. No second nested sidebar. -->
-    <style>
+        <!-- Rich assistant message cards and horizontal image galleries use v3 card/text tokens; temporary Preview document tabs live within the existing right rail without altering shell layout. Realtime route reuses this very same tabbed/resizable rail for user-customizable Weather/Market/GitHub/Hugging Face widgets; the center remains a full-width 1-3-1 news stream, and clicking a widget loads its focused center route. No second nested sidebar. -->
+    <!-- 2026-10-29/30 Chat content reference: keep shell layout unchanged; Markdown H1/H2/H3 have distinct type scales. H1 defaults to neutral ink (#263b38 light) or soft ivory (#e8ebe6 dark), not vivid blue; custom text colors remain user-owned. Mermaid uses current text/surface/accent palette, with stronger 2px node outlines. Narrow agent message containers display a full-diagram overview with accessible detailed pan/zoom, not a separately sized viewport layout. Natural real-image requests may be served by a source-verified Gallery without keywords; diagrams should not announce Gallery availability. Runtime component rules live in tomni-ui.css. -->
+        <style>
+      /* Quick View document-reader reference: sidebar outline + search + scalable text. */
+      .attachment-quick-view .reader-toolbar {
+        display: flex; gap: 5px; align-items: center; padding: 7px 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      .attachment-quick-view .reader-toolbar input {
+        min-width: 80px; flex: 1; padding: 4px 7px; border-radius: 5px;
+        border: 1px solid var(--line); background: var(--bg-2); color: var(--tx-1);
+      }
+      .attachment-quick-view .reader-toolbar button,
+      .attachment-quick-view .reader-expand {
+        border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px;
+        color: var(--tx-1); background: var(--card-inner);
+      }
+      .attachment-quick-view .reader-layout { display: flex; min-height: 0; }
+      .attachment-quick-view .reader-outline {
+        flex: 0 0 125px; display: flex; flex-direction: column; padding: 10px 6px;
+        gap: 6px; border-right: 1px solid var(--line); color: var(--tx-2); font-size: 11px;
+      }
+      .attachment-quick-view .reader-outline button {
+        border: 0; background: none; color: inherit; text-align: left; cursor: pointer;
+      }
+      .attachment-quick-view .reader-layout .preview-body { flex: 1; min-width: 0; overflow: auto; }
+
       /* ============ TOKENS (kế thừa nguyên hệ v2) ============ */
       :root,
       html[data-theme='dark'] {
@@ -22,17 +50,17 @@
         --tx-0: #fafbfc;
         --tx-1: #e4e9f0;
         --tx-2: #cbd3de;
-        --glass: rgba(14, 15, 18, 0.52);
+        --glass: rgba(11, 12, 16, 0.7);
         --glass-line: rgba(255, 255, 255, 0.14);
         --glass-hi: rgba(255, 255, 255, 0.06);
         --accent-bg: #f4f5f7;
         --accent-tx: #0c0d0f;
         --track: #232529;
         --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-        --scrim: rgba(8, 10, 15, 0.82);
+        --scrim: linear-gradient(180deg, rgba(11, 12, 18, 0.72), rgba(5, 6, 10, 0.82));
         --pop: rgba(20, 22, 28, 0.78);
-        --card: rgba(255, 255, 255, 0.06);
-        --card-inner: rgba(0, 0, 0, 0.18);
+        --card: rgba(255, 255, 255, 0.13);
+        --card-inner: rgba(0, 0, 0, 0.48);
         --card-line: rgba(255, 255, 255, 0.12);
       }
       html[data-theme='light'] {
@@ -45,17 +73,17 @@
         --tx-0: #0a0b0d;
         --tx-1: #22252a;
         --tx-2: #3a3d44;
-        --glass: rgba(255, 255, 255, 0.58);
+        --glass: rgba(255, 255, 255, 0.72);
         --glass-line: rgba(0, 0, 0, 0.16);
         --glass-hi: rgba(255, 255, 255, 0.65);
         --accent-bg: #16171a;
         --accent-tx: #f5f5f4;
         --track: #e3e3e1;
         --shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
-        --scrim: rgba(222, 228, 240, 0.8);
+        --scrim: linear-gradient(180deg, rgba(249, 250, 252, 0.76), rgba(229, 234, 240, 0.84));
         --pop: rgba(255, 255, 255, 0.8);
-        --card: rgba(255, 255, 255, 0.38);
-        --card-inner: rgba(255, 255, 255, 0.55);
+        --card: rgba(255, 255, 255, 0.54);
+        --card-inner: rgba(255, 255, 255, 0.7);
         --card-line: rgba(0, 0, 0, 0.12);
       }
       * {
@@ -92,8 +120,8 @@
         overflow: hidden;
         background: var(--scrim, transparent);
         border-radius: 12px;
-        -webkit-backdrop-filter: blur(16px) saturate(1.25);
-        backdrop-filter: blur(16px) saturate(1.25);
+        -webkit-backdrop-filter: blur(24px) saturate(1.25);
+        backdrop-filter: blur(24px) saturate(1.25);
         border: 1px solid rgba(255, 255, 255, 0.14);
         box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
         display: grid;
@@ -113,14 +141,14 @@
       /* ============ GLASS ============ */
       .glass {
         background: var(--glass);
-        -webkit-backdrop-filter: blur(16px) saturate(1.6);
-        backdrop-filter: blur(16px) saturate(1.6);
+        -webkit-backdrop-filter: blur(24px) saturate(1.6);
+        backdrop-filter: blur(24px) saturate(1.6);
         border-bottom: 1px solid var(--glass-line);
         box-shadow: inset 0 1px 0 var(--glass-hi);
       }
       html[data-theme='light'] .glass {
-        -webkit-backdrop-filter: blur(16px) saturate(1.6);
-        backdrop-filter: blur(16px) saturate(1.6);
+        -webkit-backdrop-filter: blur(24px) saturate(1.6);
+        backdrop-filter: blur(24px) saturate(1.6);
       }
 
       /* ============ DOTS TRẠNG THÁI (4 màu chức năng duy nhất) ============ */
@@ -998,34 +1026,44 @@
         overflow-y: hidden;
         white-space: nowrap;
       }
-      .attachment-quick-view {
+            .attachment-quick-view {
         position: absolute;
-        right: 14px;
+                left: 50%;
         bottom: 100%;
         z-index: 10;
-        width: min(360px, calc(100vw - 40px));
-        max-height: 210px;
+        transform: translateX(-50%);
+        display: flex;
+        flex-direction: column;
+                width: min(90%, 980px);
+        max-height: min(82vh, 700px);
+        height: min(700px, calc(100vh - 160px));
         margin-bottom: 8px;
-        overflow: auto;
+        overflow: hidden;
         border: 1px solid var(--line);
-        border-radius: 8px;
+        border-radius: 12px;
         color: var(--tx-1);
         background: var(--pop);
         box-shadow: 0 12px 28px rgba(0, 0, 0, 0.3);
-        font:
-          11px/1.5 Consolas,
-          monospace;
+        font: 12.5px/1.65 system-ui, sans-serif;
       }
-      .attachment-quick-view b {
-        display: block;
-        padding: 7px 9px;
-        border-bottom: 1px solid var(--line);
-        font-family: inherit;
+      .attachment-quick-view .preview-head {
+        display: flex; align-items: center; justify-content: space-between;
+        gap: 10px; padding: 11px 13px; border-bottom: 1px solid var(--line);
+        font-size: 12px; font-weight: 600; background: var(--card);
       }
-      .attachment-quick-view pre {
-        margin: 0;
-        padding: 9px;
-        white-space: pre-wrap;
+      .attachment-quick-view .preview-type {
+        padding: 2px 6px; border: 1px solid var(--line); border-radius: 5px;
+        font-size: 10px; font-weight: 500; background: var(--chip);
+      }
+      .attachment-quick-view .preview-body { min-height: 0; overflow: auto; padding: 14px 16px; }
+      .attachment-quick-view .preview-body h2 { margin: 0 0 9px; font-size: 16px; }
+      .attachment-quick-view .preview-load-more { display: block; margin: 10px auto 0; padding: 7px 16px; border-radius: 8px; border: 1px solid var(--line, rgba(255,255,255,.15)); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+      .attachment-quick-view .preview-body p { margin: 0 0 10px; }
+      .attachment-quick-view .preview-body ul { padding-left: 21px; margin: 0 0 10px; }
+      .attachment-quick-view .preview-body pre {
+        padding: 10px 12px; margin: 0; overflow: auto;
+        border: 1px solid var(--line); border-radius: 7px; background: var(--chip);
+        font: 11px/1.55 Consolas, monospace;
       }
       .sendbox textarea {
         width: 100%;
@@ -1744,22 +1782,24 @@
         <div class="composer">
           <div class="sendbox">
             <div class="sendbox-editor" contenteditable="true">
-              Hãy so sánh <span class="attachment-token">▣ <span class="token-name">before.txt</span> ×</span> với
+              Hãy so sánh <span class="attachment-token">▣ <span class="token-name">before.md</span> ×</span> với
               <span class="attachment-token">▣ <span class="token-name">after.txt</span> ×</span>.
             </div>
             <div class="attachment-rail">
               <button class="attachment-toggle">📎 2 ⌃</button>
               <div class="attachment-list">
-                <span class="attachment-item">▣ before.txt ×</span>
+                <span class="attachment-item">▣ before.md ×</span>
                 <span class="attachment-item">▣ after.txt ×</span>
               </div>
             </div>
             <div class="attachment-quick-view">
-              <b>before.txt · text excerpt</b>
-              <pre>
-Q3 revenue: 1.24M
-Margin: 36.8%
-… scroll for the bounded preview …</pre>
+                                          <div class="preview-head"><span>▤ before.md</span><span class="preview-type">MD</span><button class="reader-expand" title="Mở rộng">⤢</button></div>
+              <div class="reader-toolbar"><button title="Mục lục">☷</button><input aria-label="Tìm trong tài liệu" placeholder="Tìm trong tài liệu" /><button title="Tìm trên toàn bộ file">Tìm tất cả</button><button title="Sao chép: phần chọn / đã tải / toàn bộ tệp">⧉ Copy</button><button>A−</button><button>100%</button><button>A+</button></div>
+              <div class="reader-layout"><nav class="reader-outline" aria-label="Mục lục"><strong>Mục lục</strong><button>Project brief</button><button>› Revenue</button></nav>
+              <div class="preview-body"><h2>Project brief</h2><p>Bản tóm tắt <strong>mục tiêu</strong> theo bố cục chat agent.</p><ul>
+                <li>Q3 revenue: 1.24M</li>
+                <li>Margin: 36.8%</li>
+                                            </ul><pre><code>npm run dev</code><button title="Sao chép mã">⧉</button></pre><button class="preview-load-more" type="button">Xem thêm đoạn tiếp theo ↓</button></div></div>
             </div>
             <div class="sendbox-bar">
               <div class="model-chip">◈ Tomny Agentic <span style="color: var(--tx-2)">▾</span></div>

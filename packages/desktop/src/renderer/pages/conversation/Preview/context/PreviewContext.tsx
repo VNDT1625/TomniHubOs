@@ -733,6 +733,9 @@ export const PreviewProvider: React.FC<{ children: React.ReactNode }> = ({ child
   return <PreviewContext.Provider value={previewContextValue}>{children}</PreviewContext.Provider>;
 };
 
+/** Reusable preview components may be embedded outside the conversation provider (e.g. QuickView). */
+export const useOptionalPreviewContext = (): PreviewContextValue | null => useContext(PreviewContext);
+
 export const usePreviewContext = () => {
   const context = useContext(PreviewContext);
   if (!context) {

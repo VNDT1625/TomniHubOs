@@ -14,6 +14,7 @@
 
 import type { IConfirmation } from '@/common/chat/chatLib';
 import type { CliCommandDiscovery, PackageCommandSummary } from '@/common/chat/slash/types';
+import type { ConversationPlan } from '@/common/chat/slash/planCommand';
 import type { WorkspaceReferenceRequest } from '@/common/chat/workspaceReference';
 import { bridge } from '@office-ai/platform';
 import './bridgeErrorWrapper';
@@ -38,6 +39,13 @@ import type {
 import type { PreviewHistoryTarget, PreviewSnapshotInfo } from '../types/office/preview';
 import type { PricingRecommendation } from '../pricing/modelPricingAdvisor';
 import type {
+  LocalTtsConfig,
+  LocalTtsEngine,
+  LocalTtsStatus,
+  LocalTtsSynthesisResult,
+  LocalTtsSynthesizeRequest,
+} from '../types/provider/localVoice';
+import type {
   FederatedCatalogSearchRequest,
   FederatedCatalogSearchResult,
   PackageInstallRequest,
@@ -52,6 +60,7 @@ import type {
   PackageUninstallRequest,
 } from '../packages';
 
+import type { LibraryQueueChangedEvent } from '../packages/libraryContract';
 import { providerChannels } from '../types/provider/providerChannels';
 import { providerOAuthChannels } from '../types/provider/providerOAuthChannels';
 import { modelConsumerChannels } from '../types/provider/modelConsumerChannels';
@@ -283,7 +292,9 @@ export const conversation = {
     { conversation_id: string; output_id: string; output_ref: string }
   >('conversation.native.live-image.read'),
   activeCount: bridge.buildProvider<{ count: number }, void>('conversation.native.active-count'),
-  sendMessage: bridge.buildProvider<ISendMessageResult, ISendMessageParams>('conversation.native.send'),
+    sendMessage: bridge.buildProvider<ISendMessageResult, ISendMessageParams>('conversation.native.send'),
+  getPlan: bridge.buildProvider<ConversationPlan | null, { conversation_id: string }>('conversation.native.plan.get'),
+  decidePlan: bridge.buildProvider<ConversationPlan, { conversation_id: string; revision: number; approved: boolean }>('conversation.native.plan.decide'),
   resolveNativePermission: bridge.buildProvider<
     boolean,
     { permission_id: string; approved: boolean; lifetime?: 'allow-once' | 'session' | 'persistent' }
@@ -850,6 +861,21 @@ export const personal = {
 };
 
 // ---------------------------------------------------------------------------
+// Core CLI model discovery — Electron Main probes real native ACP sessions.
+// Provider-configured API model lists must never be used for a CLI model picker.
+// ---------------------------------------------------------------------------
+
+export const coreCliModels = {
+  listTargets: bridge.buildProvider<Array<{ id: string; available: boolean; kind: string }>, void>(
+    'experimental-core.list-targets'
+  ),
+  listModels: bridge.buildProvider<
+    Array<{ key: string; modelId: string; label: string; isDefault: boolean }>,
+        { targetId: string; workspace: string; refresh?: boolean }
+  >('experimental-core.list-models'),
+};
+
+// ---------------------------------------------------------------------------
 // ACP Conversation — native Tomny agent catalog and durable session contract
 // ---------------------------------------------------------------------------
 
@@ -1138,9 +1164,79 @@ export const systemSettings = {
   setBatchClientConfig: bridge.buildProvider<void, { entries: Record<string, unknown> }>(
     'system-settings:set-batch-client-config'
   ),
+  /** Resolved folder for new chats without a chosen workspace (remembered, configured, or built-in). */
+  getDefaultWorkspace: bridge.buildProvider<import('@/common/config/storage').DefaultWorkspaceStatus, void>(
+    'system-settings:get-default-workspace'
+  ),
+  /** Sets the Settings default folder; `path: null` returns to the built-in folder. */
+  setDefaultWorkspace: bridge.buildProvider<
+    import('@/common/config/storage').DefaultWorkspaceStatus,
+    { path: string | null }
+  >('system-settings:set-default-workspace'),
+  /** Records the workspace the user attached for a new chat. Ignored when it is not an existing folder. */
+  rememberLastUsedWorkspace: bridge.buildProvider<void, { path: string }>(
+    'system-settings:remember-last-used-workspace'
+  ),
+  /** Forgets the remembered workspace, or only `path` when it matches. */
+  forgetRememberedWorkspace: bridge.buildProvider<void, { path?: string }>(
+    'system-settings:forget-remembered-workspace'
+  ),
+  defaultWorkspaceChanged: bridge.buildEmitter<import('@/common/config/storage').DefaultWorkspaceStatus>(
+    'system-settings:default-workspace-changed'
+  ),
 };
 
 // ---------------------------------------------------------------------------
+// Local narration voice — typed Electron IPC backed by the on-device worker
+// ---------------------------------------------------------------------------
+
+export const localTts = {
+  getStatus: bridge.buildProvider<LocalTtsStatus, void>('local-tts:get-status'),
+  install: bridge.buildProvider<void, { engine: LocalTtsEngine }>('local-tts:install'),
+  cancelInstall: bridge.buildProvider<void, { engine: LocalTtsEngine }>('local-tts:cancel-install'),
+  remove: bridge.buildProvider<void, { engine: LocalTtsEngine }>('local-tts:remove'),
+  synthesize: bridge.buildProvider<LocalTtsSynthesisResult, LocalTtsSynthesizeRequest>('local-tts:synthesize'),
+  setConfig: bridge.buildProvider<LocalTtsConfig, Partial<LocalTtsConfig>>('local-tts:set-config'),
+  changed: bridge.buildEmitter<LocalTtsStatus>('local-tts:changed'),
+};
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Rich block export — native Save dialog + motion capture
+// ---------------------------------------------------------------------------
+
+export type RichUiExportRect = { x: number; y: number; width: number; height: number };
+
+export type RichUiExportFrame = { text?: string; durationSec?: number };
+
+export type RichUiExportFinishParams = {
+  sessionId: string;
+  frames: RichUiExportFrame[];
+  language?: string;
+  label?: string;
+};
+
+export const richUiExport = {
+  saveHtml: bridge.buildProvider<{ saved: boolean; filePath?: string }, { html: string; label?: string }>(
+    'rich-ui-export:save-html'
+  ),
+  begin: bridge.buildProvider<{ sessionId: string }, { rect: RichUiExportRect }>('rich-ui-export:begin'),
+  frame: bridge.buildProvider<{ frame: number }, { sessionId: string }>('rich-ui-export:frame'),
+  finish: bridge.buildProvider<{ saved: boolean; filePath?: string }, RichUiExportFinishParams>('rich-ui-export:finish'),
+  cancel: bridge.buildProvider<void, { sessionId: string }>('rich-ui-export:cancel'),
+};
+
+// ---------------------------------------------------------------------------
+// 3D scene assets — Main-verified pack files over an opaque loopback origin
+// ---------------------------------------------------------------------------
+
+export type SceneAssetResolveResult = {
+  assets: Array<{ id: string; url: string; bytes: number; triangles: number }>;
+};
+
+export const sceneAsset = {
+  resolve: bridge.buildProvider<SceneAssetResolveResult, { assetIds: string[] }>('scene-asset:resolve'),
+};
 // Notification — stays IPC (Electron-native Notification API)
 // ---------------------------------------------------------------------------
 
@@ -1989,8 +2085,10 @@ export const telegramChannel = {
     { success: boolean; bot_username?: string; error?: string },
     { plugin_id: string; token: string }
   >('telegram.native.test'),
-  getPendingPairings: bridge.buildProvider<IChannelPairingRequest[], void>('telegram.native.pairings'),
-  approvePairing: bridge.buildProvider<void, { code: string }>('telegram.native.pairing.approve'),
+    getPendingPairings: bridge.buildProvider<IChannelPairingRequest[], void>('telegram.native.pairings'),
+  getPendingVerifications: bridge.buildProvider<import('@/common/types/channel/channel').IChannelPendingVerification[], void>('telegram.native.verifications'),
+  revealVerification: bridge.buildProvider<{ verificationCode: string; expiresAt: number }, { platformUserId: string }>('telegram.native.verification.reveal'),
+  approvePairing: bridge.buildProvider<{ verificationCode: string; expiresAt: number }, { code: string }>('telegram.native.pairing.approve'),
   rejectPairing: bridge.buildProvider<void, { code: string }>('telegram.native.pairing.reject'),
   getAuthorizedUsers: bridge.buildProvider<IChannelUser[], void>('telegram.native.users'),
   revokeUser: bridge.buildProvider<void, { user_id: string }>('telegram.native.user.revoke'),
@@ -2040,6 +2138,8 @@ export const packagePlatform = {
   readAsset: bridge.buildProvider<PackageAsset, PackageAssetRequest>('package-platform.read-asset'),
   stateChanged: bridge.buildEmitter<PackageStateChangedEvent>('package-platform.state-changed'),
   contributionsChanged: bridge.buildEmitter<PackageContributionChangedEvent>('package-platform.contributions-changed'),
+  /** Main reports whether account-library intents are still queued after a flush (design section 4.6.6). */
+  libraryQueueChanged: bridge.buildEmitter<LibraryQueueChangedEvent>('package-platform.library-queue-changed'),
 };
 
 // ---------------------------------------------------------------------------

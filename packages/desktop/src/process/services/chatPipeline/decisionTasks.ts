@@ -116,3 +116,10 @@ export const LAYA_WARMUP = Object.freeze({
 });
 
 export const ALL_DECISION_TASK_IDS: readonly DecisionTaskId[] = Object.freeze(['security', 'understand', 'toolSchema']);
+
+/**
+ * Question ids the shipped Laya checkpoint serves: the decision tasks' questions. The sidecar cannot list its heads: the
+ * model takes three generic question types and the library answers any question with one of them, so an unknown id gets
+ * an answer that means nothing. This declared set is the capability. Update it when a checkpoint ships a new head.
+ */
+export const SHIPPED_LAYA_HEADS: ReadonlySet<string> = new Set(Object.keys(LAYA_WARMUP.questions));

@@ -1,5 +1,55 @@
 {
-  "pipeline": {
+  "securityConfirm": {
+    "title": "傳送前確認",
+    "reason": {
+      "financial_transfer": "訊息包含銀行或付款資訊。",
+      "secret_egress_third_party": "訊息中的金鑰會傳送到外部服務。",
+      "destructive_action": "訊息要求刪除或執行無法復原的操作。",
+      "injection_paraphrase": "訊息可能試圖覆寫助理的指示。"
+    },
+    "hint": "這裡不顯示真實值，只顯示已遮蔽的內容。",
+    "previewLabel": "將傳送的訊息",
+    "selectHint": "在訊息中選取文字，即可再遮蔽一段內容。",
+    "markSelection": "將所選內容設為機密",
+    "invalidSelection": "無法遮蔽此選取範圍。請只選取一般文字。",
+    "pendingChip": "新增段落 {{index}}",
+    "removePending": "移除新增段落 {{index}}",
+    "secretChip": "{{label}} · {{type}}",
+    "choice": {
+      "sendMasked": "傳送遮蔽後的內容",
+      "editSpans": "傳送並遮蔽新增段落",
+      "cancel": "取消傳送"
+    },
+    "close": "關閉",
+    "type": {
+      "password": "密碼",
+      "api_key": "API 金鑰",
+      "token": "權杖",
+      "bank_account": "銀行帳號",
+      "id_number": "證件號碼",
+      "phone": "電話號碼",
+      "private_key": "私密金鑰",
+      "connection_string": "連線字串",
+      "other": "其他"
+    },
+    "errors": {
+      "denied": "此視窗無法確認該訊息。訊息未傳送。",
+      "invalidRequest": "所選操作無效，請再試一次。",
+      "noPending": "確認已過期或已處理。訊息未傳送。",
+      "reviewFailed": "無法重新檢查遮蔽後的內容。訊息未傳送。",
+      "resumeFailed": "確認後傳送失敗。內容已放回輸入框。",
+      "pendingOther": "先前的一則訊息仍在等待你確認。",
+      "unavailable": "找不到需要確認的內容。訊息未傳送。"
+    },
+    "expired": "5 分鐘內沒有選擇，訊息已取消。內容已保留在輸入框中。"
+  },
+  "securityNotice": {
+    "masked": "已遮蔽 {{count}} 段 · 檢視或編輯",
+    "lowEntropy": "保留了程式碼中 {{count}} 個短值",
+    "dropped": "已捨棄部分無法檢查的內容脈絡"
+  },
+  
+"pipeline": {
     "title": "聊天流水線",
     "button": "流水線",
     "buttonTooltip": "聊天流水線：已啟用 {{count}} 個階段",
@@ -611,6 +661,23 @@
     "skillCount": "{{count}} 個技能",
     "viewSkill": "檢視",
     "back": "返回",
+    "addConnector": "新增連接器",
+    "addFilesOrPhotos": "新增檔案或圖片",
+
+    "characterLabel": "角色",
+    "characterNone": "不使用角色",
+    "characterCreate": "建立角色",
+    "characterEmpty": "尚無角色",
+    "addFolder": "新增資料夾",
+    "browsePlugins": "瀏覽外掛",
+    "connectors": "連接器",
+    "connectorsEmpty": "尚無連接器",
+    "manageConnectors": "管理連接器",
+    "managePlugins": "管理外掛",
+    "pluginNoItems": "此外掛沒有技能、掛鉤或連接器",
+    "pluginSwitch": "開啟或關閉外掛",
+    "pluginsEmpty": "尚未安裝外掛",
+    "slashCommands": "斜線指令",
     "skillSourcePackage": "來源套件：{{name}}",
     "skillSourceStandalone": "由你新增或內建",
     "skillDocNotFound": "此技能檔案已不可用。",
