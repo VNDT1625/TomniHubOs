@@ -183,6 +183,33 @@ export class NativeConversationRepository {
     await this.flush();
   }
 
+  /**
+   * Drops the tail of a conversation starting at one identified message (inclusive).
+   * Recall removes the newest user turn and anything the model produced for it
+   * together, so the archive never shows a half-retracted turn. Identity is used
+   * instead of a timestamp because messages can share a millisecond.
+   */
+  public async removeMessagesFrom(conversationId: string, fromMessageId: string): Promise<string[]> {
+    await this.initialize();
+    const ordered = this.orderedMessages(conversationId);
+    const start = ordered.findIndex((item) => item.id === fromMessageId || item.msg_id === fromMessageId);
+    if (start < 0) return [];
+    const removedIds = new Set(ordered.slice(start).map((item) => item.id));
+    const removed: string[] = [];
+    this.snapshot.messages = this.snapshot.messages.filter((item) => {
+      if (item.conversation_id === conversationId && removedIds.has(item.id)) {
+        removed.push(item.id);
+        return false;
+      }
+      return true;
+    });
+    if (removed.length === 0) return removed;
+    this.touchMessages(conversationId);
+    await this.flush();
+    return removed;
+  }
+
+
   private async load(): Promise<void> {
     await mkdir(path.dirname(this.filePath), { recursive: true });
     let shouldFlush = false;

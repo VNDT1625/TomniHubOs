@@ -5484,6 +5484,59 @@ html[data-theme='light'][data-wallpaper='custom'] .app-shell--glass {
   min-width: 0;
   padding: 8px 16px 0;
 }
+.guid-recall-bar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 7px;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--md-h3) 50%, var(--g-line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--md-h3) 10%, var(--g-panel));
+  color: var(--g-text-1);
+  font-size: 12px;
+}
+.guid-recall-bar__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--md-h3);
+}
+.guid-recall-bar__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guid-recall-bar__countdown {
+  margin-inline-start: auto;
+  color: var(--g-text-3);
+  font-variant-numeric: tabular-nums;
+}
+.guid-recall-bar__undo {
+  flex: none;
+  color: var(--md-h3) !important;
+  font-weight: 650;
+}
+.guid-recall-bar__dismiss {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--g-text-3);
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.guid-recall-bar__dismiss:hover,
+.guid-recall-bar__dismiss:focus-visible {
+  background: color-mix(in srgb, var(--g-text-1) 10%, transparent);
+  color: var(--g-text-1);
+}
 
 .hub-composer .guid-input-card-shell {
   width: 100% !important;

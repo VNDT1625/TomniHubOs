@@ -287,6 +287,10 @@ export const conversation = {
   >('conversation.native.session-context.update'),
 
   stop: bridge.buildProvider<void, { conversation_id: string }>('conversation.native.cancel'),
+  /** Pulls the newest user turn back out of the archive; offered only while it has no answer. */
+  recallTurn: bridge.buildProvider<ConversationRecallTurnResult, { conversation_id: string; message_id: string }>(
+    'conversation.native.recall-turn'
+  ),
   readLiveImageOutput: bridge.buildProvider<
     LiveImageOutputReadResult | null,
     { conversation_id: string; output_id: string; output_ref: string }
@@ -1864,7 +1868,12 @@ export interface IConversationTurnCompletedEvent {
   };
 }
 
+export type ConversationRecallTurnResult =
+  | { ok: true; removed_message_ids: string[] }
+  | { ok: false; reason: 'not_found' | 'not_last_turn' | 'already_answered' | 'running_other_turn' };
+
 export interface IConversationListChangedEvent {
+
   conversation_id: string;
   action: 'created' | 'updated' | 'deleted';
   source?: string;

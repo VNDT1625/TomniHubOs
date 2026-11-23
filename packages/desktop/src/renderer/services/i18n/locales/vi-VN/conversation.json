@@ -379,6 +379,15 @@
       "continuePrompt": "tiếp tục"
     }
   },
+  "recall": {
+    "sent": "Đã gửi tin nhắn",
+    "sentToAgent": "Đã gửi tới {{name}}",
+    "undo": "Hoàn tác",
+    "dismiss": "Đóng",
+    "restored": "Đã thu hồi tin nhắn. Bản nháp đã trở lại ô soạn thảo.",
+    "keptInHistory": "Agent đã trả lời nên tin nhắn vẫn được giữ trong lịch sử. Bản nháp đã trở lại ô soạn thảo.",
+    "failed": "Không thể thu hồi tin nhắn. Hãy thử lại sau ít phút."
+  },
   "contextUsage": {
     "contextUsed": "ngữ cảnh đã dùng"
   },

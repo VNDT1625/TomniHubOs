@@ -599,6 +599,19 @@ export const registerNativeConversationBridge = (input: {
       await service.cancel(conversation_id);
     })
   );
+  ipcBridge.conversation.recallTurn.provider(
+    authenticated(async ({ conversation_id, message_id }) => {
+      // Recall aborts any preflight pipeline first, then retracts the turn from the archive.
+      preflightControllers.get(conversation_id)?.abort(new Error('CHAT_PIPELINE_CANCELLED'));
+      securityHolds.cancel(conversation_id);
+      if (typeof message_id !== 'string' || message_id.trim().length === 0) {
+        return { ok: false, reason: 'not_found' } as const;
+      }
+      return service.recallTurn(conversation_id, message_id.trim());
+    })
+  );
+
+
     ipcBridge.conversation.activeCount.provider(authenticated(() => Promise.resolve({ count: service.activeCount() })));
   ipcBridge.conversation.getPlan.provider(authenticated(({ conversation_id }) => service.getPlan(conversation_id)));
   ipcBridge.conversation.decidePlan.provider(authenticated(({ conversation_id, revision, approved }) => service.decidePlan(conversation_id, revision, approved)));

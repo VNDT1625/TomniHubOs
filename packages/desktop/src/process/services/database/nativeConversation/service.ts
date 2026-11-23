@@ -12,6 +12,7 @@ import type {
   ICreateConversationParams,
   IResponseMessage,
   ISendMessageResult,
+  ConversationRecallTurnResult,
 } from '@/common/adapter/ipcBridge';
 import type { TMessage } from '@/common/chat/chatLib';
 import { ASSISTANT_DEFAULT_TOOL_LIMITS, sanitizeDefaultToolIds } from '@/common/types/agent/assistant/assistantDefaultTools';
@@ -165,6 +166,7 @@ export type NativeSendMessageParams = {
   packageAttachment?: PackageAttachmentTurn | null;
 };
 
+
 /** Main-only completion hook; never supplied through renderer send parameters. */
 export type NativeOutputProcessor = (text: string, signal: AbortSignal) => Promise<string>;
 /** Bound for a guarded assistant answer, before any content publication or persistence. */
@@ -179,7 +181,12 @@ type ActiveTurn = {
   conversationId: string;
   requestId: string;
   userPrompt: string;
+  /** Persisted id of the user message this turn belongs to; recall targets it. */
+  userMessageId: string;
+  /** A recalled turn must not persist its partial answer or its memory note. */
+  recalled?: boolean;
   assistantMessageId: string;
+
         assistantText: string;
   /** Sourced Gallery UI is host-owned and appended only on successful completion. */
     galleryBlock?: string;
@@ -1465,6 +1472,7 @@ export class NativeConversationService {
       conversationId: conversation.id,
       requestId,
       userPrompt: input,
+      userMessageId,
       assistantMessageId: `${requestId}:assistant`,
             assistantText: '',
       planTurn,
@@ -1743,6 +1751,72 @@ export class NativeConversationService {
       'stopped'
     );
   }
+
+  /**
+   * Pulls the newest user turn back out of the archive. Recall is only offered while
+   * the turn has produced no answer: an in-flight turn is cancelled first and its
+   * partial text is never persisted, so the transcript returns to its prior state.
+   * Once the model has answered, the turn is history and recall refuses.
+   */
+  public async recallTurn(conversationId: string, messageId: string): Promise<ConversationRecallTurnResult> {
+    const messages = await this.repository.listMessages(conversationId);
+    const index = messages.findIndex((message) => message.id === messageId || message.msg_id === messageId);
+    if (index < 0) return { ok: false, reason: 'not_found' };
+
+    const target = messages[index];
+    if (target.position !== 'right') return { ok: false, reason: 'not_found' };
+    if (messages.slice(index + 1).some((message) => message.position === 'right')) {
+      return { ok: false, reason: 'not_last_turn' };
+    }
+
+    const active = this.activeByConversation.get(conversationId);
+    const activeTurnMatches = Boolean(
+      active && (active.userMessageId === target.id || active.userMessageId === target.msg_id)
+    );
+    // Streaming text from the turn being recalled is persisted early; it belongs to the tail
+    // removal below and must not be mistaken for a committed answer.
+    const partialAssistantMessageId = activeTurnMatches ? active?.assistantMessageId : undefined;
+    if (active) {
+      // A tool-bearing turn has external effects; it is a committed run, not a retractable draft.
+      if (active.action) return { ok: false, reason: 'already_answered' };
+      if (!activeTurnMatches) return { ok: false, reason: 'running_other_turn' };
+      // Set before cancelling so finish() skips the partial answer and the memory note.
+      active.recalled = true;
+      await this.cancel(conversationId);
+    }
+
+    const targetMessageId = target.id ?? target.msg_id ?? messageId;
+    const current = await this.repository.listMessages(conversationId);
+    const currentIndex = current.findIndex(
+      (message) => message.id === targetMessageId || message.msg_id === targetMessageId
+    );
+    if (currentIndex < 0) return { ok: true, removed_message_ids: [] };
+
+    const answered = current
+      .slice(currentIndex + 1)
+      .some(
+        (message) =>
+          message.position === 'left' &&
+          textFromMessage(message).trim().length > 0 &&
+          !(
+            partialAssistantMessageId &&
+            (message.id === partialAssistantMessageId || message.msg_id === partialAssistantMessageId)
+          )
+      );
+    if (answered) return { ok: false, reason: 'already_answered' };
+
+    const removed = await this.repository.removeMessagesFrom(conversationId, targetMessageId);
+    if (removed.length > 0) {
+      const conversation = await this.repository.getConversation(conversationId);
+      this.events.listChanged({
+        conversation_id: conversationId,
+        action: 'updated',
+        ...(conversation?.source ? { source: conversation.source } : {}),
+      });
+    }
+    return { ok: true, removed_message_ids: removed };
+  }
+
 
   /** Resolves a permission produced by the direct Tomny Core runtime. */
   public resolvePermission(
@@ -2186,7 +2260,7 @@ export class NativeConversationService {
     }
     // Best-effort persistence -- never block the critical cleanup path.
     try {
-      if (active.assistantText) {
+      if (active.assistantText && !active.recalled) {
         await this.repository.saveMessage(
           textMessage(
             active.assistantMessageId,
@@ -2199,7 +2273,7 @@ export class NativeConversationService {
         );
       }
       // A denied guarded response cannot leak through Save, memory notes or action capsules.
-      if (!active.bufferOutput || state === 'ai_waiting_input') {
+      if (!active.recalled && (!active.bufferOutput || state === 'ai_waiting_input')) {
         await this.persistActionCapsule(active, event, state);
         await this.persistTurnNote(active, event, state);
       }

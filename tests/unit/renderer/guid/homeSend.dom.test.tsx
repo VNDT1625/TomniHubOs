@@ -54,7 +54,8 @@ const setup = (
   preset = false,
   continueConversationId?: string,
   semanticReferences: SemanticAttachmentReference[] = [],
-  selectedMode = 'agent'
+  selectedMode = 'agent',
+  onConversationMessageSent?: NonNullable<GuidSendDeps['onConversationMessageSent']>
 ) => {
   const view = renderHook(() => {
     const [input, setInput] = useState('Read report');
@@ -113,6 +114,7 @@ const setup = (
       setMentionActiveIndex: vi.fn(),
       navigate: calls.navigate,
       continueConversationId,
+      onConversationMessageSent,
       t: ((key: string) => key) as GuidSendDeps['t'],
     };
     const send = useGuidSend(deps);
@@ -408,5 +410,29 @@ describe('Home native send without leaving the live grid', () => {
     expect(calls.create).not.toHaveBeenCalled();
     expect(view.result.current.input).toBe('Read report');
     expect(view.result.current.files).toEqual(['report.pdf']);
+  });
+
+  it('hands the accepted user message id to recall after a live Home send', async () => {
+    const onConversationMessageSent = vi.fn();
+    calls.get.mockResolvedValue({
+      id: 'agent-conversation-7',
+      type: 'tomnyagentic',
+      extra: { workspace: 'C:/Work/Project' },
+    });
+    calls.send.mockResolvedValue({ msg_id: 'accepted-message-7' });
+    const view = setup('tomny', false, 'agent-conversation-7', [], 'agent', onConversationMessageSent);
+
+    dispatch(view);
+    await settled(view);
+
+    const params = calls.send.mock.calls[0][0] as { conversation_id: string; loading_id?: string };
+    expect(params).toMatchObject({
+      conversation_id: 'agent-conversation-7',
+      loading_id: expect.any(String),
+    });
+    expect(onConversationMessageSent).toHaveBeenCalledWith({
+      conversationId: 'agent-conversation-7',
+      messageId: 'accepted-message-7',
+    });
   });
 });

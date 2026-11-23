@@ -28,6 +28,7 @@ import AssistantSelectionArea from './components/AssistantSelectionArea';
 import { AgentPillBarSkeleton } from './components/GuidSkeleton';
 import GuidActionRow from './components/GuidActionRow';
 import GuidInputCard from './components/GuidInputCard';
+import SentMessageRecallBar from './components/SentMessageRecallBar';
 import GuidModelSelector from './components/GuidModelSelector';
 import MentionDropdown, { MentionSelectorBadge } from './components/MentionDropdown';
 import QuickActionButtons from './components/QuickActionButtons';
@@ -39,6 +40,7 @@ import { useGuidMention } from './hooks/useGuidMention';
 import { useGuidModelSelection } from './hooks/useGuidModelSelection';
 import { getGuidReasoningEfforts } from './utils/modelUtils';
 import { useGuidSend } from './hooks/useGuidSend';
+import { useSentMessageRecall, type SentMessageRecallDraft } from './hooks/useSentMessageRecall';
 import { useTypewriterPlaceholder } from './hooks/useTypewriterPlaceholder';
 import { isTomnyAgentBackend } from '@/common/utils/buildAgentConversationParams';
 import { ensureBackendMcpCatalog } from '@/renderer/hooks/mcp/catalog';
@@ -60,6 +62,12 @@ const GuidPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const guidContainerRef = useRef<HTMLDivElement>(null);
+  const focusComposer = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      guidContainerRef.current?.querySelector<HTMLElement>('[data-testid=guid-input]')?.focus();
+    });
+  }, []);
+
   const openAssistantDetailsRef = useRef<(() => void) | null>(null);
   const descriptionTextRef = useRef<HTMLDivElement>(null);
   const { activeBorderColor, inactiveBorderColor, activeShadow } = useInputFocusRing();
@@ -230,6 +238,23 @@ const GuidPage: React.FC = () => {
   const [replyConversationId, setReplyConversationId] = useState<string | undefined>(undefined);
   const [replyConversationRunning, setReplyConversationRunning] = useState(false);
 
+  // Queued items carry the display message (attachments already serialized). Recall restores
+  // the raw composer draft, so each queued command remembers it until it is dispatched.
+  const queuedRecallDraftsRef = useRef(new Map<string, SentMessageRecallDraft>());
+
+  const restoreRecallDraft = useCallback(
+    (draft: SentMessageRecallDraft) => {
+      guidInput.setInput(draft.input);
+      guidInput.setFiles(draft.files);
+      guidInput.setWorkspaceReferences(draft.workspaceReferences);
+      focusComposer();
+    },
+    [focusComposer, guidInput]
+  );
+
+  const sentMessageRecall = useSentMessageRecall({ onRestoreDraft: restoreRecallDraft });
+
+
   useEffect(() => {
     if (!replyConversationId) {
       setReplyConversationRunning(false);
@@ -305,24 +330,48 @@ const GuidPage: React.FC = () => {
     // Navigation
     navigate,
     continueConversationId: replyConversationId,
+    onConversationMessageSent: ({ conversationId, messageId }) => {
+      sentMessageRecall.arm({
+        conversationId,
+        messageId,
+        agentName: agentSelection.selectedAgentInfo?.name || agentSelection.currentEffectiveAgentInfo.agent_type,
+        draft: {
+          input: guidInput.input,
+          files: [...guidInput.files],
+          workspaceReferences: [...guidInput.workspaceReferences],
+        },
+      });
+    },
     t,
   });
 
   const executeQueuedHomeMessage = useCallback(
-    async (item: { input: string; model_input?: string; files: string[]; workspace_references?: WorkspaceReferenceRequest[] }) => {
+    async (item: { id: string; input: string; model_input?: string; files: string[]; workspace_references?: WorkspaceReferenceRequest[] }) => {
       if (!replyConversationId) throw new Error('HOME_QUEUE_CONVERSATION_UNAVAILABLE');
+      const userMessageId = crypto.randomUUID();
       const result = await ipcBridge.conversation.sendMessage.invoke({
         conversation_id: replyConversationId,
+        loading_id: userMessageId,
         input: item.input,
         model_input: item.model_input,
         files: item.files,
         workspace_references: item.workspace_references,
       });
       if (!result?.msg_id) throw new Error('HOME_SEND_NOT_ACCEPTED');
+      const draft = queuedRecallDraftsRef.current.get(item.id);
+      queuedRecallDraftsRef.current.delete(item.id);
+      if (draft) {
+        sentMessageRecall.arm({
+          conversationId: replyConversationId,
+          messageId: result.msg_id || userMessageId,
+          agentName: agentSelection.selectedAgentInfo?.name || agentSelection.currentEffectiveAgentInfo.agent_type,
+          draft,
+        });
+      }
       setReplyConversationRunning(true);
       emitter.emit('chat.history.refresh');
     },
-    [replyConversationId]
+    [agentSelection.currentEffectiveAgentInfo.agent_type, agentSelection.selectedAgentInfo?.name, replyConversationId, sentMessageRecall]
   );
 
   const homeQueue = useConversationCommandQueue({
@@ -351,6 +400,11 @@ const GuidPage: React.FC = () => {
       workspace_references: guidInput.workspaceReferences,
     });
     if (!queued) return;
+    queuedRecallDraftsRef.current.set(queued.id, {
+      input: guidInput.input,
+      files: [...guidInput.files],
+      workspaceReferences: [...guidInput.workspaceReferences],
+    });
     guidInput.setInput('');
     guidInput.setFiles([]);
     guidInput.setWorkspaceReferences([]);
@@ -363,13 +417,6 @@ const GuidPage: React.FC = () => {
   ]);
 
   // --- Coordinated handlers (depend on multiple hooks) ---
-
-  const focusComposer = useCallback(() => {
-    window.requestAnimationFrame(() => {
-      guidContainerRef.current?.querySelector<HTMLElement>('[data-testid=guid-input]')?.focus();
-    });
-  }, []);
-
   const handleHubPromptSelect = useCallback(
     (prompt: string) => {
       guidInput.setInput(prompt);
@@ -952,6 +999,15 @@ const GuidPage: React.FC = () => {
                      })
                    }
                  />
+                 {sentMessageRecall.target ? (
+                   <SentMessageRecallBar
+                     agentName={sentMessageRecall.target.agentName}
+                     secondsLeft={sentMessageRecall.secondsLeft}
+                     busy={sentMessageRecall.isRecalling}
+                     onRecall={() => void sentMessageRecall.recall()}
+                     onDismiss={sentMessageRecall.dismiss}
+                   />
+                 ) : null}
                  <GuidInputCard
                 variant='hub'
                 input={guidInput.input}
@@ -1172,6 +1228,15 @@ const GuidPage: React.FC = () => {
             />
           ) : null}
 
+          {sentMessageRecall.target ? (
+            <SentMessageRecallBar
+              agentName={sentMessageRecall.target.agentName}
+              secondsLeft={sentMessageRecall.secondsLeft}
+              busy={sentMessageRecall.isRecalling}
+              onRecall={() => void sentMessageRecall.recall()}
+              onDismiss={sentMessageRecall.dismiss}
+            />
+          ) : null}
           <GuidInputCard
             input={guidInput.input}
             onInputChange={handleInputChange}

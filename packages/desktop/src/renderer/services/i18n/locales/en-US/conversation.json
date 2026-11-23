@@ -624,6 +624,15 @@
     "tooManyFiles": "Too many files are attached to this queued command.",
     "queueTooLarge": "Queue data is too large to persist safely. Remove some queued commands first."
   },
+  "recall": {
+    "sent": "Message sent",
+    "sentToAgent": "Sent to {{name}}",
+    "undo": "Undo",
+    "dismiss": "Dismiss",
+    "restored": "Message recalled. Your draft is back in the composer.",
+    "keptInHistory": "The agent already answered, so the message stays in the history. Your draft is back.",
+    "failed": "Could not recall the message. Try again in a moment."
+  },
   "contextUsage": {
     "contextUsed": "context used"
   },

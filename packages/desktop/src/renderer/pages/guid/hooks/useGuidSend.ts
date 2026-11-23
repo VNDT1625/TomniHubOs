@@ -94,6 +94,8 @@ export type GuidSendDeps = {
    * that conversation instead of creating a new agent tile for the same command.
    */
   continueConversationId?: string;
+  /** Called when a message is accepted by the selected live Home conversation. */
+  onConversationMessageSent?: (event: { conversationId: string; messageId: string }) => void;
   t: TFunction;
 };
 
@@ -144,6 +146,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     setMentionActiveIndex,
     navigate,
     continueConversationId,
+    onConversationMessageSent,
     t,
   } = deps;
   const sendingRef = useRef(false);
@@ -179,8 +182,10 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
         .catch((): undefined => undefined);
       if (existing?.id) {
         const displayMessage = buildDisplayMessage(displayInput, files, existing.extra.workspace || dir || '');
+        const userMessageId = crypto.randomUUID();
         const result = await ipcBridge.conversation.sendMessage.invoke({
           conversation_id: existing.id,
+          loading_id: userMessageId,
           input: displayMessage,
           model_input: withResponseLanguageDirective(
             buildDisplayMessage(modelInput, files, existing.extra.workspace || dir || ''),
@@ -190,6 +195,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
           workspace_references: workspaceReferences,
         });
         if (!result?.msg_id) throw new Error('HOME_SEND_NOT_ACCEPTED');
+        onConversationMessageSent?.({ conversationId: existing.id, messageId: result.msg_id || userMessageId });
         if (dir) updateWorkspaceTime(dir);
         emitter.emit('chat.history.refresh');
         return;
@@ -534,11 +540,15 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     capabilityMode,
     navigate,
     continueConversationId,
+    onConversationMessageSent,
     t,
   ]);
 
+  // An attachment or workspace reference alone is a valid draft and a valid recall target.
+  const hasDraft = input.trim().length > 0 || files.length > 0 || workspaceReferences.length > 0;
+
   const sendMessageHandler = useCallback(() => {
-    if (!input.trim() || loading || sendingRef.current) return;
+    if (!hasDraft || loading || sendingRef.current) return;
     sendingRef.current = true;
     setLoading(true);
     handleSend()
@@ -562,9 +572,9 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
       });
   }, [
     loading,
+    hasDraft,
     input,
     files,
-    workspaceReferences,
     is_presetAgent,
     attachmentReferences,
     t,
@@ -581,7 +591,7 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
   ]);
 
   // Calculate button disabled state
-  const isButtonDisabled = loading || !input.trim();
+  const isButtonDisabled = loading || !hasDraft;
 
   return {
     handleSend,
