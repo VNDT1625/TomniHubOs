@@ -195,8 +195,43 @@ export type RichUiScene3D = Readonly<{
   solids: readonly RichUiSolid3D[];
   frames: readonly RichUiFrame3D[];
 }>;
-export type RichUiDiagram = Readonly<{ title: string; nodes: readonly Readonly<{ id: string; label: string; description?: string; x: number; y: number; tone?: RichUiTone }>[]; edges: readonly Readonly<{ from: string; to: string }>[]; legend: readonly string[]; }>;
-export type RichUiMicrosim = Readonly<{ title: string; prompt: string; speed: number; angleDeg: number; gravity: number; assumptions: readonly string[]; }>;
+export type RichUiDiagram = Readonly<{
+  title: string;
+  nodes: readonly Readonly<{
+    id: string;
+    label: string;
+    description?: string;
+    x: number;
+    y: number;
+    tone?: RichUiTone;
+  }>[];
+  edges: readonly Readonly<{ from: string; to: string }>[];
+  legend: readonly string[];
+}>;
+/** Host-drawn plan. Rooms and circulation are bounded rectangles; it is not CAD or an executable walkthrough. */
+export type RichUiFloorPlan = Readonly<{
+  title: string;
+  rooms: readonly Readonly<{
+    id: string;
+    label: string;
+    detail?: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    tone?: RichUiTone;
+  }>[];
+  circulation: readonly Readonly<{ from: string; to: string }>[];
+  assumptions: readonly string[];
+}>;
+export type RichUiMicrosim = Readonly<{
+  title: string;
+  prompt: string;
+  speed: number;
+  angleDeg: number;
+  gravity: number;
+  assumptions: readonly string[];
+}>;
 export type RichUiPart =
   | Readonly<{ type: 'metrics'; items: readonly RichUiMetric[] }>
   | Readonly<{ type: 'flow'; steps: readonly RichUiStep[] }>
@@ -212,6 +247,7 @@ export type RichUiPart =
   | Readonly<{ type: 'scene3d'; engine: 'assets'; spec: Scene3DSpec }>
   | Readonly<{ type: 'knowledge' } & RichUiKnowledge>
   | Readonly<{ type: 'diagram' } & RichUiDiagram>
+  | Readonly<{ type: 'floor-plan' } & RichUiFloorPlan>
   | Readonly<{ type: 'microsim' } & RichUiMicrosim>
   | Readonly<{ type: 'table'; columns: readonly string[]; rows: readonly (readonly string[])[] }>
   | Readonly<{ type: 'lesson'; slides: readonly RichUiLessonSlide[] }>
@@ -227,8 +263,7 @@ export type RichUiSpec = Readonly<{
 }>;
 
 export type RichUiParseResult =
-  | Readonly<{ ok: true; spec: RichUiSpec }>
-  | Readonly<{ ok: false; fallbackText: string }>;
+  Readonly<{ ok: true; spec: RichUiSpec }> | Readonly<{ ok: false; fallbackText: string }>;
 
 const joinNarration = (...parts: readonly (string | undefined)[]): string =>
   parts
@@ -271,6 +306,12 @@ export const richUiNarrationText = (part: RichUiPart): string => {
         : '';
     case 'diagram':
       return joinNarration(part.title, ...part.nodes.map((node) => joinNarration(node.label, node.description)));
+    case 'floor-plan':
+      return joinNarration(
+        part.title,
+        ...part.rooms.map((room) => joinNarration(room.label, room.detail)),
+        `Assumptions: ${part.assumptions.join(', ')}`
+      );
     case 'microsim':
       return joinNarration(part.title, part.prompt, `Assumptions: ${part.assumptions.join(', ')}`);
     default:
@@ -356,6 +397,67 @@ const vec3 = (value: unknown, limit = 50): RichUiVec3 | null => {
 const parsePart = (value: unknown): RichUiPart | null => {
   const part = record(value);
   if (!part) return null;
+  if (part.type === 'floor-plan') {
+    const title = label(part.title, 120);
+    const assumptions = strings(part.assumptions, 1, 5, 180);
+    if (
+      !title ||
+      !assumptions ||
+      !Array.isArray(part.rooms) ||
+      part.rooms.length < 2 ||
+      part.rooms.length > 12 ||
+      !Array.isArray(part.circulation) ||
+      part.circulation.length > 16
+    )
+      return null;
+    const ids = new Set<string>();
+    const rooms: RichUiFloorPlan['rooms'][number][] = [];
+    for (const raw of part.rooms) {
+      const room = record(raw);
+      const id = label(room?.id, 32);
+      const roomLabel = label(room?.label, 80);
+      const detail = optionalLabel(room?.detail, 100);
+      const x = finiteNumber(room?.x, 20, 880);
+      const y = finiteNumber(room?.y, 20, 480);
+      const width = finiteNumber(room?.width, 80, 400);
+      const height = finiteNumber(room?.height, 60, 300);
+      const roomTone = toneValue(room?.tone);
+      if (
+        !id ||
+        !/^[a-z][a-z0-9_-]{0,31}$/u.test(id) ||
+        ids.has(id) ||
+        !roomLabel ||
+        detail === undefined ||
+        x === undefined ||
+        y === undefined ||
+        width === undefined ||
+        height === undefined ||
+        x + width > 980 ||
+        y + height > 540
+      )
+        return null;
+      ids.add(id);
+      rooms.push({
+        id,
+        label: roomLabel,
+        x,
+        y,
+        width,
+        height,
+        ...(detail ? { detail } : {}),
+        ...(roomTone ? { tone: roomTone } : {}),
+      });
+    }
+    const circulation: RichUiFloorPlan['circulation'][number][] = [];
+    for (const raw of part.circulation) {
+      const connection = record(raw);
+      const from = label(connection?.from, 32);
+      const to = label(connection?.to, 32);
+      if (!from || !to || from === to || !ids.has(from) || !ids.has(to)) return null;
+      circulation.push({ from, to });
+    }
+    return { type: 'floor-plan', title, rooms, circulation, assumptions };
+  }
   if (part.type === 'microsim') {
     const title = label(part.title, 120);
     const prompt = label(part.prompt, 500);
@@ -363,12 +465,21 @@ const parsePart = (value: unknown): RichUiPart | null => {
     const angleDeg = finiteNumber(part.angleDeg, 10, 80);
     const gravity = finiteNumber(part.gravity, 1, 20);
     const assumptions = strings(part.assumptions, 1, 5, 180);
-    if (!title || !prompt || speed === undefined || angleDeg === undefined || gravity === undefined || !assumptions) return null;
+    if (!title || !prompt || speed === undefined || angleDeg === undefined || gravity === undefined || !assumptions)
+      return null;
     return { type: 'microsim', title, prompt, speed, angleDeg, gravity, assumptions };
   }
   if (part.type === 'diagram') {
     const title = label(part.title, 120);
-    if (!title || !Array.isArray(part.nodes) || part.nodes.length < 2 || part.nodes.length > 12 || !Array.isArray(part.edges) || part.edges.length > 16) return null;
+    if (
+      !title ||
+      !Array.isArray(part.nodes) ||
+      part.nodes.length < 2 ||
+      part.nodes.length > 12 ||
+      !Array.isArray(part.edges) ||
+      part.edges.length > 16
+    )
+      return null;
     const ids = new Set<string>();
     const nodes: RichUiDiagram['nodes'][number][] = [];
     for (const raw of part.nodes) {
@@ -379,9 +490,25 @@ const parsePart = (value: unknown): RichUiPart | null => {
       const x = finiteNumber(node?.x, 100, 900);
       const y = finiteNumber(node?.y, 70, 490);
       const nodeTone = toneValue(node?.tone);
-      if (!id || !/^[a-z][a-z0-9_-]{0,31}$/u.test(id) || ids.has(id) || !nodeLabel || description === undefined || x === undefined || y === undefined) return null;
+      if (
+        !id ||
+        !/^[a-z][a-z0-9_-]{0,31}$/u.test(id) ||
+        ids.has(id) ||
+        !nodeLabel ||
+        description === undefined ||
+        x === undefined ||
+        y === undefined
+      )
+        return null;
       ids.add(id);
-      nodes.push({ id, label: nodeLabel, x, y, ...(description ? { description } : {}), ...(nodeTone ? { tone: nodeTone } : {}) });
+      nodes.push({
+        id,
+        label: nodeLabel,
+        x,
+        y,
+        ...(description ? { description } : {}),
+        ...(nodeTone ? { tone: nodeTone } : {}),
+      });
     }
     const edges: RichUiDiagram['edges'][number][] = [];
     for (const raw of part.edges) {
@@ -393,7 +520,7 @@ const parsePart = (value: unknown): RichUiPart | null => {
     }
     const legend = part.legend === undefined ? [] : strings(part.legend, 1, 5, 140);
     if (legend === null) return null;
-  
+
     return { type: 'diagram', title, nodes, edges, legend };
   }
 

@@ -311,6 +311,165 @@ describe('schema-validated rich message blocks', () => {
   });
 });
 
+describe('visual explanation contracts', () => {
+  it('accepts a bounded projectile microsim and projects only its safe fields', () => {
+    const parsed = parseRichUiSpec(
+      JSON.stringify({
+        ...valid,
+        blocks: [
+          {
+            type: 'microsim',
+            title: 'Projectile prediction',
+            prompt: 'Predict what changes when launch speed increases.',
+            speed: 12,
+            angleDeg: 45,
+            gravity: 9.81,
+            assumptions: ['No air resistance', 'Level ground'],
+            script: 'alert(1)',
+          },
+        ],
+      })
+    );
+
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok && parsed.spec.blocks[0]?.type === 'microsim') {
+      expect(parsed.spec.blocks[0]).toEqual({
+        type: 'microsim',
+        title: 'Projectile prediction',
+        prompt: 'Predict what changes when launch speed increases.',
+        speed: 12,
+        angleDeg: 45,
+        gravity: 9.81,
+        assumptions: ['No air resistance', 'Level ground'],
+      });
+      expect(richUiNarrationText(parsed.spec.blocks[0])).toContain('No air resistance');
+    }
+  });
+
+  it('rejects microsims outside the bounded projectile model', () => {
+    const base = {
+      type: 'microsim',
+      title: 'Projectile prediction',
+      prompt: 'Predict the path.',
+      speed: 12,
+      angleDeg: 45,
+      gravity: 9.81,
+      assumptions: ['No air resistance'],
+    };
+    for (const invalid of [
+      { ...base, speed: 3 },
+      { ...base, angleDeg: 81 },
+      { ...base, gravity: 21 },
+      { ...base, assumptions: [] },
+    ]) {
+      expect(parseRichUiSpec(JSON.stringify({ ...valid, blocks: [invalid] })).ok).toBe(false);
+    }
+  });
+
+  it('accepts a governed architecture diagram and projects away arbitrary fields', () => {
+    const parsed = parseRichUiSpec(
+      JSON.stringify({
+        ...valid,
+        blocks: [
+          {
+            type: 'diagram',
+            title: 'Governed run lifecycle',
+            nodes: [
+              { id: 'user', label: 'User', description: 'Goal and consent', x: 150, y: 280 },
+              { id: 'hub', label: 'Hub policy', description: 'Capabilities', x: 420, y: 280, tone: 'warning' },
+              {
+                id: 'receipt',
+                label: 'Receipt',
+                description: 'Durable audit',
+                x: 720,
+                y: 280,
+                tone: 'success',
+                onclick: 'evil()',
+              },
+            ],
+            edges: [
+              { from: 'user', to: 'hub' },
+              { from: 'hub', to: 'receipt', label: 'untrusted' },
+            ],
+            legend: ['Hub decides policy', 'Each run creates a receipt'],
+            script: 'alert(1)',
+          },
+        ],
+      })
+    );
+
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok && parsed.spec.blocks[0]?.type === 'diagram') {
+      expect(parsed.spec.blocks[0]).toEqual({
+        type: 'diagram',
+        title: 'Governed run lifecycle',
+        nodes: [
+          { id: 'user', label: 'User', description: 'Goal and consent', x: 150, y: 280 },
+          { id: 'hub', label: 'Hub policy', description: 'Capabilities', x: 420, y: 280, tone: 'warning' },
+          { id: 'receipt', label: 'Receipt', description: 'Durable audit', x: 720, y: 280, tone: 'success' },
+        ],
+        edges: [
+          { from: 'user', to: 'hub' },
+          { from: 'hub', to: 'receipt' },
+        ],
+        legend: ['Hub decides policy', 'Each run creates a receipt'],
+      });
+      expect(richUiNarrationText(parsed.spec.blocks[0])).toContain('Hub policy');
+    }
+  });
+
+  it('accepts a bounded floor plan with circulation and assumptions', () => {
+    const parsed = parseRichUiSpec(
+      JSON.stringify({
+        ...valid,
+        blocks: [
+          {
+            type: 'floor-plan',
+            title: 'Passive home plan',
+            rooms: [
+              { id: 'living', label: 'Living', x: 80, y: 100, width: 280, height: 180, tone: 'info' },
+              { id: 'courtyard', label: 'Courtyard', x: 440, y: 100, width: 220, height: 180, tone: 'success' },
+            ],
+            circulation: [{ from: 'living', to: 'courtyard', onclick: 'evil()' }],
+            assumptions: ['Conceptual plan', 'Not for construction'],
+            script: 'alert(1)',
+          },
+        ],
+      })
+    );
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok && parsed.spec.blocks[0]?.type === 'floor-plan') {
+      expect(parsed.spec.blocks[0].circulation).toEqual([{ from: 'living', to: 'courtyard' }]);
+      expect(richUiNarrationText(parsed.spec.blocks[0])).toContain('Conceptual plan');
+    }
+  });
+
+  it('rejects diagrams with unknown edge endpoints or nodes outside the visual boundary', () => {
+    const base = {
+      type: 'diagram',
+      title: 'Architecture',
+      nodes: [
+        { id: 'user', label: 'User', x: 150, y: 280 },
+        { id: 'hub', label: 'Hub', x: 420, y: 280 },
+      ],
+      edges: [{ from: 'user', to: 'hub' }],
+    };
+    for (const invalid of [
+      { ...base, edges: [{ from: 'user', to: 'unknown' }] },
+      { ...base, nodes: [{ id: 'user', label: 'User', x: 99, y: 280 }, base.nodes[1]] },
+      {
+        ...base,
+        nodes: [
+          { id: 'user', label: 'User', x: 150, y: 280 },
+          { id: 'user', label: 'Hub', x: 420, y: 280 },
+        ],
+      },
+    ]) {
+      expect(parseRichUiSpec(JSON.stringify({ ...valid, blocks: [invalid] })).ok).toBe(false);
+    }
+  });
+});
+
 describe('rich block narration text', () => {
   const narrate = (block: unknown): string => {
     const parsed = parseRichUiSpec(JSON.stringify({ ...valid, blocks: [block] }));

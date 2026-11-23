@@ -1,9 +1,20 @@
-# Tomni Scene Explainer — 3D Explanation Studio (v2)
+# Tomni Visual Explanation System V3
 
 **Ngày:** 2026-11-21  
-**Trạng thái:** TARGET (thiết kế đã chốt hướng, chưa có runtime asset-based)  
+**Status:** PARTIAL - V3 has semantic planner, native SVG diagram and bounded projectile microsim; asset-based 3D remains TARGET
 **Chủ sở hữu:** Product / Chat Presentation  
 **Liên quan:** [Motion Explainer v1](tomni-motion-explainer.md), [Adaptive Presentation Engine](tomni-adaptive-presentation-engine.md), [Blender Full Control](../platform/blender-full-control-design.md), [Packages](../platform/packages.md)
+
+## 0. V3 evidence
+
+- **CURRENT:** Planner routes semantic explanation among diagram, motion, microsim, floor-plan and scene3d; model emits typed contracts and the host owns renderers.
+- **CURRENT:** diagram is native SVG for nodes, edges and legends with text fallback and narration.
+- **CURRENT:** microsim is a local projectile model, with no script or network: speed 4-20 m/s, angle 10-80 degrees, gravity 1-20 m/s2, 1-5 assumptions; it shows trajectory, range, peak height and flight time.
+- **CURRENT:** HTML export is self-contained, removes executable/remote-fetching content and removes interactive controls; it is a readable artifact, not a replayable simulation.
+- **CURRENT:** The development-only schema playground includes governed Hub architecture diagram, bounded floor-plan, and projectile microsim presets; each is sent unchanged through the production parser, native renderer, and HTML export control.
+- **CURRENT:** A native floor-plan SVG renders bounded rooms and circulation before a walkthrough; it is explicitly conceptual and does not claim CAD precision or construction validity.
+- **PARTIAL:** Parser, narration, DOM interaction and export-payload coverage are focused tests. Native Save dialog plus independently opened HTML still needs runtime E2E evidence.
+- **TARGET:** Chemistry/physics patterns beyond projectile, learning profiles and asset-based 3D.
 
 ## 1. Mục tiêu
 
@@ -23,19 +34,19 @@ Mục tiêu mở rộng: cùng một runtime đó diễn đạt được thứ r
 
 ## 3. Hiện trạng và khoảng trống
 
-| Mảnh | Bằng chứng | Nhãn |
-| --- | --- | --- |
-| `scene3d` v1: canvas 2D thuần, model khai báo hình khối + keyframe + preset vật lý | `renderer/components/Markdown/richUi/scene3d/Scene3D.tsx`, `scene3dMath.ts`; parse tại `richUiSpec.ts:682`; dispatch `RichUiBlock.tsx:521` | CURRENT, nhưng chỉ là **sơ đồ 3D giả lập** |
-| Hợp đồng model cho v1 | `common/chat/presentationGuidance.ts:9` | CURRENT |
-| Tài liệu v1 | [Motion Explainer v1](tomni-motion-explainer.md) mục "Không gian 3D" | CURRENT |
-| Engine 3D thật (three.js/Babylon) | không có dependency trong `package.json` | MISSING |
-| Physics engine thật (Rapier/Cannon/Havok) | không có dependency | MISSING |
-| Asset catalog, pack, tải/cache/verify asset | chỉ có hạ tầng package Store (`process/extensions/package-manager/packageDownloader.ts`, `artifactSecurity.ts`) và catalog package (`common/packages/catalog.ts:9`) | MISSING cho asset |
-| Scene DSL asset-based | chưa có type/parse | MISSING |
-| Pattern metaphor trừu tượng | chưa có registry | MISSING |
-| Đường phục vụ file nội bộ cho renderer | có tiền lệ loopback media server `process/resources/quickViewMediaServer.ts` | CURRENT (tái dùng mẫu) |
-| Xuất video cảnh | dùng `capturePage` + `exportFinalVideo` như `motion` (`process/visualArtifact/richUiExport.ts`, `process/makevideo/finalExport.ts`) | CURRENT cho v1; cần kiểm thử lại với WebGL |
-| Zoom bằng lăn chuột được quảng cáo trong guidance/docs | `Scene3D.tsx` không có `onWheel` | SAI LỆCH: sửa guidance hoặc bổ sung zoom |
+| Mảnh                                                                               | Bằng chứng                                                                                                                                                          | Nhãn                                       |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `scene3d` v1: canvas 2D thuần, model khai báo hình khối + keyframe + preset vật lý | `renderer/components/Markdown/richUi/scene3d/Scene3D.tsx`, `scene3dMath.ts`; parse tại `richUiSpec.ts:682`; dispatch `RichUiBlock.tsx:521`                          | CURRENT, nhưng chỉ là **sơ đồ 3D giả lập** |
+| Hợp đồng model cho v1                                                              | `common/chat/presentationGuidance.ts:9`                                                                                                                             | CURRENT                                    |
+| Tài liệu v1                                                                        | [Motion Explainer v1](tomni-motion-explainer.md) mục "Không gian 3D"                                                                                                | CURRENT                                    |
+| Engine 3D thật (three.js/Babylon)                                                  | không có dependency trong `package.json`                                                                                                                            | MISSING                                    |
+| Physics engine thật (Rapier/Cannon/Havok)                                          | không có dependency                                                                                                                                                 | MISSING                                    |
+| Asset catalog, pack, tải/cache/verify asset                                        | chỉ có hạ tầng package Store (`process/extensions/package-manager/packageDownloader.ts`, `artifactSecurity.ts`) và catalog package (`common/packages/catalog.ts:9`) | MISSING cho asset                          |
+| Scene DSL asset-based                                                              | chưa có type/parse                                                                                                                                                  | MISSING                                    |
+| Pattern metaphor trừu tượng                                                        | chưa có registry                                                                                                                                                    | MISSING                                    |
+| Đường phục vụ file nội bộ cho renderer                                             | có tiền lệ loopback media server `process/resources/quickViewMediaServer.ts`                                                                                        | CURRENT (tái dùng mẫu)                     |
+| Xuất video cảnh                                                                    | dùng `capturePage` + `exportFinalVideo` như `motion` (`process/visualArtifact/richUiExport.ts`, `process/makevideo/finalExport.ts`)                                 | CURRENT cho v1; cần kiểm thử lại với WebGL |
+| Zoom bằng lăn chuột được quảng cáo trong guidance/docs                             | `Scene3D.tsx` không có `onWheel`                                                                                                                                    | SAI LỆCH: sửa guidance hoặc bổ sung zoom   |
 
 Kết luận: v1 là fallback sơ đồ, **không phải** nền tảng của v2. v2 xây runtime mới và giữ v1 làm chế độ "diagram" khi không có asset/runtime.
 
@@ -110,7 +121,13 @@ App mang theo index nhỏ (bundled) và có thể refresh từ catalog có chữ
       "collider": { "shape": "ball", "radius": 0.5 },
       "massKg": 1,
       "lods": [
-        { "level": 0, "url": "https://<store-host>/assets/physics.ball.l0.glb", "hash": "sha256-...", "bytes": 120000, "triangles": 1200 }
+        {
+          "level": 0,
+          "url": "https://<store-host>/assets/physics.ball.l0.glb",
+          "hash": "sha256-...",
+          "bytes": 120000,
+          "triangles": 1200
+        }
       ],
       "thumbnail": "https://<store-host>/thumbs/physics.ball.webp",
       "license": "CC-BY-4.0"
@@ -120,6 +137,7 @@ App mang theo index nhỏ (bundled) và có thể refresh từ catalog có chữ
 ```
 
 Quy tắc:
+
 - `id` asset là danh từ có namespace (`physics.ball`, `env.ground`, `abstract.node`), chỉ chữ thường, số, dấu chấm; tối đa 64 ký tự.
 - Catalog chỉ được trỏ tới host trong allowlist. Không có URL do model cung cấp.
 - `hash` là SHA-256 của bytes; `signature` ký manifest pack bằng khoá Store.
@@ -166,12 +184,8 @@ Quy tắc:
   ],
   "physics": {
     "gravity": [0, -9.81, 0],
-    "bodies": [
-      { "target": "ball", "type": "dynamic", "material": { "restitution": 0.3, "friction": 0.6 } }
-    ],
-    "initial": [
-      { "target": "ball", "velocity": [8.5, 8.5, 0] }
-    ]
+    "bodies": [{ "target": "ball", "type": "dynamic", "material": { "restitution": 0.3, "friction": 0.6 } }],
+    "initial": [{ "target": "ball", "velocity": [8.5, 8.5, 0] }]
   },
   "actions": [
     { "at": 0, "kind": "release", "target": "ball" },
@@ -231,19 +245,19 @@ Pattern registry là dữ liệu host, không phải code model. Mỗi pattern k
 
 Pattern ban đầu (TARGET):
 
-| Pattern | Dùng cho | Asset mẫu |
-| --- | --- | --- |
-| `projectile` | ném xiên, tầm xa, parabol | `physics.ball`, `env.ground`, `util.marker` |
-| `free-fall` | rơi tự do, gia tốc | `physics.ball`, `env.ground`, `util.timer` |
-| `pendulum` | dao động, chu kỳ, năng lượng | `physics.pendulum`, `env.ground` |
-| `orbit` | lực hướng tâm, quỹ đạo | `physics.planet`, `physics.satellite`, `env.space` |
-| `spring` | Hooke, dao động tắt dần | `physics.spring`, `physics.mass` |
-| `collision` | bảo toàn động lượng | `physics.ball`, `physics.ball-heavy` |
-| `gradient-descent` | tối ưu hoá | `abstract.landscape`, `abstract.ball` |
-| `attention-flow` | attention, trọng số | `abstract.block`, `abstract.beam` |
-| `field-lines` | điện/từ trường, vector field | `abstract.field`, `abstract.probe` |
-| `recursion-layers` | đệ quy, call stack | `abstract.layer`, `abstract.frame` |
-| `sorting-swap` | thuật toán sắp xếp | `abstract.bar`, `abstract.cursor` |
+| Pattern            | Dùng cho                     | Asset mẫu                                          |
+| ------------------ | ---------------------------- | -------------------------------------------------- |
+| `projectile`       | ném xiên, tầm xa, parabol    | `physics.ball`, `env.ground`, `util.marker`        |
+| `free-fall`        | rơi tự do, gia tốc           | `physics.ball`, `env.ground`, `util.timer`         |
+| `pendulum`         | dao động, chu kỳ, năng lượng | `physics.pendulum`, `env.ground`                   |
+| `orbit`            | lực hướng tâm, quỹ đạo       | `physics.planet`, `physics.satellite`, `env.space` |
+| `spring`           | Hooke, dao động tắt dần      | `physics.spring`, `physics.mass`                   |
+| `collision`        | bảo toàn động lượng          | `physics.ball`, `physics.ball-heavy`               |
+| `gradient-descent` | tối ưu hoá                   | `abstract.landscape`, `abstract.ball`              |
+| `attention-flow`   | attention, trọng số          | `abstract.block`, `abstract.beam`                  |
+| `field-lines`      | điện/từ trường, vector field | `abstract.field`, `abstract.probe`                 |
+| `recursion-layers` | đệ quy, call stack           | `abstract.layer`, `abstract.frame`                 |
+| `sorting-swap`     | thuật toán sắp xếp           | `abstract.bar`, `abstract.cursor`                  |
 
 Quy tắc metaphor: pattern phải nói rõ đâu là ẩn dụ, đâu là dữ kiện; không gán số liệu giả; nếu hiện tượng không khớp pattern thì dùng `fallbackText` hoặc sơ đồ v1.
 
@@ -285,11 +299,11 @@ Quy tắc metaphor: pattern phải nói rõ đâu là ẩn dụ, đâu là dữ 
 
 ### 8.6 Ngân sách hiệu năng
 
-| Mức | Triangle/cảnh | Texture | Shadow | DPR |
-| --- | --- | --- | --- | --- |
-| L0 (yếu) | ≤ 60k | ≤ 512 | tắt | ≤ 1 |
-| L1 (mặc định) | ≤ 150k | ≤ 1024 | 1 map 1024 | ≤ 1.5 |
-| L2 (mạnh) | ≤ 300k | ≤ 2048 | 1 map 2048 | ≤ 2 |
+| Mức           | Triangle/cảnh | Texture | Shadow     | DPR   |
+| ------------- | ------------- | ------- | ---------- | ----- |
+| L0 (yếu)      | ≤ 60k         | ≤ 512   | tắt        | ≤ 1   |
+| L1 (mặc định) | ≤ 150k        | ≤ 1024  | 1 map 1024 | ≤ 1.5 |
+| L2 (mạnh)     | ≤ 300k        | ≤ 2048  | 1 map 2048 | ≤ 2   |
 
 - Tải: ≤ 8 MB cho lần hiện đầu; prefetch nền cho asset kế tiếp.
 - Chỉ render khi block trong viewport; ẩn tab thì pause; unmount thì dispose toàn bộ geometry/material/texture/world.
@@ -312,27 +326,32 @@ Quy tắc metaphor: pattern phải nói rõ đâu là ẩn dụ, đâu là dữ 
 Mỗi mục là một acceptance atom; không mở mục sau khi mục trước chưa có bằng chứng.
 
 **P0 — Runtime spike**
+
 - Cài `three`, `@react-three/fiber`, `@dimforge/rapier3d-compat`.
 - Render một scene block trong chat với asset dev pack (3 GLB), ánh sáng, ground, orbit.
 - Đo FPS/RAM/first-paint trên máy dev; chứng minh dispose khi unmount.
 - Bằng chứng: unit test parse + ảnh chụp + số đo.
 
 **P1 — Asset pipeline**
+
 - Script Blender headless export GLB + manifest; pack dev có hash.
 - Main asset service: catalog, download, verify, cache, loopback server; IPC.
 - Test: hash sai bị từ chối; cache hit offline; path traversal bị chặn.
 - Bằng chứng: integration test tải từ HTTP server cục bộ, verify, phục vụ lại.
 
 **P2 — Scene DSL + physics**
+
 - Parse v2; Rapier projectile/free-fall/pendulum; camera director; captions/narration.
 - Legacy v1 vẫn chạy; block v2 lỗi thì fallback.
 - Bằng chứng: spec tests + DOM/E2E test một cảnh ném xiên.
 
 **P3 — Online pack + Store**
+
 - Catalog từ xa có chữ ký; pack Store; LRU quota; prefetch; offline mode.
 - Bằng chứng: cài/gỡ pack, tải theo nhu cầu, chạy offline lần hai.
 
 **P4 — Metaphor patterns**
+
 - Registry pattern + validator + 4 pattern trừu tượng đầu tiên.
 - Bằng chứng: mỗi pattern có test bindings + guard + fallback.
 
@@ -363,17 +382,17 @@ Mỗi mục là một acceptance atom; không mở mục sau khi mục trước 
 
 ## 14. Bản đồ file dự kiến
 
-| Vai trò | Đường dẫn |
-| --- | --- |
-| Catalog types + built-in dev catalog | `packages/desktop/src/common/scene3d/catalog.ts` |
-| Schema v2 + validator | `packages/desktop/src/common/scene3d/sceneSpec.ts` |
-| Asset service (download/verify/cache) | `packages/desktop/src/process/scene3d/assetService.ts` |
-| Loopback asset server | `packages/desktop/src/process/scene3d/assetServer.ts` |
-| IPC | `packages/desktop/src/common/adapter/ipcBridge.ts` (`sceneAsset`) |
-| Runtime component | `packages/desktop/src/renderer/components/Markdown/richUi/scene3d/SceneStage3D.tsx` |
-| Runtime helpers (physics/camera/timeline) | `packages/desktop/src/renderer/components/Markdown/richUi/scene3d/sceneRuntime.ts` |
-| Pattern registry | `packages/desktop/src/common/scene3d/patterns.ts` |
-| Dev asset pack (generated, gitignored) | `.tmp/scene-assets/physics.basics/` |
-| Tests | `tests/unit/chat/sceneSpec.test.ts`, `tests/integration/scene3d/assetService.test.ts`, `tests/e2e/scene3d.e2e.ts` |
+| Vai trò                                   | Đường dẫn                                                                                                         |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Catalog types + built-in dev catalog      | `packages/desktop/src/common/scene3d/catalog.ts`                                                                  |
+| Schema v2 + validator                     | `packages/desktop/src/common/scene3d/sceneSpec.ts`                                                                |
+| Asset service (download/verify/cache)     | `packages/desktop/src/process/scene3d/assetService.ts`                                                            |
+| Loopback asset server                     | `packages/desktop/src/process/scene3d/assetServer.ts`                                                             |
+| IPC                                       | `packages/desktop/src/common/adapter/ipcBridge.ts` (`sceneAsset`)                                                 |
+| Runtime component                         | `packages/desktop/src/renderer/components/Markdown/richUi/scene3d/SceneStage3D.tsx`                               |
+| Runtime helpers (physics/camera/timeline) | `packages/desktop/src/renderer/components/Markdown/richUi/scene3d/sceneRuntime.ts`                                |
+| Pattern registry                          | `packages/desktop/src/common/scene3d/patterns.ts`                                                                 |
+| Dev asset pack (generated, gitignored)    | `.tmp/scene-assets/physics.basics/`                                                                               |
+| Tests                                     | `tests/unit/chat/sceneSpec.test.ts`, `tests/integration/scene3d/assetService.test.ts`, `tests/e2e/scene3d.e2e.ts` |
 
 Các đường dẫn trên là TARGET cho đến khi có code + test tương ứng.

@@ -1455,6 +1455,116 @@
   border-radius: 12px;
   overflow: hidden;
 }
+
+/* Development-only Rich UI schema entry; preview renders the production component unchanged. */
+.tomni-rich-ui-playground {
+  width: min(1440px, 100%);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 32px;
+  color: var(--md-text);
+}
+.tomni-rich-ui-playground__header {
+  max-width: 760px;
+  margin-bottom: 24px;
+}
+.tomni-rich-ui-playground__header h1 {
+  margin: 4px 0 8px;
+  color: var(--md-h1);
+  font-size: clamp(1.5rem, 3vw, 2.2rem);
+}
+.tomni-rich-ui-playground__header p {
+  margin: 0;
+  color: var(--md-muted);
+}
+.tomni-rich-ui-playground__eyebrow {
+  color: var(--warning) !important;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.tomni-rich-ui-playground__grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.8fr) minmax(420px, 1.2fr);
+  gap: 20px;
+  align-items: start;
+}
+.tomni-rich-ui-playground__editor,
+.tomni-rich-ui-playground__preview {
+  min-width: 0;
+  padding: 16px;
+  background: var(--md-surface);
+  border: 1px solid var(--md-border);
+  border-radius: 12px;
+}
+.tomni-rich-ui-playground__editor-heading,
+.tomni-rich-ui-playground__preview-heading {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.tomni-rich-ui-playground__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.tomni-rich-ui-playground__preview-heading span {
+  color: var(--md-muted);
+  font-size: 0.8rem;
+}
+.tomni-rich-ui-playground__editor button {
+  padding: 6px 9px;
+  color: var(--md-text);
+  background: var(--md-card);
+  border: 1px solid var(--md-border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.tomni-rich-ui-playground__editor textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 620px;
+  padding: 12px;
+  resize: vertical;
+  color: var(--md-text);
+  background: var(--md-card);
+  border: 1px solid var(--md-border);
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+.tomni-rich-ui-playground__editor textarea:focus-visible,
+.tomni-rich-ui-playground__editor button:focus-visible {
+  outline: 2px solid var(--md-link);
+  outline-offset: 2px;
+}
+.tomni-rich-ui-playground__status {
+  margin: 10px 0 0;
+  font-size: 0.9rem;
+}
+.tomni-rich-ui-playground__status.is-valid {
+  color: var(--success);
+}
+.tomni-rich-ui-playground__status.is-invalid {
+  color: var(--warning);
+}
+@media (max-width: 920px) {
+  .tomni-rich-ui-playground {
+    padding: 20px;
+  }
+  .tomni-rich-ui-playground__grid {
+    grid-template-columns: 1fr;
+  }
+  .tomni-rich-ui-playground__editor textarea {
+    min-height: 360px;
+  }
+}
 .tomni-rich-ui strong {
   color: var(--md-bold);
 }
@@ -2305,6 +2415,180 @@
   }
   .tomni-rich-ui-tablist button {
     padding: 5px 7px;
+  }
+}
+
+/* Host-owned visual explanation artifacts. */
+.tomni-visual-diagram,
+.tomni-floor-plan {
+  display: grid;
+  gap: 10px;
+}
+.tomni-floor-plan header {
+  color: var(--md-text);
+}
+.tomni-floor-plan svg {
+  width: 100%;
+  min-width: 620px;
+  border: 1px solid var(--md-border);
+  border-radius: 12px;
+  background: var(--md-surface);
+}
+.tomni-floor-plan-room rect {
+  fill: color-mix(in srgb, var(--md-card) 88%, var(--md-link));
+  stroke: var(--md-border);
+  stroke-width: 2;
+}
+.tomni-floor-plan-room.tone-warning rect {
+  fill: color-mix(in srgb, #d29922 18%, var(--md-card));
+}
+.tomni-floor-plan-room.tone-info rect {
+  fill: color-mix(in srgb, var(--md-link) 15%, var(--md-card));
+}
+.tomni-floor-plan-room.tone-success rect {
+  fill: color-mix(in srgb, #3fb950 16%, var(--md-card));
+}
+.tomni-floor-plan-room text {
+  fill: var(--md-text);
+  font-size: 18px;
+  font-weight: 700;
+}
+.tomni-floor-plan-detail {
+  fill: var(--md-muted) !important;
+  font-size: 13px !important;
+  font-weight: 400 !important;
+}
+.tomni-floor-plan-circulation {
+  stroke: var(--md-link);
+  stroke-width: 8;
+  stroke-linecap: round;
+  opacity: 0.4;
+}
+.tomni-floor-plan-assumption {
+  margin: 0;
+  color: var(--md-muted);
+  font-size: 0.9em;
+}
+.tomni-microsim {
+  padding: 16px;
+  overflow: hidden;
+  color: var(--md-text);
+  background: color-mix(in srgb, var(--md-surface) 92%, #1a2d4d);
+  border: 1px solid var(--md-border);
+  border-radius: 12px;
+}
+.tomni-visual-diagram svg,
+.tomni-microsim svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.tomni-visual-diagram-edge {
+  stroke: #6688c8;
+  stroke-width: 3;
+}
+.tomni-visual-diagram-arrow {
+  fill: #6688c8;
+}
+.tomni-visual-diagram-node rect {
+  fill: #17243b;
+  stroke: #6688c8;
+  stroke-width: 2;
+}
+.tomni-visual-diagram-node.tone-success rect {
+  fill: #14372f;
+  stroke: #45bd92;
+}
+.tomni-visual-diagram-node.tone-warning rect {
+  fill: #473215;
+  stroke: #e6b34f;
+}
+.tomni-visual-diagram-node text {
+  fill: #f4f7ff;
+  font-size: 18px;
+  font-weight: 700;
+}
+.tomni-visual-diagram-node .tomni-visual-diagram-detail {
+  fill: #c7d4ea;
+  font-size: 12px;
+  font-weight: 400;
+}
+.tomni-visual-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  margin: 10px 0 0;
+  list-style: none;
+}
+.tomni-visual-legend li {
+  padding: 4px 8px;
+  color: var(--md-text);
+  font-size: 12px;
+  background: var(--md-chip);
+  border-radius: 999px;
+}
+.tomni-microsim header p,
+.tomni-microsim-assumption {
+  color: var(--md-muted);
+  font-size: 13px;
+}
+.tomni-microsim-axis {
+  stroke: #8091b0;
+  stroke-width: 2;
+}
+.tomni-microsim-path {
+  fill: none;
+  stroke: #2aa382;
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+.tomni-microsim-object {
+  fill: #d89120;
+  stroke: #fff2c4;
+  stroke-width: 3;
+}
+.tomni-microsim-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.tomni-microsim-controls label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.tomni-microsim-controls output {
+  color: #19775f;
+  font-weight: 700;
+}
+.tomni-microsim-controls input {
+  width: 100%;
+  accent-color: #2aa382;
+}
+.tomni-microsim-observables {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 16px 0;
+}
+.tomni-microsim-observables div {
+  padding: 10px;
+  background: color-mix(in srgb, var(--md-surface) 84%, #254467);
+  border-radius: 10px;
+}
+.tomni-microsim-observables dt {
+  color: var(--md-muted);
+  font-size: 12px;
+}
+.tomni-microsim-observables dd {
+  margin: 4px 0 0;
+  font-weight: 700;
+}
+@media (max-width: 560px) {
+  .tomni-microsim-controls,
+  .tomni-microsim-observables {
+    grid-template-columns: 1fr;
   }
 }
 

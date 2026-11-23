@@ -24,7 +24,7 @@ import Scene3D from './scene3d/Scene3D';
 import SceneStage3D from './scene3d/SceneStage3D';
 import PracticeBlock from './PracticeBlock';
 import KnowledgeExperience from './KnowledgeExperience';
-import { ProjectileMicrosim, VisualDiagram } from './VisualExplanation';
+import { FloorPlan, ProjectileMicrosim, VisualDiagram } from './VisualExplanation';
 import {
   presentationRegistry,
   projectAdaptiveContent,
@@ -524,6 +524,8 @@ const RichUiPartView: React.FC<{ block: RichUiPart }> = ({ block }) => {
       return 'engine' in block ? <SceneStage3D spec={block.spec} /> : <Scene3D scene={block} />;
     case 'diagram':
       return <VisualDiagram diagram={block} />;
+    case 'floor-plan':
+      return <FloorPlan plan={block} />;
     case 'microsim':
       return <ProjectileMicrosim simulation={block} />;
     case 'knowledge':

@@ -38,6 +38,10 @@ const GitSettings = React.lazy(() => import('@renderer/pages/git'));
 const ExtensionSettingsPage = React.lazy(() => import('@renderer/pages/settings/ExtensionSettingsPage'));
 const LoginPage = React.lazy(() => import('@renderer/pages/login'));
 const ComponentsShowcase = React.lazy(() => import('@renderer/pages/TestShowcase'));
+const isDevelopment = process.env.NODE_ENV === 'development';
+const RichUiSchemaPlayground = isDevelopment
+  ? React.lazy(() => import('@renderer/pages/development/RichUiSchemaPlayground'))
+  : null;
 const ScheduledTasksPage = React.lazy(() => import('@renderer/pages/cron/ScheduledTasksPage'));
 const TaskDetailPage = React.lazy(() => import('@renderer/pages/cron/ScheduledTasksPage/TaskDetailPage'));
 const DefaultPackageRoute = React.lazy(() => import('@renderer/pages/guid/shell/DefaultPackageRoute'));
@@ -101,8 +105,22 @@ const PanelRoute: React.FC<{ layout: React.ReactElement }> = ({ layout }) => {
           <Route path='/notifications' element={withRouteFallback(NotificationsPage)} />
           <Route path='/conversation/:id' element={withRouteFallback(Conversation)} />
           {/* Optional default apps: the base owns only this signed-package install gate. */}
-          <Route path='/ide' element={<Suspense fallback={<AppLoader />}><DefaultPackageRoute app='ide' /></Suspense>} />
-          <Route path='/browser' element={<Suspense fallback={<AppLoader />}><DefaultPackageRoute app='browser' /></Suspense>} />
+          <Route
+            path='/ide'
+            element={
+              <Suspense fallback={<AppLoader />}>
+                <DefaultPackageRoute app='ide' />
+              </Suspense>
+            }
+          />
+          <Route
+            path='/browser'
+            element={
+              <Suspense fallback={<AppLoader />}>
+                <DefaultPackageRoute app='browser' />
+              </Suspense>
+            }
+          />
           <Route path='/company' element={withRouteFallback(CompanyRoute)} />
           {/* Artifacts render natively in the shell centre; no Store redirect. */}
           <Route path='/artifacts' element={withRouteFallback(ArtifactsPage)} />
@@ -157,6 +175,9 @@ const PanelRoute: React.FC<{ layout: React.ReactElement }> = ({ layout }) => {
           <Route path='/settings/realtime' element={<Navigate to='/guid' replace />} />
           <Route path='/realtime' element={withRouteFallback(RealtimePage)} />
           <Route path='/settings' element={<Navigate to='/settings/model' replace />} />
+          {isDevelopment && RichUiSchemaPlayground && (
+            <Route path='/test/rich-ui' element={withRouteFallback(RichUiSchemaPlayground)} />
+          )}
           <Route path='/test/components' element={withRouteFallback(ComponentsShowcase)} />
           <Route path='/scheduled' element={withRouteFallback(ScheduledTasksPage)} />
           <Route path='/scheduled/:job_id' element={withRouteFallback(TaskDetailPage)} />

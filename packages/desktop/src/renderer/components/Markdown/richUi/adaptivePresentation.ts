@@ -94,6 +94,9 @@ export const presentationRegistry = Object.freeze({
   motion: { label: 'Chuyển động', transformable: false },
   'motion-scene': { label: 'Cảnh chuyển động', transformable: false },
   scene3d: { label: 'Không gian 3D', transformable: false },
+  diagram: { label: 'Sơ đồ giải thích', transformable: false },
+  'floor-plan': { label: 'Mặt bằng', transformable: false },
+  microsim: { label: 'Mô phỏng tương tác', transformable: false },
   practice: { label: 'Luyện tập', transformable: false },
   knowledge: { label: 'Khám phá', transformable: false },
 } as const satisfies Record<RichUiPart['type'], { label: string; transformable: boolean }>);
