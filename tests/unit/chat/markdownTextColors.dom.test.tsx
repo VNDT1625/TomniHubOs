@@ -15,6 +15,10 @@ import {
 } from '@/renderer/utils/theme/markdownTextColors';
 
 const CSS_PATH = path.resolve(__dirname, '../../../packages/desktop/src/renderer/styles/tomni-ui.css');
+const SHADOW_VIEW_PATH = path.resolve(
+  __dirname,
+  '../../../packages/desktop/src/renderer/components/Markdown/ShadowView.tsx'
+);
 
 /** Returns the declared default of a token from the light or dark block of the Markdown token section. */
 const readCssDefault = (css: string, theme: 'light' | 'dark', cssVar: string): string | undefined => {
@@ -72,8 +76,8 @@ describe('markdown text color tokens', () => {
         it('uses the agreed coordinated dark and light palettes (champagne/jade/blue bold)', () => {
     expect(getDefaultMarkdownTextColor('h1', 'dark')).toBe('#e6c992');
     expect(getDefaultMarkdownTextColor('h2', 'dark')).toBe('#a3d2be');
-    expect(getDefaultMarkdownTextColor('h3', 'dark')).toBe('#a79ab4');
-    expect(getDefaultMarkdownTextColor('h3', 'light')).toBe('#6c5d7a');
+    expect(getDefaultMarkdownTextColor('h3', 'dark')).toBe('#b896df');
+    expect(getDefaultMarkdownTextColor('h3', 'light')).toBe('#704093');
     expect(getDefaultMarkdownTextColor('h3', 'dark')).not.toBe(getDefaultMarkdownTextColor('text', 'dark'));
     expect(getDefaultMarkdownTextColor('h1', 'light')).toBe('#79541c');
     expect(getDefaultMarkdownTextColor('text', 'light')).toBe('#232323');
@@ -91,42 +95,42 @@ describe('markdown text color tokens', () => {
     const css = fs.readFileSync(CSS_PATH, 'utf8');
     expect(css).toContain('--md-surface: #141414');
     expect(css).toContain('--md-card: #242424');
-    expect(css).toContain('--md-border: #454545');
+    expect(css).toContain('--md-border: #646464');
     expect(css).toContain('.tomni-rich-ui-tile,');
     expect(css).toContain('.tomni-rich-ui-table th');
     expect(css).toContain('text-decoration: underline;');
     expect(css).toContain('background: var(--md-surface);');
   });
 
-    it('styles list hierarchy separately from the bold accent in both Markdown and lessons', () => {
+  it('styles list hierarchy separately from the bold accent in both Markdown and lessons', () => {
     const css = fs.readFileSync(CSS_PATH, 'utf8');
-    expect(css).toContain('.tomni-md-body :is(ul, ol) li strong {\n  color: color-mix(in srgb, var(--md-h2) 90%, var(--md-card));');
-    expect(css).toContain('.tomni-md-body :is(ul, ol) :is(ul, ol) li strong {\n  color: color-mix(in srgb, var(--md-h3) 90%, var(--md-card));');
-    expect(css).toContain('.tomni-rich-ui-lesson-slide > strong { color: var(--md-h1); }');
-    expect(css).toContain('.tomni-rich-ui-lesson-copy strong { color: var(--md-bold); }');
-    expect(css).toContain('.tomni-rich-ui-lesson-copy :is(ul, ol) li strong { color: color-mix(in srgb, var(--md-h2) 90%, var(--md-card)); }');
-    expect(css).toContain('.tomni-rich-ui-lesson-copy :is(ul, ol) :is(ul, ol) li strong { color: color-mix(in srgb, var(--md-h3) 90%, var(--md-card)); }');
-    expect(css).toContain('.tomni-rich-ui-parallel li strong { color: var(--md-h3); }');
+    expect(css).toMatch(/\.tomni-md-body\s+:is\(ul,\s*ol\)\s+li\s+strong\s*\{[^}]*color:\s*color-mix\(in srgb,\s*var\(--md-h2\)\s+90%,\s*var\(--md-card\)\)/s);
+    expect(css).toMatch(/\.tomni-md-body\s+:is\(ul,\s*ol\)\s+:is\(ul,\s*ol\)\s+li\s+strong\s*\{[^}]*color:\s*color-mix\(in srgb,\s*var\(--md-h3\)\s+90%,\s*var\(--md-card\)\)/s);
+    expect(css).toMatch(/\.tomni-rich-ui-lesson-slide\s*>\s*strong\s*\{[^}]*color:\s*var\(--md-h1\)/s);
+    expect(css).toMatch(/\.tomni-rich-ui-lesson-copy\s+strong\s*\{[^}]*color:\s*var\(--md-bold\)/s);
+    expect(css).toMatch(/\.tomni-rich-ui-lesson-copy\s+:is\(ul,\s*ol\)\s+li\s+strong\s*\{[^}]*color:\s*color-mix\(in srgb,\s*var\(--md-h2\)\s+90%,\s*var\(--md-card\)\)/s);
+    expect(css).toMatch(/\.tomni-rich-ui-lesson-copy\s+:is\(ul,\s*ol\)\s+:is\(ul,\s*ol\)\s+li\s+strong\s*\{[^}]*color:\s*color-mix\(in srgb,\s*var\(--md-h3\)\s+90%,\s*var\(--md-card\)\)/s);
+    expect(css).toMatch(/\.tomni-rich-ui-parallel\s+li\s+strong\s*\{[^}]*color:\s*var\(--md-h3\)/s);
   });
 
     it('indents the H3/H4 hierarchy and its first block without clipping narrow agent tiles', () => {
     const css = fs.readFileSync(CSS_PATH, 'utf8');
     expect(css).toMatch(/\.tomni-md-body h3 \{[^}]*font-weight: 600;[^}]*margin-inline-start: 14px;/s);
-    expect(css).toContain('.tomni-md-body > h3 + :is(p, ul, ol, pre, blockquote, div) {\n  margin-inline-start: 14px;\n  max-width: calc(100% - 14px);');
-    expect(css).toContain('.tomni-md-body > :is(h4, h5, h6) {\n  margin-inline-start: 22px;');
-    expect(css).toContain('.tomni-md-body > h3 + :is(p, ul, ol, pre, blockquote, div) { margin-inline-start: 8px; max-width: calc(100% - 8px); }');
-    expect(css).toContain('.tomni-md-body > h3 + :is(p, ul, ol, pre, blockquote, div) { margin-inline-start: 4px; max-width: calc(100% - 4px); }');
+    expect(css).toMatch(/\.tomni-md-body\s*>\s*h3\s*\+\s*:is\(p,\s*ul,\s*ol,\s*pre,\s*blockquote,\s*div\)\s*\{[^}]*margin-inline-start:\s*14px;[^}]*max-width:\s*calc\(100%\s*-\s*14px\)/s);
+    expect(css).toMatch(/\.tomni-md-body\s*>\s*:is\(h4,\s*h5,\s*h6\)\s*\{[^}]*margin-inline-start:\s*22px;/s);
+    expect(css).toMatch(/\.tomni-md-body\s*>\s*h3\s*\+\s*:is\(p,\s*ul,\s*ol,\s*pre,\s*blockquote,\s*div\)\s*\{[^}]*margin-inline-start:\s*8px;[^}]*max-width:\s*calc\(100%\s*-\s*8px\)/s);
+    expect(css).toMatch(/\.tomni-md-body\s*>\s*h3\s*\+\s*:is\(p,\s*ul,\s*ol,\s*pre,\s*blockquote,\s*div\)\s*\{[^}]*margin-inline-start:\s*4px;[^}]*max-width:\s*calc\(100%\s*-\s*4px\)/s);
   });
 
     it('colors H4/H5 as subdued subsection headings rather than inheriting white body text', () => {
     const css = fs.readFileSync(CSS_PATH, 'utf8');
-    expect(css).toContain('.tomni-md-body h4 { color: color-mix(in srgb, var(--md-h3) 76%, var(--md-muted)); }');
-    expect(css).toContain('.tomni-md-body :is(h5, h6) { color: color-mix(in srgb, var(--md-h3) 46%, var(--md-muted)); }');
-    expect(css).toContain('.tomni-md-body :is(h1, h2, h3, h4, h5, h6) strong { color: inherit; }');
+    expect(css).toMatch(/\.tomni-md-body\s+h4\s*\{[^}]*color:\s*color-mix\(in srgb,\s*var\(--md-h3\)\s+76%,\s*var\(--md-muted\)\)/s);
+    expect(css).toMatch(/\.tomni-md-body\s+:is\(h5,\s*h6\)\s*\{[^}]*color:\s*color-mix\(in srgb,\s*var\(--md-h3\)\s+46%,\s*var\(--md-muted\)\)/s);
+    expect(css).toMatch(/\.tomni-md-body\s+:is\(h1,\s*h2,\s*h3,\s*h4,\s*h5,\s*h6\)\s+strong\s*\{[^}]*color:\s*inherit/s);
     // Editorial titles and their rows must share one inset inside one card.
-    expect(css).toContain('padding: 16px 20px 10px;');
-    expect(css).toContain('padding: 0 20px 8px; gap: 0;');
-    expect(css).toContain('.tomni-rich-ui--feature-list > .tomni-rich-ui-header > strong {');
+    expect(css).toMatch(/padding:\s*16px\s+20px\s+10px;/);
+    expect(css).toMatch(/padding:\s*0\s+20px\s+8px;\s*gap:\s*0;/);
+    expect(css).toMatch(/\.tomni-rich-ui--feature-list\s*>\s*\.tomni-rich-ui-header\s*>\s*strong\s*\{/);
   });
 
   it('defines token-classed rules for headings, links, strong text and inline code chips', () => {
@@ -142,5 +146,20 @@ describe('markdown text color tokens', () => {
     ]) {
       expect(css).toContain(`${selector} {`);
     }
+  });
+
+  it('keeps Markdown and Rich UI table grids clearly visible in both themes', () => {
+    const css = fs.readFileSync(CSS_PATH, 'utf8');
+    expect(readCssDefault(css, 'light', '--md-table-border')).toBe('#737782');
+    expect(readCssDefault(css, 'dark', '--md-table-border')).toBe('#a0a0a0');
+    expect(css).toMatch(/\.tomni-md-body\s+table\s*\{[^}]*border:\s*2px solid var\(--md-table-border/s);
+    expect(css).toMatch(/\.tomni-md-body\s+table\s+:is\(th,\s*td\)\s*\{[^}]*border:\s*2px solid var\(--md-table-border/s);
+    expect(css).toMatch(/\.tomni-rich-ui-table\s*\{[^}]*border:\s*2px solid var\(--md-table-border/s);
+    expect(css).toMatch(/\.tomni-rich-ui-table\s+th,\s*\.tomni-rich-ui-table\s+td\s*\{[^}]*border:\s*2px solid var\(--md-table-border/s);
+    expect(css).toMatch(/\.attachment-quick-view__markdown\s+table\s*\{[^}]*border:\s*2px solid var\(--md-table-border/s);
+    expect(css).toMatch(/\.attachment-quick-view__markdown\s+:is\(td,\s*th\)\s*\{[^}]*border:\s*2px solid var\(--md-table-border/s);
+    const shadowView = fs.readFileSync(SHADOW_VIEW_PATH, 'utf8');
+    expect(shadowView).toMatch(/table\s*\{[^}]*border:\s*2px solid var\(--md-table-border/s);
+    expect(shadowView.match(/border:\s*2px solid var\(--md-table-border, var\(--bg-3\)\);/g)).toHaveLength(3);
   });
 });

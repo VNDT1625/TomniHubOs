@@ -183,15 +183,16 @@ const createInitStyle = (
    /* Table border styles */
   table {
     border-collapse: collapse;
+    border: 2px solid var(--md-table-border, var(--bg-3));
     th{
       padding: 8px;
-      border: 1px solid var(--bg-3);
+      border: 2px solid var(--md-table-border, var(--bg-3));
       background-color: var(--bg-1);
       font-weight: bold;
     }
     td{
         padding: 8px;
-        border: 1px solid var(--bg-3);
+        border: 2px solid var(--md-table-border, var(--bg-3));
         min-width: 120px;
     }
   }

@@ -14,7 +14,7 @@
 export const MARKDOWN_TEXT_TOKENS = [
     { id: 'h1', cssVar: '--md-h1', light: '#79541c', dark: '#e6c992' },
   { id: 'h2', cssVar: '--md-h2', light: '#216955', dark: '#a3d2be' },
-  { id: 'h3', cssVar: '--md-h3', light: '#6c5d7a', dark: '#a79ab4' },
+  { id: 'h3', cssVar: '--md-h3', light: '#704093', dark: '#b896df' },
   { id: 'text', cssVar: '--md-text', light: '#232323', dark: '#e7e7e7' },
       { id: 'bold', cssVar: '--md-bold', light: '#315d7a', dark: '#b9d4ea' },
   { id: 'italic', cssVar: '--md-italic', light: '#5e5e5e', dark: '#b8b8b8' },

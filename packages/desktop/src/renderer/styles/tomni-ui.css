@@ -262,7 +262,7 @@
 :root {
   --md-h1: #79541c;
   --md-h2: #216955;
-  --md-h3: #6c5d7a;
+  --md-h3: #704093;
   --md-text: #232323;
   --md-bold: #315d7a;
   --md-italic: #5e5e5e;
@@ -283,14 +283,16 @@
   /* Neutral content surfaces are scoped to Markdown/Rich UI, not the app shell. */
   --md-surface: #ffffff;
   --md-card: #f6f6f6;
-  --md-border: #cdcdcd;
+  --md-border: #aeb0b8;
+  /* Table grids use a dedicated, higher-contrast token so rows remain scannable. */
+  --md-table-border: #737782;
   --md-muted: #5e5e5e;
 }
 
 [data-theme='dark'] {
   --md-h1: #e6c992;
   --md-h2: #a3d2be;
-  --md-h3: #a79ab4;
+  --md-h3: #b896df;
   --md-text: #e7e7e7;
   --md-bold: #b9d4ea;
   --md-italic: #b8b8b8;
@@ -304,7 +306,9 @@
   --md-quote: #b8b8b8;
   --md-surface: #141414;
   --md-card: #242424;
-  --md-border: #454545;
+  --md-border: #646464;
+  /* Stronger than the general card border on dark Markdown surfaces. */
+  --md-table-border: #a0a0a0;
   --md-muted: #b8b8b8;
 }
 
@@ -441,8 +445,11 @@
   color: var(--md-quote);
   border-left-color: var(--md-border);
 }
+.tomni-md-body table {
+  border: 2px solid var(--md-table-border, var(--md-border));
+}
 .tomni-md-body table :is(th, td) {
-  border-color: var(--md-border);
+  border: 2px solid var(--md-table-border, var(--md-border));
 }
 .tomni-md-body table th {
   color: var(--md-h2);
@@ -1678,6 +1685,7 @@
 }
 .tomni-rich-ui-table {
   width: 100%;
+  border: 2px solid var(--md-table-border, var(--md-border));
   border-collapse: collapse;
   color: var(--md-text);
   font-size: 0.9em;
@@ -1685,7 +1693,7 @@
 .tomni-rich-ui-table th,
 .tomni-rich-ui-table td {
   padding: 9px 11px;
-  border: 1px solid var(--md-border);
+  border: 2px solid var(--md-table-border, var(--md-border));
   text-align: left;
   vertical-align: top;
 }
@@ -1984,6 +1992,7 @@
 }
 .tomni-markdown-table-scroll > table {
   min-width: 100%;
+  border: 2px solid var(--md-table-border, var(--md-border));
   border-collapse: collapse;
 }
 
@@ -6010,10 +6019,11 @@ html[data-theme='light'][data-wallpaper='custom'] .app-shell--glass {
   width: 100%;
   overflow-x: auto;
   border-collapse: collapse;
+  border: 2px solid var(--md-table-border, var(--g-line, var(--surface-glass-border)));
 }
 .attachment-quick-view__markdown :is(td, th) {
   padding: 5px 9px;
-  border: 1px solid var(--g-line, var(--surface-glass-border));
+  border: 2px solid var(--md-table-border, var(--g-line, var(--surface-glass-border)));
 }
 .attachment-quick-view__markdown th {
   background: var(--g-inner, var(--surface-glass-inner));
@@ -12836,13 +12846,14 @@ button.hub-context-section-head:disabled {
 }
 .tomni-rich-ui-table {
   width: 100%;
+  border: 2px solid var(--md-table-border, var(--md-border));
   border-collapse: collapse;
   text-align: left;
 }
 .tomni-rich-ui-table th,
 .tomni-rich-ui-table td {
   padding: 10px 12px;
-  border-bottom: 1px solid var(--g-border, var(--bg-3));
+  border: 2px solid var(--md-table-border, var(--md-border));
   font-size: 13px;
   overflow-wrap: anywhere;
 }
