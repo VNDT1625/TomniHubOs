@@ -31,22 +31,12 @@ import {
   verifyGithubDraftReleaseAssets,
 } from './releaseApproval';
 import { PRODUCTION_SIGNING_KEY_ID } from './signing';
+import { FIRST_PARTY_RELEASE_TARGETS, firstPartyReleaseArtifactName, assertFirstPartyReleaseCatalog } from './firstPartyReleaseTargets';
 
 const ROOT = path.resolve('.');
 const OUTPUT = path.join(ROOT, '.tmp', 'store-release-20261030');
 const ASSETS = path.join(ROOT, 'store-artifacts');
-const IDS = [
-  'com.tomni.browser',
-  'com.tomni.ide',
-  'com.tomni.automation-studio',
-  'com.tomni.company',
-  'com.tomni.knowledge',
-  'com.tomni.pet',
-  'com.tomni.document-studio',
-  'com.tomni.design-studio',
-  'com.tomni.runtime-pilot',
-  'com.tomni.studio',
-] as const;
+
 const RELEASE = 'https://github.com/VNDT1625/Tomny-Store/releases/download/tomni-store-v1';
 
 type ReviewResult = {
@@ -61,18 +51,18 @@ type ReviewResult = {
   runtimes: readonly string[];
 };
 
-const readSignedZip = async (id: string): Promise<{
+const readSignedZip = async ([id, version]: (typeof FIRST_PARTY_RELEASE_TARGETS)[number]): Promise<{
   entry: PackageCatalogEntry;
   review: ReviewResult;
   decision: ReturnType<typeof decideAutomatedPackageReview>;
 }> => {
-  const fileName = `${id}-1.0.1.tomny`;
+  const fileName = firstPartyReleaseArtifactName(id, version);
   const bytes = await readFile(path.join(ASSETS, fileName));
   const archive = await JSZip.loadAsync(bytes);
   const manifestEntry = archive.file('tomny-package.json');
   if (!manifestEntry) throw new Error(`${fileName}: missing package manifest`);
   const manifest = parsePackageManifest(JSON.parse(await manifestEntry.async('string')) as unknown);
-  if (manifest.id !== id || manifest.version !== '1.0.1') throw new Error(`${fileName}: wrong package identity`);
+  if (manifest.id !== id || manifest.version !== version) throw new Error(`${fileName}: wrong package identity`);
   if (manifest.artifact?.signature.keyId !== PRODUCTION_SIGNING_KEY_ID) {
     throw new Error(`${fileName}: must be signed by the current production key`);
   }
@@ -127,7 +117,7 @@ const readSignedZip = async (id: string): Promise<{
 const main = async (): Promise<void> => {
   // Audit is public-key-only. Never sign a publication catalog containing an
   // executable Package App that still requires authoritative review.
-  const verified = await Promise.all(IDS.map(readSignedZip));
+  const verified = await Promise.all(FIRST_PARTY_RELEASE_TARGETS.map(readSignedZip));
   const report = {
     catalogKeyId: PRODUCTION_SIGNING_KEY_ID,
     publicationApproved: verified.every(({ review }) => review.disposition === 'auto-approved'),
@@ -177,6 +167,7 @@ const main = async (): Promise<void> => {
     })),
     calculator,
   ];
+    assertFirstPartyReleaseCatalog(catalogEntries);
   const issuedAt = new Date();
   const signed = signRemotePackageCatalog({
     schemaVersion: 1,

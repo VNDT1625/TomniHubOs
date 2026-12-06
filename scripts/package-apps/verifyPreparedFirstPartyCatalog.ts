@@ -11,6 +11,7 @@ import {
 } from '../../packages/desktop/src/common/packages/catalog';
 import { parseRemotePackageCatalog } from '../../packages/desktop/src/process/extensions/package-manager/remoteCatalog';
 import { assertDraftReleaseAssetsMatch } from './releaseApproval';
+import { assertFirstPartyReleaseCatalog, firstPartyReleaseArtifactName } from './firstPartyReleaseTargets';
 
 const ROOT = path.resolve('.');
 const CATALOG_PATH = path.join(ROOT, '.tmp', 'store-release-20261030', 'catalog.json');
@@ -22,13 +23,11 @@ const main = async (): Promise<void> => {
   if (document.signature.keyId !== 'tomni-store-2026-10' || document.revision !== 1) {
     throw new Error('Prepared Store catalog identity or revision is incorrect.');
   }
-  const reviewed = document.packages.filter(({ publicationReview }) =>
-    publicationReview?.disposition === 'human-approved');
-  if (reviewed.length !== 10 || document.packages.length !== 11) {
-    throw new Error('Prepared Store catalog is missing the ten human-approved first-party packages.');
-  }
+    assertFirstPartyReleaseCatalog(document.packages);
+  // Verify every new signed ZIP, including an auto-approved package if review permits it.
+  const reviewed = document.packages.filter(({ manifest }) => manifest.id !== 'com.tomni.calculator');
   const shaChecks = await Promise.all(reviewed.map(async (entry) => {
-    const expectedName = `${entry.manifest.id}-${entry.manifest.version}.tomny`;
+    const expectedName = firstPartyReleaseArtifactName(entry.manifest.id, entry.manifest.version);
     if (entry.artifactUrl !== BASE + expectedName) {
       throw new Error(`Catalog artifact URL mismatch: ${entry.manifest.id}`);
     }
