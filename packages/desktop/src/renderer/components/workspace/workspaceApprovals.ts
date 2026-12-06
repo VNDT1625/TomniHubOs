@@ -44,13 +44,14 @@ export const rememberApprovedWorkspace = (path: string): void => {
   }
 };
 
-export const revokeApprovedWorkspace = (path: string): void => {
+export const revokeApprovedWorkspace = (path: string): boolean => {
   try {
     localStorage.setItem(
       WORKSPACE_APPROVALS_KEY,
-      JSON.stringify(getApprovedWorkspaces().filter((item) => item.path !== path))
+            JSON.stringify(getApprovedWorkspaces().filter((item) => item.path !== path))
     );
+    return true;
   } catch {
-    // Storage is optional; the caller still updates its current view.
+    return false;
   }
 };

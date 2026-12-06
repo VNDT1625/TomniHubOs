@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
-import { Card, Divider, Input, Switch, Tag, Button } from '@arco-design/web-react';
+import React, { useRef, useState } from 'react';
+import { Alert, Card, Divider, Input, Switch, Tag, Button } from '@arco-design/web-react';
 import { useTranslation } from 'react-i18next';
 import { ipcBridge } from '@/common';
 import { getApprovedWorkspaces, revokeApprovedWorkspace } from '@/renderer/components/workspace';
@@ -27,11 +27,28 @@ const PrivacySecuritySettings: React.FC = () => {
   const [egressStrict, setEgressStrict] = useState(true);
   const [approvedWorkspaces, setApprovedWorkspaces] = useState(getApprovedWorkspaces);
 
-  const revokeWorkspace = (path: string): void => {
-    revokeApprovedWorkspace(path);
-    // A revoked folder must not stay the remembered default for new chats.
-    void ipcBridge.systemSettings.forgetRememberedWorkspace.invoke({ path }).catch(() => {});
-    setApprovedWorkspaces((current) => current.filter((workspace) => workspace.path !== path));
+    const [revoking, setRevoking] = useState(false);
+  const [revokeFailed, setRevokeFailed] = useState(false);
+  const revokeLock = useRef(false);
+
+  const revokeWorkspace = async (path: string): Promise<void> => {
+    if (revokeLock.current) return;
+    revokeLock.current = true;
+    setRevoking(true);
+    setRevokeFailed(false);
+    try {
+      // Do not present successful removal while Main still remembers the folder.
+      // This UI record is not a capability grant; removing it never grants access.
+      await ipcBridge.systemSettings.forgetRememberedWorkspace.invoke({ path });
+      if (!revokeApprovedWorkspace(path)) throw new Error('WORKSPACE_LOCAL_REVOKE_FAILED');
+      setApprovedWorkspaces(getApprovedWorkspaces());
+    } catch {
+      // Keep the row available to retry. Never recreate or broaden a grant.
+      setRevokeFailed(true);
+    } finally {
+      revokeLock.current = false;
+      setRevoking(false);
+    }
   };
 
   return (
@@ -44,6 +61,7 @@ const PrivacySecuritySettings: React.FC = () => {
         >
           <div className='flex flex-col gap-10px'>
             <p className='text-12px text-t-tertiary m-0'>{t('settings.privacySecuritySettings.workspaceAccessDesc')}</p>
+                        {revokeFailed && <Alert type='error' content={t('settings.privacySecuritySettings.revokeFailed', {defaultValue:'Could not remove the remembered folder. Please retry.'})} />}
             {approvedWorkspaces.length === 0 ? (
               <span className='text-12px text-t-tertiary'>
                 {t('settings.privacySecuritySettings.workspaceAccessEmpty')}
@@ -61,7 +79,7 @@ const PrivacySecuritySettings: React.FC = () => {
                     <code className='min-w-0 flex-1 truncate text-12px' title={workspace.path}>
                       {workspace.path}
                     </code>
-                    <Button size='small' type='secondary' onClick={() => revokeWorkspace(workspace.path)}>
+                    <Button size='small' type='secondary' disabled={revoking} onClick={() => void revokeWorkspace(workspace.path)}>
                       {t('settings.revoke')}
                     </Button>
                   </div>
