@@ -3,7 +3,7 @@
 Phạm vi: Desktop Dev (không phải chứng nhận release), Settings (14 tab chính, các tab con hiện có), Connector/OAuth, Harness, Store, App Control/Guide, updater và vòng đời. Quy tắc mới: unit test đủ để chấp nhận phần logic được kiểm tra. Không thực hiện thao tác thật rủi ro (restart, Quit, thay đổi dữ liệu, cài/gỡ package đang sử dụng, OAuth, thanh toán). Test fixture dùng dữ liệu giả/mô phỏng, có thể chạy test đọc an toàn. Không Billing/deploy/review hãng; không tự duyệt OAuth; secret thật chỉ kho DPAPI.
 
 ## Thống kê
-Tổng 95 dòng chức năng/nhóm nhỏ. Đạt unit test: 45; Chờ Thuận test tay: 33; Chưa xong: 16; Lỗi: 1. Mỗi dòng chỉ có một trạng thái; các dòng nghiệm thu tài khoản/hệ điều hành riêng không phủ nhận kết quả unit logic. Không phải 95 bài test độc lập.
+Tổng 95 dòng chức năng/nhóm nhỏ. Đạt unit test: 46; Chờ Thuận test tay: 33; Chưa xong: 16; Lỗi: 0. Mỗi dòng chỉ có một trạng thái; các dòng nghiệm thu tài khoản/hệ điều hành riêng không phủ nhận kết quả unit logic. Không phải 95 bài test độc lập.
 
 - Đạt unit test: bằng chứng test phù hợp đã pass, không khẳng định E2E thật.
 - Lỗi: defect đã quan sát còn tồn tại; không đánh dấu pass vì test khác đạt.
@@ -70,7 +70,7 @@ Các suite có overlap; không cộng thành tổng duy nhất. Native desktopAg
 |---|---|---|---|---|
 | D-025 | Harness/Pipeline: chuỗi mặc định, tạo và lưu Harness, tab Pipeline | Đạt unit test | settingsNotActive 12/12 (4 ca Pipeline, 3 ca disabled, 5 ca notification) | Tạo Harness nháp, sửa một stage, lưu rồi mở lại. |
 | D-026 | Harness: Execution Logic và Toolset (chọn thành phần) | Đạt unit test | settingsNotActive 12/12 (ca tạo Harness qua 3 tab); Harness/Store 238/238 (vòng trước) | Mở Execution Logic/Toolset, chọn gói thử và kiểm tra Harness nháp. |
-| D-027 | Harness: chat intelligence, media defaults | Chưa xong | 0 test riêng được chạy/xác nhận trong vòng này; cần tách kiểm thử hành vi | Kiểm tra các cài đặt này ảnh hưởng đúng cuộc trò chuyện thử. |
+| D-027 | Harness: chat intelligence, media defaults | Chưa xong | chatIntelligence 6/6, mediaModelDefaults 4/4, mediaGeneration 4/4 và mediaGenerationCard 4/4 (18/18); lưu cấu hình và UI đạt, nhưng chưa chứng minh mọi transport media và sử dụng preference trong runtime thật | Kiểm tra các cài đặt này ảnh hưởng đúng cuộc trò chuyện thử. |
 | D-028 | Harness: AST guard, sandbox red-to-green, diff/test lock, dual-model rollback | Chưa xong | 0 bằng chứng đầy đủ cho các cơ chế dự kiến; giao diện có planned notice | Chỉ thử trên repo fixture sau khi Runtime hỗ trợ. |
 | D-029 | AI config: external image provider | Chờ Thuận test tay | 0 test riêng được xác nhận; wiring có trong mã | Xem cấu hình; chỉ thử với endpoint thử đã cho phép. |
 | D-030 | AI config: temperature/top-p, context, timeout, fallback | Chưa xong | settingsNotActive 12/12 có ca kiểm tra inference bị khóa; 0 ca thực thi | Chờ nối Runtime rồi dùng model thử để đối chiếu từng thông số. |
@@ -90,7 +90,7 @@ Các suite có overlap; không cộng thành tổng duy nhất. Native desktopAg
 | D-039 | Remote / MCP: dashboard, Quick/Setup URL, quyền, Monitor | Đạt unit test | agentConnect 5/5; omniGatewayStartupRetry 2/2 | Xem URL, quyền, Monitor; kết nối một client đã xác thực. |
 | D-040 | Resources: trạng thái, ngân sách/preset, bridge | Đạt unit test | resourceBridge 11/11; resourceState 7/7; suggestPreset 6/6 | Xem dashboard, thử preset an toàn và khôi phục. |
 | D-041 | Resources: telemetry phần cứng và giới hạn thực tế | Chờ Thuận test tay | 24/24 resource logic; chưa tải thật để thử giới hạn | Xem CPU/RAM/GPU; không ép tài nguyên tới ngưỡng nguy hiểm. |
-| D-042 | Privacy: workspace grant/thu hồi thư mục mặc định | Lỗi | defaultWorkspace 15/15 logic; Privacy UI nuốt lỗi forgetRememberedWorkspace; chưa có test lỗi tương ứng | Dùng thư mục thử, revoke; kiểm tra thư mục không còn được nhớ. Nếu thất bại phải hiện lỗi. |
+| D-042 | Privacy: workspace grant/thu hồi thư mục mặc định | Đạt unit test | defaultWorkspace 15/15; PrivacyWorkspaceRevoke 2/2 kiểm tra lỗi backend/lưu cục bộ và retry; tổng regression 29/29, commit 45f197a9a; chưa nạp sửa vào Dev thật | Dùng thư mục thử, revoke; kiểm tra thư mục không còn được nhớ. Nếu thất bại phải hiện lỗi. |
 | D-043 | Privacy: sandbox/YOLO và secret masking toggle | Chưa xong | settingsNotActive 12/12 kiểm tra nút bị khóa; không chứng minh UI toggle hoạt động | Không tắt bảo vệ thật; dùng fixture sau khi có luồng quyền chính thức. |
 | D-044 | Privacy: egress whitelist và audit log UI | Chưa xong | settingsNotActive 12/12 chỉ disabled; danh sách tĩnh, audit button disabled | Chờ backend đọc audit/policy; thử miền giả và đọc log đã che secret. |
 | D-045 | System: ngôn ngữ, thư mục mặc định, cài đặt hệ thống | Đạt unit test | SystemSettings 5/5 (vòng trước); defaultWorkspace 15/15 | Xem cấu hình; chỉ đổi ngôn ngữ hoặc thư mục thử rồi khôi phục. |
@@ -144,8 +144,8 @@ Các suite có overlap; không cộng thành tổng duy nhất. Native desktopAg
 |---|---|---|---|---|
 | D-079 | App Control: status/settings_get/auth_status | Đạt unit test | tomnyAppControl 5/5; vòng trước read-only Dev hoạt động | Gọi tomny_app_control status, settings_get và auth_status; không đọc secret. |
 | D-080 | App Control: settings_permission_request và Always Allow | Đạt unit test | tomnyAppControl 5/5; desktopControlConsent 1/1; vòng trước HWND 701x225 đã thấy | Tự chọn Always Allow hoặc Deny, kiểm tra client khác không thừa hưởng. |
-| D-081 | App Control: settings_set closeToTray, đọc lại và khôi phục | Chờ Thuận test tay | tomnyAppControl 5/5 fixture; chưa đổi giá trị thật thành công | Tự bấm Always Allow, đổi false->true, đọc lại, khôi phục false. |
-| D-082 | App Control: hide_to_tray/show và đọc khi ẩn | Chờ Thuận test tay | tomnyAppControl 5/5; trayLifecycle 3/3 fixture | Sau khi lưu việc, bật closeToTray, thu khay, gọi status/settings_get; mở lại và khôi phục. |
+| D-081 | App Control: settings_set closeToTray, đọc lại và khôi phục | Chờ Thuận test tay | tomnyAppControl 5/5; Muse đã nghiệm thu thật PID 80172 theo Round 13, giá trị false→true→false; không lặp lại nếu không cần | Tự bấm Always Allow, đổi false->true, đọc lại, khôi phục false. |
+| D-082 | App Control: hide_to_tray/show và đọc khi ẩn | Chờ Thuận test tay | tomnyAppControl 5/5; trayLifecycle 3/3; Muse đã nghiệm thu thật PID 80172 theo Round 13; status visible=false khi ẩn, show và khôi phục đạt | Sau khi lưu việc, bật closeToTray, thu khay, gọi status/settings_get; mở lại và khôi phục. |
 | D-083 | App Control: Quit/đăng xuất/xóa dữ liệu nhạy cảm | Chờ Thuận test tay | tomnyAppControl 5/5 fixture; không thực thi thật | Chỉ tự thử Quit/đăng xuất sau khi lưu việc; không thử xóa dữ liệu thật. |
 | D-084 | Guide: ánh sáng, step card, mã phần tử và tương tác | Đạt unit test | tomnyAppGuide 2/2; tomnyAppControl 5/5 | Guide đến settings.close_to_tray, chọn Tôi tự làm/Bỏ qua. |
 | D-085 | Guide: tự giành chuột/tạm dừng và làm giúp thật | Chờ Thuận test tay | 2/2 Guide DOM; chưa nghiệm thu hành vi OS | Mở Guide, di chuột tự do; kiểm tra tạm dừng; chỉ thử thao tác vô hại. |
@@ -167,7 +167,7 @@ Các suite có overlap; không cộng thành tổng duy nhất. Native desktopAg
 
 ## Danh sách ưu tiên tiếp theo
 
-1. Privacy workspace revoke: thông báo lỗi backend và retry an toàn (không khôi phục grant đã thu hồi); viết unit test.
+1. Privacy workspace revoke: đã sửa và push commit 45f197a9a, 29/29 PASS. Cần nghiệm thu bản sửa trên Dev với fixture khi không còn phiên OAuth chờ.
 2. Profile/AI config/privacy/adapter chưa xong: nối chức năng thật trước khi bỏ disabled; bổ sung test theo từng nhóm. Không bật Billing hoặc thay đổi policy bảo mật mặc định.
 3. Bổ sung test còn thiếu Agents & Mesh, avatar, remote WebUI, About, System panels; ưu tiên mock IPC, không khởi động app thật.
 4. Chờ Thuận: các dòng "Chờ Thuận test tay" ở bảng trên; OAuth theo thứ tự Asana MCP, Asana API, Slack, HubSpot MCP, Gmail (giữ grant), Drive, Calendar, Contacts, Sheets; HubSpot CLI bị chặn bởi DPAPI. Không bấm thay Thuận. App Control closeToTray, tray, Quit và updater chỉ tự test khi đã lưu công việc.
