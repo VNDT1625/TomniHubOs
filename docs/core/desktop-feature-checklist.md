@@ -1,0 +1,173 @@
+# Checklist chức năng Tomny Desktop — 07/12/2026 (+07)
+
+Phạm vi: Desktop Dev (không phải chứng nhận release), Settings (14 tab chính, các tab con hiện có), Connector/OAuth, Harness, Store, App Control/Guide, updater và vòng đời. Quy tắc mới: unit test đủ để chấp nhận phần logic được kiểm tra. Không thực hiện thao tác thật rủi ro (restart, Quit, thay đổi dữ liệu, cài/gỡ package đang sử dụng, OAuth, thanh toán). Test fixture dùng dữ liệu giả/mô phỏng, có thể chạy test đọc an toàn. Không Billing/deploy/review hãng; không tự duyệt OAuth; secret thật chỉ kho DPAPI.
+
+## Thống kê
+Tổng 95 dòng chức năng/nhóm nhỏ. Đạt unit test: 45; Chờ Thuận test tay: 33; Chưa xong: 16; Lỗi: 1. Mỗi dòng chỉ có một trạng thái; các dòng nghiệm thu tài khoản/hệ điều hành riêng không phủ nhận kết quả unit logic. Không phải 95 bài test độc lập.
+
+- Đạt unit test: bằng chứng test phù hợp đã pass, không khẳng định E2E thật.
+- Lỗi: defect đã quan sát còn tồn tại; không đánh dấu pass vì test khác đạt.
+- Chưa xong: thiếu wiring/điều kiện hoặc chưa có test chức năng đủ phù hợp; 0 nghĩa là 0 ca đã xác nhận cho mục đó, không khẳng định repository không có test.
+- Chờ Thuận test tay: đường dẫn thật có hoặc cần kiểm tra riêng, không tự thử vì trạng thái thật/quyền/rủi ro. Test tay chỉ với tài khoản, thư mục, package fixture được phép; không xóa dữ liệu thật.
+- Các số là số ca theo file/suite, có thể cùng suite dùng nhiều dòng, không cộng các dòng. Kết quả vòng trước lấy từ docs/core/desktop-readiness-2026-12-07.md và báo cáo test 07/12; các suite mới chạy dưới đây. Không khẳng định pass typecheck/build toàn repo.
+
+## Bằng chứng chạy test vòng này
+| Nhóm | Số file | Kết quả |
+|---|---:|---|
+| Notification / Settings / Hub | 4 | 44/44 PASS; settingsNotActive 12, notificationHub 14, notificationHubService 10, notificationCenter 8 |
+| App Control / Guide / lifecycle / updater | 11 | 83/83 PASS: desktopAgent 19, consent 1, emergency shortcut 1, app control 5, guide 2, tray 3, updater 16, startup 14, startup failure 4, gateway retry 2, window bounds 16 |
+| Rà soát Settings mở rộng | 20 | 167 PASS, 1 FAIL (pluginPackageCluster missing API); lỗi được sửa và test riêng lại bên dưới |
+| Plugins sau sửa | 3 | 24/24 PASS: pluginPackageCluster 5, capabilityPlugins 14, quarantinedPluginCard 5 |
+| Vòng trước: Settings | 14 | 58/58 PASS |
+| Vòng trước: Connector | 11 | 103/103 PASS; subset 18/18 overlap |
+| Vòng trước: Broker | 5 | 28/28 PASS |
+| Vòng trước: Harness/Store | 11 | 238/238 PASS |
+Các suite có overlap; không cộng thành tổng duy nhất. Native desktopAgent có thao tác liệt kê cửa sổ thật chỉ đọc; desktopBackgroundNative WinForms fixture không chạy vòng này. Cảnh báo React act/ref và mock getAvailableAgents, SQLite, THREE ở các lượt liên quan không phải chứng nhận sạch warning.
+
+## Nhóm sửa và Git
+- NotificationSettings: commit 41d3a6f6e98ff8ddd9b3e704f12a7b80e217fec7, 44/44 PASS. Readback banner, unknown state disabled, lỗi/retry, serial hóa rule save.
+- Plugins: commit 938ba106e75adf7de30be16d2c8e190f2254879b, 24/24 PASS. API thiếu/lỗi không làm mất danh sách; từng card hiển thị unknown, không bật/autostart khi chưa đọc được, retry.
+- Hai commit đã push và đối chiếu remote private VNDT1625/tomni-hub-agent-os nhánh backup/desktop-20261207. Không push public, không deploy; git auth đã hoạt động.
+- Hạng mục acceptance-33 vẫn 0/33 đóng theo tiêu chuẩn tài khoản thật trước đây; checklist logic này không tự đóng mục OAuth thật.
+
+## Settings — Hồ sơ, Billing, Cá nhân
+
+| ID | Chức năng | Trạng thái | Unit test / bằng chứng | Thuận tự test tay |
+|---|---|---|---|---|
+| D-001 | Hồ sơ: hiển thị danh tính tài khoản | Đạt unit test | profileBillingSettings 3/3 (vòng trước) | Mở Hồ sơ, đối chiếu tên tài khoản. |
+| D-002 | Hồ sơ: đăng xuất và đăng nhập lại | Chờ Thuận test tay | profileBillingSettings 3/3 (UI; chưa chứng minh vòng đăng nhập thật) | Lưu công việc; đăng xuất rồi đăng nhập bằng tài khoản cũ. |
+| D-003 | Hồ sơ: offline-first, đồng bộ Cloud | Chưa xong | 0 test chức năng đã xác nhận; nút đang khóa | Sau khi có backend, bật đồng bộ trên dữ liệu thử, kiểm tra hai thiết bị. |
+| D-004 | Hồ sơ: opt-out huấn luyện | Chưa xong | 0; nút khóa | Khi triển khai, kiểm tra tùy chọn và đọc lại sau đăng nhập. |
+| D-005 | Hồ sơ: xuất dữ liệu, xóa lịch sử | Chưa xong | 0; nút khóa | Dùng tài khoản/dữ liệu thử; xuất trước, chỉ xóa dữ liệu thử khi đồng ý. |
+| D-006 | Billing: quota, thanh toán, hạn mức | Chưa xong | profileBillingSettings 3/3 chỉ kiểm tra UI; Billing hoãn | Chỉ nghiệm thu sau khi Thuận cho phép mở pha Billing. |
+| D-007 | Cá nhân / Profile: chỉnh hồ sơ | Chờ Thuận test tay | PersonalSettings.learning 6/6 (vòng trước; không xác nhận sửa hồ sơ thật) | Sửa một trường vô hại, mở lại rồi khôi phục. |
+| D-008 | Cá nhân / Profile: memory, duyệt/sửa/quên bản ghi | Đạt unit test | PersonalSettings.learning 6/6 (vòng trước) | Dùng bản ghi thử; kiểm tra đề xuất và thu hồi. |
+| D-009 | Cá nhân / Secrets: phạm vi và lưu secret set | Đạt unit test | PersonalSettings.secrets 4/4 (vòng trước) | Tạo bộ secret giả, kiểm tra phạm vi browser/process, xóa bộ giả. |
+| D-010 | Cá nhân / Secrets: lưu bền vững và thu hồi thật | Chờ Thuận test tay | 4/4 UI; chưa chứng minh DPAPI của mọi đường lưu | Dùng secret giả, đọc trạng thái không đọc giá trị; thu hồi và kiểm tra từ chối. |
+
+## Settings — Models & Agents, Tùy chỉnh
+
+| ID | Chức năng | Trạng thái | Unit test / bằng chứng | Thuận tự test tay |
+|---|---|---|---|---|
+| D-011 | Models & Providers: phương thức xác thực, tài khoản, hạn mức | Đạt unit test | providerAuthMethods 3/3; providerAccountQuota 9/9; ProviderAccountsModal 10/10; ModelTelemetryCenter 1/1 | Mở Models, xem trạng thái từng tài khoản; không gọi model mất phí. |
+| D-012 | Models & Providers: nút thử model | Đạt unit test | providerModelTestBridge 7/7 | Chọn model miễn phí đã có và thử câu ngắn khi được phép. |
+| D-013 | Models & Providers: đăng nhập, refresh và quota provider thật | Chờ Thuận test tay | Các suite trên dùng fixture; không xác nhận đủ 28 provider | Tự đăng nhập từng provider, thử quota và refresh; không thay tài khoản đang hoạt động. |
+| D-014 | Agents & Mesh: danh mục/cấu hình agent | Chờ Thuận test tay | 0 test riêng được xác nhận vòng này; agentConnect 5/5 là Remote UI | Mở Agents & Mesh, tạo agent thử rồi kiểm tra cấu hình. |
+| D-015 | Tùy chỉnh / Assistants | Đạt unit test | AssistantSettings.wrapper 2/2 (vòng trước) | Mở danh sách trợ lý; tạo thử bản nháp. |
+| D-016 | Tùy chỉnh / Skills | Đạt unit test | SkillsHubSettings 3/3 (vòng trước) | Mở Skills và xem tài liệu skill thử. |
+| D-017 | Tùy chỉnh / Hooks: danh sách, sửa, bật/tắt, audit | Đạt unit test | HooksPage 18/18; hookSettingsBridge 13/13 | Tạo hook vô hại trong fixture/repo thử; không chạy hook lạ. |
+| D-018 | Tùy chỉnh / Plugins / Available: danh mục và thao tác | Đạt unit test | capabilityPlugins 14/14 (rerun) | Mở Available, lọc danh mục và xem quyền. |
+| D-019 | Tùy chỉnh / Plugins / Installed: danh sách, trạng thái, bật/tắt | Đạt unit test | pluginPackageCluster 5/5; quarantinedPluginCard 5/5; đã sửa lỗi 1 ca cũ | Mở Installed, xem cảnh báo lỗi và nút Retry; chỉ bật plugin thử. |
+| D-020 | Tùy chỉnh / Plugins / Custom: cấu hình MCP và tạo plugin | Đạt unit test | capabilityPlugins 14/14 (proposal/preview/install confirmation) | Tạo nháp MCP local thử, xem preview và hủy. |
+| D-021 | Tùy chỉnh / Plugins: thực thi và gỡ package thật | Chờ Thuận test tay | 24/24 regression UI, Store/Harness 238/238 vòng trước; không gỡ gói thật | Chỉ dùng package thử ký hợp lệ, gỡ sau khi kiểm tra. |
+| D-022 | Tùy chỉnh / Connectors: danh mục và quản lý | Đạt unit test | connectorsSettings 6/6 (vòng trước); Connector 103/103 (vòng trước) | Mở Connector, làm mới trạng thái; không tự cấp OAuth. |
+| D-023 | Tùy chỉnh / Extensions: danh mục và trang thiết lập | Đạt unit test | ExtensionSettingsPage 3/3; ExtensionSettingsTabContent 3/3 (vòng trước) | Mở Extensions và xem trang cấu hình của extension thử. |
+| D-024 | Extensions: cài/chạy extension trong app thật | Chờ Thuận test tay | StoreExtensions 9/9 (vòng trước, UI fixture) | Dùng extension thử có nguồn rõ ràng; kiểm tra quyền trước khi bật. |
+
+## Settings — Harness/Pipeline, AI config, Display
+
+| ID | Chức năng | Trạng thái | Unit test / bằng chứng | Thuận tự test tay |
+|---|---|---|---|---|
+| D-025 | Harness/Pipeline: chuỗi mặc định, tạo và lưu Harness, tab Pipeline | Đạt unit test | settingsNotActive 12/12 (4 ca Pipeline, 3 ca disabled, 5 ca notification) | Tạo Harness nháp, sửa một stage, lưu rồi mở lại. |
+| D-026 | Harness: Execution Logic và Toolset (chọn thành phần) | Đạt unit test | settingsNotActive 12/12 (ca tạo Harness qua 3 tab); Harness/Store 238/238 (vòng trước) | Mở Execution Logic/Toolset, chọn gói thử và kiểm tra Harness nháp. |
+| D-027 | Harness: chat intelligence, media defaults | Chưa xong | 0 test riêng được chạy/xác nhận trong vòng này; cần tách kiểm thử hành vi | Kiểm tra các cài đặt này ảnh hưởng đúng cuộc trò chuyện thử. |
+| D-028 | Harness: AST guard, sandbox red-to-green, diff/test lock, dual-model rollback | Chưa xong | 0 bằng chứng đầy đủ cho các cơ chế dự kiến; giao diện có planned notice | Chỉ thử trên repo fixture sau khi Runtime hỗ trợ. |
+| D-029 | AI config: external image provider | Chờ Thuận test tay | 0 test riêng được xác nhận; wiring có trong mã | Xem cấu hình; chỉ thử với endpoint thử đã cho phép. |
+| D-030 | AI config: temperature/top-p, context, timeout, fallback | Chưa xong | settingsNotActive 12/12 có ca kiểm tra inference bị khóa; 0 ca thực thi | Chờ nối Runtime rồi dùng model thử để đối chiếu từng thông số. |
+| D-031 | Display / General: theme, font, wallpaper, developer console | Đạt unit test | DisplayModalContent 1/1 (navigation + dev toggle, vòng trước); themePresets 13/13 | Thử đổi theme/font rồi khôi phục; wallpaper dùng ảnh thử. |
+| D-032 | Display / Themes: custom CSS, preview và khôi phục | Đạt unit test | ThemeProposalBlock 8/8; themePresets 13/13 | Preview CSS/theme thử; hủy hoặc khôi phục theme cũ. |
+| D-033 | Display / Chat: màu Markdown | Đạt unit test | MarkdownTextColorSettings 6/6 | Chỉnh một màu rồi reset. |
+| D-034 | Display / Avatars: Ucon gallery/chọn avatar | Chờ Thuận test tay | DisplayModalContent 1/1 chỉ navigation (vòng trước); chưa có bằng chứng thao tác avatar | Mở Avatars, preview, chọn avatar thử và khôi phục. |
+
+## Settings — Thông báo, Remote, Resources, Privacy, System, About
+
+| ID | Chức năng | Trạng thái | Unit test / bằng chứng | Thuận tự test tay |
+|---|---|---|---|---|
+| D-035 | Thông báo: banner OS, lưu và đọc lại, lỗi/retry | Đạt unit test | settingsNotActive 12/12; 5 ca notification; đã sửa lỗi hiển thị sai | Đổi banner một lần, mở lại xác nhận rồi trả về giá trị cũ. |
+| D-036 | Thông báo: sound, attention, RAM alert, quiet hours | Đạt unit test | settingsNotActive 12/12; notificationHub 14/14; notificationHubService 10/10 | Thử cấu hình trên thông báo giả; khôi phục. |
+| D-037 | Thông báo: Sources và Triage/Notification Center | Đạt unit test | notificationCenter 8/8; notificationHub 14/14; notificationHubService 10/10 | Dùng nguồn thử không chứa dữ liệu riêng; kiểm tra lọc và mute. |
+| D-038 | Remote / WebUI: truy cập từ xa thật | Chờ Thuận test tay | agentConnect 5/5 chủ yếu MCP UI; chưa có kết nối WebUI thật | Mở địa chỉ WebUI đã cấu hình trong mạng thử, không mở port mới. |
+| D-039 | Remote / MCP: dashboard, Quick/Setup URL, quyền, Monitor | Đạt unit test | agentConnect 5/5; omniGatewayStartupRetry 2/2 | Xem URL, quyền, Monitor; kết nối một client đã xác thực. |
+| D-040 | Resources: trạng thái, ngân sách/preset, bridge | Đạt unit test | resourceBridge 11/11; resourceState 7/7; suggestPreset 6/6 | Xem dashboard, thử preset an toàn và khôi phục. |
+| D-041 | Resources: telemetry phần cứng và giới hạn thực tế | Chờ Thuận test tay | 24/24 resource logic; chưa tải thật để thử giới hạn | Xem CPU/RAM/GPU; không ép tài nguyên tới ngưỡng nguy hiểm. |
+| D-042 | Privacy: workspace grant/thu hồi thư mục mặc định | Lỗi | defaultWorkspace 15/15 logic; Privacy UI nuốt lỗi forgetRememberedWorkspace; chưa có test lỗi tương ứng | Dùng thư mục thử, revoke; kiểm tra thư mục không còn được nhớ. Nếu thất bại phải hiện lỗi. |
+| D-043 | Privacy: sandbox/YOLO và secret masking toggle | Chưa xong | settingsNotActive 12/12 kiểm tra nút bị khóa; không chứng minh UI toggle hoạt động | Không tắt bảo vệ thật; dùng fixture sau khi có luồng quyền chính thức. |
+| D-044 | Privacy: egress whitelist và audit log UI | Chưa xong | settingsNotActive 12/12 chỉ disabled; danh sách tĩnh, audit button disabled | Chờ backend đọc audit/policy; thử miền giả và đọc log đã che secret. |
+| D-045 | System: ngôn ngữ, thư mục mặc định, cài đặt hệ thống | Đạt unit test | SystemSettings 5/5 (vòng trước); defaultWorkspace 15/15 | Xem cấu hình; chỉ đổi ngôn ngữ hoặc thư mục thử rồi khôi phục. |
+| D-046 | System: Background services/sleep, Keep awake | Đạt unit test | backgroundMediaSleep 7/7 (logic; không gồm OS power state thật) | Đọc trạng thái; chỉ đổi chế độ khi không có tác vụ chạy. |
+| D-047 | System: Component setup, Chromium/Ollama/AI optional | Đạt unit test | ComponentSetup 4/4 (vòng trước); componentSetupManager 3/3 | Mở inventory, xem tùy chọn tải; chỉ tải khi còn đủ dung lượng. |
+| D-048 | System: Storage Center và dọn cache | Đạt unit test | storageCenter 8/8; không dọn ổ thật | Xem dung lượng, chỉ preview; không xóa dữ liệu người dùng. |
+| D-049 | System: Default file apps, Blender folder, Local Voice, Dev settings | Chờ Thuận test tay | 0 test riêng xác nhận trong vòng này; SystemSettings 5/5 wrapper | Kiểm tra từng panel bằng dữ liệu thử; không đổi file association hoặc tải model nếu chưa cần. |
+| D-050 | System: GPU acceleration, tự khởi động Windows | Chờ Thuận test tay | 0 ca tích hợp OS được xác nhận trong vòng này | Lưu việc trước; kiểm tra GPU và startup chỉ khi sẵn sàng restart. |
+| D-051 | System: prompt/idle timeout, lưu upload, preview Office | Chờ Thuận test tay | 0 test riêng nhóm UI được xác nhận; source IPC có thật | Đổi một tùy chọn vô hại trong phiên thử rồi đọc lại/khôi phục. |
+| D-052 | About: version/build, thông tin ứng dụng | Chờ Thuận test tay | 0 test riêng được xác nhận trong vòng này | Mở Giới thiệu, đối chiếu phiên bản/build. |
+
+## Connectors/OAuth — lõi và tài khoản
+
+| ID | Chức năng | Trạng thái | Unit test / bằng chứng | Thuận tự test tay |
+|---|---|---|---|---|
+| D-053 | Broker Connect: status, modal, browser URL, chống phiên trùng | Đạt unit test | Connector 103/103 + focused 18/18 (vòng trước, trùng tập); broker 28/28 | Mở Asana MCP, xem scope và hủy trước khi đăng nhập. |
+| D-054 | OAuth callback/state/PKCE, lưu grant mã hóa, refresh, disconnect | Đạt unit test | broker 28/28 (vòng trước); Connector 103/103; fixture không phải tài khoản thật | Xem callback hợp lệ; tự cho phép, thử đọc, refresh và thu hồi tài khoản thử. |
+| D-055 | Broker/DPAPI và callback thật | Đạt unit test | broker 28/28; vòng trước read-only TLS/vault 4/4, callback 4/4 HTTP 400, gate true | Chạy check-running-dev-broker và check-public-broker-callbacks (chỉ đọc). |
+| D-056 | Asana MCP | Chờ Thuận test tay | broker/Connector suite trên, 0/33 nghiệm thu thật | Settings > Tùy chỉnh > Kết nối > Asana MCP > Mở trình duyệt > tự cấp quyền chỉ đọc > Verify. |
+| D-057 | Asana API | Chờ Thuận test tay | broker 28/28; 0 nghiệm thu account | Tự cấp quyền Asana API riêng, Verify và đọc dự án thử. |
+| D-058 | Slack | Chờ Thuận test tay | broker 28/28; 0 nghiệm thu account | Tự chọn workspace/cấp quyền đọc, Verify; không gửi tin. |
+| D-059 | HubSpot MCP | Chờ Thuận test tay | broker 28/28; 0 nghiệm thu account | Tự đăng nhập/cấp quyền, Verify; chỉ đọc CRM thử. |
+| D-060 | Gmail | Chờ Thuận test tay | googleWorkspaceOAuth 4/4 trong suite 103; lần trước UI đã kết nối | Giữ grant; đọc một thư thử, không gửi/xóa thư. |
+| D-061 | Drive | Chờ Thuận test tay | googleWorkspaceOAuth 4/4; 0 nghiệm thu account | Tự chọn read scope, đọc file thử. |
+| D-062 | Calendar | Chờ Thuận test tay | googleWorkspaceOAuth 4/4; 0 nghiệm thu account | Tự cấp quyền chỉ đọc, xem lịch thử. |
+| D-063 | Contacts | Chờ Thuận test tay | googleWorkspaceOAuth 4/4; 0 nghiệm thu account | Tự cấp quyền, đọc liên hệ thử có prefix đã duyệt. |
+| D-064 | Sheets | Chờ Thuận test tay | googleWorkspaceOAuth 4/4; 0 nghiệm thu account | Tự cấp quyền, đọc tab thử. |
+| D-065 | HubSpot CLI portal 248249176 | Chưa xong | CLI 8.20.0 đã cài vòng trước; chưa chứng minh DPAPI-only, 0 test bảo mật lưu credential | Không chạy hs account auth tới khi giải quyết lưu secret; sau đó tự xác thực. |
+| D-066 | Trello, Telegram, Discord: adapter kết nối | Chưa xong | connectorCatalog/coverage chỉ metadata; 0 ca adapter thật được xác nhận | Chờ adapter và đăng ký chính thức; dùng tài khoản/bot thử. |
+| D-067 | Outlook, OneDrive, Dropbox: adapter kết nối | Chưa xong | metadata; 0 ca adapter thật xác nhận | Chờ luồng OAuth hợp lệ, sau đó chỉ cấp read scope. |
+| D-068 | Notion: MCP | Chờ Thuận test tay | catalog 4/4, remoteConnectorCatalog 5/5 trong suite 103; chưa nghiệm thu Notion | Chọn workspace/page thử, duyệt quyền và đọc thử. |
+| D-069 | Zoom, Figma, Canva: registration/client approval | Chưa xong | catalog 4/4 kiểm tra metadata; 0 test đăng ký thật | Chờ điều kiện hãng, không gửi xét duyệt khi chưa có phép. |
+| D-070 | Shopify: adapter kết nối | Chưa xong | metadata; 0 ca adapter thật xác nhận | Chờ adapter và tài khoản shop thử; không đổi đơn hàng. |
+
+## Harness và Store — runtime, phân quyền, vòng đời package
+
+| ID | Chức năng | Trạng thái | Unit test / bằng chứng | Thuận tự test tay |
+|---|---|---|---|---|
+| D-071 | Harness SDK/package runtime: ký, xác thực, thực thi | Đạt unit test | packageHarnessRuntime 17/17 (vòng trước) | Dùng capsule thử ký hợp lệ; gọi tool vô hại. |
+| D-072 | Harness checkpoint, khôi phục không chạy trùng, profile | Đạt unit test | Harness/Store 238/238 (vòng trước gồm checkpoint, harnessProfileStore) | Chạy nhiệm vụ fixture, resume; đối chiếu requestId và log. |
+| D-073 | Harness: connector read, toolset gate/thu hồi | Đạt unit test | Connector 103/103 gồm harnessConnectorRead, coreChatToolDispatcher, brokerRuntimeAccess; Harness/Store 238/238 | Dùng plugin thử; cấp/thu hồi quyền và đọc log. |
+| D-074 | Store: danh mục, tìm kiếm, filter, chi tiết, lỗi/tiến độ | Đạt unit test | Harness/Store 238/238 gồm StoreControls 4/4, StoreExtensions 9/9, StoreProductDetail 21/21 (vòng trước) | Mở Store, lọc Installed/Updates, xem thông tin gói. |
+| D-075 | Store: download, kiểm chữ ký, cài, gỡ, update/rollback | Đạt unit test | service 76/76; downloader 22/22; remoteCatalog 70/70 (vòng trước) | Chỉ dùng signed fixture package; cài/update/rollback/gỡ sau khi lưu dữ liệu. |
+| D-076 | Store: import GitHub/folder, extension source, permission prompt | Đạt unit test | StoreControls 4/4; StoreExtensions 9/9; service 76/76 (vòng trước) | Dùng repo/package thử không chứa secret, preview quyền và hủy nếu không rõ. |
+| D-077 | Store: cài/gỡ/cập nhật package thật và giữ dữ liệu | Chờ Thuận test tay | 238/238 suite fixture; không thử trên package đang dùng | Sao lưu, tạo gói thử riêng; nghiệm thu 3 thao tác, không gỡ package người dùng. |
+| D-078 | Harness: thực thi nhiều agent/plan thật và Cloud checkpoint | Chưa xong | chưa có bằng chứng kiểm thử tích hợp tương ứng trong vòng này | Chờ luồng tích hợp, chạy plan độc lập trong repo thử; không kích hoạt Cloud/Billing. |
+
+## App Control / Guide / Desktop permissions
+
+| ID | Chức năng | Trạng thái | Unit test / bằng chứng | Thuận tự test tay |
+|---|---|---|---|---|
+| D-079 | App Control: status/settings_get/auth_status | Đạt unit test | tomnyAppControl 5/5; vòng trước read-only Dev hoạt động | Gọi tomny_app_control status, settings_get và auth_status; không đọc secret. |
+| D-080 | App Control: settings_permission_request và Always Allow | Đạt unit test | tomnyAppControl 5/5; desktopControlConsent 1/1; vòng trước HWND 701x225 đã thấy | Tự chọn Always Allow hoặc Deny, kiểm tra client khác không thừa hưởng. |
+| D-081 | App Control: settings_set closeToTray, đọc lại và khôi phục | Chờ Thuận test tay | tomnyAppControl 5/5 fixture; chưa đổi giá trị thật thành công | Tự bấm Always Allow, đổi false->true, đọc lại, khôi phục false. |
+| D-082 | App Control: hide_to_tray/show và đọc khi ẩn | Chờ Thuận test tay | tomnyAppControl 5/5; trayLifecycle 3/3 fixture | Sau khi lưu việc, bật closeToTray, thu khay, gọi status/settings_get; mở lại và khôi phục. |
+| D-083 | App Control: Quit/đăng xuất/xóa dữ liệu nhạy cảm | Chờ Thuận test tay | tomnyAppControl 5/5 fixture; không thực thi thật | Chỉ tự thử Quit/đăng xuất sau khi lưu việc; không thử xóa dữ liệu thật. |
+| D-084 | Guide: ánh sáng, step card, mã phần tử và tương tác | Đạt unit test | tomnyAppGuide 2/2; tomnyAppControl 5/5 | Guide đến settings.close_to_tray, chọn Tôi tự làm/Bỏ qua. |
+| D-085 | Guide: tự giành chuột/tạm dừng và làm giúp thật | Chờ Thuận test tay | 2/2 Guide DOM; chưa nghiệm thu hành vi OS | Mở Guide, di chuột tự do; kiểm tra tạm dừng; chỉ thử thao tác vô hại. |
+| D-086 | Desktop window/background/full scope: chính sách, chuyển chế độ | Đạt unit test | desktopAgent 19/19 (gồm đọc danh sách cửa sổ Win32 an toàn); consent 1/1 | Dùng Calculator thử; không tác động ứng dụng khác. |
+| D-087 | Desktop: native background UIA input thật, full desktop | Chờ Thuận test tay | desktopBackgroundNative không chạy vòng này (WinForms fixture); 0 test mới cho input thật | Dùng cửa sổ Calculator/Notepad thử; tự cấp quyền full, dừng nếu giành chuột. |
+| D-088 | Quyền: nhớ qua phiên, cách ly client, Settings revoke và phím tắt | Đạt unit test | desktopControlConsent 1/1 nhiều assertion; desktopEmergencyShortcut 1/1 | Hai client thử; revoke hoặc Ctrl+Alt+Shift+Esc rồi xin lại. |
+| D-089 | Quyền: phê duyệt ngay trong chat cho full scope | Chưa xong | 0 test chứng minh chat approval được host xác thực; không giả lập phê duyệt thật | Chờ cơ chế tin cậy; tự duyệt khi host có yêu cầu hợp lệ. |
+
+## Cập nhật và vòng đời Desktop
+
+| ID | Chức năng | Trạng thái | Unit test / bằng chứng | Thuận tự test tay |
+|---|---|---|---|---|
+| D-090 | Auto-update: feed tin cậy, môi trường dev, từ chối URL sai | Đạt unit test | autoUpdaterServiceFeed 16/16 (Electron/updater mock) | Xem mục Check updates, không bấm cài. |
+| D-091 | Auto-update: download/cài bản EXE thật, rollback | Chờ Thuận test tay | 16/16 feed/mock; chưa kiểm thử cài bản build thật | Dùng bản beta trên môi trường thử; lưu công việc trước khi install/restart. |
+| D-092 | Khởi động: Core policy, backend readiness và lỗi | Đạt unit test | backendStartup 14/14; backendStartupFailure 4/4; omniGatewayStartupRetry 2/2 | Khi rảnh, mở dev bằng bun run start, đọc trạng thái và log. |
+| D-093 | Khởi động: khôi phục vị trí/kích thước cửa sổ | Đạt unit test | windowBounds 16/16 | Di chuyển/resize rồi tự mở lại sau khi lưu công việc. |
+| D-094 | Khay hệ thống: bật/tắt tạo tray, menu Quit kể cả IPC chậm | Đạt unit test | trayLifecycle 3/3 (Electron mocked) | Bật closeToTray, kiểm tra icon và menu; chưa bấm Quit. |
+| D-095 | Đóng cửa sổ/thu khay, reopen, restart, Quit thật, rescue handoff | Chờ Thuận test tay | trayLifecycle 3/3; startup 20/20; chưa xác nhận chu trình thật trọn vẹn | Lưu công việc, xác nhận không có agent chạy; thu khay, mở lại, Quit rồi mở dev khi sẵn sàng. |
+
+## Danh sách ưu tiên tiếp theo
+
+1. Privacy workspace revoke: thông báo lỗi backend và retry an toàn (không khôi phục grant đã thu hồi); viết unit test.
+2. Profile/AI config/privacy/adapter chưa xong: nối chức năng thật trước khi bỏ disabled; bổ sung test theo từng nhóm. Không bật Billing hoặc thay đổi policy bảo mật mặc định.
+3. Bổ sung test còn thiếu Agents & Mesh, avatar, remote WebUI, About, System panels; ưu tiên mock IPC, không khởi động app thật.
+4. Chờ Thuận: các dòng "Chờ Thuận test tay" ở bảng trên; OAuth theo thứ tự Asana MCP, Asana API, Slack, HubSpot MCP, Gmail (giữ grant), Drive, Calendar, Contacts, Sheets; HubSpot CLI bị chặn bởi DPAPI. Không bấm thay Thuận. App Control closeToTray, tray, Quit và updater chỉ tự test khi đã lưu công việc.
