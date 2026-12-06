@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button, Message, Progress } from '@arco-design/web-react';
 import { CheckOne, CloseOne, Download, Install, Refresh } from '@icon-park/react';
 import { ipcBridge } from '@/common';
@@ -31,10 +31,17 @@ const UpdateModal: React.FC = () => {
   const [currentVersion, setCurrentVersion] = useState('');
   const [updateInfo, setUpdateInfo] = useState<NativeUpdateInfo | null>(null);
   const [progress, setProgress] = useState({ percent: 0, speed: '', total: 0, transferred: 0 });
-  const [errorMsg, setErrorMsg] = useState('');
+    const [errorMsg, setErrorMsg] = useState('');
+  const phase = useRef<UpdateStatus>('checking');
+  const checkPending = useRef(false);
+  const checkEpoch = useRef(0);
+  const transition = (next: UpdateStatus) => { phase.current = next; setStatus(next); };
+  const formatError = (message: string) => message === 'UPDATE_DEV_BUILD_UNSUPPORTED'
+    ? t('update.devBuildUnsupported', { defaultValue: 'This is a development build. Use a packaged Tomny release to install updates.' })
+    : message;
 
   const resetState = () => {
-    setStatus('checking');
+        transition('checking');
     setCurrentVersion('');
     setUpdateInfo(null);
     setProgress({ percent: 0, speed: '', total: 0, transferred: 0 });
@@ -42,11 +49,15 @@ const UpdateModal: React.FC = () => {
   };
 
   const checkForUpdates = async () => {
-    setStatus('checking');
+        if (checkPending.current || phase.current === 'downloading' || phase.current === 'downloaded') return;
+    checkPending.current = true;
+    const epoch = ++checkEpoch.current;
+    transition('checking');
     setErrorMsg('');
     try {
       const includePrerelease = localStorage.getItem('update.includePrerelease') === 'true';
       const result = await ipcBridge.autoUpdate.check.invoke({ includePrerelease });
+            if (epoch !== checkEpoch.current) return;
       if (!result?.success || !result.data) {
         throw new Error(result?.msg || t('update.checkFailed'));
       }
@@ -57,23 +68,25 @@ const UpdateModal: React.FC = () => {
           version: result.data.updateInfo.version,
           releaseNotes: result.data.updateInfo.releaseNotes,
         });
-        setStatus('available');
+                transition('available');
         return;
       }
 
-      setUpdateInfo(null);
-      setStatus('upToDate');
+            setUpdateInfo(null);
+      transition('upToDate');
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
+            if (epoch !== checkEpoch.current) return;
       console.error('Signed update check failed:', error);
-      setErrorMsg(message);
-      setStatus('error');
-    }
+      setErrorMsg(formatError(message));
+      transition('error');
+    } finally { checkPending.current = false; }
   };
 
   const startDownload = async () => {
-    if (!updateInfo) return;
-    setStatus('downloading');
+        if (!updateInfo || phase.current !== 'available') return;
+    ++checkEpoch.current;
+    transition('downloading');
     try {
       const result = await ipcBridge.autoUpdate.download.invoke();
       if (!result?.success) {
@@ -81,9 +94,10 @@ const UpdateModal: React.FC = () => {
       }
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error('Signed update download failed:', error);
-      setErrorMsg(message);
-      setStatus('error');
+            console.error('Signed update download failed:', error);
+      if ((phase.current as UpdateStatus) === 'downloaded') return;
+      setErrorMsg(formatError(message));
+      transition('error');
     }
   };
 
@@ -96,7 +110,8 @@ const UpdateModal: React.FC = () => {
   };
 
   const handleOpenUpdateModal = () => {
-    setVisible(true);
+        setVisible(true);
+    if (checkPending.current || phase.current === 'downloading' || phase.current === 'downloaded') return;
     resetState();
     void checkForUpdates();
   };
@@ -114,15 +129,19 @@ const UpdateModal: React.FC = () => {
     const removeListener = ipcBridge.autoUpdate.status.on((event: AutoUpdateStatus) => {
       switch (event.status) {
         case 'available':
+                    if (phase.current === 'downloading' || phase.current === 'downloaded') break;
           setUpdateInfo({ version: event.version || '', releaseNotes: event.releaseNotes });
-          setStatus('available');
+          transition('available');
           // Startup discovery is background-only; do not interrupt the user.
           break;
-        case 'not-available':
-          setStatus('upToDate');
+                case 'not-available':
+          if (phase.current === 'downloading' || phase.current === 'downloaded') break;
+          transition('upToDate');
           break;
-        case 'downloading':
-          setStatus('downloading');
+                case 'downloading':
+          if (phase.current === 'downloaded') break;
+          ++checkEpoch.current;
+          transition('downloading');
           if (event.progress) {
             setProgress({
               percent: Math.round(event.progress.percent),
@@ -132,13 +151,22 @@ const UpdateModal: React.FC = () => {
             });
           }
           break;
-        case 'downloaded':
-          setStatus('downloaded');
+                case 'downloaded':
+          ++checkEpoch.current;
+          transition('downloaded');
           setVisible(true);
           break;
         case 'error':
-          setErrorMsg(event.error || t('update.downloadFailed'));
-          setStatus('error');
+                    if (phase.current === 'downloaded') break;
+          ++checkEpoch.current;
+          setErrorMsg(formatError(event.error || t('update.downloadFailed')));
+          transition('error');
+          break;
+        case 'cancelled':
+          if (phase.current === 'downloaded') break;
+          ++checkEpoch.current;
+          setErrorMsg(t('update.cancelled', { defaultValue: 'Update download cancelled. You can try again.' }));
+          transition('error');
           break;
       }
     });

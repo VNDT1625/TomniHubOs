@@ -354,6 +354,9 @@ class AutoUpdaterService extends EventEmitter {
         throw new Error('AutoUpdaterService not initialized');
       }
 
+            if (!app.isPackaged && !autoUpdater.forceDevUpdateConfig) {
+        return { success: false, error: 'UPDATE_DEV_BUILD_UNSUPPORTED' };
+      }
       const result = await autoUpdater.checkForUpdates();
       if (!result) {
         const { default: i18n } = await import('./i18n');

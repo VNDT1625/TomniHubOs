@@ -85,6 +85,29 @@ describe('UpdateModal signed updater flow', () => {
     expect(mocks.ipcBridge.autoUpdate.download.invoke).not.toHaveBeenCalled();
   });
 
+    it('keeps a downloaded installer visible when reopened and ignores a stale check', async () => {
+    let finish!: (value: unknown) => void;
+    mocks.ipcBridge.autoUpdate.check.invoke.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    await openUpdateModal();
+    await act(async()=>window.dispatchEvent(new Event('tomny-open-update-modal')));
+    expect(mocks.ipcBridge.autoUpdate.check.invoke).toHaveBeenCalledTimes(1);
+    const onStatus = mocks.ipcBridge.autoUpdate.status.on.mock.calls.at(-1)?.[0] as (event: {status:string;version?:string})=>void;
+    await act(async()=>onStatus({status:'downloaded',version:'2.0.0'}));
+    await act(async()=>finish({success:true,data:{currentVersion:'1.0.0'}}));
+    await act(async()=>window.dispatchEvent(new Event('tomny-open-update-modal')));
+    expect(screen.getByText('update.installNow')).toBeTruthy();
+    expect(mocks.ipcBridge.autoUpdate.check.invoke).toHaveBeenCalledTimes(1);
+    expect(mocks.ipcBridge.autoUpdate.quitAndInstall.invoke).not.toHaveBeenCalled();
+  });
+  it('lets the user retry a cancelled download instead of leaving the spinner running', async () => {
+    mocks.ipcBridge.autoUpdate.check.invoke.mockResolvedValue({success:true,data:{currentVersion:'1.0.0',updateInfo:{version:'2.0.0'}}});
+    await openUpdateModal();
+    await act(async()=>fireEvent.click(await screen.findByText('update.downloadAndInstall')));
+    const onStatus = mocks.ipcBridge.autoUpdate.status.on.mock.calls.at(-1)?.[0] as (event:{status:string})=>void;
+    await act(async()=>onStatus({status:'cancelled'}));
+    expect(screen.getByText('update.cancelled')).toBeTruthy();
+    expect(screen.getByText('common.retry')).toBeTruthy();
+  });
   it('downloads quietly and offers native silent installation when the update is ready', async () => {
     mocks.ipcBridge.autoUpdate.check.invoke.mockResolvedValue({ success: true, data: { currentVersion: '1.0.0' } });
     mocks.ipcBridge.autoUpdate.quitAndInstall.invoke.mockResolvedValue(undefined);

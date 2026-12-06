@@ -109,6 +109,13 @@ describe('autoUpdaterService update feed override', () => {
     expect(log.error).toHaveBeenCalledWith('Invalid TOMNY_UPDATE_FEED_URL:', expect.any(Error));
   });
 
+    it('reports an unpackaged Dev build explicitly without invoking the signed updater', async () => {
+    const { autoUpdater, autoUpdaterService } = await importService(undefined, false);
+    autoUpdaterService.initialize();
+    await expect(autoUpdaterService.checkForUpdates()).resolves.toEqual({success:false,error:'UPDATE_DEV_BUILD_UNSUPPORTED'});
+    expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+  });
+
   it('checks and downloads a newer release in the background without running an installer', async () => {
     const { autoUpdater, autoUpdaterService } = await importService(undefined);
     autoUpdater.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: '2.0.0' } });
