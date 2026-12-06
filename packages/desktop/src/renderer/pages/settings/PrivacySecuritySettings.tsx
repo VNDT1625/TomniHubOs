@@ -29,7 +29,15 @@ const PrivacySecuritySettings: React.FC = () => {
 
     const [revoking, setRevoking] = useState(false);
   const [revokeFailed, setRevokeFailed] = useState(false);
-  const revokeLock = useRef(false);
+    const revokeLock = useRef(false);
+  const [audit, setAudit] = useState<{allow:number;rewrite:number;block:number;sampleSize:number;truncated:boolean}|null>(null);
+  const [auditBusy,setAuditBusy]=useState(false);
+  const [auditFailed,setAuditFailed]=useState(false);
+  const readAudit=async()=>{
+    setAuditBusy(true);setAuditFailed(false);setAudit(null);
+    try{const api=window.electronAPI?.securityAudit;if(!api)throw Error('UNAVAILABLE');setAudit(await api.summary());}
+    catch{setAuditFailed(true);}finally{setAuditBusy(false);}
+  };
 
   const revokeWorkspace = async (path: string): Promise<void> => {
     if (revokeLock.current) return;
@@ -147,12 +155,7 @@ const PrivacySecuritySettings: React.FC = () => {
                 {t('settings.privacySecuritySettings.allowedDomains')}
               </span>
               <div className='flex flex-wrap gap-6px'>
-                <Tag color='green'>api.openai.com</Tag>
-                <Tag color='green'>api.anthropic.com</Tag>
-                <Tag color='green'>github.com</Tag>
-                <Tag color='green'>*.supabase.co</Tag>
-                <Tag color='arcoblue'>127.0.0.1 ({t('settings.privacySecuritySettings.loopback')})</Tag>
-                <Tag color='arcoblue'>localhost</Tag>
+                <span className='text-12px text-t-secondary'>{t('settings.privacySecuritySettings.policyControlled',{defaultValue:'Destinations are checked by the runtime policy; this is not a global domain allowlist.'})}</span>
               </div>
             </div>
           </div>
@@ -165,10 +168,15 @@ const PrivacySecuritySettings: React.FC = () => {
         >
           <div className='settings-preference-row'>
             <p className='text-12px text-t-tertiary m-0'>{t('settings.privacySecuritySettings.auditDesc')}</p>
-            <Button type='secondary' disabled>
+            <Button type='secondary' loading={auditBusy} disabled={!window.electronAPI?.securityAudit || auditBusy} onClick={()=>void readAudit()}>
               {t('settings.privacySecuritySettings.viewAuditLog')}
             </Button>
-          </div>
+                    </div>
+          {auditFailed && <Alert type='error' content={t('settings.privacySecuritySettings.auditReadFailed',{defaultValue:'Unable to read local audit summary.'})}/>}
+          {audit && <div role='status' className='settings-inset-panel mt-8px'>
+            <p>{t('settings.privacySecuritySettings.auditSample',{defaultValue:'Recent device-local egress decisions (up to 100)'})}: {audit.sampleSize}</p>
+            <p>{t('settings.privacySecuritySettings.auditAllow',{defaultValue:'Allowed'})}: {audit.allow} · {t('settings.privacySecuritySettings.auditRewrite',{defaultValue:'Rewritten'})}: {audit.rewrite} · {t('settings.privacySecuritySettings.auditBlock',{defaultValue:'Blocked'})}: {audit.block}</p>
+          </div>}
         </Card>
       </div>
     </SettingsPageWrapper>

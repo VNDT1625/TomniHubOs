@@ -519,6 +519,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     pending: () => ipcRenderer.invoke('tomny-app-permission:pending'),
     decide: (payload: {id:string;response:number}) => ipcRenderer.invoke('tomny-app-permission:decide', payload),
   },
+    securityAudit: { summary: () => ipcRenderer.invoke('tomny-security:egress-summary') },
   securityConfirm: {
     confirm: (payload: SecurityConfirmRequest) => ipcRenderer.invoke(SECURITY_CONFIRM_CHANNEL, payload),
   },

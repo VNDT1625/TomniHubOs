@@ -19,7 +19,8 @@ import { ollamaSetupAdapter } from '../system/ollamaSetupAdapter';
 import { changeOptionalChromium } from '@process/browser/engine/optionalChromiumService';
 import { startOptionalAiSetup } from '../system/optionalAiSetup';
 import { getPlatformServices } from '@/common/platform';
-import { app } from 'electron';
+import { app, ipcMain } from 'electron';
+import { readSemanticEgressSummary } from '@process/services/security/readSemanticEgressSummary';
 import { mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { ProcessConfig } from '@process/utils/initStorage';
@@ -104,7 +105,12 @@ export const getDefaultWorkspaceManager = (): DefaultWorkspaceManager => {
 };
 
 export function initSystemSettingsBridge(): void {
-  initAppPermissionPromptBridge();
+    initAppPermissionPromptBridge();
+  ipcMain.handle('tomny-security:egress-summary', async event => {
+    const main = (await import('@process/bridge/applicationBridge')).getApplicationMainWindow();
+    if (!main || main.isDestroyed() || event.sender !== main.webContents || event.senderFrame !== main.webContents.mainFrame) throw new Error('AUDIT_ACCESS_DENIED');
+    return readSemanticEgressSummary(path.join(app.getPath('userData'), 'tomny-security', 'semantic-egress-audit.jsonl'));
+  });
   ipcBridge.systemSettings.searchYoutubeVideos.provider(params => searchYoutubeVideos(params?.query));
       ipcBridge.systemSettings.getComponentSetup.provider(() => getComponentSetupSnapshot());
     ipcBridge.systemSettings.changeOptionalChromium.provider(params => changeOptionalChromium(params?.action));

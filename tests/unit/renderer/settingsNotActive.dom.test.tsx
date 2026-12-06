@@ -110,6 +110,24 @@ describe('settings pages that are not connected yet', () => {
   });
 });
 
+describe('device-local security audit',()=>{
+  it('reads the bounded summary only on request and renders the counts',async()=>{
+    const summary=vi.fn().mockResolvedValue({allow:3,rewrite:1,block:2,sampleSize:6,truncated:false});
+    const previous=Object.getOwnPropertyDescriptor(window,'electronAPI');
+    Object.defineProperty(window,'electronAPI',{configurable:true,value:{securityAudit:{summary}}});
+    try{
+      render(<PrivacySecuritySettings/>);
+      expect(summary).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('settings.privacySecuritySettings.viewAuditLog'));
+      await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('settings.privacySecuritySettings.auditSample: 6'));
+      expect(summary).toHaveBeenCalledTimes(1);
+    }finally{
+      if(previous)Object.defineProperty(window,'electronAPI',previous);
+      else Reflect.deleteProperty(window,'electronAPI');
+    }
+  });
+});
+
 describe('the pipeline page', () => {
     it('creates a separate harness from the actual default pipeline', async () => {
     const { Message } = await import('@arco-design/web-react');
