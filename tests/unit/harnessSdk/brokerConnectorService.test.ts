@@ -48,7 +48,15 @@ describe('broker connection onboarding',()=>{
   f.connect();await f.registry.create({name:'connector-asana',transport:{type:'http',url:'https://mcp.asana.com/v2/mcp'},enabled:false,original_json:'{}'});
   expect((await f.service.run({action:'verify',id:'asana'})).error).toBe('BROKER_REGISTRY_CONFLICT');expect(f.probe).not.toHaveBeenCalled();
  });
- it('does not open OAuth until Dev public callback ingress is verified',async()=>{
+ it('does not replace existing grants and reports browser launch failure explicitly',async()=>{
+   const f=setup();f.open.mockRejectedValueOnce(Error('browser'));
+   expect((await f.service.run({action:'start',id:'asana'})).error).toBe('BROKER_BROWSER_OPEN_FAILED');
+   expect(await f.registry.list()).toEqual([]);
+   f.connect();
+   expect((await f.service.run({action:'start',id:'asana'})).error).toBe('BROKER_ALREADY_CONNECTED');
+   expect(f.open).toHaveBeenCalledOnce();
+  });
+  it('does not open OAuth until Dev public callback ingress is verified',async()=>{
   const f=setup();
   f.request.mockResolvedValueOnce(Response.json({items:[{id:'asana',connected:false}],publicCallbackReady:false}));
   expect((await f.service.run({action:'start',id:'asana'})).error).toBe('BROKER_PUBLIC_CALLBACK_PENDING');

@@ -8,6 +8,17 @@ export function BrokerConnectorPanel({onChanged}:{onChanged?:()=>void}){
  const api=window.electronAPI?.accountSession?.brokerConnectors;
  const [rows,setRows]=useState<BrokerConnectorStatus[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[pending,setPending]=useState<BrokerConnectorId>(),[confirm,setConfirm]=useState<{id:BrokerConnectorId;action:'start'|'disconnect'}>();
  const locked=useRef(false),mounted=useRef(true);
+ const [checked,setChecked]=useState(false);
+ const errors:Record<string,string>={
+  BROKER_NOT_CONFIGURED:l('Local broker is not configured in this build.','Bản này chưa cấu hình broker.'),
+  BROKER_PUBLIC_CALLBACK_PENDING:l('Public callback has not been verified.','Callback công khai chưa được xác minh.'),
+  BROKER_BROWSER_OPEN_FAILED:l('Could not open the browser. Check the default browser and retry.','Không mở được trình duyệt. Kiểm tra trình duyệt mặc định rồi thử lại.'),
+  BROKER_AUTHORIZATION_PENDING:l('Authorization is not complete. Finish in the browser or cancel and retry.','Chưa cấp quyền xong. Hoàn tất trong trình duyệt hoặc hủy và thử lại.'),
+  BROKER_ALREADY_CONNECTED:l('Already authorized. Refresh and verify instead.','Đã cấp quyền. Làm mới và kiểm tra kết nối.'),
+  BROKER_REGISTRY_CONFLICT:l('A conflicting saved connector exists. Review it before connecting.','Có kết nối đã lưu bị xung đột. Kiểm tra trước khi kết nối.'),
+  BROKER_TOOL_DISCOVERY_FAILED:l('Authorized, but tools could not be verified. Retry verification or reconnect.','Đã cấp quyền nhưng chưa kiểm tra được công cụ. Kiểm tra lại hoặc kết nối lại.'),
+  BROKER_ACCOUNT_CHANGED:l('Tomny account changed. Refresh before continuing.','Tài khoản Tomny đã đổi. Làm mới trước khi tiếp tục.'),
+ };
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  const run=async(input:BrokerConnectorRequest)=>{
   if(!api||locked.current)return;
@@ -15,31 +26,33 @@ export function BrokerConnectorPanel({onChanged}:{onChanged?:()=>void}){
   try{
    const result=await api(input);if(!mounted.current)return;
    if(result.items.length)setRows(result.items);
-   if(result.error){setError(result.error);return;}
+   if(result.error){if(input.action==='status'||result.error==='BROKER_ACCOUNT_CHANGED')setChecked(false);setError(result.error);return;}
+    if(input.action==='status')setChecked(true);
    if(input.action==='start')setPending(input.id);
    if(input.action==='verify'||input.action==='disconnect'){setPending(undefined);onChanged?.();}
-  }catch{if(mounted.current)setError('BROKER_UNAVAILABLE');}
+  }catch{if(mounted.current){setChecked(false);setError('BROKER_UNAVAILABLE');}}
   finally{locked.current=false;if(mounted.current)setBusy(false);}
  };
  if(!api)return null;
  return <section className='flex flex-col gap-8px' data-testid='broker-connector-panel'>
   <div className='flex items-center justify-between'><strong>{l('Broker connections (read-only)','Kết nối qua broker (chỉ đọc)')}</strong><Button size='small' disabled={busy} onClick={()=>void run({action:'status'})}>{l('Refresh status','Làm mới trạng thái')}</Button></div>
   <p className='text-12px text-t-secondary'>{l('Sign in with your provider, choose an account or workspace in the browser, then verify the connection here.','Đăng nhập nhà cung cấp, chọn tài khoản hoặc workspace trong trình duyệt, sau đó kiểm tra kết nối tại đây.')}</p>
-  {error&&<Alert type='error' content={l('Connection unavailable','Kết nối chưa khả dụng')+' ('+error+')'}/>}
+  {!checked&&!error&&<Alert type='info' content={l('Refresh status before connecting.','Làm mới trạng thái trước khi kết nối.')}/>}
+   {error&&<Alert type='error' content={(errors[error]??l('Connection unavailable','Kết nối chưa khả dụng'))+' ('+error+')'}/>}
   {rows.some(row=>row.callbackReady===false)&&<Alert type='warning' content={l('Public OAuth callback is not routed to this Dev broker. Authorization is disabled until the callback is verified.','Callback OAuth công khai chưa được xác minh trỏ về broker Dev. Tạm khóa kết nối cho tới khi xác minh.')}/>}
-  {pending&&<Alert type='info' content={l('Complete authorization in the browser, then select Verify connection.','Hoàn tất cấp quyền trong trình duyệt, sau đó chọn Kiểm tra kết nối.')}/>}
+  {pending&&<Alert type='info' content={l('Complete authorization in the browser within 10 minutes, then select Verify connection. If expired, cancel and connect again.','Hoàn tất cấp quyền trong trình duyệt trong 10 phút, sau đó chọn Kiểm tra kết nối. Nếu hết hạn, hủy và kết nối lại.')}/>}
   {providers.map(([id,name])=>{
    const row=rows.find(r=>r.id===id);
    return <div key={id} data-testid={'broker-'+id} className='plugin-hub-row flex items-center justify-between gap-8px'>
     <div><strong>{name}</strong><div className='text-12px text-t-secondary'>{row?.ready?l('Ready in Agent','Sẵn sàng trong Agent'):row?.connected?l('Authorized; verify tools','Đã cấp quyền; cần kiểm tra tool'):pending===id?l('Awaiting authorization','Đang chờ cấp quyền'):row&&!row.configured?l('Not configured','Chưa cấu hình'):l('Not connected','Chưa kết nối')}</div></div>
     <div className='flex gap-8px'>
-     {!row?.connected&&<Button size='small' type='primary' disabled={busy||!!pending&&pending!==id||row?.configured===false||row?.callbackReady===false} onClick={()=>setConfirm({id,action:'start'})}>{l('Connect','Kết nối')}</Button>}
+     {!row?.connected&&<Button size='small' type='primary' disabled={busy||!checked||!!pending||row?.configured!==true||row?.callbackReady===false} onClick={()=>setConfirm({id,action:'start'})}>{l('Connect','Kết nối')}</Button>}
      {(pending===id||row?.connected)&&<Button size='small' disabled={busy} onClick={()=>void run({action:'verify',id})}>{l('Verify connection','Kiểm tra kết nối')}</Button>}
      {(row?.connected||pending===id)&&<Button size='small' disabled={busy} onClick={()=>setConfirm({id,action:'disconnect'})}>{pending===id&&!row?.connected?l('Cancel authorization','Hủy cấp quyền'):l('Disconnect','Ngắt kết nối')}</Button>}
     </div>
    </div>;
   })}
-  {confirm&&<Modal visible title={confirm.action==='start'?l('Authorize read access','Cấp quyền chỉ đọc'):l('Disconnect broker connection','Ngắt kết nối broker')} okText={confirm.action==='start'?l('Open browser','Mở trình duyệt'):l('Disconnect','Ngắt kết nối')} onCancel={()=>setConfirm(undefined)} onOk={()=>{const action=confirm;setConfirm(undefined);void run(action);}}>
+  {confirm&&<Modal visible title={(confirm.action==='start'?l('Authorize read access','Cấp quyền chỉ đọc'):l('Disconnect broker connection','Ngắt kết nối broker'))+' — '+providers.find(([id])=>id===confirm.id)?.[1]} okText={confirm.action==='start'?l('Open browser','Mở trình duyệt'):l('Disconnect','Ngắt kết nối')} onCancel={()=>setConfirm(undefined)} onOk={()=>{const action=confirm;setConfirm(undefined);void run(action);}}>
    {confirm.action==='start'?l('Choose the intended account or workspace and review the requested permissions on the provider page.','Chọn đúng tài khoản hoặc workspace và xem quyền được yêu cầu tại trang nhà cung cấp.'):l('Remove the broker grant and disable the Agent connection. Provider-side revocation may require its account settings.','Xóa phiên cấp quyền khỏi broker và tắt kết nối Agent. Có thể cần thu hồi quyền tại cài đặt nhà cung cấp.')}
   </Modal>}
  </section>;

@@ -14,6 +14,7 @@ describe('broker connector panel',()=>{
   const changed=vi.fn();render(<BrokerConnectorPanel onChanged={changed}/>);
   for(const id of ids)expect(screen.getByTestId('broker-'+id)).toBeInTheDocument();
   expect(invoke).not.toHaveBeenCalled();
+   expect(within(screen.getByTestId('broker-asana-api')).getByRole('button',{name:'Connect'})).toBeDisabled();
   fireEvent.click(screen.getByRole('button',{name:'Refresh status'}));await waitFor(()=>expect(invoke).toHaveBeenCalledWith({action:'status'}));
   const row=screen.getByTestId('broker-asana-api');
   fireEvent.click(within(row).getByRole('button',{name:'Connect'}));
@@ -21,6 +22,8 @@ describe('broker connector panel',()=>{
   fireEvent.click(await screen.findByRole('button',{name:'Open browser'}));
   await waitFor(()=>expect(row).toHaveTextContent('Awaiting authorization'));
   expect(invoke).toHaveBeenLastCalledWith({action:'start',id:'asana-api'});
+   expect(within(row).getByRole('button',{name:'Connect'})).toBeDisabled();
+   expect(within(screen.getByTestId('broker-slack')).getByRole('button',{name:'Connect'})).toBeDisabled();
   fireEvent.click(within(row).getByRole('button',{name:'Verify connection'}));
   await waitFor(()=>expect(row).toHaveTextContent('Ready in Agent'));expect(changed).toHaveBeenCalledOnce();
   fireEvent.click(within(row).getByRole('button',{name:'Disconnect'}));
@@ -30,9 +33,11 @@ describe('broker connector panel',()=>{
   expect(invoke).toHaveBeenLastCalledWith({action:'disconnect',id:'asana-api'});
  });
  it('displays pending error without reporting Ready',async()=>{
-  const invoke=vi.fn().mockResolvedValueOnce({items:state()}).mockResolvedValueOnce({items:[],error:'BROKER_AUTHORIZATION_PENDING'});
+  const invoke=vi.fn().mockResolvedValueOnce({items:state()}).mockResolvedValueOnce({items:state()}).mockResolvedValueOnce({items:[],error:'BROKER_AUTHORIZATION_PENDING'});
   vi.stubGlobal('electronAPI',{accountSession:{brokerConnectors:invoke}});
   render(<BrokerConnectorPanel/>);const row=screen.getByTestId('broker-slack');
+   fireEvent.click(screen.getByRole('button',{name:'Refresh status'}));
+   await waitFor(()=>expect(within(row).getByRole('button',{name:'Connect'})).not.toBeDisabled());
   fireEvent.click(within(row).getByRole('button',{name:'Connect'}));fireEvent.click(await screen.findByRole('button',{name:'Open browser'}));
   await waitFor(()=>expect(row).toHaveTextContent('Awaiting authorization'));
   fireEvent.click(within(row).getByRole('button',{name:'Verify connection'}));

@@ -8,7 +8,8 @@ import {
     googleWorkspaceReadScopes,
   googleWorkspaceScopes,
   type GoogleWorkspaceAccess,
-  connectorRegistryName,
+    connectorRegistryName,
+  connectorPriority,
   type ConnectorPreset,
   type ConnectorCategory,
   type GoogleWorkspaceClient,
@@ -25,6 +26,7 @@ const PAGE_SIZE = 12;
 export const CONNECTOR_CHANGE_EVENT = 'tomni-connectors-changed';
 export { REMOTE_CONNECTOR_PRESETS } from '@/common/integrations/connectorCatalog';
 const catalogRows = CONNECTOR_CATALOG.filter((preset) => preset.id !== 'blender');
+const brokerOwned = new Set(['asana','slack','hubspot']);
 let pendingList: Promise<IMcpServer[]> | undefined;
 let activeAction = false;
 function listServers() {
@@ -72,7 +74,9 @@ export function RemoteConnectorCatalog({ onConnected }: { onConnected?: (server:
     const [googleSetup, setGoogleSetup] = useState<ConnectorPreset>();
   const [googleNeedsClient,setGoogleNeedsClient]=useState(false);
     const [clientId, setClientId] = useState('');
-  const [googleAccess,setGoogleAccess]=useState<GoogleWorkspaceAccess>('read');
+    const [googleAccess,setGoogleAccess]=useState<GoogleWorkspaceAccess>('read');
+  const [disconnectTarget,setDisconnectTarget]=useState<{preset:ConnectorPreset;server:IMcpServer}>();
+  const brokerPanelAvailable=typeof window.electronAPI?.accountSession?.brokerConnectors==='function';
   const [clientSecret, setClientSecret] = useState('');
   const [busy, setBusy] = useState<{ id: string; phase: Phase }>();
   const [error, setError] = useState<{ id: string; message: string }>();
@@ -103,17 +107,19 @@ export function RemoteConnectorCatalog({ onConnected }: { onConnected?: (server:
     () => new Map(catalogRows.map((preset) => [preset.id, rows.find((server) => matches(server, preset))])),
     [rows]
   );
+    // Avoid duplicate direct OAuth entry points for broker-managed providers. Preserve existing direct grants visibly for the owner's review.
+  const directoryRows=useMemo(()=>catalogRows.filter(p=>!brokerPanelAvailable||!brokerOwned.has(p.id)||!!servers.get(p.id)),[brokerPanelAvailable,servers]);
   const visible = useMemo(
     () =>
-      catalogRows
+            directoryRows
         .filter(
           (preset) =>
             (showAll || canConfigureConnector(preset) || (servers.has(preset.id) && !!servers.get(preset.id))) &&
             (category === 'all' || preset.category === category) &&
             preset.name.toLowerCase().includes(query.trim().toLowerCase())
         )
-        .sort((a, b) => Number(verified(servers.get(b.id))) - Number(verified(servers.get(a.id)))),
-    [servers, showAll, category, query]
+        .sort((a, b) => Number(verified(servers.get(b.id))) - Number(verified(servers.get(a.id))) || connectorPriority(a.id)-connectorPriority(b.id)),
+    [directoryRows, servers, showAll, category, query]
   );
   useEffect(() => {
     setPage((value) => Math.max(1, Math.min(value, Math.ceil(visible.length / PAGE_SIZE))));
@@ -180,6 +186,7 @@ export function RemoteConnectorCatalog({ onConnected }: { onConnected?: (server:
   };
     const connect = async (preset: ConnectorPreset, googleClient?: GoogleWorkspaceClient, forceOAuth=false, access?:GoogleWorkspaceAccess) => {
     if (!canConfigureConnector(preset)) return;
+    if(brokerPanelAvailable&&brokerOwned.has(preset.id)){setError({id:preset.id,message:'CONNECTOR_USE_BROKER'});return;}
     await perform(preset, async () => {
       phase(preset.id, 'creating');
       const fresh = await listServers();
@@ -253,6 +260,14 @@ export function RemoteConnectorCatalog({ onConnected }: { onConnected?: (server:
       }
     });
   };
+    const beginConnect=(preset:ConnectorPreset,forceOAuth=false)=>{
+    if(!canConfigureConnector(preset)||busy||loadError||isLoading)return;
+    if(googleWorkspaceReadScopes(preset.url)){
+      setGoogleNeedsClient(false);setGoogleAccess('read');setClientId('');setClientSecret('');setGoogleSetup(preset);
+      return;
+    }
+    void connect(preset,undefined,forceOAuth);
+  };
   const disconnect = (preset: ConnectorPreset, server: IMcpServer) =>
     perform(preset, async () => {
       phase(preset.id, 'disconnecting');
@@ -270,7 +285,8 @@ export function RemoteConnectorCatalog({ onConnected }: { onConnected?: (server:
     disconnecting: l('Disconnecting…', 'Đang ngắt kết nối…'),
   };
   const errorMessages: Record<string, string> = {
-    CONNECTOR_CANCELLED: l('Sign-in cancelled. You can retry.', 'Đã hủy đăng nhập. Bạn có thể thử lại.'),
+        CONNECTOR_CANCELLED: l('Sign-in cancelled. You can retry.', 'Đã hủy đăng nhập. Bạn có thể thử lại.'),
+    CONNECTOR_USE_BROKER:l('Use the broker connection above for this provider. Existing direct access is not changed automatically.','Hãy dùng kết nối qua broker phía trên. Kết nối trực tiếp cũ không tự động bị thay đổi.'),
         CONNECTOR_BUSY: l('Another connection is in progress.', 'Một kết nối khác đang được xử lý.'),
         GOOGLE_OFFICIAL_CLIENT_INVALID:l('Tomny release OAuth configuration is invalid. Contact the app publisher.','Cấu hình OAuth của bản Tomny không hợp lệ. Cần nhà phát hành sửa lại.'),
     OAUTH_BROWSER_OPEN_FAILED:l('Could not open the system browser. Check your default browser and retry.','Không mở được trình duyệt mặc định. Kiểm tra trình duyệt và thử lại.'),
@@ -343,7 +359,7 @@ export function RemoteConnectorCatalog({ onConnected }: { onConnected?: (server:
             setPage(1);
           }}
         >
-          {l('Configurable', 'Có thể thiết lập')} ({catalogRows.filter(canConfigureConnector).length})
+          {l('Configurable', 'Có thể thiết lập')} ({directoryRows.filter(canConfigureConnector).length})
         </Button>
         <Button
           size='small'
@@ -353,7 +369,7 @@ export function RemoteConnectorCatalog({ onConnected }: { onConnected?: (server:
             setPage(1);
           }}
         >
-          {l('Full directory', 'Toàn bộ danh mục')} ({catalogRows.length})
+          {l('Full directory', 'Toàn bộ danh mục')} ({directoryRows.length})
         </Button>
       </div>
       {loadError && (
@@ -383,7 +399,7 @@ export function RemoteConnectorCatalog({ onConnected }: { onConnected?: (server:
           )}
         </div>
       )}
-            {error && <div className='flex flex-col gap-8px'><Alert type='error' content={errorLabel(error.message)} />{catalogRows.some(p=>p.id===error.id&&canConfigureConnector(p))&&<Button size='small' disabled={!!busy} onClick={()=>{const p=catalogRows.find(item=>item.id===error.id);if(p)void connect(p,undefined,true);}}>{l('Retry browser sign-in','Thử đăng nhập qua trình duyệt')}</Button>}</div>}
+            {error && <div className='flex flex-col gap-8px'><Alert type='error' content={errorLabel(error.message)} />{catalogRows.some(p=>p.id===error.id&&canConfigureConnector(p))&&<Button size='small' disabled={!!busy} onClick={()=>{const p=catalogRows.find(item=>item.id===error.id);if(p)beginConnect(p,true);}}>{l('Retry browser sign-in','Thử đăng nhập qua trình duyệt')}</Button>}</div>}
       <div
         key={page}
         className='settings-list-scroll flex flex-col gap-8px'
@@ -393,7 +409,8 @@ export function RemoteConnectorCatalog({ onConnected }: { onConnected?: (server:
       >
         {visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((preset) => {
           const server = servers.get(preset.id);
-          const ready = canConfigureConnector(preset);
+          const legacy=brokerPanelAvailable&&brokerOwned.has(preset.id);
+          const ready = canConfigureConnector(preset)&&!legacy;
           const connected = verified(server);
           return (
             <div
@@ -416,6 +433,7 @@ export function RemoteConnectorCatalog({ onConnected }: { onConnected?: (server:
                           : t(K + 'connectorCategory.' + preset.category)
                         : l('Additional integration required', 'Chưa hỗ trợ kết nối trực tiếp')}
                   </div>
+                                  {legacy&&<div className='text-12px text-t-secondary'>{l('Legacy direct connection; use broker for new access.','Kết nối trực tiếp cũ; dùng broker để cấp quyền mới.')}</div>}
                 </div>
               </div>
               {connected && server ? (
@@ -426,7 +444,7 @@ export function RemoteConnectorCatalog({ onConnected }: { onConnected?: (server:
                     </Button>
                   )}
                                     {preset.url && googleWorkspaceReadScopes(preset.url) && <Button size='small' disabled={!!busy} onClick={()=>{setGoogleNeedsClient(false);setGoogleAccess('read');setClientId('');setClientSecret('');setGoogleSetup(preset);}}>{l('Change access','Đổi quyền')}</Button>}
-                  <Button size='small' disabled={!!busy} onClick={() => void disconnect(preset, server)}>
+                  <Button size='small' disabled={!!busy} onClick={() => setDisconnectTarget({preset,server})}>
                     {l('Disconnect', 'Ngắt kết nối')}
                   </Button>
                 </div>
@@ -436,7 +454,7 @@ export function RemoteConnectorCatalog({ onConnected }: { onConnected?: (server:
                   size='small'
                   loading={busy?.id === preset.id}
                   disabled={!!busy || isLoading || !!loadError}
-                  onClick={() => void connect(preset)}
+                  onClick={() => beginConnect(preset)}
                 >
                   {t(K + 'connectorsConnect')}
                 </Button>
@@ -467,6 +485,11 @@ export function RemoteConnectorCatalog({ onConnected }: { onConnected?: (server:
           </Button>
         </div>
       )}
+            {disconnectTarget&&<Modal visible title={l('Disconnect','Ngắt kết nối')+' — '+disconnectTarget.preset.name}
+        okText={l('Disconnect','Ngắt kết nối')} onCancel={()=>setDisconnectTarget(undefined)}
+        onOk={()=>{const target=disconnectTarget;setDisconnectTarget(undefined);void disconnect(target.preset,target.server);}}>
+        {l('Remove this local connection and stop its tools. Provider-side access may need to be revoked in the provider settings.','Xóa kết nối cục bộ và tắt công cụ. Có thể cần thu hồi quyền tại cài đặt của nhà cung cấp.')}
+      </Modal>}
       {googleSetup && (
         <Modal
           visible

@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {CONNECTOR_CATALOG,CONNECTOR_CATEGORIES,REMOTE_CONNECTOR_PRESETS,connectorRegistryName,isRemoteConnectorPreset} from '@/common/integrations/connectorCatalog';
+import {CONNECTOR_CATALOG,CONNECTOR_CATEGORIES,CONNECTOR_PRIORITY,connectorPriority,REMOTE_CONNECTOR_PRESETS,connectorRegistryName,isRemoteConnectorPreset} from '@/common/integrations/connectorCatalog';
 
 describe('connector directory',()=>{
   it('contains exactly the 50 agreed service identities in six groups',()=>{
@@ -7,6 +7,11 @@ describe('connector directory',()=>{
     expect(new Set(CONNECTOR_CATALOG.map(p=>p.id)).size).toBe(50);
     expect(CONNECTOR_CATEGORIES.map(category=>CONNECTOR_CATALOG.filter(p=>p.category===category).length)).toEqual([10,12,8,5,10,5]);
     expect(CONNECTOR_CATALOG.filter(p=>p.setup==='blender').map(p=>p.id)).toEqual(['blender']);
+  });
+    it('keeps the product priority complete and separate from authorization capability',()=>{
+    expect(CONNECTOR_PRIORITY.every(id=>CONNECTOR_CATALOG.some(p=>p.id===id))).toBe(true);
+    expect(CONNECTOR_PRIORITY.map(connectorPriority)).toEqual(CONNECTOR_PRIORITY.map((_,i)=>i));
+    expect(connectorPriority('github')).toBe(CONNECTOR_PRIORITY.length);
   });
   it('offers only documented credential-free HTTPS endpoints and shares Atlassian registry identity',()=>{
     expect(REMOTE_CONNECTOR_PRESETS).toHaveLength(17);

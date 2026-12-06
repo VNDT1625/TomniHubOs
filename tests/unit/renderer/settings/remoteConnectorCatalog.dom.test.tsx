@@ -18,7 +18,7 @@ beforeEach(()=>{
   m.login.mockResolvedValue({success:true});
   m.toggle.mockImplementation(async()=>{m.rows=m.rows.map(row=>({...row,enabled:!row.enabled}));return m.rows[0];});
 });
-afterEach(cleanup);
+afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 describe('remote connector discovery',()=>{
   it('loads metadata only and limits initial rendering without probing providers',async()=>{
     show();await waitFor(()=>expect(m.list).toHaveBeenCalledTimes(1));
@@ -56,13 +56,25 @@ describe('remote connector discovery',()=>{
     const row=await screen.findByTestId('connector-preset-gmail');
     const button=within(row).getByRole('button',{name:'settings.capabilitiesTab.connectorsConnect'});
     await waitFor(()=>expect(button).not.toBeDisabled());
-    fireEvent.click(button);
+        fireEvent.click(button);
+    const dialog=await screen.findByRole('dialog');
+    expect(m.login).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button',{name:'Open browser and sign in'}));
     await waitFor(()=>expect(row).toHaveTextContent('Connected'));
-    expect(m.login).toHaveBeenCalledWith({server_url:'https://gmailmcp.googleapis.com/mcp/v1'});
+        expect(m.login).toHaveBeenCalledWith({server_url:'https://gmailmcp.googleapis.com/mcp/v1',googleAccess:'read'});
     expect(m.login.mock.invocationCallOrder[0]).toBeLessThan(m.test.mock.invocationCallOrder[0]);
     expect(m.test).toHaveBeenCalledOnce();
   });
-  it('leaves failed connections disabled and does not claim connected',async()=>{
+     it('shows broker-managed providers in the broker section without a duplicate direct connection',async()=>{
+     vi.stubGlobal('electronAPI',{accountSession:{brokerConnectors:vi.fn()}});
+     show();
+     fireEvent.change(await screen.findByPlaceholderText('settings.capabilitiesTab.connectorSearch'),{target:{value:'Asana'}});
+     await waitFor(()=>expect(m.list).toHaveBeenCalled());
+     expect(screen.getByTestId('broker-asana')).toBeInTheDocument();
+     expect(screen.queryByTestId('connector-preset-asana')).toBeNull();
+     expect(m.create).not.toHaveBeenCalled();expect(m.login).not.toHaveBeenCalled();
+   });
+   it('leaves failed connections disabled and does not claim connected',async()=>{
     m.test.mockImplementationOnce(async()=>({success:false,needsAuth:false}));
     show();const row=await pick();
     await waitFor(()=>expect(screen.getByText(/service did not respond successfully/i)).toBeInTheDocument());

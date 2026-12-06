@@ -387,6 +387,10 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = Object.freeze([
     "url": "https://mcp.hubspot.com"
   }
 ]);
+// Product priority only; never turns discovery metadata into an authorized integration.
+export const CONNECTOR_PRIORITY = ['gmail','google-drive','google-calendar','google-contacts','google-sheets','slack','asana','hubspot','trello','telegram','discord','outlook','onedrive','dropbox','notion','zoom','figma','canva','shopify'] as const;
+const priorityIndex = new Map<string,number>(CONNECTOR_PRIORITY.map((id,index)=>[id,index]));
+export const connectorPriority = (id:string):number => priorityIndex.get(id) ?? CONNECTOR_PRIORITY.length;
 export function isRemoteConnectorPreset(preset:ConnectorPreset): preset is ConnectorPreset & {setup:'remote';url:string} {
   return preset.setup==='remote' && typeof preset.url==='string';
 }

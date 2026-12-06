@@ -52,12 +52,17 @@ export function createBrokerConnectorService(p:Ports){
    if(input.action==='start'){
     const current=(await status()).find(v=>v.id===id);if(!current?.configured)throw Error('BROKER_NOT_CONFIGURED');
     if(current.callbackReady===false)throw Error('BROKER_PUBLIC_CALLBACK_PENDING');
+     if(current.connected)throw Error('BROKER_ALREADY_CONNECTED');
     const result=await call(route+'/start','POST',{confirm:true});
-    const u=new URL(result.url),expected=new URL(authorize[id]);
+    let u:URL;
+     try{u=new URL(result.url);}catch{throw Error('BROKER_AUTHORIZATION_URL_DENIED');}
+     const expected=new URL(authorize[id]);
     const redirect=u.searchParams.get('redirect_uri');
     const expectedRedirect=id==='hubspot-mcp'?'https://omni-mcp.xyz/oauth/callback/hubspot':(p.origin==='https://127.0.0.1:18443'?'https://omni-mcp.xyz':p.origin)+'/v1/oauth-mcp/callback';
     if(u.origin!==expected.origin||u.pathname!==expected.pathname||u.username||u.password||u.hash||redirect!==expectedRedirect||!(/^[A-Za-z0-9_-]{43}$/.test(u.searchParams.get('state')??''))||u.searchParams.get('response_type')!=='code'||(id==='hubspot-mcp'&&u.searchParams.get('code_challenge_method')!=='S256'))throw Error('BROKER_AUTHORIZATION_URL_DENIED');
-    assertOwner();await p.open(u.href);
+    assertOwner();
+     try{await p.open(u.href);}catch{throw Error('BROKER_BROWSER_OPEN_FAILED');}
+     assertOwner();
     return {items:await status()};
    }
    if(input.action==='disconnect'){
