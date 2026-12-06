@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -69,6 +69,11 @@ vi.mock('@/common', () => ({
   },
 }));
 
+import { parseBuildPluginCommand, runBuildPluginCommand } from '@/renderer/pages/settings/ToolsSettings/pluginBuilderCommand';
+import { emitter } from '@/renderer/utils/emitter';
+vi.mock('@/renderer/hooks/context/AuthContext', () => ({useAuth: () => ({status:'authenticated'})}));
+import PluginBuilderHost from '@/renderer/pages/settings/ToolsSettings/PluginBuilderHost';
+import { PluginBuilder } from '@/renderer/pages/settings/ToolsSettings/PluginBuilder';
 import PluginsSettingsTab from '@/renderer/pages/settings/ToolsSettings/PluginsSettingsTab';
 import SkillsHubSettings from '@/renderer/pages/settings/SkillsHubSettings';
 import {
@@ -89,6 +94,62 @@ const server = (over: Partial<IMcpServer>): IMcpServer =>
     ...over,
   }) as IMcpServer;
 
+describe('build-plugin slash',()=>{
+  it('matches only the exact standalone command and preserves its multiline prompt',()=>{
+    expect(parseBuildPluginCommand(' /BUILD-PLUGIN  Tạo plugin\nReact ')).toBe('Tạo plugin\nReact');
+    expect(parseBuildPluginCommand('/build-plugin')).toBe('');
+    expect(parseBuildPluginCommand('/build-plugins foo')).toBeUndefined();
+    expect(parseBuildPluginCommand('explain /build-plugin')).toBeUndefined();
+  });
+  it('dispatches a local request and preloads the prompt without generating or installing',async()=>{
+    const listener=vi.fn();
+    emitter.on('plugin.builder.open',listener);
+    try { expect(runBuildPluginCommand('/build-plugin React helper')).toBe(true);expect(listener).toHaveBeenCalledWith({prompt:'React helper'});expect(runBuildPluginCommand('hello')).toBe(false); }
+    finally {emitter.off('plugin.builder.open',listener);}
+    const api={draftModels:vi.fn(async()=>({ok:true,models:[]})),generateDraft:vi.fn(),import:vi.fn(),onProgress:vi.fn(()=>()=>undefined)};
+    vi.stubGlobal('electronAPI',{repoStore:api});
+        render(<PluginBuilderHost/>);
+    act(()=>{runBuildPluginCommand('/build-plugin React helper');});
+    expect(screen.getByDisplayValue('React helper')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('React helper').closest('details')).toHaveAttribute('open');
+    await waitFor(()=>expect(api.draftModels).toHaveBeenCalled());
+    expect(api.generateDraft).not.toHaveBeenCalled();
+    expect(api.import).not.toHaveBeenCalled();
+    cleanup();vi.unstubAllGlobals();
+  });
+});
+
+describe('Plugin Builder direct AI',()=>{
+  it('keeps a generated proposal separate until applied, then requires preview before install',async()=>{
+    const draft={name:'react-helper',description:'React assistance',components:[{kind:'skill',id:'review',description:'Review React',body:'Review changed files.'}]};
+    const model='tomny-provider:fixture/react';
+    const api={draftModels:vi.fn(async()=>({ok:true,models:[{id:model,label:'Fixture AI'}]})),generateDraft:vi.fn(async()=>({ok:true,draft})),cancelDraft:vi.fn(async()=>({ok:true})),import:vi.fn(),onProgress:vi.fn(()=>()=>undefined)};
+    vi.stubGlobal('electronAPI',{repoStore:api});
+    render(<PluginBuilder onInstalled={vi.fn()}/>);
+    fireEvent.click(screen.getByText(/^settings.capabilitiesTab.pluginDraftAI\|/u));
+    fireEvent.click(screen.getByRole('button',{name:'settings.capabilitiesTab.pluginDraftReloadModels'}));
+    await waitFor(()=>expect(api.draftModels).toHaveBeenCalled());
+    const field=screen.getByTestId('plugin-draft-requirements');
+    fireEvent.change(field.tagName==='TEXTAREA'?field:field.querySelector('textarea')!,{target:{value:'Create React helper'}});
+    const selector=screen.getByTestId('plugin-draft-model');
+    fireEvent.click(selector.querySelector('.arco-select-view')??selector);
+    fireEvent.click(await screen.findByText('Fixture AI'));
+    fireEvent.click(screen.getByTestId('plugin-draft-generate'));
+    expect(await screen.findByTestId('plugin-draft-proposal')).toHaveTextContent('react-helper');
+    expect(api.generateDraft).toHaveBeenCalledWith(expect.objectContaining({model,requirements:'Create React helper'}));
+    expect(api.import).not.toHaveBeenCalled();
+    expect(screen.getByTestId('plugin-builder-install')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('plugin-draft-apply'));
+    expect(screen.queryByTestId('plugin-draft-proposal')).toBeNull();
+    expect(screen.getByDisplayValue('react-helper')).toBeInTheDocument();
+    expect(screen.getByTestId('plugin-builder-install')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button',{name:/settings.capabilitiesTab.pluginBuilderPreview/u}));
+    expect(screen.getByTestId('plugin-builder-install')).not.toBeDisabled();
+    expect(api.import).not.toHaveBeenCalled();
+    cleanup();vi.unstubAllGlobals();
+  });
+});
+
 /** Two built-in servers (one of them off), and one server that is the user's own. */
 const BUILTIN_SERVERS = [
   server({ id: 'builtin-browser', name: 'tomny-browser-control', builtin: true, enabled: true, tools: [] as never }),
@@ -97,8 +158,8 @@ const BUILTIN_SERVERS = [
 ];
 
 const PACKAGE = {
-  manifest: { id: 'com.x.context', name: 'Context Mode', description: 'Context tools' },
-  installedManifest: { id: 'com.x.context', name: 'Context Mode', description: 'Context tools' },
+  manifest: { id: 'com.x.context', type: 'agent-capsule', name: 'Context Mode', description: 'Context tools' },
+  installedManifest: { id: 'com.x.context', type: 'agent-capsule', name: 'Context Mode', description: 'Context tools' },
 };
 
 const skill = (over: Record<string, unknown>) => ({
@@ -117,14 +178,17 @@ const searchInput = (): HTMLInputElement => {
   return (element.tagName === 'INPUT' ? element : element.querySelector('input')) as HTMLInputElement;
 };
 
-const renderTab = () =>
-  render(
+const renderTab = () => {
+  vi.stubGlobal('electronAPI', { packageConnections: { list: vi.fn(async () => ({ok:true,data:[]})) } });
+  return render(
     <MemoryRouter>
       <PluginsSettingsTab />
-    </MemoryRouter>
+        </MemoryRouter>
   );
+};
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   cleanup();
   fixtures.mcpServers = [];
   fixtures.packages = [];

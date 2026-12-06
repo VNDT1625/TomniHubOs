@@ -6,6 +6,7 @@
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const auth = vi.hoisted(() => ({
@@ -55,7 +56,11 @@ describe('profile settings', () => {
 
 describe('billing settings', () => {
   it('shows no made-up plan, usage or cost and disables the spending cap', () => {
-    const { container } = render(<BillingSettings />);
+    const { container } = render(
+      <MemoryRouter>
+        <BillingSettings />
+      </MemoryRouter>
+    );
     expect(screen.getByTestId('settings-not-active')).toBeTruthy();
     expect(container.textContent).not.toMatch(/\$\d|\d{1,3},\d{3}/u);
     expect(screen.getAllByText('—')).toHaveLength(3);

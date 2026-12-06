@@ -37,7 +37,10 @@ export type TabContents = Readonly<{
   isDestroyed: () => boolean;
   isAudioMuted: () => boolean;
   isCurrentlyAudible: () => boolean;
-  setAudioMuted: (muted: boolean) => void;
+    setAudioMuted: (muted: boolean) => void;
+    reload?:()=>void;
+  reloadIgnoringCache?:()=>void;
+  capturePage?:()=>Promise<{isEmpty:()=>boolean;getSize:()=>{width:number;height:number};toPNG:()=>Buffer;toJPEG:(quality:number)=>Buffer}>;
   on: (event: string, listener: (...args: never[]) => void) => unknown;
   removeListener: (event: string, listener: (...args: never[]) => void) => unknown;
 }>;
@@ -253,6 +256,13 @@ export const createBrowserTabsAdapter = (deps: BrowserTabsPortDeps): BrowserTabs
       const found = find(tabId);
       if (found !== undefined) await deps.viewManager.loadURL(found.entry.key, url);
     },
+        reload:(tabId,url,bypassCache)=>{
+      const found=find(tabId);
+      if(!found||found.entry.contents.isDestroyed()||found.tab.url!==url||found.entry.contents.session!==deps.profileSession)throw new Error('Reload target changed.');
+      const contents=found.entry.contents;
+      if(bypassCache){if(!contents.reloadIgnoringCache)throw new Error('Reload unavailable.');contents.reloadIgnoringCache();}
+      else {if(!contents.reload)throw new Error('Reload unavailable.');contents.reload();}
+    },
     activate: (tabId) => {
       const found = find(tabId);
       if (found !== undefined) deps.viewManager.show(found.entry.key);
@@ -264,6 +274,26 @@ export const createBrowserTabsAdapter = (deps: BrowserTabsPortDeps): BrowserTabs
     remove: (tabId) => {
       const found = find(tabId);
       if (found !== undefined) deps.viewManager.destroyTab(found.entry.key);
+    },
+        captureVisible:async(tabId,url,options)=>{
+      const found=find(tabId);
+      if(!found||!found.tab.active||found.tab.loading||found.tab.url!==url||found.entry.contents.session!==deps.profileSession)throw new Error('Active Browser tab changed.');
+      const contents=found.entry.contents;
+      if(!contents.capturePage||contents.isDestroyed()||found.tab.width*found.tab.height>16_000_000)throw new Error('Capture unavailable.');
+      let navigated=false;
+      const invalidate=()=>{navigated=true;};
+      contents.on('did-start-navigation',invalidate);
+      contents.on('did-navigate-in-page',invalidate);
+      try{
+        const image=await contents.capturePage();
+        const current=find(tabId);
+        if(navigated||!current?.tab.active||current.entry.contents!==contents||contents.isDestroyed()||current.tab.url!==url||current.tab.loading||image.isEmpty())throw new Error('Capture target changed.');
+        const size=image.getSize();
+        if(size.width*size.height>16_000_000)throw new Error('Capture exceeds pixel limit.');
+        const bytes=options.format==='png'?image.toPNG():image.toJPEG(options.quality);
+        if(bytes.byteLength>12*1024*1024-1024)throw new Error('Capture exceeds byte limit.');
+        return 'data:image/'+options.format+';base64,'+bytes.toString('base64');
+      }finally{contents.removeListener('did-start-navigation',invalidate);contents.removeListener('did-navigate-in-page',invalidate);}
     },
     subscribe: (listener) => {
       listeners.add(listener);

@@ -1,15 +1,17 @@
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ipcBridge } from '@/common';
-import { deriveAutoTitleFromMessages } from '@/renderer/utils/chat/autoTitle';
+import { buildContextualTitle, deriveAutoTitleFromMessages } from '@/renderer/utils/chat/autoTitle';
 import { emitter } from '@/renderer/utils/emitter';
-import { getConversationOrNull } from '@/renderer/pages/conversation/utils/conversationCache';
+import { getConversationOrNull, refreshConversationCache } from '@/renderer/pages/conversation/utils/conversationCache';
+import { readChatIntelligencePreference } from '@/renderer/utils/chat/chatIntelligence';
 
 export const useAutoTitle = () => {
   const { t } = useTranslation();
 
   const syncTitleFromHistory = useCallback(
     async (conversation_id: string, fallbackContent?: string) => {
+            if (!readChatIntelligencePreference('autoTitle')) return;
       const defaultTitle = t('conversation.welcome.newConversation');
       try {
         const conversation = await getConversationOrNull(conversation_id);
@@ -22,11 +24,15 @@ export const useAutoTitle = () => {
           page: 0,
           page_size: 1000,
         });
-        const newTitle = deriveAutoTitleFromMessages(messagesResult.items, fallbackContent);
+                const initialTitle = deriveAutoTitleFromMessages(messagesResult.items, fallbackContent);
+        const newTitle = initialTitle && buildContextualTitle(initialTitle);
         if (!newTitle) {
           return;
         }
 
+                // A rename during the history fetch must not be overwritten.
+        const current = await getConversationOrNull(conversation_id);
+        if (!current || current.name !== defaultTitle || !readChatIntelligencePreference('autoTitle')) return;
         const success = await ipcBridge.conversation.update.invoke({
           id: conversation_id,
           updates: { name: newTitle },
@@ -35,6 +41,7 @@ export const useAutoTitle = () => {
           return;
         }
 
+                await refreshConversationCache(conversation_id);
         emitter.emit('chat.history.refresh');
       } catch (error) {
         console.error('Failed to auto-update conversation title:', error);

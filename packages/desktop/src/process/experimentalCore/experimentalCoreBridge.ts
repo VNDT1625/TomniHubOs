@@ -7,7 +7,8 @@
 import { bridge } from '@office-ai/platform';
 import '@/common/adapter/bridgeErrorWrapper';
 import {
-  conversation as conversationChannels,
+    conversation as conversationChannels,
+  codexNativeAccount,
   cron,
   telegramChannel,
   type PersonalContextExport,
@@ -18,10 +19,11 @@ import {
   type PersonalLearningRecordIdRequest,
   type PersonalSecretSetSaveRequest,
 } from '@/common/adapter/ipcBridge';
-import { app, ipcMain } from 'electron';
+import { app, ipcMain, shell } from 'electron';
 import { mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { ProjectPlanStore } from '@process/resources/plan/projectPlanStore';
 import { registerCoreWorkspaceMutationPort } from '@process/agentRuntime/agentMesh/mcp/coreWorkspaceServer';
 import { createFoundationConversationRuntime, createFoundationRunLifecycle } from '@process/bridge/foundationBridge';
 import { createTeamMutationPort } from '@process/resources/nativeFile/coreMutationPort';
@@ -40,6 +42,7 @@ import {
 } from '@process/services/remoteGateway/registry';
 import { getHubActivityRegistry } from '@process/system/hubActivity/hubActivityRegistry';
 import { publishOmniActiveMonitor } from '@process/system/hubActivity/omniActiveMonitor';
+import { resolveDesktopMonitorRoot } from '@process/omni-gateway/omniDesktopMonitor';
 import { registerHubActivityBridge } from '@process/system/hubActivity/hubActivityBridge';
 import { getLiveSessionRegistry } from '@process/system/liveSessions/liveSessionRegistry';
 import { registerLiveSessionsBridge } from '@process/system/liveSessions/liveSessionsBridge';
@@ -59,12 +62,14 @@ import {
 
 import { discoverLegacyDatabasePaths } from '@process/services/database/runLegacyDatabaseMigrations';
 import { getDefaultWorkspaceManager } from '@process/bridge/systemSettingsBridge';
+import { optionalAiInstalled, optionalAiPaths, optionalAiScript } from '@process/system/optionalAiPaths';
 import { normalizeWorkspacePath } from '@process/workspace/defaultWorkspace';
 import { getCompanyServices } from '@process/company/companyBridge';
 import { getMcpRegistry } from '@process/resources/mcpRegistry';
 import { JsonTeamStore } from '@process/team';
 import { startProductionTomniGateway, stopProductionTomniGateway } from '@process/tomnigateway';
 import { createCompanyCoreRunner } from '@process/agentRuntime/companyCoreRunner';
+import { getResourceCoordinator } from '@process/resource/resourceCoordinator';
 import { configureSecretContextStoredCallback } from '@process/agentRuntime/agentMesh/mcp/secret-context/wiring';
 import type { AgentMeshService } from '@process/agentRuntime/agentMesh/service';
 import {
@@ -475,7 +480,21 @@ const channels = {
   event: bridge.buildEmitter<ExperimentalCoreEvent>(EXPERIMENTAL_CORE_CHANNELS.event),
 };
 
+import { FileCheckpointStore } from '../../../../harness-sdk/src/checkpoint-file-store';
+import { executeCheckpointedLocalTurn } from './checkpointedLocalTurn';
 let registeredRuntime: ExperimentalCoreRuntime | undefined;
+let localAgentAuthority: ((ownerId:string)=>void) | undefined;
+export async function executeLocalAgentTask(input: {ownerId:string;requestId:string;sessionId:string;prompt:string;workspace:string;signal:AbortSignal}): Promise<string> {
+    if (!registeredRuntime || !localAgentAuthority) throw Error('Local Core unavailable');
+  const authorize=()=>localAgentAuthority!(input.ownerId);
+  authorize();
+  return executeCheckpointedLocalTurn(registeredRuntime,new FileCheckpointStore(path.join(app.getPath('userData'),'tomny-core','local-agent-checkpoints',input.ownerId)),input,authorize);
+    /* Legacy direct path intentionally removed.
+  const result = await registeredRuntime.executeToCompletion({...input, targetId:'tomny', permissionMode:'read-only',
+    contextIdentity:{surface:'chat',conversationId:input.sessionId,suppressPersonalContext:true}});
+  if(result.requestId!==input.requestId || result.sessionId!==input.sessionId) throw Error('Local Core session changed');
+    return result.text; */
+}
 // The placeholder registry of the running Main process. Read by the Hub secret sets, so the table and the send path see one store.
 let sessionPlaceholderStores: SessionPlaceholderStores | undefined;
 /** The per-conversation placeholder registry, or undefined before the Core bridge is registered. */
@@ -648,9 +667,25 @@ export const registerExperimentalCoreBridge = (
   const coreEventListeners = new Set<(event: ExperimentalCoreEvent) => void>();
   const emitCoreEvent = (event: ExperimentalCoreEvent): void => {
     if (event.type === 'started') activeLiveImageRuns.add(event.requestId);
-    channels.event.emit(event);
-    publishTomniRemoteEvent({ kind: 'core', payload: event });
-    for (const listener of coreEventListeners) listener(event);
+        // The renderer, remote transport and internal subscribers are independent consumers.
+    try {
+      channels.event.emit(event);
+    } catch {
+      console.warn('[CoreBridge] Renderer event delivery failed.');
+    }
+    try {
+      publishTomniRemoteEvent({ kind: 'core', payload: event });
+    } catch {
+      console.warn('[CoreBridge] Remote event delivery failed.');
+    }
+        // oxlint-disable-next-line unicorn/no-useless-spread -- Snapshot subscribers; callbacks may unsubscribe or add another listener.
+    for (const listener of [...coreEventListeners]) {
+      try {
+        listener(event);
+      } catch {
+        console.warn('[CoreBridge] Internal event subscriber failed.');
+      }
+    }
   };
   const runtime = new ExperimentalCoreRuntime(emitCoreEvent, {
     detectTargets,
@@ -662,14 +697,25 @@ export const registerExperimentalCoreBridge = (
     surfaceRegistry,
     companyRunner: createCompanyCoreRunner(),
     agentMeshService,
-    contextComposer: contextServices.composer,
+        contextComposer: contextServices.composer,
+        placeholderGateFor: placeholderStores.gateFor,
+    sessionActionHistory,
     // Package connection servers keep `package-secret://` placeholders everywhere else; the values are filled here,
     // in Main, for the run that is about to launch them (docs/platform/repotopackage-design.md section 10.2).
     resolveCapabilityHosts: async (serverNames, sessionServers, context) =>
-      resolveCoreMcpServers(await capabilityHosts.resolve(serverNames, sessionServers, context)),
+            resolveCoreMcpServers(await capabilityHosts.resolve(serverNames, sessionServers, context), undefined, async () => {
+        if (!context?.conversationId || context.surface !== 'chat') return [];
+        const { resolveHookConversation } = await import('@process/integrations/hookRuntime/hookDispatcher');
+        return (await resolveHookConversation(context.conversationId))?.appliedPluginScopes ?? [];
+      }),
     availableCapabilityHostNames: () => capabilityHosts.names(),
   });
-  registeredRuntime = runtime;
+    registeredRuntime = runtime;
+  localAgentAuthority=(ownerId)=>{
+    if(!options.requireAuthenticatedAccount||!options.accountId)throw Error('LOCAL_ACCOUNT_AUTHORITY_REQUIRED');
+    options.requireAuthenticatedAccount();
+    if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(ownerId)||options.accountId()!==ownerId)throw Error('LOCAL_ACCOUNT_CHANGED');
+  };
   const experimentalFoundationLifecycle = createFoundationRunLifecycle(runtime, {
     origin: 'tomny://experimental-core',
   });
@@ -769,7 +815,8 @@ export const registerExperimentalCoreBridge = (
     filePath: path.join(app.getPath('userData'), 'tomny-core', 'conversations.json'),
 
     legacyDatabasePath: discoverLegacyDatabasePaths(),
-    runtime: conversationRuntime,
+        runtime: conversationRuntime,
+    projectPlans: new ProjectPlanStore(options.isAgentTargetBlocked),
     sessionSecretVault: contextServices.vault,
     placeholderStores,
     onSessionEnded: (sessionId) => {
@@ -823,15 +870,17 @@ export const registerExperimentalCoreBridge = (
   restoreHubActivityGrid(hubActivity, path.join(app.getPath('userData'), 'tomny-core', 'runs', 'hub-activity.json'));
   // Read-only, bounded Active snapshot for the existing Omni terminal monitor.
   const stopOmniActive = publishOmniActiveMonitor(
-    hubActivity, getLiveSessionRegistry(), path.resolve(process.env.OMNI_REPO_PATH || process.cwd())
+    hubActivity, getLiveSessionRegistry(), resolveDesktopMonitorRoot()
   );
   app.once('before-quit', () => void stopOmniActive());
   // The local Whisper sidecar starts on the first voice message and stops itself after a quiet period.
   let localWhisper: ReturnType<typeof createLocalWhisperTranscriber> | undefined;
-  let localWhisperKey = '';
+    let localWhisperKey = '';
+  app.once('before-quit', () => localWhisper?.stop());
   const personalStt = new PersonalSttStore(path.join(app.getPath('userData'), 'tomny-core', 'channels', 'telegram-stt.json'));
   const appVocabularySynced = new Map<string, number>();
-  const telegramService = new TelegramChannelService({
+    const telegramService = new TelegramChannelService({
+    monitorRootPath: resolveDesktopMonitorRoot(),
     personalStt,
     recoverVoiceText: async (heard, partial) => {
       // An explicit Telegram callback is the sole entry point. The shared provider
@@ -953,9 +1002,8 @@ export const registerExperimentalCoreBridge = (
       if (local?.enabled !== false) {
         const size = local?.size ?? 'pho-medium';
         // A missing model is reported to the user by the sidecar's setup message, so the path is passed either way.
-        const modelDir =
-          findLocalWhisperModel(size, app.getPath('userData')) ??
-          localWhisperModelDirs(size, app.getPath('userData'))[0];
+                const managed = size === 'base' && optionalAiInstalled(app.getPath('userData'), 'stt') ? optionalAiPaths(app.getPath('userData'), 'stt') : undefined;
+        const modelDir = managed?.checkpoint ?? findLocalWhisperModel(size, app.getPath('userData')) ?? localWhisperModelDirs(size, app.getPath('userData'))[0];
         // Vietnamese-tuned models garble English phrases; with a multilingual and a small language-detection model
         // on disk, English pieces of a clip are routed to the multilingual model (scripts/whisper_bilingual_sidecar.py).
         const multilingualDir = size === 'pho-medium' ? findLocalWhisperModel('medium', app.getPath('userData')) : undefined;
@@ -966,10 +1014,13 @@ export const registerExperimentalCoreBridge = (
           localWhisper?.stop();
           localWhisper = createLocalWhisperTranscriber({
             modelDir,
-            scriptPath: path.resolve(process.cwd(), bilingual ? 'scripts/whisper_bilingual_sidecar.py' : 'scripts/whisper_sidecar.py'),
+            scriptPath: optionalAiScript(bilingual ? 'whisper_bilingual_sidecar.py' : 'whisper_sidecar.py', app.isPackaged),
+            pythonPath: managed?.python,
             scriptArgs: bilingual,
             language: localWhisperLanguageFor(size),
-            initialPrompt: local?.prompt?.trim() || undefined,
+                        initialPrompt: local?.prompt?.trim() || undefined,
+            coordinator: getResourceCoordinator(),
+            estimatedMemoryMB: bilingual ? 3072 : size === 'medium' || size === 'pho-medium' ? 2048 : 768,
           });
           localWhisperKey = key;
         }
@@ -1121,6 +1172,7 @@ export const registerExperimentalCoreBridge = (
     const guarded = guardAccountExecution(options.requireAuthenticatedAccount ?? (() => {}), operation);
     channel.provider(async (input) => guarded(input));
   };
+    registerAuthenticated(codexNativeAccount, async ({action}) => runtime.codexNativeAccount(action, (url) => shell.openExternal(url)));
   channels.listTargets.provider(() => runtime.listTargets());
   channels.listModels.provider(({ targetId, workspace, refresh }) => runtime.listModels(targetId, workspace, refresh === true));
   channels.listSessions.provider(() => runtime.listSessions());

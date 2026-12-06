@@ -18,7 +18,23 @@ import { createLocalKeyStore } from '@process/integrations/connections/wiring/lo
 export const createRepoToPackageEnvironment = (workspaceRoot: string | undefined): RepoToPackageChatEnvironment => {
   const userData = app.getPath('userData');
   return {
-    workspaceRoot,
+        workspaceRoot,
+    resolveInstalledId: async source => {
+      if (source.kind !== 'git') return undefined;
+      const bridge = await import('@process/extensions/package-manager/packageBridge');
+      const { findInstalledRepoIdentity } = await import('@process/extensions/package-manager/repoPackaging/sourceIdentity');
+      const rows = await bridge.getPackageManagerService().list({ installedOnly: true });
+      const installed = [];
+      for (const row of rows) {
+        if (row.installedTrust !== 'local-built') continue;
+        const loaded = await bridge.getConnectionRuntime().loadPackage(row.manifest.id);
+        if (loaded?.trust === 'local-built' && loaded.adapter.provenance?.kind) {
+          const provenance = loaded.adapter.provenance;
+          installed.push({ id: loaded.packageId, provenance: { kind: provenance.kind, url: provenance.url, subdirectory: provenance.subdirectory } });
+        }
+      }
+      return findInstalledRepoIdentity(source, installed);
+    },
     outputDirectory: path.join(userData, 'tomny-packages'),
     // The package manager reads the same key store, so packaging and verification can never use different keys.
     keyStore: createLocalKeyStore(userData, safeStorage),

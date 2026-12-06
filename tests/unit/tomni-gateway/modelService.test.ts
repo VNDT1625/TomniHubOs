@@ -37,7 +37,9 @@ describe('broker-backed Tomny model service', () => {
       usage: { source: 'estimated' },
     });
 
+        await expect(service.listModels?.({ consumerId: 'consumer-1' })).resolves.toEqual(['model-1']);
     consumers.delete('consumer-1');
+    await expect(service.listModels?.({ consumerId: 'consumer-1' })).resolves.toBeUndefined();
     await expect(
       service.chatCompletions({
         consumerId: 'consumer-1',

@@ -16,13 +16,15 @@
  */
 
 import { ipcBridge } from '@/common';
+import { openOmniDesktopMonitor } from './omniDesktopMonitor';
 import {
   applyOmniGatewayConfig,
   createOmniGatewayDebugAccess,
   disableOmniGatewayWebAccess,
   enableOmniGatewayWebAccess,
   ensureOmniGatewayStarted,
-  getOmniGatewayLatestProgress,
+    getOmniGatewayLatestProgress,
+  getOmniGatewayMonitorSnapshot,
   getOmniGatewayStatus,
   listOmniGatewayOAuthClients,
   revokeOmniGatewayDebugAccess,
@@ -37,7 +39,8 @@ import {
 
 /** Register every IPC provider used by the External MCP Gateway settings UI. */
 export const initOmniGatewayBridge = (): void => {
-  ipcBridge.omniGateway.getStatus.provider(async () => getOmniGatewayStatus());
+    ipcBridge.omniGateway.getStatus.provider(async () => getOmniGatewayStatus());
+  ipcBridge.omniGateway.openMonitor.provider(() => openOmniDesktopMonitor(getOmniGatewayMonitorSnapshot));
   ipcBridge.omniGateway.applyConfig.provider(async (patch) => applyOmniGatewayConfig(patch));
   ipcBridge.omniGateway.rotateToken.provider(async () => rotateOmniGatewayToken());
   ipcBridge.omniGateway.revealToken.provider(async () => revealOmniGatewayToken());

@@ -21,7 +21,7 @@ export type AttachMcpEntry = {
   /** An installed plugin that is off: its server is not in the catalog yet. Picking it turns its package on. */
   pending?: boolean;
 };
-export type AttachSkillEntry = { name: string; description?: string; packageId?: string };
+export type AttachSkillEntry = { name: string; displayName?: string; description?: string; packageId?: string; collectionId?: string; pluginPath?: string };
 
 export type AttachPackageGroup = {
   packageId: string;

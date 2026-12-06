@@ -29,6 +29,30 @@ const draft = (name: string) => ({
 });
 
 describe('Main-process MCP registry', () => {
+    it('creates connectors disabled atomically and requires a fresh successful test before enabling', async () => {
+    const registry = new McpRegistry(new MemoryStore(), () => 100, () => 'connector-id');
+    const server = await registry.create({...draft('connector-fixture'),enabled:false});
+    expect(server.enabled).toBe(false);
+    await expect(registry.toggle(server.id)).rejects.toThrow('CONNECTOR_TEST_REQUIRED');
+    await registry.recordTest(server.id,{success:true,tools:[{name:'read'}]},transport);
+    expect((await registry.toggle(server.id)).enabled).toBe(true);
+    await registry.recordTest(server.id,{success:false,error:'failed'},transport);
+    expect((await registry.list())[0]).toMatchObject({enabled:false,tools:[],last_test_status:'error'});
+    await registry.update(server.id,{transport:{type:'sse',url:'http://127.0.0.1:9998/sse'}});
+    await expect(registry.recordTest(server.id,{success:true},transport)).rejects.toThrow('MCP_CONNECTION_CHANGED');
+    await expect(registry.toggle(server.id)).rejects.toThrow('CONNECTOR_TEST_REQUIRED');
+  });
+    it('invalidates a signed-out connector and rejects a probe from before logout',async()=>{
+    let time=100;
+    const registry=new McpRegistry(new MemoryStore(),()=>time++,()=> 'connector-id');
+    const server=await registry.create(draft('connector-fixture'));
+    const verified=await registry.recordTest(server.id,{success:true,tools:[{name:'read'}]},server.transport,server.updated_at);
+    await registry.toggle(server.id);
+    await registry.invalidateConnectorEndpoint(transport.url);
+    expect((await registry.list())[0]).toMatchObject({enabled:false,tools:[],last_test_status:'disconnected'});
+    await expect(registry.recordTest(server.id,{success:true},server.transport,verified.updated_at)).rejects.toThrow('MCP_CONNECTION_CHANGED');
+    await expect(registry.toggle(server.id)).rejects.toThrow('CONNECTOR_TEST_REQUIRED');
+  });
   it('serializes concurrent imports without losing either server', async () => {
     const store = new MemoryStore();
     let id = 0;

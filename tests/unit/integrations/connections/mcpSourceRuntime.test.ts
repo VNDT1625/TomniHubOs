@@ -66,6 +66,16 @@ describe('T5.7 MCP source runtime', () => {
     expect(await sealedFiles(root)).toEqual(before);
   });
 
+    it('does not reuse a stale source copy when content changes at the same version', async () => {
+    const { root, ctx, markerDirectory, runtimeDirectory } = await fixture();
+    const runtime = createSourceMcpRuntime({ markerDirectory, runtimeDirectory });
+    const before = await runtime.prepare(ctx, connection() as never);
+    await writeFile(path.join(root, 'source', 'server', 'index.js'), 'process.stdout.write("updated");');
+    const after = await runtime.prepare(ctx, connection() as never);
+    expect(after.cwd).not.toBe(before.cwd);
+    expect(await readFile(after.args![0], 'utf8')).toContain('updated');
+  });
+
   it('never copies setup output (a top-level node_modules) into the runtime folder', async () => {
     const { root, ctx, markerDirectory, runtimeDirectory } = await fixture();
     await mkdir(path.join(root, 'source', 'node_modules', 'dep'), { recursive: true });

@@ -52,7 +52,8 @@ describe('renderToolNameGuide', () => {
 
     const desktop = renderToolNameGuide(['desktop'], ['desktop_*']);
     expect(desktop).toContain('desktop_session_start');
-    expect(desktop).toContain('desktop_screenshot');
+        expect(desktop).toContain('desktop_screenshot');
+    expect(desktop).toContain('desktop_batch');
     expect(desktop).not.toContain('browser_open');
     expect(renderToolNameGuide(['computer-use'], ['desktop_*'])).toContain('desktop_click');
     expect(renderToolNameGuide(['core.desktop-control'], ['desktop_*'])).toContain('desktop_file_send');

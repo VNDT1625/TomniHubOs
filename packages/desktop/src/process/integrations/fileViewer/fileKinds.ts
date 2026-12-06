@@ -6,7 +6,7 @@
 
 /** What the centre file viewer can show, decided from the extension alone (content is sniffed only for unknown ones). */
 
-export type ViewerKind = 'markdown' | 'code' | 'text' | 'image' | 'pdf' | 'unknown';
+export type ViewerKind = 'markdown' | 'code' | 'text' | 'image' | 'pdf' | 'office' | 'media' | 'unknown';
 
 export type ViewerClassification = Readonly<{ kind: ViewerKind; language?: string; mime?: string }>;
 
@@ -19,6 +19,10 @@ const IMAGE_MIME: Readonly<Record<string, string>> = {
   '.gif': 'image/gif',
   '.webp': 'image/webp',
   '.bmp': 'image/bmp',
+};
+export const MEDIA_MIME: Readonly<Record<string, 'video/mp4' | 'video/webm' | 'video/ogg' | 'audio/mpeg' | 'audio/wav' | 'audio/ogg' | 'audio/flac' | 'audio/mp4'>> = {
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.ogv': 'video/ogg',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.flac': 'audio/flac', '.m4a': 'audio/mp4',
 };
 /** Highlight language per extension. SVG and HTML are shown as source, never rendered, so no script can run. */
 const CODE_LANGUAGE: Readonly<Record<string, string>> = {
@@ -70,7 +74,8 @@ const CODE_LANGUAGE: Readonly<Record<string, string>> = {
  */
 const EXTERNAL_OPEN = new Set([
   ...MARKDOWN,
-  ...Object.keys(IMAGE_MIME),
+    ...Object.keys(IMAGE_MIME),
+  ...Object.keys(MEDIA_MIME),
     '.pdf',
   // Office documents are data, not executables; they can be handed to an OS-registered app.
   '.docx', '.doc', '.xlsx', '.xls', '.pptx', '.ppt', '.odt', '.ods', '.odp',
@@ -93,7 +98,10 @@ export const extensionOf = (name: string): string => {
 
 export const classifyExtension = (extension: string): ViewerClassification => {
   if (MARKDOWN.has(extension)) return { kind: 'markdown' };
-  if (extension === '.pdf') return { kind: 'pdf', mime: 'application/pdf' };
+    if (extension === '.pdf') return { kind: 'pdf', mime: 'application/pdf' };
+  if (['.docx', '.xlsx', '.pptx'].includes(extension)) return { kind: 'office' };
+  const media = MEDIA_MIME[extension];
+  if (media) return { kind: 'media', mime: media };
   const image = IMAGE_MIME[extension];
   if (image) return { kind: 'image', mime: image };
   const language = CODE_LANGUAGE[extension];

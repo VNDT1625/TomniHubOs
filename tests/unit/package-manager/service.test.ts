@@ -2967,13 +2967,13 @@ describe('package manager service', () => {
 
   it('installs, opens, and fully removes every signed first-party application bundle', async () => {
     const rootDir = await tempRoot();
-    const packageIds = ['com.tomni.design-studio', 'com.tomni.document-studio', 'com.tomni.studio'] as const;
+    const packageIds = ['com.tomni.browser', 'com.tomni.ide', 'com.tomni.automation-studio', 'com.tomni.design-studio', 'com.tomni.document-studio'] as const;
 
     const artifacts = new Map<string, Buffer>();
     for (const packageId of packageIds) {
       artifacts.set(
-        `/${packageId}-1.0.0.tomni-package.json`,
-        await readFile(path.resolve('store-artifacts', `${packageId}-1.0.0.tomni-package.json`))
+        `/${packageId}-1.0.1.tomny`,
+        await readFile(path.resolve('store-artifacts', `${packageId}-1.0.1.tomny`))
       );
     }
     const server = createServer((request, response) => {
@@ -2996,7 +2996,7 @@ describe('package manager service', () => {
       packageIds.includes(entry.manifest.id as (typeof packageIds)[number])
     ).map((entry) => ({
       ...entry,
-      artifactUrl: `http://127.0.0.1:${address.port}/${entry.manifest.id}-1.0.0.tomni-package.json`,
+      artifactUrl: `http://127.0.0.1:${address.port}/${entry.manifest.id}-1.0.1.tomny`,
     }));
     const service = createPackageManagerService({
       rootDir,

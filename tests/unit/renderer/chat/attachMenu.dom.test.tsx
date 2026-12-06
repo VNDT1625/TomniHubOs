@@ -69,7 +69,7 @@ afterEach(() => {
 });
 
 describe('chat "+" menu', () => {
-  it('lists the items in order: files, slash commands, plugin, connectors, with no folder row', async () => {
+  it('lists files, slash commands and capabilities when no character picker is provided', async () => {
     renderWithArco(<FileAttachButton openFileSelector={vi.fn()} loadedMcpStatuses={[]} />);
     fireEvent.click(screen.getByTestId('tomnyagentic-attach-folder-btn'));
     const menu = await screen.findByTestId('attach-menu');
@@ -78,9 +78,9 @@ describe('chat "+" menu', () => {
     );
     expect(order).toEqual([
       'attach-add-files',
-      'attach-slash-commands',
-      'attach-category-plugins',
+            'attach-slash-commands',
       'attach-category-connectors',
+            'attach-category-capabilities',
     ]);
     expect(screen.queryByTestId('attach-add-folder')).toBeNull();
   });
@@ -96,7 +96,7 @@ describe('chat "+" menu', () => {
       />
     );
     fireEvent.click(screen.getByTestId('tomnyagentic-attach-folder-btn'));
-    fireEvent.click(await screen.findByTestId('attach-category-connectors'));
+            fireEvent.click(await screen.findByTestId('attach-category-connectors'));
     expect(await screen.findByTestId('attach-connector-c-standalone')).toBeInTheDocument();
     expect(screen.getByTestId('attach-connector-c-broken')).toBeInTheDocument();
     expect(screen.getByTestId('attach-connectors-manage')).toBeInTheDocument();
@@ -172,7 +172,7 @@ describe('shared send-box "+" menu (FileAttachButton with the home props)', () =
       />
     );
 
-  it('shows Character, Plugin and Connectors groups only, with no skill, hook or folder rows', async () => {
+  it('shows files, slash commands, direct connector discovery, capabilities and character', async () => {
     renderHome({ assistantPicker: makePicker() });
     fireEvent.click(screen.getByTestId('home-trigger'));
     const menu = await screen.findByTestId('attach-menu');
@@ -181,10 +181,10 @@ describe('shared send-box "+" menu (FileAttachButton with the home props)', () =
     );
     expect(order).toEqual([
       'attach-add-files',
-      'attach-slash-commands',
-      'attach-category-characters',
-      'attach-category-plugins',
+            'attach-slash-commands',
       'attach-category-connectors',
+            'attach-category-capabilities',
+      'attach-category-characters',
     ]);
     expect(screen.queryByTestId('attach-add-folder')).toBeNull();
     expect(screen.queryByTestId('attach-category-hooks')).toBeNull();
@@ -196,7 +196,7 @@ describe('shared send-box "+" menu (FileAttachButton with the home props)', () =
     fireEvent.click(screen.getByTestId('home-trigger'));
     await screen.findByTestId('attach-menu');
     expect(screen.queryByTestId('attach-category-characters')).toBeNull();
-    expect(screen.getByTestId('attach-category-plugins')).toBeInTheDocument();
+        expect(screen.getByTestId('attach-category-capabilities')).toBeInTheDocument();
   });
 
   it('selects a character through the picker callback', async () => {
@@ -208,12 +208,32 @@ describe('shared send-box "+" menu (FileAttachButton with the home props)', () =
     expect(picker.onSelectAssistant).toHaveBeenCalledWith('a1');
   });
 
+    it('separates verified Gmail from internal MCP and hides unverified account drafts',async()=>{
+    const servers=[
+      {id:'sys',name:'tomny-system',builtin:true,enabled:true,transport:{type:'stdio',command:'x'}},
+      {id:'gmail',name:'connector-gmail',enabled:true,last_test_status:'connected',transport:{type:'http',url:'https://gmailmcp.googleapis.com/mcp/v1'}},
+      {id:'drive',name:'connector-google-drive',enabled:false,last_test_status:'failed',transport:{type:'http',url:'https://drivemcp.googleapis.com/mcp/v1'}}
+    ] as unknown as IMcpServer[];
+    renderHome({mcpServers:servers,selectedMcpServerIds:['gmail']});
+    fireEvent.click(screen.getByTestId('home-trigger'));
+    fireEvent.click(await screen.findByTestId('attach-category-connectors'));
+    expect(await screen.findByTestId('attach-connector-gmail')).toHaveTextContent('Gmail');
+    expect(screen.getByTestId('attach-connector-gmail')).toHaveTextContent('Selected for chat');
+    expect(screen.queryByTestId('attach-connector-sys')).toBeNull();
+    expect(screen.queryByTestId('attach-connector-drive')).toBeNull();
+    expect(screen.getAllByTestId('attach-connectors-add')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('attach-category-capabilities'));
+    fireEvent.click(screen.getByTestId('attach-category-mcp'));
+    expect(await screen.findByTestId('attach-connector-sys')).toBeInTheDocument();
+    expect(screen.queryByTestId('attach-connector-gmail')).toBeNull();
+    expect(screen.queryByTestId('attach-connectors-add')).toBeNull();
+  });
   it('switches a connector that belongs to no plugin for this chat', async () => {
     const onToggleMcpServer = vi.fn();
     const servers = [{ id: 'c1', name: 'Calendar', transport: { type: 'stdio', command: 'x' } }] as unknown as IMcpServer[];
     renderHome({ mcpServers: servers, onToggleMcpServer });
     fireEvent.click(screen.getByTestId('home-trigger'));
-    fireEvent.click(await screen.findByTestId('attach-category-connectors'));
+            fireEvent.click(await screen.findByTestId('attach-category-connectors'));
     fireEvent.click(await screen.findByTestId('attach-connector-c1'));
     expect(onToggleMcpServer).toHaveBeenCalledWith('c1');
   });

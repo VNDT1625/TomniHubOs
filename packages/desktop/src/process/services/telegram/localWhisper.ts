@@ -10,8 +10,11 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { optionalAiInstalled, optionalAiPaths } from '../../system/optionalAiPaths';
 import readline from 'node:readline';
 import { VoiceSetupError, type VoiceAudio, type VoiceTranscriber } from './voice';
+import type { IResourceCoordinator } from '@process/resource/resourceCoordinator';
+import { checkVolumeCapacity, type FreeSpaceReader } from '@process/resource/diskCapacity';
 
 /**
  * Speech-to-text on this computer with Whisper in INT8 (faster-whisper, CPU), run as a sidecar process that is
@@ -41,7 +44,10 @@ export type LocalWhisperOptions = Readonly<{
   /** The sidecar is stopped after this long without a request. */
   idleShutdownMs?: number;
   /** Where the audio is written for the sidecar to read; defaults to the system temporary folder. */
-  tempRoot?: string;
+    tempRoot?: string;
+  coordinator?: Pick<IResourceCoordinator, 'requestLease' | 'releaseLease'>;
+    estimatedMemoryMB?: number;
+  readFreeSpace?: FreeSpaceReader;
 }>;
 
 type Pending = { resolve: (text: string) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
@@ -65,7 +71,9 @@ export const localWhisperModelDirs = (size: LocalWhisperSize, userDataDir?: stri
 };
 
 export const findLocalWhisperModel = (size: LocalWhisperSize, userDataDir?: string): string | undefined =>
-  localWhisperModelDirs(size, userDataDir).find((dir) => existsSync(path.join(dir, 'model.bin')));
+    size === 'base' && userDataDir && optionalAiInstalled(userDataDir, 'stt')
+    ? optionalAiPaths(userDataDir, 'stt').checkpoint
+    : localWhisperModelDirs(size, userDataDir).find((dir) => existsSync(path.join(dir, 'model.bin')));
 
 const extensionFor = (audio: VoiceAudio): string => {
   const match = /\.([a-z0-9]{2,5})$/iu.exec(audio.filename);
@@ -91,7 +99,12 @@ export class LocalWhisperSidecar {
   private ready: Promise<void> | null = null;
   private readonly pending = new Map<string, Pending>();
   private idleTimer: NodeJS.Timeout | null = null;
-  private queue: Promise<unknown> = Promise.resolve();
+    private queue: Promise<unknown> = Promise.resolve();
+    private outstanding = 0;
+    private cancelStartup?: (error: Error) => void;
+    private generation = 0;
+  private stopController = new AbortController();
+  private static readonly MAX_OUTSTANDING = 8;
 
   public constructor(private readonly options: LocalWhisperOptions) {}
 
@@ -113,16 +126,19 @@ export class LocalWhisperSidecar {
         if (settled) return;
         settled = true;
         clearTimeout(startupTimer);
+                if (this.child === child) this.cancelStartup = undefined;
         if (error) {
-          this.stop();
+          if (this.child === child) this.stopProcess(error);
           reject(error);
         } else {
           resolve();
         }
       };
-      const startupTimer = setTimeout(() => settle(new Error('WHISPER_STARTUP_TIMEOUT')), this.startupTimeoutMs);
+            const startupTimer = setTimeout(() => settle(new Error('WHISPER_STARTUP_TIMEOUT')), this.startupTimeoutMs);
+      this.cancelStartup = settle;
 
       readline.createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', (line) => {
+                if (this.child !== child) return;
         const trimmed = line.trim();
         if (!trimmed) return;
         let message: Record<string, unknown>;
@@ -153,18 +169,20 @@ export class LocalWhisperSidecar {
         else request.reject(new Error(`WHISPER_${String(message.code ?? 'FAILED')}`));
       });
       child.stderr.on('data', () => undefined);
-      child.on('error', (error) => {
+            child.on('error', (error) => {
+        if (this.child !== child) return;
         const missingPython = (error as NodeJS.ErrnoException).code === 'ENOENT';
         settle(
           missingPython ? new VoiceSetupError('PYTHON_MISSING', 'Chưa tìm thấy Python để chạy Whisper cục bộ.') : error
         );
+        if (this.child === child) this.stopProcess(error);
       });
-      child.on('exit', (code) => {
+            child.on('exit', (code) => {
+        if (this.child !== child) return;
         // A process that ends before it was ready is a failed start; one that ends later fails what it was doing.
-        settle(new Error(`WHISPER_EXITED_${code ?? 'SIGNAL'}`));
-        this.failAll(new Error(`WHISPER_EXITED_${code ?? 'SIGNAL'}`));
-        this.child = null;
-        this.ready = null;
+                const error = new Error(`WHISPER_EXITED_${code ?? 'SIGNAL'}`);
+        settle(error);
+        if (this.child === child) this.stopProcess(error);
       });
     });
     this.ready = ready;
@@ -182,12 +200,24 @@ export class LocalWhisperSidecar {
     }
   }
 
-  public stop(): void {
+    public stop(): void {
+        this.generation += 1;
+    const previous = this.stopController;
+    this.stopController = new AbortController();
+    previous.abort();
+    this.stopProcess();
+  }
+
+  private stopProcess(error = new Error('WHISPER_STOPPED')): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
     const child = this.child;
-    this.child = null;
+        this.child = null;
     this.ready = null;
+    const cancelStartup = this.cancelStartup;
+    this.cancelStartup = undefined;
+        cancelStartup?.(error);
+    this.failAll(error);
     try {
       child?.kill();
     } catch {
@@ -198,21 +228,36 @@ export class LocalWhisperSidecar {
   private armIdleTimer(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     const delay = this.options.idleShutdownMs ?? 300_000;
-    this.idleTimer = setTimeout(() => this.stop(), delay);
+    this.idleTimer = setTimeout(() => this.stopProcess(), delay);
     this.idleTimer.unref?.();
   }
 
   /** One request at a time: the model is not shared between threads, and a queue keeps memory flat. */
   public transcribe(audio: VoiceAudio, signal?: AbortSignal, hints?: { prompt?: string }): Promise<string> {
-    const run = async (): Promise<string> => {
+        if (signal?.aborted) return Promise.reject(new Error('WHISPER_ABORTED'));
+    if (this.outstanding >= LocalWhisperSidecar.MAX_OUTSTANDING) return Promise.reject(new Error('WHISPER_QUEUE_FULL'));
+        this.outstanding += 1;
+        const generation = this.generation;
+    const admissionSignal = signal ? AbortSignal.any([signal, this.stopController.signal]) : this.stopController.signal;
+    const assertCurrent = () => {
       if (signal?.aborted) throw new Error('WHISPER_ABORTED');
+      if (generation !== this.generation) throw new Error('WHISPER_STOPPED');
+    };
+    const run = async (): Promise<string> => {
+      assertCurrent();
       if (this.idleTimer) clearTimeout(this.idleTimer);
-      const folder = await mkdtemp(path.join(this.options.tempRoot ?? tmpdir(), 'tomny-voice-'));
+            const tempRoot = this.options.tempRoot ?? tmpdir();
+      const capacity = await checkVolumeCapacity(tempRoot, audio.bytes.byteLength, this.options.readFreeSpace);
+      if (capacity === 'unknown') console.warn('[Whisper] Disk capacity could not be verified.');
+      assertCurrent();
+      const folder = await mkdtemp(path.join(tempRoot, 'tomny-voice-'));
       try {
         const file = path.join(folder, `voice.${extensionFor(audio)}`);
         await writeFile(file, audio.bytes);
         // A sidecar that is still starting keeps starting; the idle timer stops it if nothing else needs it.
+                assertCurrent();
         await untilAborted(this.start(), signal);
+        assertCurrent();
         const child = this.child;
         if (!child?.stdin.writable) throw new Error('WHISPER_NOT_RUNNING');
         const id = randomUUID();
@@ -224,13 +269,13 @@ export class LocalWhisperSidecar {
           const timer = setTimeout(() => {
             this.pending.delete(id);
             // A request that overran may leave the model busy; a fresh process is the safe way out.
-            this.stop();
+                        this.stopProcess();
             reject(new Error('WHISPER_REQUEST_TIMEOUT'));
           }, this.options.requestTimeoutMs ?? 60_000);
           const onAbort = (): void => {
             this.pending.delete(id);
             clearTimeout(timer);
-            this.stop();
+                        this.stopProcess();
             reject(new Error('WHISPER_ABORTED'));
           };
           signal?.addEventListener('abort', onAbort, { once: true });
@@ -250,11 +295,24 @@ export class LocalWhisperSidecar {
           );
         });
       } finally {
+                if (signal?.aborted && generation === this.generation) this.stopProcess();
         await rm(folder, { recursive: true, force: true }).catch((): undefined => undefined);
-        this.armIdleTimer();
+        if (generation === this.generation && this.child) this.armIdleTimer();
       }
     };
-    const result = this.queue.then(run, run);
+        const governedRun = async (): Promise<string> => {
+      assertCurrent();
+      const lease = await this.options.coordinator?.requestLease(
+        { kind: 'transcription', estCostMB: this.options.estimatedMemoryMB ?? 768, deadlineAt: Date.now() + 120_000, owner: { processKind: 'main', serviceId: 'telegram.local-whisper' } },
+                { signal: admissionSignal }
+      );
+      try {
+        return await run();
+      } finally {
+        if (lease) this.options.coordinator?.releaseLease(lease.id);
+      }
+    };
+    const result = this.queue.then(governedRun, governedRun).finally(() => { this.outstanding -= 1; });
     this.queue = result.catch((): undefined => undefined);
     return result;
   }

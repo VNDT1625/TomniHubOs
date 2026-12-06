@@ -24,7 +24,9 @@ import {
 import type { ExperimentalCoreModel, ExperimentalPermissionMode } from '../experimentalCoreProtocol';
 
 type JsonRecord = Record<string, unknown>;
-type PendingRequest = { resolve: (value: unknown) => void; reject: (error: Error) => void };
+type PendingRequest = { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
+const MAX_PENDING_REQUESTS = 64;
+const RPC_TIMEOUT_MS = 60_000;
 type ActiveTurn = {
   threadId: string;
   turnId?: string;
@@ -118,13 +120,111 @@ export class CodexAppServerAdapter implements CoreAdapter {
   private initialized?: Promise<void>;
   private nextId = 1;
   private readonly pending = new Map<number, PendingRequest>();
-  private activeTurn?: ActiveTurn;
+    private activeTurn?: ActiveTurn;
+  private nativeLogin?: { id: string; timer: ReturnType<typeof setTimeout> };
+  private nativeLoginStarting = false;
     private stderrTail = '';
     private readonly skillsByWorkspace = new Map<string, Map<string, string>>();
   private readonly skillListeners = new Map<string, Map<string, (catalog: CliCommandDiscovery) => void>>();
-  private readonly threadsBySession = new Map<string, string>();
+    private readonly threadsBySession = new Map<string, string>();
+    private operations = 0;
+    private runningTurn = false;
 
-  public async listModels(target: DetectedCoreTarget): Promise<ExperimentalCoreModel[]> {
+  public constructor(private readonly rpcTimeoutMs = RPC_TIMEOUT_MS, private readonly now = Date.now) {}
+  private lastUsedAt = Date.now();
+
+  private async withOperation<T>(work: () => Promise<T>): Promise<T> {
+    this.operations += 1;
+    try {
+      return await work();
+    } finally {
+      this.operations -= 1;
+            this.lastUsedAt = this.now();
+    }
+  }
+
+  public reclaimIdleResources(pressure: 'constrained' | 'critical'): void {
+    if (!this.child || this.operations || this.pending.size || this.activeTurn || this.nativeLogin || this.nativeLoginStarting ||
+        this.threadsBySession.size || this.skillListeners.size ||
+        this.now() - this.lastUsedAt < (pressure === 'critical' ? 15_000 : 60_000)) return;
+    this.resetProcess();
+  }
+
+    public async listModels(target: DetectedCoreTarget): Promise<ExperimentalCoreModel[]> {
+    return this.withOperation(() => this.discoverModels(target));
+  }
+
+    public async nativeAccount(target: DetectedCoreTarget, action: 'read' | 'connect' | 'cancel', openBrowser: (url: string) => Promise<void>) {
+    return this.withOperation(async () => {
+      await this.ensureStarted(target);
+      if (action === 'cancel') {
+        if (this.nativeLoginStarting) throw new Error('CODEX_LOGIN_BUSY');
+        if (this.nativeLogin) {
+          const current = this.nativeLogin;
+          await this.request('account/login/cancel', { loginId: current.id });
+          if (this.nativeLogin === current) this.clearNativeLogin();
+        }
+      }
+      if (this.nativeLogin || this.nativeLoginStarting) return { status: 'pending' as const };
+      const result = await this.request('account/read', { refreshToken: false });
+      if (!isRecord(result) || !('account' in result)) throw new Error('CODEX_ACCOUNT_RESPONSE_INVALID');
+            if (this.nativeLogin || this.nativeLoginStarting) return { status: 'pending' as const };
+      if (result.account === null) {
+        if (action !== 'connect') return { status: 'signed-out' as const };
+        if (this.runningTurn || this.activeTurn || this.threadsBySession.size) throw new Error('CODEX_LOGIN_BUSY');
+        this.nativeLoginStarting = true;
+        try {
+          const login = await this.request('account/login/start', { type: 'chatgpt' });
+          if (!isRecord(login) || login.type !== 'chatgpt' || typeof login.loginId !== 'string' || !login.loginId || login.loginId.length > 128) throw new Error('CODEX_LOGIN_RESPONSE_INVALID');
+          const id = login.loginId;
+          try {
+            const url = new URL(typeof login.authUrl === 'string' ? login.authUrl : '');
+            if (url.origin !== 'https://auth.openai.com' || url.username || url.password || url.hash) throw new Error('CODEX_LOGIN_URL_INVALID');
+            const timer = setTimeout(() => {
+              if (this.nativeLogin?.id !== id) return;
+              void this.request('account/login/cancel', { loginId: id }).catch(() => undefined).finally(() => {
+                if (this.nativeLogin?.id === id) this.clearNativeLogin();
+              });
+            }, 10 * 60_000);
+            timer.unref?.();
+            this.nativeLogin = { id, timer };
+            await openBrowser(url.href);
+            return { status: 'pending' as const };
+          } catch {
+            await this.request('account/login/cancel', { loginId: id }).catch(() => undefined);
+            this.clearNativeLogin();
+            throw new Error('CODEX_LOGIN_BROWSER_FAILED');
+          }
+        } finally { this.nativeLoginStarting = false; }
+      }
+      if (!isRecord(result.account) || result.account.type !== 'chatgpt') return { status: 'other-account' as const };
+      const account = result.account;
+      const identity = typeof account.email === 'string' && account.email.length <= 512 && !/[\x00-\x1f\x7f]/u.test(account.email) ? account.email : undefined;
+      const plan = typeof account.planType === 'string' && /^[a-zA-Z0-9_-]{1,64}$/u.test(account.planType) ? account.planType : undefined;
+            const models = await this.discoverModels(target).catch(() => []);
+      // Use only the normalized, documented rate-limit fields; do not expose raw RPC payloads.
+      const usage = await this.request('account/rateLimits/read', {}).catch(() => null);
+      const limits = isRecord(usage) && isRecord(usage.rateLimits) ? usage.rateLimits : null;
+      const windows = ['primary', 'secondary'].flatMap((key) => {
+        const window = limits?.[key];
+        if (!isRecord(window) || typeof window.usedPercent !== 'number' || !Number.isFinite(window.usedPercent) || window.usedPercent < 0 || window.usedPercent > 100) return [];
+        return [{ kind: key, usedPercent: window.usedPercent, ...(typeof window.windowDurationMins === 'number' && Number.isSafeInteger(window.windowDurationMins) && window.windowDurationMins > 0 ? { minutes: window.windowDurationMins } : {}) }];
+      });
+      // Ensure an account change during the catalog/usage reads does not publish stale information.
+      const latest = await this.request('account/read', { refreshToken: false });
+      if (!isRecord(latest) || !isRecord(latest.account) || latest.account.type !== 'chatgpt' ||
+          latest.userId !== result.userId || latest.account.email !== account.email || latest.account.planType !== account.planType ||
+          latest.account.workspaceName !== account.workspaceName) throw new Error('CODEX_ACCOUNT_CHANGED');
+      return { status: 'connected' as const, identity, plan, models: models.map(({key,label}) => ({key,label})), windows };
+    });
+  }
+
+  private clearNativeLogin(): void {
+    if (this.nativeLogin) clearTimeout(this.nativeLogin.timer);
+    this.nativeLogin = undefined;
+  }
+
+  private async discoverModels(target: DetectedCoreTarget): Promise<ExperimentalCoreModel[]> {
     await this.ensureStarted(target);
     const response = await this.request('model/list', { includeHidden: false, limit: 100 });
     if (!isRecord(response) || !Array.isArray(response.data)) return [];
@@ -158,6 +258,13 @@ export class CodexAppServerAdapter implements CoreAdapter {
    * Give them explicit /skill:<name> aliases rather than inventing unsupported built-in slash commands. */
     public async listCommands(
     target: DetectedCoreTarget, workspace: string, logicalSessionId = '',
+        onUpdate?: (catalog: CliCommandDiscovery) => void
+  ): Promise<CliCommandDiscovery> {
+    return this.withOperation(() => this.discoverCommands(target, workspace, logicalSessionId, onUpdate));
+  }
+
+  private async discoverCommands(
+    target: DetectedCoreTarget, workspace: string, logicalSessionId: string,
     onUpdate?: (catalog: CliCommandDiscovery) => void
   ): Promise<CliCommandDiscovery> {
         const cwd = requireWorkspace(workspace);
@@ -206,7 +313,13 @@ export class CodexAppServerAdapter implements CoreAdapter {
   }
 
   public async run(input: CoreRunInput): Promise<void> {
-    await runCodexWithRetry(input, () => this.runAttempt(input));
+        if (this.runningTurn) throw new Error('Codex app-server is already processing a turn.');
+    this.runningTurn = true;
+    try {
+      await this.withOperation(() => runCodexWithRetry(input, () => this.runAttempt(input)));
+    } finally {
+      this.runningTurn = false;
+    }
   }
 
   private async runAttempt(input: CoreRunInput): Promise<void> {
@@ -282,15 +395,23 @@ export class CodexAppServerAdapter implements CoreAdapter {
                 turn.turnId = response.turn.id;
               }
             })
-            .catch((error) => this.finishTurn(error instanceof Error ? error : new Error(String(error))));
+                        .catch((error) => {
+              if (this.activeTurn === turn) this.finishTurn(error instanceof Error ? error : new Error(String(error)));
+            });
         })
     );
   }
 
-  public async dispose(): Promise<void> {
-    this.failAll(new Error('Codex app-server was disposed.'));
-    this.child?.kill();
+    public async dispose(): Promise<void> {
+    this.resetProcess();
+  }
+
+  private resetProcess(): void {
+        const child = this.child;
+    this.clearNativeLogin();
     this.child = undefined;
+    this.failAll(new Error('Codex app-server was disposed.'));
+    child?.kill();
         this.initialized = undefined;
     this.threadsBySession.clear();
         this.skillsByWorkspace.clear();
@@ -298,45 +419,65 @@ export class CodexAppServerAdapter implements CoreAdapter {
   }
 
   private async ensureStarted(target: DetectedCoreTarget): Promise<void> {
-    if (this.child && !this.child.killed && this.target?.command === target.command) {
+        if (this.child && !this.child.killed && this.target?.command === target.command && this.target?.id === target.id && JSON.stringify(this.target.args) === JSON.stringify(target.args)) {
       await this.initialized;
       return;
     }
-    await this.dispose();
+        if (this.child && (this.activeTurn || this.pending.size || this.nativeLogin || this.nativeLoginStarting || this.runningTurn && this.operations > 1)) {
+      throw new Error('Cannot replace a busy Codex app-server.');
+    }
+    this.resetProcess();
+    this.stderrTail = '';
     this.target = target;
     const child = spawnTarget(target);
     this.child = child;
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => {
-      this.stderrTail = `${this.stderrTail}${chunk}`.slice(-4000);
+            if (this.child === child) this.stderrTail = `${this.stderrTail}${chunk}`.slice(-4000);
     });
-    createInterface({ input: child.stdout }).on('line', (line) => this.onLine(line));
-    child.once('error', (error) => this.failAll(error));
+        createInterface({ input: child.stdout }).on('line', (line) => { if (this.child === child) this.onLine(line); });
+    child.once('error', (error) => {
+      if (this.child !== child) return;
+      this.failAll(error);
+      this.resetProcess();
+    });
     child.once('exit', (code) => {
       if (this.child !== child) return;
       const suffix = this.stderrTail.trim() ? `\n${this.stderrTail.trim()}` : '';
       this.failAll(new Error(`${formatSpawnLabel(target)} exited with code ${String(code)}.${suffix}`));
-      this.child = undefined;
-      this.initialized = undefined;
+            this.resetProcess();
     });
     this.initialized = (async () => {
       await this.request('initialize', {
         clientInfo: { name: 'tomny-direct-core', title: 'Tomny Direct Core', version: '0.1.0' },
         capabilities: null,
       });
+            if (this.child !== child) throw new Error('Codex startup was invalidated.');
       this.notify('initialized');
     })();
-    await this.initialized;
+    try {
+      await this.initialized;
+    } catch (error) {
+      if (this.child === child) this.resetProcess();
+      throw error;
+    }
   }
 
   private request(method: string, params?: JsonRecord): Promise<unknown> {
     const child = this.child;
     if (!child || child.killed) return Promise.reject(new Error('Codex app-server is not running.'));
+        if (this.pending.size >= MAX_PENDING_REQUESTS) return Promise.reject(new Error('Codex RPC queue is full.'));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error('Codex RPC deadline exceeded.'));
+            }, this.rpcTimeoutMs);
+      timer.unref?.();
+      this.pending.set(id, { resolve, reject, timer });
       child.stdin.write(`${JSON.stringify({ id, method, params })}\n`, (error) => {
         if (!error) return;
+                clearTimeout(timer);
         this.pending.delete(id);
         reject(error);
       });
@@ -359,7 +500,8 @@ export class CodexAppServerAdapter implements CoreAdapter {
     if (typeof message.id === 'number') {
       const pending = this.pending.get(message.id);
       if (!pending) return;
-      this.pending.delete(message.id);
+            this.pending.delete(message.id);
+      clearTimeout(pending.timer);
       if (isRecord(message.error)) {
         pending.reject(
           new Error(typeof message.error.message === 'string' ? message.error.message : JSON.stringify(message.error))
@@ -371,6 +513,10 @@ export class CodexAppServerAdapter implements CoreAdapter {
     }
         const method = typeof message.method === 'string' ? message.method : '';
     const params = isRecord(message.params) ? message.params : {};
+        if (method === 'account/login/completed' && this.nativeLogin?.id === params.loginId) {
+      this.clearNativeLogin();
+      return;
+    }
     if (method === 'skills/changed' && this.target) {
       const target = this.target;
       for (const [cwd, subscribers] of this.skillListeners) {
@@ -382,8 +528,12 @@ export class CodexAppServerAdapter implements CoreAdapter {
       }
       return;
     }
-    const turn = this.activeTurn;
+        const turn = this.activeTurn;
     if (!turn) return;
+    // A delayed notification from an interrupted thread must not mutate a new turn.
+    if (typeof params.threadId === 'string' && params.threadId !== turn.threadId) return;
+    const incomingTurnId = typeof params.turnId === 'string' ? params.turnId : isRecord(params.turn) ? stringProp(params.turn, 'id') : '';
+    if (turn.turnId && incomingTurnId && incomingTurnId !== turn.turnId) return;
     if (method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
       turn.emit({ type: 'delta', text: params.delta, mode: 'append' });
       return;
@@ -446,7 +596,10 @@ export class CodexAppServerAdapter implements CoreAdapter {
   }
 
   private failAll(error: Error): void {
-    for (const pending of this.pending.values()) pending.reject(error);
+        for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
     this.pending.clear();
     this.finishTurn(error);
   }

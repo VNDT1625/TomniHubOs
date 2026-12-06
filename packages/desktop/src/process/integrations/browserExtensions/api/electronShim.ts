@@ -72,9 +72,10 @@ export type ShimSessionPort = Readonly<{
 }>;
 
 /** What the shim reads from an `ipcMain` event. */
+type ShimFramePort = Readonly<{url:string;send?:(channel:string,...args:unknown[])=>void;detached?:boolean}>;
 export type ShimFrameEvent = Readonly<{
   sender: Readonly<{ session: unknown }>;
-  senderFrame: Readonly<{ url: string }> | null;
+  senderFrame: ShimFramePort | null;
 }>;
 
 export type ShimIpcMainPort = Readonly<{
@@ -131,7 +132,12 @@ export const installElectronShim = async (deps: ElectronShimDeps): Promise<Elect
   if (absent) throw new Error(`The extension preload bundle is missing: ${absent.file}`);
 
   const { shim, session } = deps;
-  const attached = new Map<number, { extensionId: string; worker: ShimWorkerPort }>();
+    const attached = new Map<number, { extensionId: string; worker: ShimWorkerPort }>();
+  const frames = new Map<ShimFramePort, string>();
+  const frameStillOwned = (frame:ShimFramePort,id:string):boolean => {
+    try {return !frame.detached && extensionIdFromPageUrl(frame.url)===id && shim.grants.has(id);}
+    catch {return false;}
+  };
 
   const frameExtensionId = (event: ShimFrameEvent): string | undefined => {
     if (event.sender?.session !== session || event.senderFrame === null) return undefined;
@@ -148,7 +154,17 @@ export const installElectronShim = async (deps: ElectronShimDeps): Promise<Elect
   const onHello = (event: ShimFrameEvent & { returnValue: unknown }): void => {
     let known = false;
     try {
-      known = frameExtensionId(event) !== undefined;
+            const id=frameExtensionId(event);
+      known=id!==undefined;
+      if (id && event.senderFrame && typeof event.senderFrame.send==='function') {
+        for (const [frame,owner] of frames) if(!frameStillOwned(frame,owner))frames.delete(frame);
+        frames.delete(event.senderFrame);
+        if(frames.size>=512) {
+          const oldest=frames.keys().next().value;
+          if(oldest)frames.delete(oldest);
+        }
+        frames.set(event.senderFrame,id);
+      }
     } catch {
       known = false;
     }
@@ -181,7 +197,13 @@ export const installElectronShim = async (deps: ElectronShimDeps): Promise<Elect
   session.serviceWorkers.on('running-status-changed', onWorkerStatus);
 
   const unsubscribeEvents = shim.events.subscribe((event) => {
-    if (!SHIM_EVENT_NAMES.includes(event.name)) return;
+        if (!SHIM_EVENT_NAMES.includes(event.name) || !shim.grants.has(event.extensionId)) return;
+    for (const [frame,id] of frames) {
+      if(!frameStillOwned(frame,id)){frames.delete(frame);continue;}
+      if(id!==event.extensionId)continue;
+      try {frame.send?.(SHIM_EVENT_CHANNEL,{name:event.name,payload:event.payload,...(event.args===undefined?{}:{args:event.args})});}
+      catch {frames.delete(frame);}
+    }
     for (const entry of attached.values()) {
       if (entry.extensionId !== event.extensionId || entry.worker.isDestroyed?.() === true) continue;
       try {
@@ -207,7 +229,8 @@ export const installElectronShim = async (deps: ElectronShimDeps): Promise<Elect
       session.serviceWorkers.off?.('running-status-changed', onWorkerStatus);
       deps.ipcMain.removeHandler(SHIM_CALL_CHANNEL);
       deps.ipcMain.removeListener(SHIM_HELLO_CHANNEL, onHello);
-      attached.clear();
+            attached.clear();
+      frames.clear();
     },
   };
 };
@@ -233,7 +256,7 @@ export const findPreloadDirectory = async (
  * extensions then run with Electron's own APIs only and no extra privilege.
  */
 export const installDefaultElectronShim = async (
-  options: Pick<ExtensionShimDeps, 'optionalGrants' | 'audit' | 'log' | 'ports'> = {}
+  options: Pick<ExtensionShimDeps, 'optionalGrants' | 'audit' | 'log' | 'ports' | 'invokeActionShortcut'> = {}
 ): Promise<ExtensionShim | undefined> => {
   const log =
     options.log ?? ((message: string, error?: unknown) => console.error(`[BrowserExtensions] ${message}`, error));
@@ -250,14 +273,14 @@ export const installDefaultElectronShim = async (
       ...options,
       prompt: createDialogPermissionPrompt((box) => dialog.showMessageBox({ ...box, buttons: [...box.buttons] })),
     });
-    await installElectronShim({
+        const handle=await installElectronShim({
       shim,
       session: getBrowserProfileSession(),
       ipcMain,
       preloadDirectory,
       log,
     });
-    return shim;
+        return {...shim,dispose:()=>{handle.dispose();shim.dispose();}};
   } catch (error) {
     log('The Chrome API shim could not be installed; extensions run without it.', error);
     return undefined;

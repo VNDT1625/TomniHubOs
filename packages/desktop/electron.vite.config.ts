@@ -7,7 +7,9 @@ import { sentryVitePlugin } from '@sentry/vite-plugin';
 import UnoCSS from 'unocss/vite';
 import unoConfig from '../../uno.config.ts';
 import { viteStaticCopy } from 'vite-plugin-static-copy';
-import type { Plugin, ViteDevServer } from 'vite';
+import { loadEnv, type Plugin, type ViteDevServer } from 'vite';
+import { resolvePublicSupabaseBuildConfig } from './src/common/config/publicSupabaseBuildConfig';
+import { resolveCloudUpdateOrigin } from './src/common/config/cloudUpdateBuildConfig';
 import {
   DEFAULT_PACKAGE_CATALOG_URL,
   excludeDefaultSurfaceCatalogEntries,
@@ -71,41 +73,7 @@ function extensionShimPreloadPlugin(): Plugin {
   };
 }
 
-/** Serve only the reviewed Blender dev artifact when Electron is not using the WebUI proxy.
- * Enabling the full web Package API here would expose mutation endpoints in a desktop-only dev session.
- * The Store installer still verifies the archive's signed manifest and payload bytes in Electron Main.
- */
-function devBlenderArtifactPlugin(): Plugin {
-  const filename = 'com.tomni.connector.blender-0.1.0.dev.tomny';
-  const route = `/api/packages/artifacts/${filename}`;
-  return {
-    name: 'vite-plugin-tomny-blender-dev-artifact',
-    configureServer(server: ViteDevServer) {
-      server.middlewares.use((request, response, next) => {
-        if (request.url?.split('?')[0] !== route) return next();
-        const host = request.headers.host?.split(':')[0]?.toLowerCase();
-        if (request.method !== 'GET' || (host !== 'localhost' && host !== '127.0.0.1')) {
-          response.writeHead(403);
-          response.end();
-          return;
-        }
-        try {
-          const archive = readFileSync(resolve('store-artifacts', filename));
-          response.writeHead(200, {
-            'content-type': 'application/octet-stream',
-            'content-length': String(archive.byteLength),
-            'cache-control': 'no-store',
-            'x-content-type-options': 'nosniff',
-          });
-          response.end(archive);
-        } catch {
-          response.writeHead(404);
-          response.end();
-        }
-      });
-    },
-  };
-}
+
 
 const packageApiModule = './src/process/extensions/package-manager/packageHttpApi';
 const packageManagerServiceModule = './src/process/extensions/package-manager/PackageManagerService';
@@ -119,15 +87,11 @@ function devPackageApiPlugin(): Plugin {
       const filename = new URL(entry.artifactUrl).pathname.split('/').at(-1);
       return filename ? [[filename, resolve('store-artifacts', filename)] as const] : ([] as const);
     }),
-    ...(useLocalDevelopmentStoreArtifacts
+        ...(useLocalDevelopmentStoreArtifacts
       ? [
           [
             'com.tomni.pet-1.0.0.dev.tomni-package.json',
                                     resolve('store-artifacts', 'com.tomni.pet-1.0.0.dev.tomni-package.json'),
-          ] as const,
-          [
-            'com.tomni.connector.blender-0.1.0.dev.tomny',
-            resolve('store-artifacts', 'com.tomni.connector.blender-0.1.0.dev.tomny'),
           ] as const,
         ]
       : ([] as const)),
@@ -448,7 +412,8 @@ function mainGraphEvidencePlugin(): Plugin {
 }
 
 export default defineConfig(({ mode }) => {
-  const isDevelopment = mode === 'development';
+    const isDevelopment = mode === 'development';
+  const publicSupabase = resolvePublicSupabaseBuildConfig(loadEnv(mode, resolve(__dirname, '../..'), ['VITE_', 'NEXT_PUBLIC_']));
   const enableSentrySourceMaps = !isDevelopment && !!process.env.SENTRY_AUTH_TOKEN;
   const webDevProxy = process.env.TOMNI_WEB_DEV_PROXY?.trim();
 
@@ -508,7 +473,7 @@ export default defineConfig(({ mode }) => {
         ...(enableSentrySourceMaps ? [sentryVitePlugin(sentryPluginOptions)] : []),
         ...(isDevelopment ? [buildMcpServersPlugin()] : []),
       ],
-      resolve: { alias: mainAliases, extensions: ['.ts', '.tsx', '.js', '.json'] },
+                  resolve: { alias: mainAliases, extensions: ['.ts', '.tsx', '.js', '.json'] },
       build: {
         sourcemap: enableSentrySourceMaps ? 'hidden' : isDevelopment,
         reportCompressedSize: false,
@@ -530,7 +495,10 @@ export default defineConfig(({ mode }) => {
       define: {
         'process.env.NODE_ENV': JSON.stringify(mode),
         'process.env.env': JSON.stringify(process.env.env),
-        'process.env.SENTRY_DSN': JSON.stringify(process.env.SENTRY_DSN ?? ''),
+                'process.env.SENTRY_DSN': JSON.stringify(process.env.SENTRY_DSN ?? ''),
+                __TOMNY_PUBLIC_SUPABASE__: JSON.stringify(publicSupabase),
+        __TOMNY_CLOUD_UPDATE_ORIGIN__: JSON.stringify(resolveCloudUpdateOrigin(process.env.TOMNY_CLOUD_UPDATE_ORIGIN)),
+        __TOMNY_CLOUD_SERVICE_ORIGIN__: JSON.stringify(resolveCloudUpdateOrigin(process.env.TOMNY_CLOUD_SERVICE_ORIGIN)),
       },
     },
 
@@ -614,15 +582,20 @@ export default defineConfig(({ mode }) => {
         extensions: ['.ts', '.tsx', '.js', '.jsx', '.css'],
         dedupe: ['react', 'react-dom', 'react-router-dom'],
       },
-      plugins: [
+            plugins: [
+        {
+          name: 'tomny-unified-css-check',
+          apply: 'build',
+          buildStart() {
+            execSync(`node "${resolve(__dirname, '../../scripts/ui-css.mjs')}" --check`, { stdio: 'inherit' });
+          },
+        },
         UnoCSS(unoConfig),
         iconParkPlugin(),
 
         ...(process.env.TOMNI_RENDERER_GRAPH_EVIDENCE === '1' ? [rendererGraphEvidencePlugin()] : []),
                         ...(isDevelopment && webDevProxy ? [devPackageApiPlugin()] : []),
-        ...(isDevelopment && !webDevProxy && process.env.TOMNI_STORE_LOCAL_ARTIFACTS === '1'
-          ? [devBlenderArtifactPlugin()]
-          : []),
+        
         ...(enableSentrySourceMaps ? [sentryVitePlugin(sentryPluginOptions)] : []),
       ],
       build: {

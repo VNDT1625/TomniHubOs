@@ -52,8 +52,112 @@ ${css}
  * @param css - 原始 CSS 字符串
  * @returns 处理后并包装的 CSS 字符串
  */
+/** The outer search shell owns its border; themes must not draw a second one inside it. */
+export const UI_THEME_COMPATIBILITY_CSS = `
+html body .super-search-bar > input.super-search-bar__input,
+html body .settings-page-nav__search > input,
+html body .arco-input-inner-wrapper > input.arco-input {
+  min-width: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  color: inherit !important;
+  font: inherit !important;
+}
+html body .super-search-bar:focus-within,
+html body .settings-page-nav__search:focus-within {
+  outline: 2px solid var(--tomny-ui-accent, var(--color-primary-light-4, #6d8ef0)) !important;
+  outline-offset: 1px;
+}
+html body .arco-input-inner-wrapper:focus-within {
+  outline: 2px solid var(--tomny-ui-accent, var(--color-primary-light-4, #6d8ef0));
+  outline-offset: 1px;
+}
+
+/* Shared native control contract. Keep states legible across light, dark and
+   legacy themes. Preserve component geometry and exclude embedded apps. */
+html body :is(.hub-shell, .arco-modal, .settings-modal) {
+  --tomny-control-text: var(--tomny-ui-text, var(--g-text, var(--color-text-1, #1f2937)));
+  --tomny-control-line: color-mix(in srgb, var(--tomny-control-text) 48%, transparent);
+  --tomny-control-accent: var(--tomny-ui-accent, #2563eb);
+  --tomny-control-accent-text: var(--tomny-ui-accent-text, #ffffff);
+  --tomny-control-off: #475569;
+  --tomny-control-thumb: #ffffff;
+}
+html body :is(.hub-shell, .arco-modal, .settings-modal) .arco-switch:not([data-testid='package-app-host'] *) {
+  flex-shrink: 0;
+  background: var(--tomny-control-off) !important;
+  color: var(--tomny-control-thumb) !important;
+  border-radius: 999px !important;
+  box-shadow: inset 0 0 0 1px #94a3b8 !important;
+}
+html body :is(.hub-shell, .arco-modal, .settings-modal) .arco-switch.arco-switch-checked:not([data-testid='package-app-host'] *),
+html body :is(.hub-shell, .arco-modal, .settings-modal) .arco-switch[aria-checked='true']:not([data-testid='package-app-host'] *) {
+  background: var(--tomny-control-accent) !important;
+  color: var(--tomny-control-accent-text) !important;
+  box-shadow: inset 0 0 0 1px var(--tomny-control-line) !important;
+}
+html body :is(.hub-shell, .arco-modal, .settings-modal) .arco-switch:not([data-testid='package-app-host'] *) :is(.arco-switch-dot, .arco-switch-handle) {
+  background: var(--tomny-control-thumb) !important;
+  border-radius: 50% !important;
+  box-shadow: 0 1px 3px rgba(0,0,0,.32) !important;
+}
+html body :is(.hub-shell, .arco-modal, .settings-modal) .arco-switch:is(.arco-switch-checked, [aria-checked='true']):not([data-testid='package-app-host'] *) :is(.arco-switch-dot, .arco-switch-handle) {
+  background: var(--tomny-control-accent-text) !important;
+}
+html body :is(.hub-shell, .arco-modal, .settings-modal) .arco-select-view:not([data-testid='package-app-host'] *) {
+  border: 1px solid var(--tomny-control-line) !important;
+  color: var(--tomny-control-text) !important;
+  background-color: var(--tomny-ui-surface, var(--g-input, var(--color-bg-2))) !important;
+  min-width: 0;
+}
+html body :is(.hub-shell, .arco-modal, .settings-modal) .arco-select-view:not([data-testid='package-app-host'] *) :is(.arco-select-view-value, .arco-select-view-arrow-icon) {
+  color: var(--tomny-control-text) !important;
+}
+html body :is(.hub-shell, .arco-modal, .settings-modal) .arco-btn-primary:not([class*='arco-btn-status-']):not([data-testid='package-app-host'] *) {
+  background: var(--tomny-control-accent) !important;
+  color: var(--tomny-control-accent-text) !important;
+  border: 1px solid transparent !important;
+}
+html body :is(.hub-shell, .arco-modal, .settings-modal) .arco-btn-secondary:not([class*='arco-btn-status-']):not([data-testid='package-app-host'] *) {
+  border: 1px solid var(--tomny-control-line) !important;
+  color: var(--tomny-control-text) !important;
+  background-color: var(--tomny-ui-surface, var(--g-chip, var(--color-bg-2))) !important;
+}
+html body :is(.hub-shell, .arco-modal, .settings-modal) :is(.arco-btn, .arco-switch):not([data-testid='package-app-host'] *):focus-visible,
+html body :is(.hub-shell, .arco-modal, .settings-modal) .arco-select-view:not([data-testid='package-app-host'] *):focus-within {
+  outline: 2px solid var(--tomny-control-text) !important;
+  outline-offset: 2px;
+}
+html body :is(.hub-shell, .arco-modal, .settings-modal) :is(.arco-btn-disabled, .arco-switch-disabled, .arco-select-view-disabled, .arco-switch[disabled]):not([data-testid='package-app-host'] *) {
+  opacity: .55 !important;
+  cursor: not-allowed !important;
+}
+/* Only real nested cards need an inset. Flat sections, segmented
+   summaries and embedded package apps keep their own layout. */
+html body :is(.hub-shell, .settings-modal) .arco-card:not(.settings-flat-section):not([data-testid='package-app-host'] *) > .arco-card-body:has(:is(.arco-card:not(.settings-flat-section), .hub-tile, .settings-summary-strip)) {
+  padding: max(12px, var(--tomny-ui-padding, 16px)) !important;
+  box-sizing: border-box;
+  min-width: 0;
+}
+html body .hub-shell .hub-tile-body:not([data-testid='package-app-host'] *):has(.arco-card:not(.settings-flat-section)) {
+  padding: max(12px, var(--tomny-ui-padding, 12px)) !important;
+}
+html body .hub-shell :is(.hub-agent-grid, .hub-company-grid, .settings-detail-grid):not([data-testid='package-app-host'] *) {
+  gap: max(8px, var(--tomny-ui-padding, 12px)) !important;
+}
+html body .hub-shell .hub-app-grid:not([data-testid='package-app-host'] *) {
+  gap: max(8px, var(--tomny-ui-padding, 10px)) !important;
+}
+html body .hub-shell .hub-launcher-grid:not([data-testid='package-app-host'] *) {
+  gap: max(8px, var(--tomny-ui-padding, 14px)) !important;
+}
+`;
 export const processCustomCss = (css: string): string => {
-  return wrapCustomCss(css);
+  return [wrapCustomCss(css), UI_THEME_COMPATIBILITY_CSS].filter(Boolean).join('\n');
 };
 
 /**

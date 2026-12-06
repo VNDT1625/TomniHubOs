@@ -144,7 +144,7 @@ describe('installExtensionFromFolder', () => {
     const result = await installExtensionFromFolder(run.deps, folder);
     expect(result).toMatchObject({ from: 'folder', extensionName: 'Sample', extensionVersion: '1.2.3' });
     expect(result.extensionId).toBeUndefined();
-    expect(run.builds).toEqual([{ source: path.resolve(folder), allowLocalOutsideWorkspace: true }]);
+    expect(run.builds).toEqual([{ source: path.resolve(folder), allowLocalOutsideWorkspace: true, packageId:expect.stringMatching(/^com\.community\.chrome-local\.[0-9a-f]{32}$/u),version:'1.2.196608',name:'Sample' }]);
     expect(run.manifestSeen[0]).toBe(MANIFEST_V3);
     expect(run.installs).toHaveLength(1);
     expect(run.discarded).toEqual(run.installs);

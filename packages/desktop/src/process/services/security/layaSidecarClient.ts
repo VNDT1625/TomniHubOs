@@ -3,11 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { optionalAiEnv, optionalAiInstalled, optionalAiPaths, optionalAiScript } from '../../system/optionalAiPaths';
 import type { LayaPredictionResult, LayaPredictor, LayaQuestion } from './layaSemanticEgressModel';
 
 /** Spawn attempts per start cycle: the first try and two retries. After the last one the client stops trying. */
 export const LAYA_MAX_START_ATTEMPTS = 3;
 const DEFAULT_RETRY_BASE_DELAY_MS = 1_000;
+const DEFAULT_RECOVERY_COOLDOWN_MS = 60_000;
 const DEFAULT_STARTUP_TIMEOUT_MS = 180_000;
 const DEFAULT_WARMUP_TIMEOUT_MS = 30_000;
 /** Below the 10 s outer limit of the security stage, so a hung sidecar is reported as a timeout inside that stage. */
@@ -43,7 +45,12 @@ export type LayaSidecarConfig = Readonly<{
   warmupTimeoutMs?: number;
   retryBaseDelayMs?: number;
   log?: LayaSidecarLogger;
-  spawnProcess?: LayaSpawnFunction;
+    spawnProcess?: LayaSpawnFunction;
+    env?: NodeJS.ProcessEnv;
+  /** Missing verified model setup is not a transient failure. */
+  available?: boolean | (() => boolean);
+  /** After a failed cycle, allow a later demand to retry without restarting the app. */
+  recoveryCooldownMs?: number;
 }>;
 
 type PendingRequest = {
@@ -109,8 +116,11 @@ export class LayaSidecarClient {
   private lifecycle: LayaSidecarState = 'cold';
   /** Spawns used by the current cycle. A request answered by the model resets it. */
   private attempts = 0;
-  /** Every attempt of the cycle failed. Only stop() starts over. */
+  /** Every attempt of the cycle failed. A later demand can retry after cooldown. */
   private exhausted = false;
+  private retryAfter = 0;
+  private lastFailure: 'spawn_failed' | 'startup_timeout' | 'warmup_failed' | 'process_exit' | 'request_timeout' | undefined;
+  private consecutiveTimeouts = 0;
   /** Set by shutdown() at app quit: no start is possible afterwards. */
   private disposed = false;
   private warmupStarted = false;
@@ -133,7 +143,10 @@ export class LayaSidecarClient {
       warmupTimeoutMs: config.warmupTimeoutMs ?? DEFAULT_WARMUP_TIMEOUT_MS,
       retryBaseDelayMs: config.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS,
       log: config.log ?? defaultLog,
-      spawnProcess: config.spawnProcess ?? spawnChild,
+            spawnProcess: config.spawnProcess ?? spawnChild,
+            env: config.env ?? process.env,
+      available: config.available ?? true,
+      recoveryCooldownMs: config.recoveryCooldownMs ?? DEFAULT_RECOVERY_COOLDOWN_MS,
     };
   }
 
@@ -142,8 +155,27 @@ export class LayaSidecarClient {
     return this.lifecycle === 'ready';
   }
 
+  private get available(): boolean {
+    try { return typeof this.config.available === 'function' ? this.config.available() : this.config.available; }
+    catch { return false; }
+  }
+
   public get state(): LayaSidecarState {
-    return this.lifecycle;
+    return this.available ? this.lifecycle : 'failed';
+  }
+
+  /** Fixed diagnostic codes only; no request text, paths or credentials. */
+  public get diagnostics() {
+    return { state: this.state, attempts: this.attempts, reason: this.disposed ? 'stopped' : !this.available ? 'setup_required' : this.ready ? 'ready' : this.exhausted ? 'retry_cooldown' : this.lastFailure ?? 'starting', ...(this.exhausted ? { retryAfterMs: Math.max(0,this.retryAfter-Date.now()) } : {}), ...(this.lastFailure ? { lastFailure:this.lastFailure } : {}) };
+  }
+
+  private recoverIfDue(): boolean {
+    if (!this.exhausted) return true;
+    if (Date.now() < this.retryAfter) return false;
+    this.exhausted = false;
+    this.attempts = 0;
+    this.lifecycle = 'cold';
+    return true;
   }
 
   /** A representative request answered once at startup. Without it the first real request pays the warm-up. */
@@ -158,7 +190,7 @@ export class LayaSidecarClient {
    */
   public whenReady(timeoutMs: number): Promise<boolean> {
     if (this.lifecycle === 'ready') return Promise.resolve(true);
-    if (this.disposed || this.exhausted) return Promise.resolve(false);
+    if (!this.available || this.disposed || !this.recoverIfDue()) return Promise.resolve(false);
     void this.start().catch((): undefined => undefined);
     if (timeoutMs <= 0) return Promise.resolve(false);
     return new Promise<boolean>((resolve) => {
@@ -175,8 +207,9 @@ export class LayaSidecarClient {
   /** Resolves when the model is ready. Rejects once every startup attempt has failed or the client was stopped. */
   public start(): Promise<void> {
     if (this.lifecycle === 'ready') return Promise.resolve();
+    if (!this.available) return Promise.reject(new Error('LAYA_SETUP_REQUIRED'));
     if (this.disposed) return Promise.reject(new Error('[LayaSidecarClient] Sidecar is shut down'));
-    if (this.exhausted) {
+    if (!this.recoverIfDue()) {
       return Promise.reject(
         new Error(`[LayaSidecarClient] Sidecar failed to start after ${LAYA_MAX_START_ATTEMPTS} attempts`)
       );
@@ -206,17 +239,17 @@ export class LayaSidecarClient {
     try {
       spawned = this.config.spawnProcess(this.config.pythonPath, [this.config.scriptPath], {
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, PYTHONUNBUFFERED: '1' },
+        env: { ...this.config.env, PYTHONUNBUFFERED: '1' },
       });
     } catch (error) {
-      this.failAttempt(null, toError(error));
+      this.failAttempt(null, toError(error), false, 'spawn_failed');
       return;
     }
     const child = spawned;
     this.process = child;
     this.startupTimer = setTimeout(() => {
       const timeoutMs = this.config.startupTimeoutMs;
-      this.failAttempt(child, new Error(`[LayaSidecarClient] Startup timed out after ${timeoutMs}ms`));
+      this.failAttempt(child, new Error(`[LayaSidecarClient] Startup timed out after ${timeoutMs}ms`), false, 'startup_timeout');
     }, this.config.startupTimeoutMs);
 
     const lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -224,7 +257,7 @@ export class LayaSidecarClient {
     // Sidecar stderr can echo request content, so it is drained and never logged.
     child.stderr.on('data', () => undefined);
     child.stdin.on('error', (error) => this.failAttempt(child, toError(error)));
-    child.on('error', (error) => this.failAttempt(child, toError(error)));
+    child.on('error', (error) => this.failAttempt(child, toError(error), false, 'spawn_failed'));
     child.on('exit', (code) => {
       this.failAttempt(
         child,
@@ -273,13 +306,15 @@ export class LayaSidecarClient {
     // The ready report waits for the warm-up answer. A failed warm-up is an attempt failure, not a hang.
     void this.warmUp().then(
       () => this.markReady(child, backend, handshakeAt),
-      (error: unknown) => this.failAttempt(child, toError(error))
+      (error: unknown) => this.failAttempt(child, toError(error), false, 'warmup_failed')
     );
   }
 
   private markReady(child: ChildProcessWithoutNullStreams, backend: string, handshakeAt: number): void {
     if (child !== this.process || this.lifecycle !== 'warming') return;
     this.lifecycle = 'ready';
+    this.lastFailure = undefined;
+    this.consecutiveTimeouts = 0;
     const now = performance.now();
     this.config.log(
       'info',
@@ -297,7 +332,7 @@ export class LayaSidecarClient {
    * One place for every way an attempt ends: startup timeout, warm-up failure, spawn error, or exit. A stale child
    * (already replaced or stopped) is ignored, so a late exit never clears a newer process.
    */
-  private failAttempt(child: ChildProcessWithoutNullStreams | null, error: Error, exited = false): void {
+  private failAttempt(child: ChildProcessWithoutNullStreams | null, error: Error, exited = false, reason: NonNullable<LayaSidecarClient['lastFailure']> = 'process_exit'): void {
     if (child !== null && child !== this.process) return;
     this.clearStartupTimer();
     const dying = this.process;
@@ -311,12 +346,15 @@ export class LayaSidecarClient {
     }
     this.rejectPendingRequests(error);
     this.lifecycle = 'failed';
+    this.lastFailure = reason;
+    this.consecutiveTimeouts = 0;
 
     if (this.attempts >= LAYA_MAX_START_ATTEMPTS) {
       this.exhausted = true;
+      this.retryAfter = Date.now() + Math.max(1_000,this.config.recoveryCooldownMs);
       this.config.log(
         'warn',
-        `[LayaSidecar] giving up after ${this.attempts} attempts: ${error.message}`
+        `[LayaSidecar] recovery cooldown after ${this.attempts} attempts: ${reason}`
       );
       const cycle = this.cycle;
       this.cycle = null;
@@ -329,10 +367,10 @@ export class LayaSidecarClient {
       return;
     }
 
-    const delayMs = this.config.retryBaseDelayMs * 2 ** (this.attempts - 1);
+    const delayMs = this.config.retryBaseDelayMs * 2 ** Math.max(0,this.attempts - 1);
     this.config.log(
       'warn',
-      `[LayaSidecar] attempt ${this.attempts}/${LAYA_MAX_START_ATTEMPTS} failed (${error.message}); retry in ${delayMs}ms`
+      `[LayaSidecar] attempt ${this.attempts}/${LAYA_MAX_START_ATTEMPTS} failed (${reason}); retry in ${delayMs}ms`
     );
     this.clearRetryTimer();
     const timer = setTimeout(() => {
@@ -405,9 +443,13 @@ export class LayaSidecarClient {
       }
     }
 
+    const child = this.process;
     const result = await this.send(state, questions, signal, this.config.requestTimeoutMs);
     // A real answer is the health signal that restores the full startup budget.
-    this.attempts = 0;
+    if (child === this.process) {
+      this.attempts = 0;
+      this.consecutiveTimeouts = 0;
+    }
     return result;
   }
 
@@ -437,7 +479,12 @@ export class LayaSidecarClient {
       };
       const timer = setTimeout(() => {
         detach();
-        reject(new Error(`[LayaSidecarClient] Request ${id} timed out after ${timeoutMs}ms`));
+        const error = new Error(`[LayaSidecarClient] Request ${id} timed out after ${timeoutMs}ms`);
+        reject(error);
+        // One slow call may be harmless. A repeatedly hung ready process is recycled.
+        if (child === this.process && this.lifecycle === 'ready' && ++this.consecutiveTimeouts >= 2) {
+          this.failAttempt(child,error,false,'request_timeout');
+        }
       }, timeoutMs);
       const onAbort = (): void => {
         detach();
@@ -476,6 +523,9 @@ export class LayaSidecarClient {
     this.process = null;
     this.lifecycle = 'cold';
     this.exhausted = false;
+    this.retryAfter = 0;
+    this.lastFailure = undefined;
+    this.consecutiveTimeouts = 0;
     this.attempts = 0;
     this.warmupStarted = false;
     this.clearStartupTimer();
@@ -497,10 +547,21 @@ export class LayaSidecarClient {
 }
 
 let sharedClient: LayaSidecarClient | null = null;
+let packagedLayaRoot: string | undefined;
+/** Set before the first packaged warmup. Verified setup is rechecked on demand. */
+export const configurePackagedLaya = (dataDir: string): void => { packagedLayaRoot = dataDir; };
 
 export const getSharedLayaSidecarClient = (): LayaSidecarClient => {
   if (!sharedClient) {
-    sharedClient = new LayaSidecarClient();
+        if (packagedLayaRoot) {
+      const managed = optionalAiPaths(packagedLayaRoot, 'laya');
+      sharedClient = new LayaSidecarClient({
+                pythonPath: managed.python, scriptPath: optionalAiScript('laya_sidecar.py', true),
+        // Never execute an incomplete or unverified installation. Recheck the receipt after setup.
+        available: () => optionalAiInstalled(packagedLayaRoot!, 'laya'),
+        env: { ...optionalAiEnv(), HF_HUB_OFFLINE: '1', TRANSFORMERS_OFFLINE: '1', TOMNY_MANAGED_LAYA_MODEL: managed.checkpoint },
+      });
+    } else sharedClient = new LayaSidecarClient();
   }
   return sharedClient;
 };
@@ -554,7 +615,9 @@ export const createLayaPipelinePredictor = (
   return async (state, questions, signal) => {
     if (!client.ready) {
       const ready = await client.whenReady(readyBudgetMs);
-      if (!ready) throw new Error('[LayaSidecarClient] Sidecar is still starting');
+            if (!ready) {
+        throw new Error(client.state === 'failed' ? 'LAYA_UNAVAILABLE' : '[LayaSidecarClient] Sidecar is still starting');
+      }
     }
     return client.predict(state, questions, signal);
   };

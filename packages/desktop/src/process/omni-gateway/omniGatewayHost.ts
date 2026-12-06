@@ -22,7 +22,7 @@
  * Process boundary: Main-process (Node.js / Electron). No DOM APIs.
  */
 
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import * as http from 'node:http';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -48,7 +48,9 @@ export type OmniGatewayHost = {
   /** The bound port. */
   port: number;
   /** Gracefully stop the host and close every open transport. */
-  close: () => Promise<void>;
+    close: () => Promise<void>;
+  /** Replace configuration without releasing the bound loopback listener. */
+  reconfigure: (next: StartOmniGatewayHostInput) => Promise<void>;
 };
 
 /** Inputs for {@link startOmniGatewayHost}. */
@@ -65,7 +67,7 @@ export type StartOmniGatewayHostInput = {
    */
   isExternalBearerValid?: (presented: string) => boolean;
   /** Factory called for each new MCP session — receives the auth mode it should serve. */
-  buildIdeServer: (mode: OmniRequestMode) => McpServer;
+    buildIdeServer: (mode: OmniRequestMode, oauthClientId?: string) => McpServer;
   /**
    * Optional handler for the read-only `/debug/omni/*` URL-token bridge.
    * Mounted when External Test Mode is on; left undefined otherwise.
@@ -88,7 +90,9 @@ export type StartOmniGatewayHostInput = {
    * Returns true when the token is live. Async because validation reads the
    * encrypted token store.
    */
-  isOAuthTokenValid?: (presented: string) => Promise<boolean>;
+    isOAuthTokenValid?: (presented: string) => Promise<boolean>;
+  /** Server-validated OAuth principal; never derived from MCP arguments. */
+  resolveOAuthClientId?: (presented: string) => Promise<string | undefined>;
   /**
    * Optional OAuth/discovery request handler mounted ahead of the `/ide/*`
    * auth gate. Returns true when it consumed the request (discovery, /authorize,
@@ -146,7 +150,8 @@ export class OmniGatewayAddressInUseError extends Error {
  * surface a banner in Settings).
  */
 export const startOmniGatewayHost = async (input: StartOmniGatewayHostInput): Promise<OmniGatewayHost> => {
-  const sseTransports = new Map<string, SSEServerTransport>();
+    const sseTransports = new Map<string, SSEServerTransport>();
+  let reconfiguring = false;
 
   /**
    * Identify the auth mode of an incoming `/ide/*` request, or null when the
@@ -189,15 +194,26 @@ export const startOmniGatewayHost = async (input: StartOmniGatewayHostInput): Pr
 
   // Streamable HTTP router for /ide/mcp. Each new session builds an MCP server
   // tagged with the request mode that authorised the initialize call.
-  const mcpRouter: StreamableHttpRouter<OmniRequestMode> = createStreamableHttpRouter({
-    buildMcpServer: (mode) => input.buildIdeServer(mode),
-  });
+        const makeRouter = (config: StartOmniGatewayHostInput): StreamableHttpRouter<{ mode: OmniRequestMode; identity: string; oauthClientId?: string }> =>
+    createStreamableHttpRouter({ buildMcpServer: ({ mode, oauthClientId }) => config.buildIdeServer(mode, oauthClientId),
+      sameContext: (a, b) => a.mode === b.mode && a.identity === b.identity && a.oauthClientId === b.oauthClientId });
+  let mcpRouter = makeRouter(input);
+  const closeSessions = async (): Promise<void> => {
+    for (const transport of sseTransports.values()) void transport.close();
+    sseTransports.clear();
+    await mcpRouter.closeAll();
+  };
 
   const server = http.createServer((req, res) => {
     void handle(req, res);
   });
 
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
+        if (reconfiguring) {
+      res.writeHead(503, { 'retry-after': '1' }).end('Gateway configuration is being updated.');
+      return;
+    }
+    const requestConfig = input;
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const originHeader = req.headers.origin;
     const origin = typeof originHeader === 'string' ? originHeader : undefined;
@@ -236,7 +252,11 @@ export const startOmniGatewayHost = async (input: StartOmniGatewayHostInput): Pr
     }
 
     // /ide/* requires auth per the configured mode.
-    const mode = await authMode(req);
+        const mode = await authMode(req);
+    if (reconfiguring || requestConfig !== input) {
+      res.writeHead(503, { 'retry-after': '1' }).end('Gateway configuration changed. Retry the request.');
+      return;
+    }
     if (!mode) {
       const configured: OmniAuthMode = input.getAuthMode?.() ?? 'bearer';
       const headers: http.OutgoingHttpHeaders = { 'content-type': 'text/plain' };
@@ -292,7 +312,23 @@ export const startOmniGatewayHost = async (input: StartOmniGatewayHostInput): Pr
 
     // Streamable HTTP — used by EXTERNAL hosts (also works locally).
     if (url.pathname === IDE_MCP_PATH) {
-      await mcpRouter.handleRequest(req, res, mode);
+      // Bind every request to the credential and auth policy that initialized this transport.
+      const auth = mode === 'local' ? 'local' : input.getAuthMode?.() ?? 'bearer';
+      const identity = auth === 'none' ? 'anonymous' : createHash('sha256').update(String(req.headers.authorization ?? '')).digest('hex');
+            // A mixed-mode bearer, local bearer and No Auth never gain OAuth identity.
+      const presented = typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ')
+        ? req.headers.authorization.slice(7).trim() : '';
+      const oauthClientId = mode === 'external' && (auth === 'oauth' || (auth === 'mixed' && !input.isExternalBearerValid?.(presented)))
+        ? await input.resolveOAuthClientId?.(presented) : undefined;
+      if (reconfiguring || requestConfig !== input || (mode === 'external' && auth !== (input.getAuthMode?.() ?? 'bearer'))) {
+        res.writeHead(503, { 'retry-after': '1' }).end('Gateway authorization changed. Retry the request.');
+        return;
+      }
+      if (mode === 'external' && input.resolveOAuthClientId && (auth === 'oauth' || (auth === 'mixed' && !input.isExternalBearerValid?.(presented))) && !oauthClientId) {
+        res.writeHead(401).end('Unauthorized.');
+        return;
+      }
+      await mcpRouter.handleRequest(req, res, { mode, identity: auth + ':' + identity, oauthClientId });
       return;
     }
 
@@ -320,10 +356,21 @@ export const startOmniGatewayHost = async (input: StartOmniGatewayHostInput): Pr
     ideSseUrl: `http://127.0.0.1:${port}${IDE_SSE_PATH}`,
     ideMcpUrl: `http://127.0.0.1:${port}${IDE_MCP_PATH}`,
     port,
+        reconfigure: async (next) => {
+      if (next.port !== port) throw new Error('Cannot reconfigure a gateway to a different bound port.');
+      if (reconfiguring) throw new Error('Gateway reconfiguration is already in progress.');
+      reconfiguring = true;
+      try {
+        await closeSessions();
+        input = next;
+        mcpRouter = makeRouter(next);
+      } finally {
+        reconfiguring = false;
+      }
+    },
     close: async () => {
-      for (const transport of sseTransports.values()) void transport.close();
-      sseTransports.clear();
-      await mcpRouter.closeAll();
+      reconfiguring = true;
+      await closeSessions();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };

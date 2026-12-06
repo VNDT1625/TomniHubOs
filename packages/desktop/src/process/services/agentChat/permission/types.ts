@@ -95,7 +95,7 @@ export type PermissionStateRepository = {
 export type DurablePermissionStore = {
   initialize(): Promise<void>;
   createGrant(input: CreatePermissionGrantInput): Promise<PermissionGrant>;
-  authorize(request: PermissionRequest): Promise<PermissionDecision>;
+  authorize(request: PermissionRequest, options?: { consumeAllow?: boolean }): Promise<PermissionDecision>;
   revoke(grantId: string): Promise<boolean>;
   listGrants(options?: { includeInactive?: boolean }): Promise<PermissionGrant[]>;
   queryAudit(query?: PermissionAuditQuery): Promise<PermissionAuditRecord[]>;

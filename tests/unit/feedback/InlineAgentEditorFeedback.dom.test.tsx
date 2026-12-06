@@ -75,6 +75,56 @@ describe('InlineAgentEditor — FeedbackButton absence', () => {
     cleanup();
   });
 
+  it.each([
+    ['Qoder (ACP)', 'qoder', '--acp', 'qoder login'],
+    ['Qoder CN (ACP)', 'qodercn', '--acp', 'qodercn login'],
+    ['Gemini CLI (ACP)', 'gemini', '--experimental-acp', 'gemini'],
+    ['Antigravity (ACP)', 'agy', 'acp', 'agy acp --login'],
+    ['Kiro (ACP)', 'kiro-cli', 'acp', 'kiro-cli login'],
+    ['Cursor (ACP)', 'agent', 'acp', 'agent login'],
+    ['TraeCode CLI (CN) (ACP)', 'traecli', 'acp serve', 'traecli login'],
+    ['Devin CLI (Windsurf successor) (ACP)', 'devin', 'acp', 'devin'],
+  ])('prefills %s and tests the native ACP command only on request', async (label, command, args, login) => {
+    const user = userEvent.setup();
+    testCustomAgentMock.mockResolvedValue({ step: 'success' });
+    renderEditor();
+    await user.click(screen.getByRole('button', { name: label, exact: true }));
+    expect(testCustomAgentMock).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue(command)).toBeInTheDocument();
+    expect(screen.getByDisplayValue(args)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(login))).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /testConnectionBtn/i }));
+    await waitFor(() =>
+      expect(testCustomAgentMock).toHaveBeenCalledWith({ command, acp_args: args.split(' '), env: undefined })
+    );
+  });
+  it('does not keep a successful test after connection settings change', async () => {
+    const user = userEvent.setup();
+    testCustomAgentMock.mockResolvedValue({ step: 'success' });
+    renderEditor();
+    await user.click(screen.getByRole('button', { name: 'Cursor (ACP)', exact: true }));
+    await user.click(screen.getByRole('button', { name: /testConnectionBtn/i }));
+    await screen.findByText('settings.testAcpHandshakeSuccess');
+    await user.type(screen.getByDisplayValue('agent'), '-changed');
+    expect(screen.queryByText('settings.testAcpHandshakeSuccess')).not.toBeInTheDocument();
+  });
+  it('ignores a test result returned for connection settings that have since changed', async () => {
+    const user = userEvent.setup();
+    let finish!: (result: { step: string }) => void;
+    testCustomAgentMock.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    renderEditor();
+    await user.click(screen.getByRole('button', { name: 'Cursor (ACP)', exact: true }));
+    await user.click(screen.getByRole('button', { name: /testConnectionBtn/i }));
+    await user.type(screen.getByDisplayValue('agent'), '-changed');
+    await act(async () => {
+      finish({ step: 'success' });
+    });
+    expect(screen.queryByText('settings.testAcpHandshakeSuccess')).not.toBeInTheDocument();
+  });
   it('does not render FeedbackButton before testing', () => {
     renderEditor();
     expect(screen.queryByText('settings.oneClickFeedback')).not.toBeInTheDocument();
@@ -86,7 +136,7 @@ describe('InlineAgentEditor — FeedbackButton absence', () => {
     renderEditor();
     await fillCommandAndTest(user, 'my-good-cli');
     await waitFor(() => {
-      expect(screen.getByText('settings.testConnectionSuccess')).toBeInTheDocument();
+      expect(screen.getByText('settings.testAcpHandshakeSuccess')).toBeInTheDocument();
     });
     expect(screen.queryByText('settings.oneClickFeedback')).not.toBeInTheDocument();
   });

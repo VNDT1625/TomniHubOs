@@ -19,6 +19,7 @@ import type {
 import type { PackageTrust } from '@/common/packages/types';
 import { parsePackageConnectionMcpId } from '@process/resources/mcpRegistry/packageMcpSync';
 import { classifyConnectorTool, splitMcpToolName, type ToolAnnotationCache } from './toolClass';
+import { isBrokerReadTool } from './brokerRuntimeAccess';
 
 const SIGNED_TIERS: ReadonlySet<PackageTrust> = new Set(['trusted-first-party', 'signed-first-party', 'signed-store']);
 
@@ -28,7 +29,7 @@ export const isSignedTrust = (trust: PackageTrust | undefined): boolean =>
 
 export type ConnectorSources = Readonly<{
   /** Servers of the MCP catalog (id and name only). */
-  catalogServers: () => Promise<readonly Readonly<{ id: string; name: string }>[]>;
+  catalogServers: () => Promise<readonly Readonly<{ id: string; name: string; enabled?:boolean; last_test_status?:string; transport?:{type:string;url?:string}; tools?:readonly {name:string}[] }>[]>;
   /** Enabled `mcp` connections with the trust tier of their package. */
   enabledMcp: () => Promise<
     readonly Readonly<{ packageId: string; key: string; connection: AdapterConnection; trust?: PackageTrust }>[]
@@ -48,7 +49,10 @@ export type ResolvedConnectorTool = Readonly<{
   /** True when the signed declaration or a hint, not the default, decided the class. */
   classified: boolean;
   /** Main-derived provenance: manifest declarations, signed annotations or the conservative default. */
-  classificationSource: 'manifest' | 'annotation' | 'default';
+    classificationSource: 'manifest' | 'annotation' | 'default';
+  /** Registered remote preset: availability must be rechecked for each tool call. */
+  remotePreset?:boolean;
+  available?:boolean;
 }>;
 
 export type ConnectorSummary = Readonly<{
@@ -78,10 +82,32 @@ const hasConnectorFields = (connection: AdapterConnection): boolean => {
 const declaredOf = (connection: AdapterConnection | undefined): ToolClassDeclaration | undefined =>
   shapeOf(connection)?.toolClasses;
 
+// Reviewed first-party tool names, tied to the exact HTTPS provider endpoint.
+// https://developers.google.com/workspace/guides/mcp-server-tools (2026-12-01).
+const googleReadTools:Readonly<Record<string,readonly string[]>>={
+  'https://gmailmcp.googleapis.com/mcp/v1':['get_draft','get_message','get_thread','list_drafts','list_filters','list_labels','search_threads'],
+  'https://drivemcp.googleapis.com/mcp/v1':['download_file_content','get_file_metadata','get_file_permissions','get_shared_drive_metadata','list_file_revisions','list_recent_files','list_shared_drives','read_file_content','search_files'],
+  'https://sheetsmcp.googleapis.com/mcp/v1':['get_spreadsheet','get_values'],
+  'https://calendarmcp.googleapis.com/mcp/v1':['get_event','list_calendars','list_events','search_events','suggest_time'],
+  'https://people.googleapis.com/mcp/v1':['get_user_profile','search_contacts','search_directory_people'],
+};
 export const createConnectorToolIndex = (sources: ConnectorSources): ConnectorToolIndex => ({
   resolve: async (qualifiedTool) => {
     if (!qualifiedTool.startsWith('mcp__')) return undefined;
-    const owned = (await sources.catalogServers()).flatMap((server) => {
+        const catalog=await sources.catalogServers();
+    const remote=catalog.filter(server=>server.name.startsWith('connector-')&&!parsePackageConnectionMcpId(server.id));
+    const remoteSplit=splitMcpToolName(qualifiedTool,remote.map(server=>server.name));
+    if(remoteSplit){
+      const matches=remote.filter(server=>server.name===remoteSplit.server);
+      const server=matches[0];
+            const endpoint=server.transport?.url;
+      const reviewed=endpoint&&(Object.hasOwn(googleReadTools,endpoint)&&googleReadTools[endpoint].includes(remoteSplit.tool)||isBrokerReadTool(server.name,endpoint,remoteSplit.tool))&&['http','streamable_http'].includes(server.transport?.type??'');
+      const result=classifyConnectorTool({tool:remoteSplit.tool,declared:reviewed?{[remoteSplit.tool]:'read'}:undefined,declarationsTrusted:Boolean(reviewed),annotations:sources.annotations.get(server.name,remoteSplit.tool)});
+      return {connectorKey:'remote:'+server.id,packageId:'remote',connectionId:server.id,serverName:server.name,tool:remoteSplit.tool,toolClass:result.toolClass,classified:result.source!=='default',classificationSource:result.source,remotePreset:true,available:matches.length===1&&server.enabled===true&&server.last_test_status==='connected'&&server.tools?.some(tool=>tool.name===remoteSplit.tool)===true};
+    }
+    // A removed or renamed preset must not become an ordinary unrestricted MCP tool.
+    if(qualifiedTool.startsWith('mcp__connector-')||qualifiedTool.startsWith('mcp__connector_'))return {connectorKey:'remote:missing',packageId:'remote',connectionId:'missing',serverName:'missing',tool:qualifiedTool,toolClass:'write',classified:false,classificationSource:'default',remotePreset:true,available:false};
+    const owned = catalog.flatMap((server) => {
       const owner = parsePackageConnectionMcpId(server.id);
       return owner === undefined ? [] : [{ ...owner, name: server.name }];
     });

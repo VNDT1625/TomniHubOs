@@ -12,6 +12,7 @@
 import { agentPlugins, commandsAgents, gemini, hooks, mcpConfig, mcpPublished, rules } from './agent';
 import { cliLauncher, knowledgeMisc, services } from './apps';
 import { browserExt } from './browser';
+import { ideExtension } from './apps/ideExtension';
 import { detectAll as detectWith } from './merge';
 import type { DetectionReport, Detector, MergeOptions, RepoInventory } from './types';
 
@@ -45,7 +46,8 @@ export type {
 
 export {
   agentPlugins,
-  browserExt,
+    browserExt,
+  ideExtension,
   cliLauncher,
   commandsAgents,
   gemini,
@@ -70,7 +72,8 @@ export const detectors: readonly Detector[] = [
   mcpConfig,
   mcpPublished,
   rules,
-  browserExt,
+    browserExt,
+  ideExtension,
   cliLauncher,
   knowledgeMisc,
   services,

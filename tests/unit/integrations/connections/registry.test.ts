@@ -130,6 +130,10 @@ const setup = async (options: { connections: unknown[]; failEnable?: string; del
     store,
     registry,
     context: () => captured,
+        update: (connections: unknown[]) => {
+      if (!loaded) throw new Error('not installed');
+      loaded = { ...loaded, adapter: adapterWith(connections) };
+    },
     uninstall: () => {
       loaded = undefined;
     },
@@ -194,6 +198,17 @@ describe('connection registry', () => {
     expect(t.calls.disable).toContain('h');
     expect(byKey.get('skill:source/skills/a')).toMatchObject({ enabled: true, status: 'on' });
     expect(t.calls.enable).toEqual(['skill:a']);
+  });
+
+    it('immediately reconciles removed connections on package update', async () => {
+    const t = await setup({ connections: [hookConnection('h')] });
+    await t.registry.syncPackage(PACKAGE_ID);
+    const approval = await t.registry.describe(PACKAGE_ID, 'hook:h');
+    await t.registry.enable(PACKAGE_ID, 'hook:h', approval.approvalHash);
+    t.update([]);
+    expect(await t.registry.syncPackage(PACKAGE_ID)).toEqual([]);
+    expect(t.store.get(PACKAGE_ID, 'hook:h')).toBeUndefined();
+    expect(t.calls.reconcile.at(-1)).toEqual([]);
   });
 
   it('an unchanged package keeps its enabled connections across a sync', async () => {

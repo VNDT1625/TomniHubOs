@@ -34,7 +34,12 @@ export const LIBRARY_CHANNELS = {
   add: 'hub.library.add',
   addFromView: 'hub.library.add-from-view',
   repick: 'hub.library.repick',
-  remove: 'hub.library.remove',
+    remove: 'hub.library.remove',
+    setTags: 'hub.library.set-tags',
+    replaceTag: 'hub.library.replace-tag',
+  buildContentIndex: 'hub.library.index-build',
+  searchContentIndex: 'hub.library.index-search',
+  clearContentIndex: 'hub.library.index-clear',
 } as const;
 
 /** Stable error codes; the renderer branches on these, never on message text. */
@@ -48,7 +53,9 @@ export type FileViewerRef = { kind: 'view'; id: string } | { kind: 'library'; id
 
 export type FileViewerContent =
   | { kind: 'text' | 'markdown' | 'code'; text: string; language?: string; truncated: boolean }
-  | { kind: 'image' | 'pdf'; mime: string; base64: string }
+    | { kind: 'image' | 'pdf'; mime: string; base64: string }
+  | { kind: 'office'; format: 'docx' | 'xlsx' | 'pptx'; sections: { title: string; text: string }[]; truncated: boolean }
+  | { kind: 'media'; media: 'audio' | 'video'; mime: string; streamUrl: string }
   | { kind: 'unsupported' }
   | { kind: 'too-large'; limitBytes: number };
 
@@ -100,7 +107,9 @@ export type LibraryEntrySummary = {
   /** Display only; no request accepts it back. */
   path: string;
   extension: string;
-  addedAt: number;
+    addedAt: number;
+    tags?: string[];
+  indexed?: boolean;
   /** The file is no longer at `path` (moved, renamed, deleted, or replaced by a link). */
   missing: boolean;
 };
@@ -112,5 +121,10 @@ export type LibraryNativeAPI = {
   addFromView(request: { viewId: string }): Promise<HubFileResult<LibraryEntrySummary>>;
   /** Opens the native file picker in Main and points the entry at the chosen file. */
   repick(request: { entryId: string }): Promise<HubFileResult<LibraryEntrySummary>>;
-  remove(request: { entryId: string }): Promise<HubFileResult<null>>;
+    remove(request: { entryId: string }): Promise<HubFileResult<null>>;
+    setTags?(request: { entryId: string; tags: string[] }): Promise<HubFileResult<LibraryEntrySummary>>;
+    replaceTag?(request: { from: string; to: string | null }): Promise<HubFileResult<number>>;
+  buildContentIndex?(request: { entryId: string }): Promise<HubFileResult<{ truncated: boolean }>>;
+  searchContentIndex?(request: { query: string; refreshChanged?: boolean }): Promise<HubFileResult<{ ids: string[]; stale: number; truncated: number }>>;
+  clearContentIndex?(request: { entryId?: string }): Promise<HubFileResult<null>>;
 };

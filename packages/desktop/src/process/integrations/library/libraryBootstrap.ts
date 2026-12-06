@@ -21,7 +21,8 @@ export type DesktopLibraryOptions = {
   /** Origin check shared with the other native ports. */
   verifySender: (event: IpcMainInvokeEvent) => boolean;
   /** Explorer's own session-bound resolver; the viewer never walks a renderer path itself. */
-  resolveExplorerFile: (ownerId: number, sessionId: string, relativePath: string) => Promise<string>;
+    resolveExplorerFile: (ownerId: number, sessionId: string, relativePath: string) => Promise<string>;
+  assertFileAccess?: (filePath: string, source: 'view' | 'library', permission: 'read' | 'write') => Promise<void>;
 };
 
 export type DesktopLibraryHandle = Readonly<{
@@ -38,7 +39,7 @@ export const registerDesktopLibrary = (options: DesktopLibraryOptions): DesktopL
   const ready = store.initialize();
   void ready.catch((): undefined => undefined);
   // Every service call waits for the store to load, so an early call never sees a Library that is still being read.
-  const service = createLibraryService(store, ready);
+    const service = createLibraryService(store, ready, options.assertFileAccess ? (filePath) => options.assertFileAccess!(filePath, 'library', 'read') : undefined);
   const grants = createViewGrants();
     const port = createLibraryPort(service);
   const fileSessions = createFileSessionStore(path.join(app.getPath('userData'), 'tomny-core', 'runs', 'file-sessions.jsonl'));
@@ -58,7 +59,8 @@ export const registerDesktopLibrary = (options: DesktopLibraryOptions): DesktopL
     verifySender,
         grants,
     fileSessions,
-    resolveExplorerFile: options.resolveExplorerFile,
+        resolveExplorerFile: options.resolveExplorerFile,
+    assertFileAccess: options.assertFileAccess,
     resolveLibraryPath: (entryId) => service.resolvePath(entryId),
         openPath: (absolutePath) => shell.openPath(absolutePath),
         verifyEditor: async (packageId, moduleId, extension, sizeBytes) => {
@@ -88,8 +90,21 @@ export const registerDesktopLibrary = (options: DesktopLibraryOptions): DesktopL
   const unregisterLibrary = registerLibraryBridge({
     ipcMain,
     verifySender,
-    service,
+        service,
     grants,
+    assertViewAccess: (filePath) => options.assertFileAccess?.(filePath, 'view', 'read') ?? Promise.resolve(),
+        confirmIndex: async (event, name) => {
+      await i18nReady;
+      const window = options.getWindow();
+      if (!window || window.isDestroyed() || !verifySender(event)) return false;
+      const result = await dialog.showMessageBox(window, {
+        type: 'question', title: i18n.t('guid.hubHome.library.indexBuild'),
+        message: i18n.t('guid.hubHome.library.indexConsent', { name }),
+        buttons: [i18n.t('guid.hubHome.library.cancelSearch'), i18n.t('guid.hubHome.library.indexBuild')],
+        defaultId: 0, cancelId: 0,
+      });
+      return result.response === 1 && verifySender(event);
+    },
     pickFiles: async (event, multiple) => {
       await i18nReady;
       const window = options.getWindow();

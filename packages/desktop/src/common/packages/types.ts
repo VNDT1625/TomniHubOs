@@ -6,6 +6,7 @@
 
 import type { ComponentType } from 'react';
 import type { PackageAvatarSkinContribution } from './avatarSkinContract';
+import type { HarnessToolsetContribution, HarnessExecutionContribution, HarnessStageContribution, HarnessMechanismContribution } from '../types/harnessPackage';
 
 export type PackageType = 'app' | 'ui' | 'agent-capsule';
 export type PackageBundleKind = 'single' | 'suite';
@@ -236,11 +237,28 @@ export type PackageFileHandlerContribution = {
   rank?: 'primary' | 'alternate';
 };
 
+export type PackageChatWidgetPanel = {
+  title: string;
+  fields: Array<{key:string;label:string;unit?:string}>;
+};
+/** Data-only chat presentation preset; confers no tool or host permissions. */
+export type PackageChatWidgetContribution = {
+  id: string;
+  title: string;
+  apiVersion: 1;
+    mode: 'auto' | 'metrics' | 'table' | 'bar' | 'line' | 'custom';
+  panels?: PackageChatWidgetPanel[];
+};
 export type PackageContributionContract = {
-  version: 1;
+    version: 1;
+  harnessToolsets?: HarnessToolsetContribution[];
+    harnessExecutions?: HarnessExecutionContribution[];
+    harnessStages?: HarnessStageContribution[];
+  harnessMechanisms?: HarnessMechanismContribution[];
   fileHandlers?: PackageFileHandlerContribution[];
     apps?: PackageAppContribution[];
-  realtimeWidgets?: PackageRealtimeWidgetContribution[];
+    realtimeWidgets?: PackageRealtimeWidgetContribution[];
+  chatWidgets?: PackageChatWidgetContribution[];
   mcpServers?: PackageMcpServerContribution[];
 
   themes?: PackageThemeContribution[];
@@ -279,7 +297,11 @@ export type PackageContributionSnapshot = {
   subtabs: Array<RegisteredPackageContribution<PackageIdeSubtabContribution>>;
   commands: Array<RegisteredPackageContribution<PackageCommandContribution>>;
   settings: Array<RegisteredPackageContribution<PackageSettingContribution>>;
-  mcpServers: Array<RegisteredPackageContribution<PackageMcpServerContribution>>;
+    mcpServers: Array<RegisteredPackageContribution<PackageMcpServerContribution>>;
+  harnessToolsets?: Array<RegisteredPackageContribution<HarnessToolsetContribution>>;
+    harnessExecutions?: Array<RegisteredPackageContribution<HarnessExecutionContribution>>;
+    harnessStages?: Array<RegisteredPackageContribution<HarnessStageContribution>>;
+  harnessMechanisms?: Array<RegisteredPackageContribution<HarnessMechanismContribution>>;
 };
 
 export type PackageContributionDiagnosticCode =
@@ -433,7 +455,8 @@ export type PackageOperationFailureCode =
   | 'PACKAGE_DEPENDENCY_QUARANTINED'
   | 'PACKAGE_PAYLOAD_INCONSISTENT'
   | 'PACKAGE_PAYLOAD_MISSING'
-  | 'PACKAGE_CORE_REPAIR_REQUIRED'
+    | 'PACKAGE_CORE_REPAIR_REQUIRED'
+  | 'PACKAGE_CATALOG_AUTHORITY_REQUIRED'
   | 'PACKAGE_OPERATION_FAILED';
 
 /**

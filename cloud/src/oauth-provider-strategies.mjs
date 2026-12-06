@@ -1,0 +1,96 @@
+// Provider-specific read-only pilot. Registration credentials remain server-side.
+const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
+const definitions={
+ 'hubspot-mcp':{authorize:'https://mcp.hubspot.com/oauth/authorize/user',token:'https://mcp.hubspot.com/oauth/v3/token',resource:'https://mcp.hubspot.com/',audience:'https://mcp.hubspot.com',scopes:[],tools:['get_user_details'],mode:'hubspot-mcp'},
+ hubspot:{authorize:'https://app.hubspot.com/oauth/authorize',token:'https://api.hubapi.com/oauth/2026-03/token',resource:'https://api.hubapi.com/',scopes:['oauth',...['contacts','companies','deals','tickets'].flatMap(o=>['read','write'].map(a=>'crm.objects.'+o+'.'+a))],tools:[],mode:'hubspot-rest'},
+ asana:{authorize:'https://app.asana.com/-/oauth_authorize',token:'https://app.asana.com/-/oauth_token',resource:'https://mcp.asana.com/v2/mcp',audience:'https://mcp.asana.com/v2',scopes:['default'],tools:['get_me','get_my_tasks','get_task','get_projects','get_project','get_tasks'],mode:'asana-mcp'},
+ 'asana-api':{authorize:'https://app.asana.com/-/oauth_authorize',token:'https://app.asana.com/-/oauth_token',resource:'https://app.asana.com/api/1.0/',scopes:['users:read','tasks:read','projects:read','workspaces:read'],tools:['get_me','get_task','list_projects','list_tasks'],mode:'asana-rest'},
+ slack:{authorize:'https://slack.com/oauth/v2_user/authorize',token:'https://slack.com/api/oauth.v2.user.access',resource:'https://slack.com/api/',scopes:['channels:read','channels:history'],tools:['auth_test','list_channels','read_channel_history'],mode:'slack-rest'}
+};
+export function providerStrategy(p){
+ const d=Object.hasOwn(definitions,p.id)?definitions[p.id]:null;
+ if(!d)return {};
+ if(!p.clientSecret||p.authorize!==d.authorize||p.token!==d.token||p.resource!==d.resource||p.scopes.some(x=>!d.scopes.includes(x))||p.tools.some(x=>!d.tools.includes(x))||(!p.tools.length&&d.mode!=='hubspot-rest'))throw Error('Invalid provider-specific configuration');
+ if(!['asana-mcp','hubspot-mcp'].includes(d.mode)&&!p.scopes.length)throw Error('Explicit REST scopes required');
+ return {mode:d.mode,...(d.audience?{audience:d.audience}:{})};
+}
+export function providerAuthParams(p,params){
+ if(!p.mode)params.set('resource',p.resource);
+ else if(p.audience)params.set('resource',p.audience);
+ if(p.mode==='hubspot-rest'){params.delete('code_challenge');params.delete('code_challenge_method');}
+ if(['asana-mcp','hubspot-mcp'].includes(p.mode))params.delete('scope');
+ else params.set('scope',p.scopes.join(p.mode==='slack-rest'?',':' '));
+ return params;
+}
+export function providerTokenParams(p,params,headers){
+ if(!p.mode)params.set('resource',p.resource);
+ if(p.mode==='hubspot-rest')params.delete('code_verifier');
+ if(p.mode==='slack-rest'){
+  params.delete('client_id');
+  headers.authorization='Basic '+Buffer.from(p.clientId+':'+p.clientSecret).toString('base64');
+ }else if(p.clientSecret)params.set('client_secret',p.clientSecret);
+}
+export function slackGrant(p,v){
+ const granted=String(v.scope??v.authed_user?.scope??'').split(/[,\s]+/).filter(Boolean);
+ if(v.ok!==true||v.token_type!=='user'||typeof v.access_token!=='string'||!v.access_token||v.access_token.length>8192||/\s/.test(v.access_token)||granted.some(x=>!p.scopes.includes(x))||p.scopes.some(x=>!granted.includes(x)))fail(503,'Unsupported Slack user grant');
+ const seconds=v.expires_in===undefined?2592000:v.expires_in;
+ if(!Number.isSafeInteger(seconds)||seconds<1||seconds>2592000||v.expires_in!==undefined&&!(typeof v.refresh_token==='string'&&v.refresh_token.length>0&&v.refresh_token.length<=8192))fail(503,'Unsupported Slack rotation response');
+ return {access:v.access_token,refresh:typeof v.refresh_token==='string'&&v.refresh_token.length<=8192?v.refresh_token:null,expiresAt:new Date(Date.now()+seconds*1000).toISOString()};
+}
+const empty={type:'object',properties:{},additionalProperties:false};
+const gidSchema=key=>({type:'object',properties:{[key]:{type:'string',pattern:'^[0-9]{1,32}$'}},required:[key],additionalProperties:false});
+const validGid=(args,key)=>Object.keys(args).length===1&&typeof args[key]==='string'&&/^[0-9]{1,32}$/.test(args[key]);
+// Conservative process-wide pilot limit: no more than one Slack history call/minute.
+// Distributed broker instances still need a shared workspace/app rate limiter.
+let lastSlackHistoryAt=0;
+const tools={
+ 'asana-rest':[{name:'get_me',description:'Read authenticated Asana user',inputSchema:empty,scope:'users:read'},{name:'get_task',description:'Read a task by GID',inputSchema:{type:'object',properties:{task_gid:{type:'string',pattern:'^[0-9]{1,32}$'}},required:['task_gid'],additionalProperties:false},scope:'tasks:read'},{name:'list_projects',description:'List up to ten projects in one workspace.',inputSchema:gidSchema('workspace_gid'),scope:'projects:read'},{name:'list_tasks',description:'List up to ten tasks in one project.',inputSchema:gidSchema('project_gid'),scope:'tasks:read'}],
+ 'slack-rest':[{name:'auth_test',description:'Check Slack authenticated user',inputSchema:empty},{name:'list_channels',description:'List public channels, max 15',inputSchema:{type:'object',properties:{cursor:{type:'string',maxLength:512}},additionalProperties:false},scope:'channels:read'},{name:'read_channel_history',description:'Read up to five recent messages from one authorized public channel.',inputSchema:{type:'object',properties:{channel:{type:'string',pattern:'^C[A-Z0-9]{1,39}$'}},required:['channel'],additionalProperties:false},scope:'channels:history'}]
+};
+export async function restSession(p,access,action,input,request,jsonResponse){
+ const allowed=(tools[p.mode]??[]).filter(t=>p.tools.includes(t.name)&&(!t.scope||p.scopes.includes(t.scope)));
+ if(action==='list')return {tools:allowed.map(({scope,...t})=>t)};
+ const t=allowed.find(x=>x.name===input.name),args=input.arguments;
+ if(action!=='call'||!t||input.confirm!==true||!args||typeof args!=='object'||Array.isArray(args))fail(400,'Tool not allowed or explicit consent missing');
+ let url;
+ if(p.mode==='asana-rest'&&t.name==='get_me'&&Object.keys(args).length===0)url=new URL('users/me?opt_fields=gid,name,workspaces.gid',p.resource);
+ if(p.mode==='asana-rest'&&t.name==='get_task'&&Object.keys(args).length===1&&typeof args.task_gid==='string'&&/^[0-9]{1,32}$/.test(args.task_gid))url=new URL('tasks/'+args.task_gid+'?opt_fields=gid,name,completed,due_on',p.resource);
+ if(p.mode==='asana-rest'&&t.name==='list_projects'&&validGid(args,'workspace_gid'))url=new URL('workspaces/'+args.workspace_gid+'/projects?limit=10&opt_fields=gid,name,archived',p.resource);
+ if(p.mode==='asana-rest'&&t.name==='list_tasks'&&validGid(args,'project_gid'))url=new URL('projects/'+args.project_gid+'/tasks?limit=10&opt_fields=gid,name,completed,due_on',p.resource);
+ if(p.mode==='slack-rest'&&t.name==='auth_test'&&Object.keys(args).length===0)url=new URL('auth.test',p.resource);
+ if(p.mode==='slack-rest'&&t.name==='list_channels'&&Object.keys(args).every(k=>k==='cursor')&&(args.cursor===undefined||typeof args.cursor==='string'&&args.cursor.length<=512)){
+  url=new URL('conversations.list',p.resource);url.search=new URLSearchParams({limit:'15',types:'public_channel',exclude_archived:'true',...(args.cursor?{cursor:args.cursor}:{})});
+ }
+ if(p.mode==='slack-rest'&&t.name==='read_channel_history'&&Object.keys(args).length===1&&typeof args.channel==='string'&&/^C[A-Z0-9]{1,39}$/.test(args.channel)){
+  url=new URL('conversations.history',p.resource);url.search=new URLSearchParams({channel:args.channel,limit:'5'});
+  const now=Date.now();if(now-lastSlackHistoryAt<60000)fail(429,'Slack history pilot rate limit');lastSlackHistoryAt=now;
+ }
+ if(!url||!url.href.startsWith(p.resource))fail(400,'Invalid REST arguments');
+ const response=await request(url.href,{method:'GET',headers:{authorization:'Bearer '+access,accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(15000)});
+ if(response.status===429){await response.body?.cancel();fail(429,'Provider rate limited');}
+ const v=await jsonResponse(response);
+ if(p.mode==='slack-rest'&&v.ok!==true||p.mode==='asana-rest'&&(!v.data||typeof v.data!=='object'))fail(503,'Provider REST request failed');
+ const data=p.mode==='asana-rest'?v.data:t.name==='auth_test'?{user_id:v.user_id,team_id:v.team_id}:t.name==='read_channel_history'?{messages:Array.isArray(v.messages)?v.messages.slice(0,5).map(m=>({ts:m.ts,text:typeof m.text==='string'?m.text.slice(0,2000):''})):[]}:{channels:Array.isArray(v.channels)?v.channels.slice(0,15).map(x=>({id:x.id,name:x.name})):[],cursor:v.response_metadata?.next_cursor??''};
+ return {content:[{type:'text',text:JSON.stringify(data)}]};
+}
+export async function rpcResponse(res,id,jsonResponse){
+ if(!res.ok||!res.body)fail(503,'MCP response unavailable');
+ if(!res.headers.get('content-type')?.includes('text/event-stream'))return jsonResponse(res);
+ const reader=res.body.getReader(),decoder=new TextDecoder();let size=0,buffer='';
+ try{
+  while(true){
+   const {done,value}=await reader.read();if(done)break;
+   size+=value.byteLength;if(size>262144)fail(503,'MCP response too large');
+   buffer+=decoder.decode(value,{stream:true});
+   let boundary;
+   while((boundary=/\r?\n\r?\n/.exec(buffer))){
+    const block=buffer.slice(0,boundary.index);buffer=buffer.slice(boundary.index+boundary[0].length);
+    const payload=block.split(/\r?\n/).filter(x=>x.startsWith('data:')).map(x=>x.slice(5).replace(/^ /,'')).join('\n');
+    if(!payload)continue;
+    let v;try{v=JSON.parse(payload);}catch{continue;}
+    if(v?.id===id)return v;
+   }
+  }
+  fail(503,'MCP response missing');
+ }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+}

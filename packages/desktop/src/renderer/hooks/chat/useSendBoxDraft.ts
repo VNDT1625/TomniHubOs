@@ -1,6 +1,6 @@
 import type { TChatConversation } from '@/common/config/storage';
 import { useCallback } from 'react';
-import useSWR from 'swr';
+import useSWR, { mutate } from 'swr';
 import type { FileOrFolderItem } from '@/renderer/utils/file/fileTypes';
 export type { FileOrFolderItem } from '@/renderer/utils/file/fileTypes';
 
@@ -147,6 +147,23 @@ const getDraft = <K extends TChatConversation['type']>(
       return undefined;
   }
 };
+
+/** Scope suggestions to exactly one conversation; preserve unsent text and attachments. */
+export async function appendFollowUpDraft(
+  type: 'acp' | 'codex' | 'openclaw-gateway' | 'nanobot' | 'remote' | 'tomnyagentic',
+  conversationId: string,
+  prompt: string
+): Promise<void> {
+  const key = [`/send-box/${type}/draft/${conversationId}`, conversationId];
+  await mutate(key, (cached: Extract<Draft, { _type: typeof type }> | undefined) => {
+    const previous = cached ?? getDraft(type, conversationId) ?? { _type: type, content: '', atPath: [] as never[], uploadFile: [] as never[] };
+    const text = previous.content.trim();
+    if (text === prompt || text.endsWith('\n\n' + prompt)) return previous;
+    const next = { ...previous, content: text ? previous.content + '\n\n' + prompt : prompt };
+    setDraft(type, conversationId, next);
+    return next;
+  }, { revalidate: false });
+}
 
 /**
  * 获得一种类型下的会话草稿操作的 React Hook

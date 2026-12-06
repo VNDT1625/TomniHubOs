@@ -8,6 +8,7 @@ import { renderVoiceProgress, renderVoiceCorrectionStages, voiceCorrectionSource
 import { renderTelegramReplyHtml } from './formatReply';
 import { renderTelegramAgentToolActivity } from './forwardAgentReply';
 import { createOmniTrafficRecorder } from '../../omni-gateway/omniTrafficRecorder';
+import { redactSecretText } from '../../agentRuntime/agentMesh/security';
 import { parseTelegramAgentQuestion, type TelegramAgentQuestion } from './agentQuestion';
 import { readTelegramArtifact, splitOutputArtifactManifest, type TelegramArtifact } from './outgoingArtifacts';
 import { copyLocalTelegramFile, resolveLocalTelegramFile, resolveTelegramTransferPolicy, streamTelegramResponseToFile,
@@ -49,7 +50,7 @@ import {
 
 type TelegramUser = { id: number; username?: string; first_name?: string; last_name?: string };
 type TelegramMessage = TelegramAttachmentMessage & {
-  chat: { id: number };
+  chat: { id: number; type?: string };
   from?: TelegramUser;
   text?: string;
   caption?: string;
@@ -58,7 +59,7 @@ type TelegramMessage = TelegramAttachmentMessage & {
   message_id?: number;
   reply_to_message?: { message_id?: number };
 };
-type TelegramCallbackQuery = { id: string; from: TelegramUser; data?: string; message?: { chat: { id: number }; message_id?: number } };
+type TelegramCallbackQuery = { id: string; from: TelegramUser; data?: string; message?: { chat: { id: number; type?: string }; message_id?: number } };
 type TelegramUpdate = { update_id: number; message?: TelegramMessage; callback_query?: TelegramCallbackQuery };
 type TelegramBot = { id: number; username?: string };
 type TelegramResult<T> = { ok: boolean; result?: T; description?: string };
@@ -94,6 +95,8 @@ export type TelegramChannelEvents = {
 
 export type TelegramChannelDeps = {
   statePath: string;
+  /** Main-owned local diagnostics directory. */
+  monitorRootPath?: string;
   vault: SecretVault;
   conversations: NativeConversationService;
   events: TelegramChannelEvents;
@@ -211,7 +214,7 @@ export class TelegramChannelService {
     question: TelegramAgentQuestion; messageId: number; expiresAt: number;
   }>();
     private readonly fetchImpl: typeof fetch;
-  private readonly traffic = createOmniTrafficRecorder();
+    private readonly traffic: ReturnType<typeof createOmniTrafficRecorder>;
   /** Per-chat bounded asynchronous queue: a long-running Agent must never block Telegram getUpdates or /commands. */
     private readonly agentWork = new Map<number, { tail: Promise<void>; count: number }>();
   /** Last reported stage per native Telegram conversation. Distinct stages use distinct messages. */
@@ -224,6 +227,14 @@ export class TelegramChannelService {
   /** Per-turn tool call IDs, not arguments or results; prevents duplicate Telegram notices. */
   private readonly agentToolCalls = new Map<string, { seen: Set<string>; overflowNotified: boolean }>();
   private readonly lastAgentStatusAt = new Map<number, number>();
+  /** Recently accepted (chat, message) pairs: a replayed update must not run twice. Bounded, 10-minute TTL. */
+  private readonly recentMessageIds = new Map<string, number>();
+  /** Pairing prompts already answered per platform user, so a loop cannot flood the owner's approval list. */
+  private readonly pairingPromptCounts = new Map<string, number>();
+  private static readonly RECENT_MESSAGE_TTL_MS = 10 * 60_000;
+  private static readonly RECENT_MESSAGE_LIMIT = 256;
+  private static readonly PAIRING_LIMIT = 32;
+  private static readonly PAIRING_PROMPT_LIMIT = 3;
 
     private completeAgentTrace(conversationId: string, status: 'done' | 'waiting' | 'failed', result: string): void {
     this.agentToolCalls.delete(conversationId);
@@ -235,6 +246,35 @@ export class TelegramChannelService {
 
       private newProgressReceipts(chatId: number, preserve = false): ProgressReceipts {
     return { chatId, ids: new Set<number>(), preserve };
+  }
+
+  /** Metadata-only audit line: never receives user text, file IDs, prompts or tokens. */
+  private audit(event: string, outcome: 'allowed' | 'denied', reason: string, chatId?: number): void {
+    console.info('[Telegram][audit]', JSON.stringify({
+      event,
+      outcome,
+      reason,
+      chatId: typeof chatId === 'number' && Number.isFinite(chatId) ? chatId : null,
+      at: new Date().toISOString(),
+    }));
+  }
+
+  /** True when this exact (chat, message) pair was already accepted; bounds the map and expires old keys. */
+  private isReplayedMessage(chatId: number, messageId: number | undefined): boolean {
+    if (!Number.isSafeInteger(messageId) || messageId! <= 0) return false;
+    const now = Date.now();
+    for (const [key, acceptedAt] of this.recentMessageIds) {
+      if (now - acceptedAt > TelegramChannelService.RECENT_MESSAGE_TTL_MS) this.recentMessageIds.delete(key);
+    }
+    const key = `${chatId}:${messageId}`;
+    if (this.recentMessageIds.has(key)) return true;
+    this.recentMessageIds.set(key, now);
+    while (this.recentMessageIds.size > TelegramChannelService.RECENT_MESSAGE_LIMIT) {
+      const oldest = this.recentMessageIds.keys().next().value;
+      if (oldest === undefined) break;
+      this.recentMessageIds.delete(oldest);
+    }
+    return false;
   }
 
   /** The returned ID must come from a new sendMessage, never a user voice/reply. */
@@ -374,7 +414,8 @@ export class TelegramChannelService {
   private readonly typing = new Map<number, { timer: ReturnType<typeof setInterval>; deadline: ReturnType<typeof setTimeout> }>();
 
   public constructor(private readonly deps: TelegramChannelDeps) {
-    this.fetchImpl = deps.fetchImpl ?? fetch;
+        this.fetchImpl = deps.fetchImpl ?? fetch;
+    this.traffic = createOmniTrafficRecorder(deps.monitorRootPath);
     this.ready = this.load();
     deps.subscribeExternalAuthorityRevocation?.(() => {
       void this.suspendPolling();
@@ -576,6 +617,10 @@ export class TelegramChannelService {
     // Revoke authorization synchronously before any slow cleanup. Never let a
     // user's STT deletion or a stuck Agent job block polling for other users.
     this.state.users = this.state.users.filter((item) => item.id !== userId);
+    const revokedConversations = this.state.sessions
+      .filter((item) => item.user_id === userId)
+      .map((item) => item.conversation_id)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0);
     this.state.sessions = this.state.sessions.filter((item) => item.user_id !== userId);
     const chatId = Number(user.platformUserId);
     this.stopTyping(chatId);
@@ -597,6 +642,12 @@ export class TelegramChannelService {
     // not propagated into the shared Telegram update loop.
     void this.deps.personalStt?.forget(user.platformUserId).catch(() =>
       console.warn('[Telegram] Could not clear revoked user STT data.'));
+    // An in-flight turn must stop with the authorization. Cancellation is never
+    // awaited, so a slow Agent cannot delay revocation or block other users.
+    for (const conversationId of revokedConversations) {
+      void this.deps.conversations.cancel?.(conversationId).catch((): void => undefined);
+    }
+    this.audit('authorization_revoked', 'denied', 'user_revoked', chatId);
   }
 
   public async syncSettings(): Promise<void> {
@@ -1124,14 +1175,18 @@ export class TelegramChannelService {
 
   /** Display the same basic Markdown semantics as desktop chat using Telegram-safe HTML. */
   private async sendFormattedAgentReply(chatId: number, markdown: string): Promise<void> {
-    const html = renderTelegramReplyHtml(markdown);
+    // Agent output is untrusted: a secret echoed back must not leave the machine,
+    // so every outbound reply crosses the Secret Firewall before formatting.
+    const safe = redactSecretText(markdown);
+    if (safe.redacted) this.audit('outbound_secret_redacted', 'denied', 'secret_firewall', chatId);
+    const html = renderTelegramReplyHtml(safe.text);
     try {
       await this.call(await this.token(), 'sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML' });
     } catch (error) {
       // Only formatting rejection warrants a plain-text retry. Network errors
       // are propagated to avoid accidentally posting the same reply twice.
       if (!/parse entities|unsupported start tag|can't find end of/i.test(String(error))) throw error;
-      await this.sendTelegram(chatId, markdown);
+      await this.sendTelegram(chatId, safe.text);
     }
   }
 
@@ -1802,7 +1857,7 @@ export class TelegramChannelService {
     agentReceipts.requestId = pending.receipts.requestId;
         this.postAgentStage(pending.chatId, `✅ Đã xác nhận nội dung: «${approved.slice(0, 160)}». Đang chuyển yêu cầu vào hàng đợi Agent.\n${learningReport}`, agentReceipts);
     if (!this.queueAgentWork(pending.chatId, () =>
-      this.deliverToAgent(pending.chatId, authorized, platformUserId, approved, agentReceipts).then(() => undefined)
+      this.deliverToAgent(pending.chatId, authorized, platformUserId, approved, agentReceipts).then((): undefined => undefined)
     )) {
       await this.sendTelegram(pending.chatId, '⏳ Agent đang bận và hàng đợi đầy. Phiên âm đã xác nhận được ghi nhớ; hãy gửi yêu cầu lại sau.');
       void this.agentStatusQueues.get(pending.chatId)?.then(() => this.removeProgressReceipts(agentReceipts));
@@ -1811,13 +1866,24 @@ export class TelegramChannelService {
 
   private async handleUpdate(update: TelegramUpdate): Promise<void> {
     if (update.callback_query) {
-            // A paired user must never authorize work through a group callback.
-            if (update.callback_query.message?.chat?.type && update.callback_query.message.chat.type !== 'private') return;
+      // A paired user must never authorize work through a group callback.
+      if (update.callback_query.message?.chat?.type && update.callback_query.message.chat.type !== 'private') {
+        this.audit('non_private_callback', 'denied', 'chat_type', update.callback_query.message?.chat?.id);
+        return;
+      }
+      if ((update.callback_query.message?.chat?.id ?? 0) < 0) {
+        this.audit('non_private_callback', 'denied', 'negative_chat_id', update.callback_query.message?.chat?.id);
+        return;
+      }
       await this.handleCallback(update.callback_query);
       return;
     }
     const message = update.message;
     const user = message?.from;
+    if (message && this.isReplayedMessage(message.chat.id, message.message_id)) {
+      this.audit('replayed_message', 'denied', 'duplicate_message_id', message.chat.id);
+      return;
+    }
     const text = message?.text?.trim();
     // Telegram's microphone sends message.voice; selecting a .wav/.mp3 file may instead send message.document.
     const document = message?.document;
@@ -1842,7 +1908,10 @@ export class TelegramChannelService {
       : message ? pickAttachment(message, (await this.filePolicy()).maxIncomingBytes) : ({ kind: 'none' } as const);
         if (!message || !user || (!text && !voice && pick.kind === 'none')) return;
     // Paired users can also speak in groups. Only their private DM is an authorized control surface.
-        if (message.chat.type && message.chat.type !== 'private') return;
+    if (message.chat.type && message.chat.type !== 'private') {
+      this.audit('non_private_message', 'denied', 'chat_type', message.chat.id);
+      return;
+    }
         const platformUserId = String(user.id);
     const authorized = this.state.users.find((item) => item.platformUserId === platformUserId);
     if (!authorized) {
@@ -1860,8 +1929,10 @@ export class TelegramChannelService {
             }).catch((): void => undefined);
           }
           if (valid) {
+            this.audit('pairing_verified', 'allowed', 'verification_code', message.chat.id);
             await this.sendTelegram(message.chat.id, '✅ Đã xác minh thành công. Telegram đã được cấp quyền truy cập Tomny.');
           } else {
+            this.audit('pairing_verification_failed', 'denied', 'invalid_or_expired_code', message.chat.id);
             const left = (this.state.pendingVerifications ?? []).find((entry) =>
               entry.platformUserId === platformUserId)?.attempts;
             await this.sendTelegram(message.chat.id, left === undefined
@@ -1875,13 +1946,28 @@ export class TelegramChannelService {
         return;
       }
       if (message.chat.id !== user.id) {
+        this.audit('group_pairing', 'denied', 'non_private_pairing', message.chat.id);
         await this.sendTelegram(message.chat.id, '🔒 Chỉ hỗ trợ ghép cặp qua cuộc chat riêng với bot.');
+        return;
+      }
+      const prompts = (this.pairingPromptCounts.get(platformUserId) ?? 0) + 1;
+      this.pairingPromptCounts.set(platformUserId, prompts);
+      if (prompts > TelegramChannelService.PAIRING_PROMPT_LIMIT) {
+        this.audit('pairing_rate_limited', 'denied', 'too_many_pairing_prompts', message.chat.id);
+        await this.sendTelegram(message.chat.id,
+          '⏳ Yêu cầu ghép cặp đang chờ chủ máy duyệt. Vui lòng không gửi lại liên tục.');
         return;
       }
       let pairing = this.state.pairings.find(
         (item) => item.platformUserId === platformUserId && item.expiresAt > Date.now()
       );
       if (!pairing) {
+        this.state.pairings = this.state.pairings
+          .filter((item) => item.expiresAt > Date.now())
+          .sort((left, right) => left.requestedAt - right.requestedAt);
+        if (this.state.pairings.length >= TelegramChannelService.PAIRING_LIMIT) {
+          this.state.pairings = this.state.pairings.slice(1 - TelegramChannelService.PAIRING_LIMIT);
+        }
         pairing = {
           code: String(randomInt(100_000, 1_000_000)),
           platformUserId,
@@ -1898,7 +1984,18 @@ export class TelegramChannelService {
       return;
     }
 
-        // ForceReply text is bound to the precise bot question and the paired user.
+    // A negative chat id is a group, supergroup or channel even when Telegram omits `type`.
+    // Paired users keep a private control surface: group text/voice never reaches Agent or STT.
+    if (message.chat.id < 0) {
+      this.audit('non_private_chat', 'denied', 'negative_chat_id', message.chat.id);
+      // A slash command gets one clear notice; ordinary group chatter stays silent.
+      if (text?.startsWith('/')) {
+        await this.sendTelegram(message.chat.id, '🔒 Chỉ hỗ trợ lệnh trong cuộc chat riêng với bot.');
+      }
+      return;
+    }
+
+    // ForceReply text is bound to the precise bot question and the paired user.
     const replyTo = message.reply_to_message?.message_id;
     if (text && Number.isSafeInteger(replyTo)) {
       const question = [...this.agentQuestions].find(([, value]) =>
@@ -2063,7 +2160,7 @@ export class TelegramChannelService {
       const session = this.state.sessions.find(
         (entry) => entry.user_id === authorized.id && entry.chatId === String(message.chat.id)
       );
-      const workspace = session?.workspace || await this.deps.resolveWorkspace?.().catch(() => undefined);
+      const workspace = session?.workspace || await this.deps.resolveWorkspace?.().catch((): undefined => undefined);
       const statusMsg = [
         '⚡ Trạng thái Tomny Hub Remote',
         '────────────────────',
@@ -2183,7 +2280,7 @@ export class TelegramChannelService {
     let session = this.state.sessions.find((item) => item.user_id === authorized.id && item.chatId === String(chatId));
     const reusedExistingSession = Boolean(session?.conversation_id);
     if (!session?.conversation_id) {
-      const workspace = await this.deps.resolveWorkspace?.().catch(() => undefined);
+      const workspace = await this.deps.resolveWorkspace?.().catch((): undefined => undefined);
       if (!workspace || !path.isAbsolute(workspace)) {
         await this.sendTelegram(chatId, '⚠️ Chưa có workspace hợp lệ. Hãy kiểm tra Settings → Channels → Telegram → Workspace.');
         return undefined;

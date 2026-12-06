@@ -15,7 +15,8 @@ import { NativeMcpProbe } from '@process/resources/nativePlatform/mcpDrivers';
 const sdk = vi.hoisted(() => ({
   transports: [] as Array<{ kind: string; url: string; init: { headers?: Record<string, string> } }>,
   stdio: [] as Array<{ command: string; env?: Record<string, string> }>,
-  connectError: undefined as Error | undefined,
+    connectError: undefined as Error | undefined,
+  pages: [] as Array<{tools:Array<{name:string;inputSchema:object}>;nextCursor?:string}>,
 }));
 
 vi.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
@@ -23,7 +24,7 @@ vi.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
     connect = async (): Promise<void> => {
       if (sdk.connectError) throw sdk.connectError;
     };
-    listTools = async () => ({ tools: [{ name: 'search', inputSchema: {} }] });
+        listTools = async () => sdk.pages.shift()??({ tools: [{ name: 'search', inputSchema: {} }] });
     close = async (): Promise<void> => undefined;
   },
 }));
@@ -116,10 +117,41 @@ const setup = async (
 beforeEach(() => {
   sdk.transports.length = 0;
   sdk.stdio.length = 0;
-  sdk.connectError = undefined;
+    sdk.connectError = undefined;
+  sdk.pages.length=0;
+});
+
+describe('user connector OAuth resolution',()=>{
+  it('only uses the vault token for the exact enabled registered endpoint and redacts the bare token',async()=>{
+    const token='fixture-oauth-value';
+    const entry={id:'user-connector',name:'Fixture',enabled:true,transport:{type:'http',url:URL_OK},tools:[]} as IMcpServer;
+    const oauthTokenFor=vi.fn(async()=>token);
+    const deps={registry:{list:async()=>[entry],recordDiscoveredTools:vi.fn()},portFor:vi.fn(),oauthTokenFor};
+    const resolved=await resolveCatalogTransport(entry,deps);
+    expect(resolved.transport).toMatchObject({headers:{Authorization:'Bearer '+token}});
+    expect(redactResolvedSecrets('echo '+token,resolved.secrets)).not.toContain(token);
+    const core={name:entry.name,registryId:entry.id,transport:'http' as const,url:URL_OK};
+    expect(await resolveCoreMcpServers([core],deps)).toMatchObject([{headers:[{name:'Authorization',value:'Bearer '+token}]}]);
+    const changed=await resolveCatalogTransport({...entry,transport:{type:'http',url:'https://other.example.com/mcp'}},deps);
+    expect(changed.transport).not.toHaveProperty('headers');
+    entry.enabled=false;
+    expect(await resolveCoreMcpServers([core],deps)).toEqual([]);
+  });
 });
 
 describe('MCP connection test of a package connection server', () => {
+  it('discovers all pages rather than advertising only the initial tool list',async()=>{
+    const {entry,deps}=await setup(remote);
+    sdk.pages.push({tools:[{name:'search',inputSchema:{}}],nextCursor:'more'},{tools:[{name:'update',inputSchema:{}}]});
+    const result=await new NativeMcpProbe(1000,server=>resolveCatalogTransport(server,deps)).test(entry);
+    expect(result.success).toBe(true);
+    expect(result.tools?.map(tool=>tool.name)).toEqual(['search','update']);
+  });
+  it('rejects repeated pagination cursors',async()=>{
+    const {entry,deps}=await setup(remote);
+    sdk.pages.push({tools:[{name:'search',inputSchema:{}}],nextCursor:'more'},{tools:[],nextCursor:'more'});
+    expect(await new NativeMcpProbe(1000,server=>resolveCatalogTransport(server,deps)).test(entry)).toMatchObject({success:false});
+  });
   it('fills the placeholder when it connects, while the catalog keeps the placeholder', async () => {
     const { registry, entry, port, deps } = await setup(remote);
     const probe = new NativeMcpProbe(1_000, (server) => resolveCatalogTransport(server, deps));
@@ -216,6 +248,30 @@ const coreRemote = (overrides: Partial<Extract<CoreMcpServer, { url: string }>> 
 });
 
 describe('MCP servers handed to an agent run', () => {
+    it('requires a live applied plugin scope before discovery and after asynchronous discovery', async () => {
+    const { registry, deps, port, entry } = await setup(remote);
+    const scope = PACKAGE_ID + ':source/plugins/docs';
+    await registry.update(entry.id, { extension: { ...entry.extension!, pluginScope: scope } });
+    const core = coreRemote({ registryId: entry.id });
+    let scopes: string[] = [];
+    const readScopes = async () => scopes;
+    const probeToolGuide = vi.fn(async () => {
+      scopes = [];
+      return [{ name: 'lookup', description: 'Lookup' }];
+    });
+    const options = { ...deps, probeToolGuide };
+    expect(await resolveCoreMcpServers([core], options, readScopes)).toEqual([]);
+    expect(port.resolve).not.toHaveBeenCalled();
+    expect(probeToolGuide).not.toHaveBeenCalled();
+    scopes = [scope];
+    expect(await resolveCoreMcpServers([core], options, readScopes)).toEqual([]);
+    expect(probeToolGuide).toHaveBeenCalledOnce();
+    scopes = [scope];
+    expect(await resolveCoreMcpServers([core], options, readScopes)).toHaveLength(1);
+    await registry.update(entry.id, { enabled: false });
+    expect(await resolveCoreMcpServers([core], options, readScopes)).toEqual([]);
+  });
+
   it('discovers a newly enabled package toolset once and persists its Guide Map', async () => {
     const { registry, deps } = await setup(remote);
         const probeToolGuide = vi.fn(async () => [
@@ -265,9 +321,29 @@ describe('MCP servers handed to an agent run', () => {
       return [{ name: 'old_tool' }];
     });
     const [launched] = await resolveCoreMcpServers([coreRemote()], { ...deps, probeToolGuide });
-    expect(launched?.toolGuide).toBeUndefined();
+        // Refuse the obsolete endpoint, not merely its discovery metadata.
+    expect(launched).toBeUndefined();
     const [stored] = await registry.list();
     expect(stored?.tools).toBeUndefined();
+  });
+
+    it('replaces stale package hints with the registered tool list', async () => {
+    const { registry, entry, deps } = await setup(remote);
+    await registry.recordTest(entry.id, { success: true, tools: [{ name: 'current_tool' }] });
+    const [launched] = await resolveCoreMcpServers([coreRemote({
+      registryId: entry.id,
+      toolGuide: [{ name: 'removed_tool' }],
+    })], deps);
+    expect(launched?.toolGuide).toEqual([{ name: 'current_tool' }]);
+  });
+
+  it('refuses a package disabled during discovery rather than launching a stale snapshot', async () => {
+    const { registry, entry, deps } = await setup(remote);
+    const probeToolGuide = vi.fn(async () => {
+      await registry.toggle(entry.id);
+      return [{ name: 'old_tool' }];
+    });
+    expect(await resolveCoreMcpServers([coreRemote({ registryId: entry.id })], { ...deps, probeToolGuide })).toEqual([]);
   });
 
   it('keeps transient discovery failures non-blocking without marking a plugin unusable', async () => {

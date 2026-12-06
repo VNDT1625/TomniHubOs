@@ -79,14 +79,15 @@ export const SHIM_NAMESPACES: readonly ShimNamespaceSpec[] = [
   },
   {
     path: 'tabs',
-    methods: ['create', 'query', 'update', 'remove', 'get'],
+    methods: ['create', 'query', 'update', 'remove', 'get', 'reload', 'captureVisibleTab'],
     events: ['onCreated', 'onUpdated', 'onRemoved', 'onActivated'],
-    replace: ['create', 'query', 'update', 'remove', 'get', 'onCreated', 'onUpdated', 'onRemoved', 'onActivated'],
+    replace: ['create', 'query', 'update', 'remove', 'get', 'reload', 'captureVisibleTab', 'onCreated', 'onUpdated', 'onRemoved', 'onActivated'],
   },
   {
     path: 'contextMenus',
     methods: ['create', 'update', 'remove', 'removeAll'],
-    events: ['onClicked'],
+        events: ['onClicked'],
+    replace: ['create','update','remove','removeAll','onClicked'],
   },
   {
     path: 'action',
@@ -146,8 +147,62 @@ export const SHIM_NAMESPACES: readonly ShimNamespaceSpec[] = [
     // Electron exposes these members, but every call fails ("sync is not available"), so they are replaced.
     path: 'storage.sync',
     methods: ['get', 'getKeys', 'set', 'remove', 'clear', 'getBytesInUse'],
-    events: [],
-    replace: ['get', 'getKeys', 'set', 'remove', 'clear', 'getBytesInUse'],
+        events: ['onChanged'],
+    replace: ['get', 'getKeys', 'set', 'remove', 'clear', 'getBytesInUse', 'onChanged'],
+  },
+  {
+        path: 'storage.session',
+    methods: ['get','getKeys','set','remove','clear','getBytesInUse'],
+    events: ['onChanged'],
+    replace: ['get','getKeys','set','remove','clear','getBytesInUse','onChanged'],
+  },
+  {
+                            path:'runtime',
+    methods:['sendNativeMessage'],
+    events:[],
+    replace:['sendNativeMessage'],
+  },
+  {
+    path:'debugger',
+    methods:['attach','detach','sendCommand','getTargets'],
+    events:['onDetach'],
+    replace:['attach','detach','sendCommand','getTargets','onDetach'],
+  },
+  {
+    path:'sidePanel',
+    methods:['setOptions','getOptions','setPanelBehavior','getPanelBehavior','open','close'],
+    events:[],
+    replace:['setOptions','getOptions','setPanelBehavior','getPanelBehavior','open','close'],
+  },
+  {
+    path:'identity',
+    methods:['getRedirectURL','launchWebAuthFlow'],
+    events:[],
+    replace:['getRedirectURL','launchWebAuthFlow'],
+  },
+  {
+    path:'webRequest',
+    methods:[],
+    events:['onCompleted','onErrorOccurred'],
+    replace:['onCompleted','onErrorOccurred'],
+  },
+  {
+    path:'bookmarks',
+    methods:['getTree','get','getChildren','search','create','update','remove'],
+    events:['onCreated','onChanged','onRemoved'],
+    replace:['getTree','get','getChildren','search','create','update','remove','onCreated','onChanged','onRemoved'],
+  },
+  {
+    path:'history',
+    methods:['search','deleteUrl','deleteAll'],
+    events:['onVisited','onVisitRemoved'],
+    replace:['search','deleteUrl','deleteAll','onVisited','onVisitRemoved'],
+  },
+  {
+    path:'offscreen',
+    methods:['createDocument','hasDocument','closeDocument'],
+    events:[],
+    replace:['createDocument','hasDocument','closeDocument'],
   },
   {
     path: 'commands',

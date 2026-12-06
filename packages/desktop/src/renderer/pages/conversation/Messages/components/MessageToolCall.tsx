@@ -16,6 +16,7 @@ import { createTwoFilesPatch } from 'diff';
 import React, { useMemo, useState } from 'react';
 import type { BadgeProps } from '@arco-design/web-react';
 import './MessageToolGroupSummary.css';
+import { ToolResultView } from '@/renderer/components/Markdown/richUi/ToolResultView';
 
 const statusToBadge = (status: NormalizedToolStatus): BadgeProps['status'] => {
   switch (status) {
@@ -107,6 +108,7 @@ const MessageToolCall: React.FC<{ message: IMessageToolCall }> = ({ message }) =
           {normalized.output && (
             <div className='tool-detail-section'>
               <div className='tool-detail-label'>Output</div>
+                            {normalized.status === 'completed' && !normalized.truncated && <ToolResultView source={normalized.output} />}
               <pre className='tool-detail-content'>{normalized.output}</pre>
             </div>
           )}

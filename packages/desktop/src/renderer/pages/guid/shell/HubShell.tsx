@@ -135,7 +135,13 @@ const HubShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const { t, i18n } = useTranslation();
     const user = useOptionalAuth()?.user;
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+    const { pathname } = useLocation();
+    const isSettingsRoute = routeStartsWith(pathname, '/settings');
+  const [settingsSidebarDismissed, setSettingsSidebarDismissed] = useState(false);
+  const settingsSidebarActive = isSettingsRoute && !settingsSidebarDismissed;
+  useEffect(() => {
+    if (!isSettingsRoute) setSettingsSidebarDismissed(false);
+  }, [isSettingsRoute]);
   const layout = useLayoutContext();
   const [launcherScope, setLauncherScope] = useState<LauncherScope>(null);
   // Layout owns the collapse flag when present, so chat pages that auto-collapse
@@ -658,8 +664,8 @@ const HubShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   }, [installedPackages, onNavigate, openPackage]);
 
   const contextValue = useMemo<HubShellContextValue>(
-    () => ({ activity, availableApps, openApp, openTerminal, terminalMode, setTerminalMode, setRailTarget, openCompanyAgent }),
-    [activity, availableApps, openApp, openTerminal, terminalMode, openCompanyAgent]
+    () => ({ activity, availableApps, openApp, openTerminal, terminalMode, setTerminalMode, setRailTarget, openCompanyAgent, settingsNavigationInSidebar: isSettingsRoute, settingsSidebarActive, sidebarCollapsed }),
+    [activity, availableApps, openApp, openTerminal, terminalMode, openCompanyAgent, isSettingsRoute, settingsSidebarActive, sidebarCollapsed]
   );
 
   const defaultFocusDirectory = useCallback((path: string) => onNavigate('/guid', { workspace: path }), [onNavigate]);
@@ -673,7 +679,10 @@ const HubShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         data-sidebar-collapsed={sidebarCollapsed}
         data-testid='hub-home-shell'
       >
-        <HubSidebar
+                <HubSidebar
+                    settingsMode={settingsSidebarActive}
+          onBackFromSettings={() => setSettingsSidebarDismissed(true)}
+          onOpenSettingsSidebar={isSettingsRoute ? () => setSettingsSidebarDismissed(false) : undefined}
           onNavigate={onNavigate}
           pinnedApps={pinnedApps}
                     pinnedPackageApps={displayPackageApps}
@@ -705,7 +714,8 @@ const HubShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         <HubRail
           terminalMode={terminalMode && routeStartsWith(pathname, '/guid')}
            isRealtime={routeStartsWith(pathname, '/realtime')}
-          workspaceName={railTarget?.workspaceName}
+                    workspaceName={routeStartsWith(pathname, '/guid') ? railTarget?.workspaceName : undefined}
+          explorerContext={routeStartsWith(pathname, '/guid') ? railTarget?.explorerContext ?? 'home' : 'default'}
           agentName={railTarget?.agentName ?? ''}
           workspace={railTarget?.workspace}
                     conversationId={railTarget?.conversationId}

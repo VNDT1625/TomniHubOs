@@ -45,8 +45,8 @@ type GuidModelSelectorProps = {
   setCurrentModel: (model: TProviderWithModel) => Promise<void>;
 
   // ACP model state
-    currentAcpCachedModelInfo: AcpModelInfo | null;
-    cliModelStatus?: 'idle' | 'loading' | 'ready' | 'cached' | 'unsupported' | 'error';
+  currentAcpCachedModelInfo: AcpModelInfo | null;
+  cliModelStatus?: 'idle' | 'loading' | 'ready' | 'cached' | 'unsupported' | 'error';
   refreshCliModels?: () => void;
   selectedAcpModel: string | null;
   setSelectedAcpModel: React.Dispatch<React.SetStateAction<string | null>>;
@@ -58,7 +58,7 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
   current_model,
   setCurrentModel,
 
-    currentAcpCachedModelInfo,
+  currentAcpCachedModelInfo,
   cliModelStatus,
   refreshCliModels,
   selectedAcpModel,
@@ -93,13 +93,13 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
       defaultModelLabel,
       fallbackLabel: defaultModelLabel,
     });
-        return label;
+    return label;
   }, [current_model?.use_model, defaultModelLabel, geminiSelectedLabel, isAutoGemini, autoModelLabel]);
 
-      // ACP models must come from the connected CLI, not the app's provider catalog.
+  // ACP models must come from the connected CLI, not the app's provider catalog.
   const nativeModels = currentAcpCachedModelInfo?.available_models ?? [];
   const effectiveAcpModelId = nativeModels.some((model) => model.id === selectedAcpModel)
-        ? selectedAcpModel
+    ? selectedAcpModel
     : currentAcpCachedModelInfo?.current_model_id;
   const acpSelectedLabel =
     nativeModels.find((model) => model.id === effectiveAcpModelId)?.label ||
@@ -107,12 +107,13 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
     effectiveAcpModelId ||
     '';
 
-    // Keep the exact CLI model name even if its native ID includes "default".
-      const acpButtonLabel = (
-    selectedAcpModel ? acpSelectedLabel
-      : acpSelectedLabel ? `${acpSelectedLabel} · CLI default`
-        : t('conversation.welcome.useCliModel')
-  ) + (cliModelStatus === 'cached' ? ' · cached' : '');
+  // Keep the exact CLI model name even if its native ID includes "default".
+  const acpButtonLabel =
+    (selectedAcpModel
+      ? acpSelectedLabel
+      : acpSelectedLabel
+        ? `${acpSelectedLabel} · CLI default`
+        : t('conversation.welcome.useCliModel')) + (cliModelStatus === 'cached' ? ' · cached' : '');
 
   if (isGeminiMode) {
     return (
@@ -174,7 +175,8 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
                         {available_models.map((modelName) => {
                           // 获取模型健康状态
                           const matchedProvider = modelConfig?.find((p) => p.id === provider.id);
-                          const healthStatus = matchedProvider?.model_health?.[modelName]?.status || 'unknown';
+                          const health = matchedProvider?.model_health?.[modelName];
+                          const healthStatus = health?.verification === 'inference' ? health.status : 'unknown';
                           const healthColor =
                             healthStatus === 'healthy'
                               ? 'bg-green-500'
@@ -215,7 +217,6 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
                     {t('settings.addModel')}
                   </Menu.Item>,
                 ]}
-
           </Menu>
         }
       >
@@ -243,7 +244,7 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
         <Dropdown
           trigger='click'
           droplist={
-                                    <Menu selectedKeys={selectedAcpModel ? [selectedAcpModel] : ['cli-default']}>
+            <Menu selectedKeys={selectedAcpModel ? [selectedAcpModel] : ['cli-default']}>
               <Menu.Item key='cli-default' onClick={() => setSelectedAcpModel(null)}>
                 {t('conversation.welcome.useCliModel')} (CLI default)
               </Menu.Item>
@@ -257,7 +258,7 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
                     <span>{model.label || model.id}</span>
                   </div>
                 </Menu.Item>
-                            ))}
+              ))}
               {refreshCliModels && (
                 <Menu.Item key='refresh-cli-models' onClick={refreshCliModels}>
                   {t('common.refresh', { defaultValue: 'Refresh CLI models' })}
@@ -294,11 +295,11 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
     );
   }
 
-    // A CLI with no advertised model list controls its own default. Never substitute
+  // A CLI with no advertised model list controls its own default. Never substitute
   // app-connected provider models or claim that Laya can choose a CLI-native model.
   return (
     <Tooltip content={t('conversation.welcome.modelSwitchNotSupported')} position='top'>
-            <Button
+      <Button
         className='sendbox-model-btn guid-config-btn'
         shape='round'
         size='small'

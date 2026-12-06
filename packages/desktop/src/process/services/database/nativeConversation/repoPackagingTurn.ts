@@ -33,7 +33,7 @@ export const parseRepoToPackageSlash = (input: string): string | undefined => {
  * connection registry read what it offers. Data kinds switch on; code-running kinds only after the one confirmation the
  * person approves. A failure is reported without importing skills into the user's own catalog.
  */
-const installLocalPackage = async (artifactPath: string): Promise<string> => {
+const installLocalPackage = async (artifactPath: string): Promise<{ ok: boolean; text: string }> => {
   try {
     const { installLocalBuiltPackage } = await import('@process/extensions/package-manager/packageBridge');
     const installed = await installLocalBuiltPackage(artifactPath, { activateConnections: true });
@@ -44,10 +44,10 @@ const installLocalPackage = async (artifactPath: string): Promise<string> => {
       `✅ Đã cài gói \`${installed.packageId}\` (v${installed.version}) vào danh sách **Đã cài** với nhãn "Tạo trên máy này".`,
       ...installReportLines(installed),
     ];
-    return lines.join('\n');
+        return { ok: true, text: lines.join('\n') };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    return `\n⚠️ Gói đã tạo nhưng chưa cài được vào danh sách đã cài: ${reason}`;
+        return { ok: false, text: `\n⚠️ Gói đã tạo nhưng chưa cài được vào danh sách đã cài: ${reason}` };
   }
 };
 
@@ -172,22 +172,26 @@ export const startRepoToPackageTurn = async (
     const workspaceValue = (conversation?.extra as Record<string, unknown> | undefined)?.workspace;
     const workspace = typeof workspaceValue === 'string' && workspaceValue.trim() !== '' ? workspaceValue : undefined;
     const outcome = await runRepoToPackageChat(target, createRepoToPackageEnvironment(workspace), (update) =>
-      emitStep(update.text, update.progress, update.completed)
+            emitStep(update.text, Math.min(update.progress, 95), false)
     );
-    let finalText = outcome.text;
+        let finalText = outcome.text;
+    let installedOk = false;
     // The package's MCP servers are connections of the package. The install below switches each one on or leaves it off, and
     // says which. Nothing is written to the MCP catalog here, so no disabled copy can disagree with the connection state.
     if (outcome.ok && outcome.artifactPath) {
-      finalText += await installLocalPackage(outcome.artifactPath);
-      emitStep(finalText, 100, true);
+            emitStep(finalText + '\nĐang cài đặt và kiểm tra kết nối…', 95);
+      const installed = await installLocalPackage(outcome.artifactPath);
+      finalText += installed.text;
+      installedOk = installed.ok;
     }
+        emitStep(finalText, 100, true);
     cancelQueuedSave();
     await saveProgressMessage(finalText, true);
     releaseChat(
-      outcome.ok,
-      outcome.ok ? 'RepoToPackage completed' : 'RepoToPackage failed',
+      outcome.ok && installedOk,
+      !outcome.ok ? 'RepoToPackage failed' : installedOk ? 'RepoToPackage installed' : 'Package built but installation failed',
       workspace ?? '.',
-      outcome.ok ? 'Packaging completed' : 'Packaging failed'
+      !outcome.ok ? 'Packaging failed' : installedOk ? 'Package installed' : 'Installation failed'
     );
   })().catch((error: unknown) => {
     // The runner never throws; this only covers persistence failures, and must still release the UI.

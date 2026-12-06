@@ -424,7 +424,8 @@ describe('ResourceCoordinator correctness', () => {
     await coordinator.init();
     coordinator.setBudget({ maxConcurrent: { agent: 6 } });
     tick?.();
-    await vi.waitFor(() => expect(coordinator.getState().effectiveLimits?.agent?.configured).toBe(6));
+        // The automatic adjustment commits synchronously and republishes the new effective limit.
+    await vi.waitFor(() => expect(coordinator.getState().effectiveLimits?.agent).toMatchObject({ configured: 5, effective: 1 }));
 
     coordinator.setBudget({ maxConcurrent: { agent: 3 } });
 
@@ -596,6 +597,89 @@ describe('ResourceCoordinator correctness', () => {
     const cancellations = await Promise.all(requests.slice(0, -1));
     expect(cancellations).toHaveLength(100);
     expect(cancellations.every((error) => error instanceof ResourceRequestCancelledError)).toBe(true);
+  });
+
+    it('keeps new leases and latest manual policy while automatic adjustment persistence is blocked', async () => {
+    let tick: (() => void) | undefined;
+    let releaseWrite: (() => void) | undefined;
+    let block = false;
+    const writes: ResourceState[] = [];
+    const scheduler: Scheduler = {
+      setInterval: (handler) => ((tick = handler), 1),
+      clearInterval: vi.fn(),
+      setTimeout: vi.fn(() => 2),
+      clearTimeout: vi.fn(),
+    };
+    const coordinator = create({
+      scheduler,
+      sampler: () => ({ freeMemMB: 500, cpuLoad: 0.95 }),
+      autoStartBalanceLoop: true,
+      store: {
+        ...store,
+        fs: {
+          ...store.fs,
+          writeFile: vi.fn(async (_file, payload) => {
+            writes.push(JSON.parse(String(payload)) as ResourceState);
+            if (block) {
+              block = false;
+              await new Promise<void>((resolve) => { releaseWrite = resolve; });
+            }
+          }),
+        },
+      },
+    });
+    await coordinator.init();
+    block = true;
+    tick?.();
+    await vi.waitFor(() => expect(releaseWrite).toBeTypeOf('function'));
+    const lease = await coordinator.requestLease({ kind: 'agent', estCostMB: 32 });
+    coordinator.setMode('detailed');
+    coordinator.setBudget({ maxConcurrent: { agent: 3 } });
+    releaseWrite?.();
+    await vi.waitFor(() => expect(writes.at(-1)).toMatchObject({ mode: 'detailed', budget: { maxConcurrent: { agent: 3 } } }));
+    expect(coordinator.getState().active).toContainEqual(expect.objectContaining({ id: lease.id }));
+    expect(coordinator.getState().effectiveLimits?.agent?.configured).toBe(3);
+    coordinator.releaseLease(lease.id);
+  });
+
+  it('does not apply a stale automatic adjustment after switching to manual mode', async () => {
+    let tick: (() => void) | undefined;
+    let finish: ((sample: ResourceSample) => void) | undefined;
+    const coordinator = create({
+      autoStartBalanceLoop: true,
+      scheduler: { setInterval: (handler) => ((tick = handler), 1), clearInterval: vi.fn(), setTimeout: vi.fn(() => 2), clearTimeout: vi.fn() },
+      sampler: () => new Promise<ResourceSample>((resolve) => { finish = resolve; }),
+    });
+    await coordinator.init();
+    tick?.();
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    coordinator.setMode('detailed');
+    coordinator.setBudget({ maxConcurrent: { agent: 3 } });
+    finish?.({ freeMemMB: 500, cpuLoad: 0.95 });
+    await vi.waitFor(() => expect(coordinator.getState().pressure).toBe('critical'));
+    expect(coordinator.getState().lastAdjustments).toHaveLength(0);
+    expect(coordinator.getState().budget.maxConcurrent.agent).toBe(3);
+  });
+
+    it('keeps pressure protection live in manual mode without changing the configured budget', async () => {
+    let tick: (() => void) | undefined;
+    let sample = { freeMemMB: 500, cpuLoad: 0.95 };
+    const coordinator = create({
+      autoStartBalanceLoop: true,
+      scheduler: { setInterval: (handler) => ((tick = handler), 1), clearInterval: vi.fn(), setTimeout: vi.fn(() => 2), clearTimeout: vi.fn() },
+      sampler: () => sample,
+    });
+    await coordinator.init();
+    coordinator.setMode('detailed');
+    coordinator.setBudget({ maxConcurrent: { agent: 4 } });
+    tick?.();
+    await vi.waitFor(() => expect(coordinator.getState().pressure).toBe('critical'));
+    expect(coordinator.getEffectiveLimit('agent')).toMatchObject({ configured: 4, effective: 1 });
+    sample = { freeMemMB: machine.totalMemMB / 2, cpuLoad: 0.2 };
+    tick?.();
+    await vi.waitFor(() => expect(coordinator.getState().pressure).toBe('healthy'));
+    expect(coordinator.getEffectiveLimit('agent')).toMatchObject({ configured: 4, effective: 4 });
+    expect(coordinator.getState().lastAdjustments).toHaveLength(0);
   });
 
   it('uses the new pressure when publishing effective limits', async () => {

@@ -106,7 +106,7 @@ export const createFileSessionStore = (auditFile?: string) => {
         /** Main-only identity lookup; never serialize this admission record to renderer. */
     admission(ref: string, ownerId: number) {
       const session = bound(ref, ownerId);
-      return { packageId: session.packageId, moduleId: session.moduleId,
+      return { path: session.path, packageId: session.packageId, moduleId: session.moduleId,
         extension: path.extname(session.path).toLowerCase(), sizeBytes: session.sizeBytes };
     },
     async read(ref: string, ownerId: number, offset: number, length: number) {
@@ -212,7 +212,7 @@ export const createFileSessionStore = (auditFile?: string) => {
         await rm(tempPath, { force: true }).catch((): undefined => undefined);
       }
     },
-        abort(ref: string, ownerId: number) {
+        abort(ref: string, ownerId: number): null {
       const session = bound(ref, ownerId);
       if (session.committing) throw new HubFileError('DENIED');
       session.chunks = [];
@@ -232,7 +232,7 @@ export const createFileSessionStore = (auditFile?: string) => {
       session.expiresAt = Date.now() + SESSION_TTL_MS;
       return { expiresAt: session.expiresAt };
     },
-    close(ref: string, ownerId: number) {
+    close(ref: string, ownerId: number): null {
       const session = bound(ref, ownerId);
       if (session.committing) throw new HubFileError('DENIED');
       sessions.delete(ref);

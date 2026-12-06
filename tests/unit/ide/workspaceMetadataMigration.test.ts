@@ -36,29 +36,29 @@ describe('ensureCanonicalWorkspaceMetadata', () => {
 
   it('uses .omni before .tomny when canonical content is absent', async () => {
     const root = await makeRoot();
-    await write(root, '.omni/wiki/wiki.json', '{\"source\":\"omni\"}');
-    await write(root, '.tomny/wiki/wiki.json', '{\"source\":\"tomny\"}');
+    await write(root, '.omni/wiki/wiki.json', '{"source":"omni"}');
+    await write(root, '.tomny/wiki/wiki.json', '{"source":"tomny"}');
 
     const result = await ensureCanonicalWorkspaceMetadata(root);
 
     expect(result.status).toBe('conflicted');
-    await expect(readFile(path.join(root, '.tomni/wiki/wiki.json'), 'utf8')).resolves.toBe('{\"source\":\"omni\"}');
+    await expect(readFile(path.join(root, '.tomni/wiki/wiki.json'), 'utf8')).resolves.toBe('{"source":"omni"}');
     await expect(readFile(path.join(root, '.tomni/migration/metadata-v1.json'), 'utf8')).resolves.toContain('tomny');
   });
 
   it('preserves a legacy conflict without overwriting canonical content', async () => {
     const root = await makeRoot();
-    await write(root, '.tomni/understand/summary.json', '{\"source\":\"canonical\"}');
-    await write(root, '.omni/understand/summary.json', '{\"source\":\"legacy\"}');
+    await write(root, '.tomni/understand/summary.json', '{"source":"canonical"}');
+    await write(root, '.omni/understand/summary.json', '{"source":"legacy"}');
 
     const result = await ensureCanonicalWorkspaceMetadata(root);
 
     expect(result.status).toBe('conflicted');
     await expect(readFile(path.join(root, '.tomni/understand/summary.json'), 'utf8')).resolves.toBe(
-      '{\"source\":\"canonical\"}'
+      '{"source":"canonical"}'
     );
     const conflictPath = result.entries[0]?.conflictPath;
-    await expect(readFile(path.join(root, conflictPath as string), 'utf8')).resolves.toBe('{\"source\":\"legacy\"}');
+    await expect(readFile(path.join(root, conflictPath as string), 'utf8')).resolves.toBe('{"source":"legacy"}');
     await expect(lstat(path.join(root, '.omni'))).rejects.toThrow();
   });
 
@@ -73,21 +73,21 @@ describe('ensureCanonicalWorkspaceMetadata', () => {
 
   it('preserves unknown legacy root entries under recovery metadata', async () => {
     const root = await makeRoot();
-    await write(root, '.tomny/plugin-cache/state.json', '{\"version\":1}');
+    await write(root, '.tomny/plugin-cache/state.json', '{"version":1}');
 
     await expect(ensureCanonicalWorkspaceMetadata(root)).resolves.toMatchObject({ status: 'migrated' });
     await expect(readFile(path.join(root, '.tomni/legacy-root/tomny/plugin-cache/state.json'), 'utf8')).resolves.toBe(
-      '{\"version\":1}'
+      '{"version":1}'
     );
   });
 
   it('resumes after a staged file already exists', async () => {
     const root = await makeRoot();
-    await write(root, '.omni/wiki/wiki.json', '{\"version\":1}');
-    await write(root, '.tomni/migration/staging/resume/wiki/wiki.json', '{\"version\":1}');
+    await write(root, '.omni/wiki/wiki.json', '{"version":1}');
+    await write(root, '.tomni/migration/staging/resume/wiki/wiki.json', '{"version":1}');
 
     await expect(ensureCanonicalWorkspaceMetadata(root)).resolves.toMatchObject({ status: 'migrated' });
-    await expect(readFile(path.join(root, '.tomni/wiki/wiki.json'), 'utf8')).resolves.toBe('{\"version\":1}');
+    await expect(readFile(path.join(root, '.tomni/wiki/wiki.json'), 'utf8')).resolves.toBe('{"version":1}');
   });
 
   it('keeps every legacy source until the completion manifest is durable', async () => {
@@ -121,7 +121,7 @@ describe('ensureCanonicalWorkspaceMetadata', () => {
   it('keeps a legacy root when it contains a symlink', async () => {
     const root = await makeRoot();
     const outside = path.join(root, 'outside.json');
-    await writeFile(outside, '{\"secret\":true}', 'utf8');
+    await writeFile(outside, '{"secret":true}', 'utf8');
     const legacy = path.join(root, '.omni', 'wiki');
     await mkdir(legacy, { recursive: true });
     await symlink(outside, path.join(legacy, 'wiki.json'));

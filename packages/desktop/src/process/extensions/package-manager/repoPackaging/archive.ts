@@ -67,17 +67,15 @@ export const signManifestWithIntegrity = (
   identity: SigningIdentity
 ): PackageManifest => {
   const { integrity, sizeBytes } = digest;
-  const unsigned: PackageManifest = {
-    ...manifest,
-    artifact: { integrity, sizeBytes, signature: { algorithm: 'ed25519', keyId: identity.keyId, value: '' } },
-  };
-  const value = sign(null, Buffer.from(packageSignaturePayload(unsigned)), identity.privateKeyPem).toString('base64');
-  const signed: PackageManifest = {
-    ...unsigned,
-    artifact: { ...unsigned.artifact!, signature: { algorithm: 'ed25519', keyId: identity.keyId, value } },
-  };
-  try {
-    return parsePackageManifest(signed);
+    try {
+    // Validate and normalize first, because the installer parses the manifest
+    // before verifying its signature. The placeholder is never persisted.
+    const unsigned=parsePackageManifest({
+      ...manifest,
+      artifact:{integrity,sizeBytes,signature:{algorithm:'ed25519',keyId:identity.keyId,value:'pending'}},
+    });
+    const value=sign(null,Buffer.from(packageSignaturePayload(unsigned)),identity.privateKeyPem).toString('base64');
+    return parsePackageManifest({...unsigned,artifact:{...unsigned.artifact!,signature:{...unsigned.artifact!.signature,value}}});
   } catch (error) {
     // The manifest schema (and the installer) still cap the package at 200 MB even though the packager no
     // longer does; say so plainly instead of showing a schema dump.

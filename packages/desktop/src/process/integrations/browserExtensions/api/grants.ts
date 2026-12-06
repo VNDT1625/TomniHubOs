@@ -54,7 +54,9 @@ export type ExtensionGrantSeed = Readonly<{
   /** `declarative_net_request.rule_resources`, in manifest order. */
   staticRulesets: readonly StaticRuleset[];
   /** The manifest `commands`. Absent means none. */
-  commands?: readonly CommandSpec[];
+    commands?: readonly CommandSpec[];
+    defaultPopup?: string;
+  defaultSidePanel?:string;
 }>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -137,7 +139,9 @@ export const grantSeedFromManifest = (
     optionalPermissions: names(summary.optionalPermissions),
     optionalHostPermissions: hosts(summary.optionalHostPermissions),
     staticRulesets: parseStaticRulesets(manifest),
-    commands: parseCommandSpecs(manifest),
+        commands: parseCommandSpecs(manifest),
+        defaultSidePanel:isRecord(manifest)&&isRecord(manifest.side_panel)&&typeof manifest.side_panel.default_path==='string'?manifest.side_panel.default_path.slice(0,512):undefined,
+    defaultPopup: (()=>{const action=isRecord(manifest)?manifest.action??manifest.browser_action:undefined;return isRecord(action)&&typeof action.default_popup==='string'?action.default_popup.slice(0,512):undefined;})(),
   };
 };
 
@@ -156,7 +160,9 @@ export type ExtensionGrants = Readonly<{
   name: string;
   staticRulesets: readonly StaticRuleset[];
   /** The manifest commands with their shortcuts; empty when the extension declares none. */
-  commands: readonly CommandSpec[];
+    commands: readonly CommandSpec[];
+    defaultPopup?: string;
+  defaultSidePanel?:string;
   /** True when the manifest approved it, or the person granted it later. */
   hasPermission: (name: string) => boolean;
   /** Everything currently granted, required and optional, sorted. */
@@ -241,7 +247,9 @@ const buildGrants = (seed: ExtensionGrantSeed, store: OptionalGrantStore, log: (
     connectionId: seed.connectionId,
     name: seed.name,
     staticRulesets: seed.staticRulesets,
-    commands: seed.commands ?? [],
+        commands: seed.commands ?? [],
+        defaultPopup:seed.defaultPopup,
+    defaultSidePanel:seed.defaultSidePanel,
     hasPermission: permissionGranted,
     granted: () => ({
       permissions: sorted([...requiredPermissions, ...grantedPermissions]),

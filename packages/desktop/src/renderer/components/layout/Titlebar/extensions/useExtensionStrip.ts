@@ -23,7 +23,8 @@ export type ExtensionStripData = Readonly<{
   refresh: () => Promise<void>;
   togglePin: (id: string) => Promise<void>;
   setSiteAccess: (id: string, mode: SiteAccessMode) => Promise<void>;
-  allowSite: (id: string) => Promise<void>;
+    allowSite: (id: string) => Promise<void>;
+  invokeAction:(id:string)=>Promise<void>;
   uninstall: (packageId: string) => Promise<void>;
 }>;
 
@@ -121,7 +122,8 @@ export const useExtensionStrip = (): ExtensionStripData => {
     refresh,
     togglePin,
     setSiteAccess,
-    allowSite,
+        allowSite,
+    invokeAction:(id)=>run(api=>api.invokeAction?.({id})??Promise.resolve({ok:false})),
     uninstall,
   };
 };

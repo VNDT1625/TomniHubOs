@@ -15,6 +15,7 @@ import { vs, vs2015 } from 'react-syntax-highlighter/dist/esm/styles/hljs';
 import type { PreviewContentType } from '@/common/types/office/preview';
 import { copyText } from '@/renderer/utils/ui/clipboard';
 import ChartBlock from './ChartBlock';
+import ThemeProposalBlock from './ThemeProposalBlock';
 import MermaidBlock from './MermaidBlock';
 import SpotlightBlock from './SpotlightBlock';
 import RichUiBlock from './richUi/RichUiBlock';
@@ -121,7 +122,6 @@ export const InlineCodeChip = React.memo(function InlineCodeChip({ text, isPath 
   );
 });
 
-
 function CodeBlock(props: CodeBlockProps) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
@@ -196,6 +196,10 @@ function CodeBlock(props: CodeBlockProps) {
         // fall through
       }
     }
+  }
+
+  if (language === 'tomny-theme') {
+    return <ThemeProposalBlock source={String(children)} streaming={htmlStreaming} />;
   }
 
   if (language === 'tomni-ui' || language === 'rich-ui') {

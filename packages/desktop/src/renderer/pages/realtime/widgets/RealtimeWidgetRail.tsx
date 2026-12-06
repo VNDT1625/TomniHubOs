@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { Plus, Settings2, ChevronDown, ChevronRight, ArrowUp, ArrowDown, X, RotateCw } from 'lucide-react';
+import { Plus, Settings2, ChevronDown, ChevronRight, ArrowUp, ArrowDown, X, RotateCw, CloudSun, TrendingUp, GitBranch, Layers3, Radio, ArrowUpRight, ArrowDownRight } from 'lucide-react';
 import type { RealtimeCity, RealtimeSource } from '@/common/types/platform/realtimeContent';
 import { refreshRealtime, useRealtimeSource } from '../services/realtimeClient';
 import { weatherGroupOf } from '../services/weatherCodes';
@@ -30,10 +30,11 @@ const RealtimeCard: React.FC<{
   const { t } = useTranslation();
   const navigate = useNavigate();
   const definition = WIDGET_CATALOG.find((item) => item.id === id)!;
-  const source: RealtimeSource = definition.source;
+    const source: RealtimeSource = definition.source;
+  const Glyph = id === 'weather' ? CloudSun : id === 'market' ? TrendingUp : id === 'github' ? GitBranch : Layers3;
   const data = useRealtimeSource(source, source === 'weather' ? city : undefined);
   return (
-    <section className='realtime-rail-card' data-testid={`realtime-widget-${id}`}>
+    <section className='realtime-rail-card' data-source={id} data-status={data.status} data-testid={`realtime-widget-${id}`}>
       <div className='realtime-rail-card-header'>
         {editing && (
           <>
@@ -56,7 +57,7 @@ const RealtimeCard: React.FC<{
           </>
         )}
         <button type='button' className='realtime-rail-open' onClick={() => navigate(pageFor(id))}>
-          {t(definition.titleKey)} <ChevronRight size={14} />
+                    <span className='realtime-widget-glyph'><Glyph size={17} aria-hidden='true'/></span><span className='realtime-widget-label'>{t(definition.titleKey)}</span><ChevronRight size={14} aria-hidden='true'/>
         </button>
         <button
           type='button'
@@ -103,12 +104,13 @@ const RealtimeCard: React.FC<{
                     : `${item.value.toLocaleString()}${item.unit === '°C' ? '°C' : ''}`}
                 </span>
                 {item.changePercent !== undefined && (
-                  <span className='realtime-rail-item-change'>
+                                <span className='realtime-rail-item-change' data-direction={item.changePercent > 0 ? 'up' : item.changePercent < 0 ? 'down' : 'flat'}>
+                    {item.changePercent > 0 ? <ArrowUpRight size={12} aria-hidden='true'/> : item.changePercent < 0 ? <ArrowDownRight size={12} aria-hidden='true'/> : null}
                     {item.changePercent > 0 ? '+' : ''}
                     {item.changePercent.toFixed(2)}%
                   </span>
                 )}
-                {id === 'github' && item.language && <small>{item.language}</small>}
+                                {id === 'github' && item.language && <small className='realtime-language-tag'><i aria-hidden='true'/>{item.language}</small>}
                 {id === 'github' && item.description && <small>{item.description}</small>}
               </button>
             ))}
@@ -147,7 +149,7 @@ export const RealtimeWidgetRail: React.FC = () => {
   return (
     <section className='realtime-rail-content' data-testid='hub-rail-realtime'>
       <div className='realtime-rail-controls'>
-        <strong>{t('news.navTitle')}</strong>
+                <strong><Radio size={16} aria-hidden='true'/> {t('news.navTitle')}</strong>
         <button
           type='button'
           aria-label={t('news.hub.custom.settings')}

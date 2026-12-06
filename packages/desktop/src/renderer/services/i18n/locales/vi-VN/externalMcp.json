@@ -1,5 +1,43 @@
 {
-  "title": "External MCP Gateway",
+      "title": "Agent Connect",
+    "dashboard": {
+    "title": "Kết nối Agent",
+    "configure": "Cài đặt kết nối",
+    "configuredUrl": "URL public đã lưu (chưa xác minh truy cập từ xa)",
+    "remoteUrl": "URL MCP từ xa",
+    "noUrl": "Chưa có địa chỉ kết nối từ xa",
+    "copyUrl": "Sao chép URL từ xa",
+    "copyLocalToken": "Sao chép token cục bộ",
+    "copyWebToken": "Sao chép token phiên Web",
+    "copyRemoteJson": "Sao chép MCP JSON từ xa",
+        "toolsHint": "Quyền sử dụng tool · Cho phép / Từ chối",
+    "searchTools": "Tìm công cụ",
+    "copyLocalJson": "Sao chép MCP JSON cục bộ",
+    "localUrl": "URL MCP cục bộ",
+    "copyLocalUrl": "Sao chép URL cục bộ",
+    "debug": "Debug"
+  },
+    "fields": {
+    "editable": "Có thể chỉnh sửa",
+    "generated": "Hệ thống tạo · Chỉ xem",
+    "selected": "Chọn thư mục"
+  },
+    "product": {
+    "custom": "Domain riêng",
+    "unavailable": "Chưa khả dụng",
+    "cloudHint": "URL cố định do Tomny Hub Cloud quản lý. Khả dụng khi dịch vụ Cloud được triển khai và thiết bị được đăng ký."
+  },
+  "sections": {
+    "connection": "Kết nối",
+    "connectionHint": "Quick / Setup · Địa chỉ kết nối",
+    "local": "Cấu hình cục bộ",
+    "localHint": "Workspace · Cổng · Bearer token",
+    "security": "Bảo mật & quyền hạn",
+    "securityHint": "Xác thực · Thời hạn phiên · OAuth",
+    "advanced": "Cấu hình nâng cao",
+    "advancedHint": "MCP JSON · Debug"
+  },
+  "openMonitor": "Mở Monitor",
   "description": "Cho phép host AI bên ngoài (Claude Desktop, Cursor, ChatGPT) gọi vào tool IDE của Omni qua một endpoint loopback có token bảo vệ. Mặc định tắt; chỉ máy này (127.0.0.1) gọi được.",
   "internalHint": "AI tích hợp trong Omni đã dùng trực tiếp MTUI, Terminal và tool IDE. Chỉ bật gateway này cho ứng dụng local khác hoặc AI Web.",
   "enable": "Bật gateway",

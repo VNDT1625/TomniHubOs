@@ -133,7 +133,11 @@ export const createElectronSurfaceCapabilityHosts = (
   registry.register('tomny-desktop-control', async (context) => {
     if (!context?.sessionId) throw new Error('DESKTOP_SCOPE_REQUIRED');
     const { startDesktopControlMcpHost } = await import('@process/system/desktopAgent/desktopMcpHost');
-    const host = await startDesktopControlMcpHost(context.sessionId, context.workspace);
+    const { getConfiguredFoundationTrustRuntime } = await import('@process/bridge/foundationBridge');
+    const trust = getConfiguredFoundationTrustRuntime();
+    const owner = trust?.actorId;
+    const binding = context.conversationId && owner && trust ? { conversationId: context.conversationId, active: () => getConfiguredFoundationTrustRuntime() === trust && trust.isActorActive(owner) } : undefined;
+    const host = await startDesktopControlMcpHost(context.sessionId, context.workspace, undefined, binding);
     return { name: 'tomny-desktop-control', url: host.url, headers: host.headers, deferred: false };
   }, false, false);
   registry.register(BUILTIN_BROWSER_CONTROL_NAME, async (context) => {

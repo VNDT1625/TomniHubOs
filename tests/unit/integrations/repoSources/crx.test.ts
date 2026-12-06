@@ -399,7 +399,7 @@ describe('installExtensionFromCrx', () => {
       install: { packageId: 'local.sample' },
     });
     expect(run.builds).toHaveLength(1);
-    expect(run.builds[0]?.allowLocalOutsideWorkspace).toBe(true);
+        expect(run.builds[0]).toMatchObject({allowLocalOutsideWorkspace:true,packageId:'com.community.chrome.'+idOfKey(ours),version:'1.2.196608',name:'Sample'});
     expect(JSON.parse(run.manifestSeen[0] ?? '{}').key).toBe(ours.spki.toString('base64'));
     expect(run.filesSeen[0]).toEqual(['background.js', 'manifest.json']);
     expect(run.installs).toEqual([path.join(run.staging, 'out.tomny')]);

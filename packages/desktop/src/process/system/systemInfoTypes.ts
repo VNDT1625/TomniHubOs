@@ -263,6 +263,11 @@ export type SystemSnapshot = {
  */
 export type ProcessPriorityLevel = 'high' | 'aboveNormal' | 'normal' | 'belowNormal' | 'low';
 
+/** Explicit desktop-only process actions; never exposed as MCP tools. */
+export type ProcessControlAction = 'end' | 'endTree' | ProcessPriorityLevel;
+export type ProcessControlRequest = { pid: number; action: ProcessControlAction };
+export type ProcessControlResult = { ok: boolean; code: 'done' | 'cancelled' | 'protected' | 'changed' | 'failed' | 'busy' | 'unsupported'; affected: number };
+
 /** Result of a {@link ProcessPriorityLevel} change request. */
 export type SetPriorityResult = {
   /** Whether the OS accepted the priority change. */

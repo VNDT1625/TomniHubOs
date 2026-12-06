@@ -1,4 +1,12 @@
 /* Sendbox component styles */
+.sendbox-panel { min-width:0; border-radius:24px !important; }
+.sendbox-panel:focus-within { border-color:var(--color-border-3) !important; }
+.sendbox-panel .sendbox-highlight-container { min-width:0; }
+.sendbox-panel .sendbox-actions { flex-shrink:0; }
+@media(prefers-reduced-motion:reduce) {
+  .sendbox-panel { transition:none !important; }
+  .sendbox-stop-button.bg-animate { animation:none !important; }
+}
 
 .sendbox-panel {
   background: var(--surface-glass-raised) !important;

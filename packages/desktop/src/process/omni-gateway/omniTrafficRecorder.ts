@@ -89,5 +89,5 @@ export class OmniTrafficRecorder {
 }
 
 /** Only enable file tracing under explicit Omni project launch (never in tests). */
-export const createOmniTrafficRecorder = (): OmniTrafficRecorder | undefined =>
-  process.env.OMNI_REPO_PATH ? new OmniTrafficRecorder(process.env.OMNI_REPO_PATH) : undefined;
+export const createOmniTrafficRecorder = (root = process.env.OMNI_REPO_PATH): OmniTrafficRecorder | undefined =>
+  root ? new OmniTrafficRecorder(root) : undefined;

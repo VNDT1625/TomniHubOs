@@ -206,7 +206,7 @@ describe('Tomny assistant and agent catalog cutover', () => {
     expect(agentChannels).not.toContain('tomni-agent.provider-health');
     expect(catalogBridge).not.toContain('checkProviderHealth');
     expect(catalogBridge).not.toContain('fetchProviderModelList');
-    expect(modal).toContain('checkSavedProviderModelHealth(platform.id, modelName)');
+    expect(modal).toContain('testSavedProviderModel(platform.id, modelName)');
     expect(modal).not.toContain('checkProviderHealth.invoke');
     expect(discoveryClient).toContain('providerDiscovery.fetchModels({ providerId })');
     expect(discoveryClient).not.toContain('import { ipcBridge }');

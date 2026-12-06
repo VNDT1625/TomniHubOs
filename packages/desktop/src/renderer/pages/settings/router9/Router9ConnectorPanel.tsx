@@ -291,7 +291,7 @@ const Router9ConnectorPanel: React.FC<Router9ConnectorPanelProps> = ({ onProvide
     }
   };
 
-  const openManagedDashboard = (section: 'providers' | 'usage') => {
+  const openManagedDashboard = (section: 'providers' | 'usage' | 'endpoint') => {
     router9Client
       .openDashboard(section)
       .then((result) => {
@@ -433,6 +433,12 @@ const Router9ConnectorPanel: React.FC<Router9ConnectorPanelProps> = ({ onProvide
                 onClick={() => openManagedDashboard('providers')}
               >
                 {t('settings.router9.oauthProviders')}
+              </Button>
+              <Button size='mini' onClick={() => openManagedDashboard('endpoint')}>
+                {t('settings.router9Dashboard', { defaultValue: '9Router Dashboard' })}
+              </Button>
+              <Button size='mini' onClick={() => openManagedDashboard('usage')}>
+                {t('settings.router9UsageDashboard', { defaultValue: 'Usage dashboard' })}
               </Button>
               <Button
                 size='mini'
@@ -614,7 +620,14 @@ const Router9ConnectorPanel: React.FC<Router9ConnectorPanelProps> = ({ onProvide
               <Tag size='small' color={mechanismColor(target.mechanism)} className='shrink-0'>
                 {t(`settings.router9.mechanism.${target.mechanism}`)}
               </Tag>
-              <span className='text-12px leading-5 text-t-secondary'>{t(target.descriptionKey)}</span>
+              <span className='text-12px leading-5 text-t-secondary'>
+                {target.id === 'zed'
+                  ? t('settings.router9.target.zed', {
+                      defaultValue:
+                        'In Zed, open Agent Settings → LLM Providers → Add Provider (OpenAI-compatible). Use the base URL, scoped API key, and exact model ID below; set the actual model context window and disable unsupported tools/images. Save the key in Zed’s keychain. This uses Tomny models, not Zed-hosted subscription credits.',
+                    })
+                  : t(target.descriptionKey)}
+              </span>
             </div>
           )}
 

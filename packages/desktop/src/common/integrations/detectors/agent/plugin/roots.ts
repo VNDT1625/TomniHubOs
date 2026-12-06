@@ -12,6 +12,8 @@
  */
 
 import {
+    addConnection,
+  packagePathOf,
   cleanRelative,
   field,
   folderExists,
@@ -42,20 +44,23 @@ type Draft = {
   files: string[];
   claude: boolean;
   codex: boolean;
-  copilot: boolean;
+    copilot: boolean;
+  cursor: boolean;
+  antigravity: boolean;
   agentPlugins: boolean;
   /** Origin implied by the marketplace that lists the folder, best first. */
   market: Origin | undefined;
 };
 
-type Marker = Readonly<{ suffix: string; origin: 'claude-plugin' | 'codex-plugin' | 'copilot' }>;
+type Marker = Readonly<{ suffix: string; origin: 'claude-plugin' | 'codex-plugin' | 'copilot' | 'cursor-plugin' }>;
 
 const MARKETPLACES: readonly Marker[] = [
   { suffix: '.claude-plugin/marketplace.json', origin: 'claude-plugin' },
   { suffix: '.agents/plugins/marketplace.json', origin: 'codex-plugin' },
-  { suffix: '.github/plugin/marketplace.json', origin: 'copilot' },
+    { suffix: '.github/plugin/marketplace.json', origin: 'copilot' },
+  { suffix: '.cursor-plugin/marketplace.json', origin: 'cursor-plugin' },
 ];
-const MARKET_ORDER: readonly Origin[] = ['claude-plugin', 'codex-plugin', 'copilot'];
+const MARKET_ORDER: readonly Origin[] = ['claude-plugin', 'codex-plugin', 'copilot', 'cursor-plugin'];
 const MAX_MARKETPLACE_ENTRIES = 200;
 
 /** The folder above a marker such as `.claude-plugin/plugin.json`, or `undefined` when `file` does not end with it. */
@@ -73,7 +78,9 @@ const draftFor = (drafts: Map<string, Draft>, path: string): Draft => {
     files: [],
     claude: false,
     codex: false,
-    copilot: false,
+        copilot: false,
+    cursor: false,
+    antigravity: false,
     agentPlugins: false,
     market: undefined,
   };
@@ -193,6 +200,30 @@ const readMarketplace = (
       report(context, 'unrecognized', `Plugin "${name}": thư mục nguồn không có trong repo`, { path: file });
       continue;
     }
+        // Non-strict marketplace entries that only bundle explicit standalone skills
+    // are collections, not executable plugin ownership boundaries.
+    const skillBundle = field(entry, 'strict') === false && Array.isArray(field(entry, 'skills')) &&
+      !['hooks', 'mcpServers', 'commands', 'agents', 'rules', 'bin', 'lspServers', 'workflows'].some(key => field(entry, key) !== undefined);
+        if (skillBundle) {
+      context.reasons.push(`Skill collection "${name}" (marketplace)`);
+      // Explicit skill-only entries do not create a plugin execution scope.
+      // Emit their members, so declaration coverage is recorded even with no
+      // executable manifest in the root.
+      for (const raw of (field(entry, 'skills') as unknown[]).slice(0, 100)) {
+        const relative = typeof raw === 'string' ? cleanRelative(raw) : undefined;
+        if (relative === undefined) {
+          report(context, 'unrecognized', 'Skill collection có đường dẫn không hợp lệ', { path: file });
+          continue;
+        }
+        const skill = joinPath(folder, relative);
+        const document = joinPath(skill, 'SKILL.md');
+        if (!context.files.has(document)) continue;
+        addConnection(context, { kind: 'skill', path: packagePathOf(skill) }, document);
+        context.claimed.add(document);
+      }
+      context.claimed.add(file);
+      continue;
+    }
     const draft = draftFor(drafts, folder);
     draft.files.push(file);
     draft.manifests.push(entry);
@@ -206,14 +237,15 @@ const originOf = (draft: Draft): Origin | undefined => {
   if (draft.claude) return 'claude-plugin';
   if (draft.codex) return 'codex-plugin';
   if (draft.agentPlugins) return 'agent-plugins';
-  return draft.copilot ? 'copilot' : draft.market;
+    return draft.copilot ? 'copilot' : draft.cursor ? 'cursor-plugin' : draft.antigravity ? 'antigravity-plugin' : draft.market;
 };
 
 /** Manifest files whose own folder tells where the plugin is, with the flag they set on the draft. */
-const MANIFESTS: readonly Readonly<{ suffix: string; flag: 'claude' | 'codex' | 'copilot' }>[] = [
+const MANIFESTS: readonly Readonly<{ suffix: string; flag: 'claude' | 'codex' | 'copilot' | 'cursor' }>[] = [
   { suffix: '.claude-plugin/plugin.json', flag: 'claude' },
   { suffix: '.codex-plugin/plugin.json', flag: 'codex' },
-  { suffix: '.github/plugin/plugin.json', flag: 'copilot' },
+    { suffix: '.github/plugin/plugin.json', flag: 'copilot' },
+  { suffix: '.cursor-plugin/plugin.json', flag: 'cursor' },
 ];
 
 /** Every plugin folder of the repository, ordered by path, each with its single best-ranked origin. */
@@ -249,12 +281,18 @@ export const discoverRoots = (context: Context): PluginRoot[] => {
     const folder = file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '';
     const loaded = loadJson(context, file);
     if (loaded.state !== 'ok') continue;
+        const hostFolder = /(?:^|\/)plugins\/(copilot|antigravity)\/[^/]+$/u.exec(folder)?.[1];
     const known = drafts.get(folder);
+    const namedHost = hostFolder && isRecord(loaded.value) && typeof field(loaded.value, 'name') === 'string' && (context.files.has(joinPath(folder, '.mcp.json')) || context.files.has(joinPath(folder, 'mcp.json')) || context.directories.has(joinPath(folder, 'skills')));
     if (!isRecord(loaded.value)) {
       report(context, 'unrecognized', 'plugin.json không phải một đối tượng', { path: file });
-    } else if (known !== undefined || isAgentPluginsSchema(loaded.value)) {
+    } else if (known !== undefined || isAgentPluginsSchema(loaded.value) || namedHost) {
       const draft = known ?? draftFor(drafts, folder);
-      draft.agentPlugins ||= isAgentPluginsSchema(loaded.value);
+            draft.agentPlugins ||= isAgentPluginsSchema(loaded.value);
+      if (namedHost && !draft.agentPlugins) {
+        draft.copilot ||= hostFolder === 'copilot';
+        draft.antigravity ||= hostFolder === 'antigravity';
+      }
       draft.files.push(file);
       draft.manifests.push(loaded.value);
     } else {

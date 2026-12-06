@@ -5,6 +5,7 @@
  */
 
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
+import { extensionTarget } from '@/common/integrations/extensions/compatibility';
 import { z } from 'zod';
 import {
   PACKAGE_CONNECTIONS_CHANNELS,
@@ -136,8 +137,10 @@ const toView = (view: ConnectionView): PackageConnectionView => {
     kind: connection.kind,
     title: clip(title),
     ...(description ? { description: clip(description) } : {}),
-    ...(plugin ? { plugin: clip(plugin) } : {}),
-    ...(format ? { format: clip(format) } : {}),
+        ...(plugin ? { plugin: clip(plugin) } : {}),
+    ...(plugin && ['claude-plugin', 'codex-plugin', 'copilot', 'agent-plugins', 'gemini-extension', 'cursor-plugin', 'antigravity-plugin'].includes(textOf(connection, 'origin') ?? '') ? { pluginOwned: true } : {}),
+        ...(format ? { format: clip(format) } : {}),
+    ...(connection.kind === 'extension' ? {targetHost: extensionTarget(connection),hostApiVersion:connection.hostApiVersion,needsBuild:connection.needsBuild,unsupportedApis:(connection.unsupported??[]).slice(0,100).map(clip)} : {}),
     ...(connection.kind === 'launcher' ? { launch: connection.target.kind } : {}),
     ...(group ? { group: clip(group) } : {}),
     runsCode: !DATA_KINDS.has(connection.kind),

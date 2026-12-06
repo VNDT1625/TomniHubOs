@@ -24,7 +24,8 @@
 import {
   ensureCloudflared,
   isCloudflaredAvailable,
-  startTunnel,
+    startTunnel,
+  getTunnelUrl,
   stopTunnel,
   type TunnelResult,
 } from '@process/services/remoteGateway/cloudflareTunnel';
@@ -111,6 +112,9 @@ export const startOmniTunnel = async (
   }
   return { ok: false, reason: 'start-failed' };
 };
+
+/** Live process truth; a cached URL is not proof the tunnel is still running. */
+export const getOmniTunnelUrl = (): string | null => getTunnelUrl(OMNI_GATEWAY_TUNNEL_KEY);
 
 /** Stop the gateway's Cloudflare Quick Tunnel (no-op when none running). */
 export const stopOmniTunnel = (): void => {

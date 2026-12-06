@@ -1,16 +1,15 @@
 import type { IProvider } from '@/common/config/storage';
 import ModalHOC from '@/renderer/utils/ui/ModalHOC';
 import TomnyModal from '@/renderer/components/base/TomnyModal';
-import { Select } from '@arco-design/web-react';
-import React, { useCallback, useMemo, useState } from 'react';
+import { Button, Select } from '@arco-design/web-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import useModeModeList from '@renderer/hooks/agent/useModeModeList';
+import useModeModeList, { providerDiscoveryHint } from '@renderer/hooks/agent/useModeModeList';
 import {
   isNewApiPlatform,
   MODEL_PLATFORMS,
   NEW_API_PROTOCOL_OPTIONS,
   detectNewApiProtocol,
-  getSuggestedModelsForPlatform,
 } from '@/renderer/utils/model/modelPlatforms';
 
 const AddModelModal = ModalHOC<{ data?: IProvider; onSubmit: (model: IProvider) => void }>(
@@ -19,39 +18,39 @@ const AddModelModal = ModalHOC<{ data?: IProvider; onSubmit: (model: IProvider) 
     const [model, setModel] = useState('');
     const [modelProtocol, setModelProtocol] = useState<string>('openai');
     const isNewApi = isNewApiPlatform(data?.platform ?? '');
+    useEffect(() => {
+      if (modalProps.visible) {
+        setModel('');
+        setModelProtocol('openai');
+      }
+    }, [modalProps.visible, data?.id]);
     const skipProtocol = useMemo(() => {
       if (!data?.base_url) return false;
       return MODEL_PLATFORMS.some(
         (p) => p.skipProtocolDetection && p.base_url && data.base_url.includes(new URL(p.base_url).host)
       );
     }, [data?.base_url]);
-    const { data: modelList, isLoading } = useModeModeList(data?.id);
+    const { data: modelList, isLoading, error, mutate } = useModeModeList(modalProps.visible ? data?.id : undefined);
     const existingModels = data?.models || [];
     const optionsList = useMemo(() => {
-      const models = Array.isArray(modelList) ? modelList : modelList?.models || [];
-      if (models.length > 0) {
-        return models.map((item) => {
-          return Object.assign({}, item, { disabled: data?.models?.includes(item.value) ?? false });
-        });
-      }
-      const fallbackModels = getSuggestedModelsForPlatform(data?.platform);
-      return fallbackModels.map((item) => {
-        return Object.assign({}, item, { disabled: data?.models?.includes(item.value) ?? false });
-      });
-    }, [modelList, data?.models, data?.platform]);
+      return (modelList?.models ?? []).map((item) => ({
+        ...item,
+        disabled: data?.models?.includes(item.value) ?? false,
+      }));
+    }, [modelList, data?.models]);
     const handleConfirm = useCallback(() => {
-      if (!model) return;
-      const updatedData: IProvider = { ...data, models: [...existingModels, model] };
+      const normalized = model.trim();
+      if (!data || !normalized || existingModels.includes(normalized)) return;
+      const updatedData: IProvider = { ...data, models: [...existingModels, normalized] };
 
       // new-api 平台：添加模型协议配置 / new-api platform: add model protocol config
       // Skip for gateways with built-in format translation
       if (isNewApi && !skipProtocol) {
-        updatedData.model_protocols = { ...data?.model_protocols, [model]: modelProtocol };
+        updatedData.model_protocols = { ...data?.model_protocols, [normalized]: modelProtocol };
       }
 
       onSubmit(updatedData);
-      modalCtrl.close();
-    }, [data, existingModels, model, modelProtocol, isNewApi, onSubmit, modalCtrl]);
+    }, [data, existingModels, model, modelProtocol, isNewApi, skipProtocol, onSubmit, modalCtrl]);
 
     return (
       <TomnyModal
@@ -68,7 +67,7 @@ const AddModelModal = ModalHOC<{ data?: IProvider; onSubmit: (model: IProvider) 
         onOk={handleConfirm}
         okText={t('common.confirm')}
         cancelText={t('common.cancel')}
-        okButtonProps={{ disabled: !model }}
+        okButtonProps={{ disabled: !model.trim() || existingModels.includes(model.trim()) }}
       >
         <div className='flex flex-col gap-16px pt-20px'>
           <div className='space-y-8px'>
@@ -94,6 +93,23 @@ const AddModelModal = ModalHOC<{ data?: IProvider; onSubmit: (model: IProvider) 
                 );
               }}
             ></Select>
+            {error && (
+              <div className='text-12px text-warning' role='status'>
+                {providerDiscoveryHint(error)}
+              </div>
+            )}
+            {!error && !isLoading && modelList && optionsList.length === 0 && (
+              <div className='text-12px text-t-secondary'>
+                No models returned. Enter a documented model ID manually.
+              </div>
+            )}
+            <Button
+              size='mini'
+              disabled={!data?.id || isLoading}
+              onClick={() => void mutate().catch((): void => undefined)}
+            >
+              {t('common.refresh', { defaultValue: 'Refresh' })}
+            </Button>
           </div>
 
           {/* New API 协议选择 / New API Protocol Selection */}

@@ -21,7 +21,8 @@ describe('native completed output processing', () => {
     });
     const repository = {
       getConversation: vi.fn(async () => conversation),
-      saveConversation: vi.fn(async () => undefined),
+            saveConversation: vi.fn(async () => undefined),
+      pageMessages: vi.fn(async () => ({ items: [] })),
       saveMessage,
     } as unknown as NativeConversationRepository;
     let requestId = '';

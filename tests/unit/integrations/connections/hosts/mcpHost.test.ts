@@ -184,14 +184,17 @@ describe('mcp host: enabling and disabling', () => {
     expect(JSON.stringify(server?.transport)).not.toContain('B_KEY');
   });
 
-  it('makes a taken name unique with the package id, and fails rather than overwrite when that is taken too', async () => {
+  it('qualifies colliding MCP names without overwriting another owner', async () => {
     const { registry, host } = setup({ initial: [userServer('Docs')] });
     await host.enable(context(), mcpOf(npxDocs) as never);
     expect((await registry.list()).map((server) => server.name).toSorted()).toEqual(['Docs', `Docs (${PACKAGE_ID})`]);
 
     const crowded = setup({ initial: [userServer('Docs'), userServer(`Docs (${PACKAGE_ID})`)] });
-    await expect(crowded.host.enable(context(), mcpOf(npxDocs) as never)).rejects.toThrow(/already exists/);
-    expect(await crowded.registry.list()).toHaveLength(2);
+        await crowded.host.enable(context(), mcpOf(npxDocs) as never);
+    const rows = await crowded.registry.list();
+    expect(rows).toHaveLength(3);
+    expect(new Set(rows.map(row => row.name)).size).toBe(3);
+    expect(rows.map(row => row.name)).toEqual(expect.arrayContaining(['Docs', `Docs (${PACKAGE_ID})`]));
   });
 
   it('is not undone by the snapshot sync of manifest-declared servers', async () => {

@@ -66,14 +66,16 @@ export interface IConfigStorageRefer {
   colorScheme: string;
   /** Persisted app-wide UI zoom factor for Display settings */
   'ui.zoomFactor'?: number;
-    /** User-selected local wallpaper, stored as a validated image data URL. */
+  /** User-selected local wallpaper, stored as a validated image data URL. */
   'ui.wallpaper'?: string;
   /** Cosmetic-only UCON visibility and animation preferences. No agent capability changes. */
   'ui.uconDisplay'?: Partial<Record<'enabled' | 'animate' | 'live' | 'assistants' | 'miniSubagents', boolean>>;
   /** Per-token Markdown text color overrides (#rrggbb). Absent tokens use the theme defaults in tomni-ui.css. */
-    'ui.markdownTextColors'?: Partial<Record<string, string>>;
+  'ui.markdownTextColors'?: Partial<Record<string, string>>;
   /** Optional text transformations; absent means standard Markdown (no extra styling). */
-  'ui.markdownTextStyles'?: Partial<Record<'heading' | 'bold', 'normal' | 'uppercase' | 'italic' | 'underline' | 'italic-underline'>>;
+  'ui.markdownTextStyles'?: Partial<
+    Record<'heading' | 'bold', 'normal' | 'uppercase' | 'italic' | 'underline' | 'italic-underline'>
+  >;
   /** Last-known main window size and position, restored on next launch */
   'window.bounds'?: { x?: number; y?: number; width: number; height: number };
   /** 桌面模式下是否自动启用 WebUI / Auto-enable WebUI in desktop mode */
@@ -90,7 +92,7 @@ export interface IConfigStorageRefer {
     preferredMode?: string;
   };
   'tomnyagentic.defaultModel'?: { id: string; use_model: string; reasoning_effort?: Router9ReasoningEffort };
-    'tools.imageGenerationModel': TProviderWithModel & {
+  'tools.imageGenerationModel': TProviderWithModel & {
     /** @deprecated Image generation is now controlled via built-in MCP server toggle */
     switch?: boolean;
   };
@@ -140,9 +142,9 @@ export interface IConfigStorageRefer {
     use_model: string;
   };
   /** Optional Telegram-only workspace override; unset uses the app's managed default workspace. */
-    'assistant.telegram.workspace'?: string;
+  'assistant.telegram.workspace'?: string;
   /** Explicit loopback-only local Bot API mode; otherwise Telegram's hosted Bot API. */
-    'assistant.telegram.fileTransfer'?: {
+  'assistant.telegram.fileTransfer'?: {
     mode?: 'cloud' | 'local';
     localApiUrl?: string;
     localFilesRoot?: string;
@@ -173,7 +175,7 @@ export interface IConfigStorageRefer {
   };
 
   // Telegram agent permission/session mode / Telegram Agent 权限模式
-    'assistant.telegram.permissionMode'?: string;
+  'assistant.telegram.permissionMode'?: string;
   /** Desktop-owned, opt-in Computer Use for paired Telegram Agent conversations. */
   'assistant.telegram.computerControl'?: boolean;
   // Lark assistant default model / Lark 助手默认模型
@@ -310,6 +312,7 @@ export type TomnyConversationRuntimeMetadata = {
   tomny_plan?: import('@/common/chat/slash/planCommand').ConversationPlan;
   tomny_core_session_id?: string;
   tomny_core_target_id?: string;
+  tomny_harness?: import('@/common/types/harness').HarnessSelection;
   tomny_core_model_key?: string;
   tomny_custom_context?: string;
   tomny_context_branches?: Array<{ id: string; title: string; summary: string; content: string }>;
@@ -328,6 +331,9 @@ export type TomnyConversationRuntimeMetadata = {
   capability_grants?: string[];
   /** Capabilities visible to the selected product surface. */
   available_capabilities?: string[];
+  /** Telegram sender identity for channel session grouping. */
+  telegram_user_id?: string;
+  telegram_user_name?: string;
   /** Explicitly enables the Super ToolMap for this conversation. */
   super_mode?: boolean;
   /** Files selected when the conversation was created. */
@@ -349,6 +355,7 @@ export type TomnyConversationRuntimeMetadata = {
   session_mcp_servers?: ISessionMcpServer[];
   /** Skill, plugin and hook choice for this conversation. Missing means manual (the user's lists). */
   capabilityMode?: CapabilityMode;
+  applied_plugin_scopes?: string[];
 };
 
 interface IChatConversation<T, Extra> {
@@ -650,9 +657,11 @@ export interface IProvider {
   name: string;
   base_url: string;
   api_key: string;
+    /** Main-derived renderer metadata; never a credential or a writable setting. */
+  api_key_count?:number;
   /** Provider credential transport; OAuth tokens remain in the Main-only OAuth vault. */
   auth_type?: 'api-key' | 'oauth';
-    models: string[];
+  models: string[];
   /** Optional per-model effort choices, supplied by a trusted model catalog. */
   model_reasoning_efforts?: Record<string, Router9ReasoningEffort[]>;
   /**
@@ -702,6 +711,7 @@ export interface IProvider {
     string,
     {
       status: 'unknown' | 'healthy' | 'unhealthy';
+      verification?: 'inference';
       last_check?: number; // 时间戳 / timestamp
       latency?: number; // 延迟时间（毫秒）/ latency in milliseconds
       error?: string; // 错误信息 / error message
@@ -775,6 +785,8 @@ export interface IMcpServer {
     name: string;
     displayName?: string;
     version?: string;
+    /** Scope of a declared plugin's internal connector. */
+    pluginScope?: string;
   };
 }
 
@@ -810,7 +822,16 @@ export interface IMcpTool {
  * CSS 主题配置接口 / CSS Theme configuration interface
  * 用于存储用户自定义的 CSS 皮肤 / Used to store user-defined CSS skins
  */
+export interface CssThemeRevision {
+  id: string;
+  name: string;
+  css: string;
+  cover?: string;
+  savedAt: number;
+}
+
 export interface ICssTheme {
+  revisions?: CssThemeRevision[];
   id: string; // 唯一标识 / Unique identifier
   name: string; // 主题名称 / Theme name
   cover?: string; // 封面图片 base64 或 URL / Cover image base64 or URL

@@ -1,4 +1,5 @@
 import type { IProvider } from '@/common/config/storage';
+import { resolveApiKeyPresetEndpoint } from '@/common/models/providerAuthMethods';
 import type { ProtocolDetectionResponse, ProtocolType } from '@/common/utils/protocolDetector';
 import { uuid } from '@/common/utils';
 import { isGoogleApisHost } from '@/common/utils/urlValidation';
@@ -17,7 +18,7 @@ import {
   getPlatformByValue,
   isCustomOption,
   isNewApiPlatform,
-  getSuggestedModelsForPlatform,
+  resolvePlatformForEndpoint,
   type PlatformConfig,
 } from '@/renderer/utils/model/modelPlatforms';
 import type { DeepLinkAddProviderDetail } from '@/renderer/hooks/system/useDeepLink';
@@ -277,7 +278,7 @@ const AddPlatformModal = ModalHOC<{
   // 获取当前选中的平台配置 / Get current selected platform config
   const selectedPlatform = useMemo(() => getPlatformByValue(platformValue), [platformValue]);
 
-  const platform = selectedPlatform?.platform ?? 'gemini';
+  const platform = selectedPlatform?.platform ?? 'custom';
   // 判断是否为"自定义"选项（没有预设 base_url） / Check if "Custom" option (no preset base_url)
   const isCustom = isCustomOption(platformValue);
   const isBedrock = platform === 'bedrock';
@@ -296,14 +297,11 @@ const AddPlatformModal = ModalHOC<{
 
   // 计算实际使用的 base_url（优先使用用户输入，否则使用平台预设）
   // Calculate actual base_url (prefer user input, fallback to platform preset)
-  const suggestedModelOptions = useMemo(() => {
-    return getSuggestedModelsForPlatform(platformValue || platform);
-  }, [platformValue, platform]);
 
   const actualBaseUrl = useMemo(() => {
-    if (base_url) return base_url;
-    return selectedPlatform?.base_url || '';
-  }, [base_url, selectedPlatform?.base_url]);
+    const allowCustomUrl = isCustom || isNewApi || platformValue === 'gemini' || platformValue === 'gemini-vertex-ai';
+    return resolveApiKeyPresetEndpoint(selectedPlatform?.base_url, base_url, allowCustomUrl);
+  }, [base_url, selectedPlatform?.base_url, isCustom, isNewApi, platformValue]);
 
   // 协议检测 Hook / Protocol detection hook
   // 启用检测的条件：
@@ -313,7 +311,8 @@ const AddPlatformModal = ModalHOC<{
   // 1. Custom platform OR user entered a custom base URL (non-official, like local proxy)
   // 2. Input values differ from last "accepted suggestion" (avoid redundant detection after platform switch)
   const isNonOfficialBaseUrl = base_url && !isGoogleApisHost(base_url);
-  const shouldEnableDetection = isCustom || isNonOfficialBaseUrl;
+  const shouldEnableDetection =
+    platformValue === 'custom' || isNewApi || (platformValue === 'gemini' && isNonOfficialBaseUrl);
   // 只有在用户修改了输入值（相对于上次采纳建议时）才触发检测
   // Only trigger detection when input changed since last accepted suggestion
   const inputChangedSinceLastSwitch =
@@ -337,7 +336,16 @@ const AddPlatformModal = ModalHOC<{
   const handleSwitchPlatform = (suggestedPlatform: string) => {
     const targetPlatform = MODEL_PLATFORMS.find((p) => p.value === suggestedPlatform || p.name === suggestedPlatform);
     if (targetPlatform) {
+      if (
+        targetPlatform.base_url &&
+        targetPlatform.value !== 'gemini' &&
+        targetPlatform.base_url.replace(/\/+$/u, '') !== actualBaseUrl.replace(/\/+$/u, '')
+      ) {
+        message.warning('The suggested provider uses a different URL. Choose it manually and enter its own key.');
+        return;
+      }
       form.setFieldValue('platform', targetPlatform.value);
+      form.setFieldValue('base_url', actualBaseUrl);
       form.setFieldValue('model', '');
       protocolDetection.reset();
       // 记录当前输入，防止切换后重复检测
@@ -359,13 +367,19 @@ const AddPlatformModal = ModalHOC<{
       setIsFullUrl(false);
 
       // Pre-fill from deep link data (tomny:// protocol)
-      if (deepLinkData?.base_url || deepLinkData?.api_key) {
+      if (deepLinkData?.platform || deepLinkData?.base_url || deepLinkData?.api_key) {
         // Default to new-api platform for deep links (typical one-api/new-api usage)
-        form.setFieldValue('platform', deepLinkData.platform || 'new-api');
+        const requested = getPlatformByValue(deepLinkData.platform || 'new-api');
+        const fixedConflict =
+          requested?.base_url &&
+          requested.value !== 'gemini' &&
+          deepLinkData.base_url &&
+          requested.base_url.replace(/\/+$/u, '') !== deepLinkData.base_url.replace(/\/+$/u, '');
+        form.setFieldValue('platform', fixedConflict ? 'custom' : requested?.value || 'custom');
         if (deepLinkData.base_url) form.setFieldValue('base_url', deepLinkData.base_url);
         if (deepLinkData.api_key) form.setFieldValue('api_key', deepLinkData.api_key);
       } else {
-        form.setFieldValue('platform', 'gemini');
+        form.setFieldValue('platform', 'custom');
       }
     }
   }, [modalProps.visible, deepLinkData]);
@@ -376,19 +390,24 @@ const AddPlatformModal = ModalHOC<{
       .then((values) => {
         // 如果有 i18nKey 使用翻译后的名称，否则使用 platform 的 name
         // If i18nKey exists use translated name, otherwise use platform name
-        const name = selectedPlatform?.i18nKey
-          ? t(selectedPlatform.i18nKey)
-          : (selectedPlatform?.name ?? values.platform);
+        const resolvedPlatform = resolvePlatformForEndpoint(selectedPlatform?.platform ?? 'custom', actualBaseUrl);
+        const name =
+          resolvedPlatform !== selectedPlatform?.platform
+            ? t('settings.platformCustom')
+            : selectedPlatform?.i18nKey
+              ? t(selectedPlatform.i18nKey)
+              : (selectedPlatform?.name ?? values.platform);
         const provider: IProvider = {
           id: uuid(),
-          platform: selectedPlatform?.platform ?? 'custom',
+          platform: resolvedPlatform,
           name,
           // 优先使用用户输入的 base_url，否则使用平台预设值
           // Prefer user input base_url, fallback to platform preset
-          base_url: isBedrock ? '' : values.base_url || selectedPlatform?.base_url || '',
+          base_url: isBedrock ? '' : actualBaseUrl,
+          auth_type: 'api-key',
           api_key: isBedrock ? '' : values.api_key,
-          models: [values.model],
-          is_full_url: isFullUrl,
+          models: typeof values.model === 'string' && values.model.trim() ? [values.model.trim()] : [],
+          is_full_url: (isCustom || isNewApi) && isFullUrl,
         };
 
         // Add Bedrock configuration if platform is Bedrock
@@ -413,7 +432,6 @@ const AddPlatformModal = ModalHOC<{
         }
 
         onSubmit(provider);
-        modalCtrl.close();
       })
       .catch(() => {
         // validation failed
@@ -442,7 +460,7 @@ const AddPlatformModal = ModalHOC<{
         <Form form={form} layout='vertical' className='[&_.arco-form-item]:mb-12px [&_.arco-form-item:last-child]:mb-0'>
           {/* 模型平台选择（第一层）/ Model Platform Selection (first level) */}
           <Form.Item
-            initialValue='gemini'
+            initialValue='custom'
             label={t('settings.modelPlatform')}
             field={'platform'}
             required
@@ -459,6 +477,11 @@ const AddPlatformModal = ModalHOC<{
                 const plat = MODEL_PLATFORMS.find((p) => p.value === value);
                 if (plat) {
                   form.setFieldValue('model', '');
+                  form.setFieldValue('base_url', plat.base_url || '');
+                  form.setFieldValue('api_key', '');
+                  setIsFullUrl(false);
+                  setLastDetectionInput(null);
+                  protocolDetection.reset();
                 }
               }}
               renderFormat={(option) => {
@@ -478,11 +501,14 @@ const AddPlatformModal = ModalHOC<{
 
           {/* Base URL - 自定义选项、标准 Gemini 和 New API 显示 / Base URL - for Custom, standard Gemini and New API */}
           <Form.Item
-            hidden={isBedrock || (!isCustom && !isNewApi && platformValue !== 'gemini')}
+            hidden={
+              isBedrock ||
+              (!isCustom && !isNewApi && platformValue !== 'gemini' && platformValue !== 'gemini-vertex-ai')
+            }
             label={t('settings.apiEndpoint', 'API 请求地址')}
             field={'base_url'}
-            required={isCustom || isNewApi}
-            rules={[{ required: isCustom || isNewApi }]}
+            required={isCustom || isNewApi || platformValue === 'gemini-vertex-ai'}
+            rules={[{ required: isCustom || isNewApi || platformValue === 'gemini-vertex-ai' }]}
           >
             <Input
               placeholder={
@@ -513,6 +539,9 @@ const AddPlatformModal = ModalHOC<{
             </div>
           )}
 
+          {selectedPlatform?.base_url && !isCustom && !isNewApi && platformValue !== 'gemini' && (
+            <div className='mb-12px text-12px text-t-secondary break-all'>API URL: {actualBaseUrl}</div>
+          )}
           {/* API Key */}
           <Form.Item
             hidden={isBedrock}
@@ -619,12 +648,25 @@ const AddPlatformModal = ModalHOC<{
           </Form.Item>
 
           {/* 模型选择 / Model Selection */}
-          <Form.Item label={t('settings.modelName')} field={'model'} required rules={[{ required: true }]}>
+          <Form.Item
+            label={t('settings.modelName')}
+            field={'model'}
+            required={isBedrock}
+            rules={[{ required: isBedrock }]}
+            extra={
+              !isBedrock
+                ? t('settings.providerDiscoveryAfterSave', {
+                    defaultValue:
+                      'Save the connection to load its actual models. Leave the model ID empty to select from the API.',
+                  })
+                : undefined
+            }
+          >
             <Select
               showSearch
               allowCreate
               placeholder={t('settings.addModelPlaceholder')}
-              options={suggestedModelOptions}
+              options={[]}
               filterOption={(inputValue, option) => {
                 const props = (option as React.ReactElement<{ value?: string; children?: React.ReactNode }>)?.props;
                 const val = typeof props?.value === 'string' ? props.value : '';

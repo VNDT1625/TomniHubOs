@@ -158,6 +158,15 @@ describe('group chat engine', () => {
     expect(getGroupSnapshot(KEY).workflowRunning).toBe(false);
   });
 
+    it('stops the workflow when a required step has no output', async () => {
+    replies['conv-lead'] = () => '';
+    replies['conv-be'] = () => 'must not execute';
+    await runGroupWorkflow(ctx, { id: 'empty', name: 'Release', steps: [{ id: '1', roleId: 'lead', instruction: 'Spec' }, { id: '2', roleId: 'be', instruction: 'Build' }] });
+    expect(prompts.map((item) => item.conversationId)).toEqual(['conv-lead']);
+    expect(getGroupSnapshot(KEY).messages.at(-1)?.workflow?.status).toBe('failed');
+    expect(getGroupSnapshot(KEY).workflowRunning).toBe(false);
+  });
+
   it('flags a member that waits for a permission', async () => {
     replies['conv-fe'] = () => '__approval__';
     void sendGroupMessage(ctx, 'deploy the site');

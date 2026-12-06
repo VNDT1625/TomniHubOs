@@ -3,9 +3,11 @@ import type { PackageListing, PackageManifest } from '@/common/packages';
 import { ConfigProvider, Message } from '@arco-design/web-react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Link } from 'react-router-dom';
+import SettingsPageWrapper from '@/renderer/pages/settings/components/SettingsPageWrapper';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import HubHome from '@/renderer/pages/guid/HubHome';
+import ExecutionTargetSwitch from '@/renderer/components/chat/ExecutionTargetSwitch';
 import HubShell from '@/renderer/pages/guid/shell/HubShell';
 import { parseRecentHubApps } from '@/renderer/pages/guid/HubHome/catalog';
 
@@ -85,6 +87,8 @@ vi.mock('@/renderer/services/notificationService', () => ({
   useNotifications: () => ({ notifications: [] }),
 }));
 vi.mock('@/renderer/utils/platform', () => ({ isElectronDesktop: () => false }));
+vi.mock('@/renderer/hooks/system/useExtensionSettingsTabs', () => ({ useExtensionSettingsTabs: () => [] }));
+vi.mock('@/renderer/hooks/system/useExtI18n', () => ({ useExtI18n: () => ({ resolveExtTabName: () => 'Extension' }) }));
 vi.mock('@arco-design/web-react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@arco-design/web-react')>();
   return { ...actual, Message: { ...actual.Message, info: vi.fn(), warning: vi.fn(), error: vi.fn() } };
@@ -276,7 +280,7 @@ const renderComposerHome = (overrides: Partial<React.ComponentProps<typeof HubHo
     onFocusDirectory,
     capabilityCount: 4,
     selectedAgentName: 'Claude',
-    selectedModelName: 'Test Model',
+    
     ...overrides,
   };
   routerMock.onNavigate = props.onNavigate;
@@ -363,6 +367,37 @@ afterEach(() => {
 });
 
 describe('HubHome (v3 layout)', () => {
+  it('switches the persistent Tomny sidebar to Settings and restores Home navigation', () => {
+    const view = render(
+      <MemoryRouter initialEntries={['/settings/model']}>
+        <ConfigProvider>
+          <HubShell>
+            <SettingsPageWrapper><Link to='/guid'>Return to hub fixture</Link></SettingsPageWrapper>
+          </HubShell>
+        </ConfigProvider>
+      </MemoryRouter>
+    );
+    const sidebar = screen.getByTestId('global-hub-sidebar');
+    expect(sidebar).toHaveAttribute('data-settings-mode', 'true');
+    expect(sidebar.querySelector('.settings-sider')).not.toBeNull();
+    expect(sidebar.querySelector('.hub-sider-content')).toHaveAttribute('hidden');
+        expect(view.container.querySelector('.settings-page-nav')).toBeNull();
+    const page = screen.getByText('Return to hub fixture');
+    fireEvent.click(screen.getByTestId('hub-settings-sidebar-back'));
+    expect(sidebar).toHaveAttribute('data-settings-mode', 'false');
+    expect(screen.getByText('Return to hub fixture')).toBe(page);
+    expect(view.container.querySelector('.settings-page-nav')).toBeNull();
+    expect(view.container.querySelector('.settings-page-picker select')).not.toBeNull();
+    fireEvent.click(screen.getByTestId('hub-open-settings-sidebar'));
+    expect(sidebar).toHaveAttribute('data-settings-mode', 'true');
+    expect(screen.getByText('Return to hub fixture')).toBe(page);
+    fireEvent.click(page);
+    expect(screen.getByTestId('global-hub-sidebar')).toBe(sidebar);
+    expect(sidebar).toHaveAttribute('data-settings-mode', 'false');
+    expect(sidebar.querySelector('.settings-sider')).toBeNull();
+    expect(sidebar.querySelector('.hub-sider-content')).not.toHaveAttribute('hidden');
+  });
+
   it('keeps resize separators above both Apps and Active', async () => {
     renderHome();
     const sidebar = screen.getByTestId('global-hub-sidebar');
@@ -398,10 +433,26 @@ describe('HubHome (v3 layout)', () => {
     expect(screen.queryByLabelText('Quick prompts')).toBeNull();
     expect(context).toHaveTextContent('NextTask');
 
-    expect(context).toHaveTextContent('Test Model');
+        expect(context.querySelector('.hub-composer-context-model')).toBeNull();
     expect(within(context).getByLabelText('2 attached files')).toHaveTextContent('2');
-    expect(within(context).getByTitle('Model: Test Model')).toBeInTheDocument();
+    
     expect(within(context).getByTestId('hub-composer-workspace')).toBeEnabled();
+  });
+
+    it('always exposes the execution switch in the right side of the context strip, without replacing quick prompts', () => {
+    const change=vi.fn();
+    const view=renderComposerHome({executionTargetNode:<ExecutionTargetSwitch value='local' onChange={change}/>});
+    const context=screen.getByTestId('hub-composer-context');
+    const meta=context.querySelector('.hub-composer-context-meta')!;
+        expect(within(meta as HTMLElement).getByTestId('chat-execution-local')).toHaveAttribute('aria-pressed','true');
+    expect(meta.querySelector('.hub-composer-execution-target')).toContainElement(screen.getByTestId('chat-execution-target'));
+    expect(within(context).getByTestId('hub-composer-workspace')).toBeEnabled();
+    expect(context.querySelector('.hub-composer-context-model')).toBeNull();
+    expect(screen.getByLabelText('Quick prompts')).toBeInTheDocument();
+    fireEvent.click(within(meta as HTMLElement).getByTestId('chat-execution-workspace'));
+    expect(change).toHaveBeenCalledWith('workspace');
+    view.update({executionTargetNode:<ExecutionTargetSwitch value='workspace' onChange={change}/>});
+    expect(within(meta as HTMLElement).getByTestId('chat-execution-workspace')).toHaveAttribute('aria-pressed','true');
   });
 
   it('places the attachment inventory in the context strip below the composer', () => {

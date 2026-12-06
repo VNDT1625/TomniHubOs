@@ -161,7 +161,7 @@ const inspectIdentityContext = async (
  * reader, passed them through the outbound text inspection and cut them to 16 KB. Without a provider, or for a workspace
  * with nothing attached, the prompt is built exactly as before.
  */
-export type CoreRulesContextProvider = (input: { workspace: string }) => Promise<string | undefined>;
+export type CoreRulesContextProvider = (input: { workspace: string; conversationId?: string }) => Promise<string | undefined>;
 
 let registeredRulesProvider: CoreRulesContextProvider | undefined;
 
@@ -177,7 +177,7 @@ const RULES_HEADING =
 const rulesFor = async (input: CoreContextComposeInput): Promise<string | undefined> => {
   if (!registeredRulesProvider || !input.workspace) return undefined;
   try {
-    const rules = await registeredRulesProvider({ workspace: input.workspace });
+    const rules = await registeredRulesProvider({ workspace: input.workspace, ...(input.conversationId ? { conversationId: input.conversationId } : {}) });
     return rules !== undefined && rules.trim() !== '' ? rules : undefined;
   } catch {
     return undefined;

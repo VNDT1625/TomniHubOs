@@ -1,5 +1,43 @@
 {
-  "title": "External MCP Gateway",
+      "title": "Agent Connect",
+    "dashboard": {
+    "title": "Connect an agent",
+    "configure": "Connection settings",
+    "configuredUrl": "Saved public URL (reachability not verified)",
+    "remoteUrl": "Remote MCP URL",
+    "noUrl": "No remote URL yet",
+    "copyUrl": "Copy remote URL",
+    "copyLocalToken": "Copy local token",
+    "copyWebToken": "Copy web session token",
+    "copyRemoteJson": "Copy remote MCP JSON",
+        "toolsHint": "Tool access · Allow / deny · Advanced permissions",
+    "searchTools": "Search tools",
+    "copyLocalJson": "Copy local MCP JSON",
+    "localUrl": "Local MCP URL",
+    "copyLocalUrl": "Copy local URL",
+    "debug": "Debug access"
+  },
+    "fields": {
+    "editable": "Editable",
+    "generated": "System generated · Read only",
+    "selected": "Choose folder"
+  },
+    "product": {
+    "custom": "Custom Domain",
+    "unavailable": "Not available yet",
+    "cloudHint": "A stable URL managed by Tomny Hub Cloud. Available when the cloud service is deployed and your device is enrolled."
+  },
+  "sections": {
+    "connection": "Connection",
+    "connectionHint": "Quick / Setup · Remote URL",
+    "local": "Local settings",
+    "localHint": "Workspace · Port · Bearer token",
+    "security": "Security & permissions",
+    "securityHint": "Authentication · Session TTL · OAuth",
+    "advanced": "Advanced",
+    "advancedHint": "MCP JSON · Debug access"
+  },
+  "openMonitor": "Open Monitor",
   "description": "Lets external AI hosts (Claude Desktop, Cursor, ChatGPT) call Omni's IDE tools through a token-protected loopback endpoint. Disabled by default; only reachable from this machine (127.0.0.1).",
   "internalHint": "Omni's built-in AI already uses MTUI, Terminal and IDE tools directly. Enable this gateway only for other local apps or Web AI.",
   "enable": "Enable gateway",

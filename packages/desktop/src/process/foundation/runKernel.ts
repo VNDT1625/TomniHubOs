@@ -821,6 +821,38 @@ export class FoundationTrustRuntime {
     return actorId;
   }
 
+    /** A Main-owned Tool transport may add this denial-only check, never mint approval. */
+  public isActorActive(actorId: string): boolean {
+    if (this.revokedReason !== undefined) return false;
+    try {
+      return this.actorId === actorId;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Checks the existing policy for MCP transport admission. Native/tool approval remains mandatory. */
+  public async allowsToolTransport(input: Readonly<{ actorId: string; runId: string; targetId: string; workspaceScope: string; origin: string }>): Promise<boolean> {
+    if (!this.isActorActive(input.actorId)) return false;
+    const request = {
+      runId: input.runId,
+      taskId: 'mcp-transport',
+      actorId: input.actorId,
+      targetId: input.targetId,
+      policyVersion: this.policyVersion,
+    };
+    const origin = await this.trustBroker.authorizeOrigin({ ...request, origin: input.origin });
+    if (origin.decision !== 'allow' || !this.isActorActive(input.actorId)) return false;
+    return this.trustBroker.authorize({
+      ...request,
+      operation: 'mcp',
+      requestedCapabilities: ['target.execute'],
+      workspaceScope: input.workspaceScope,
+      idempotencyKey: input.runId + ':' + input.targetId,
+      reason: 'Main-owned tool transport admission',
+    }, input.origin).decision === 'allow';
+  }
+
   /** Creates a kernel whose preflight has exactly this runtime's broker identity. */
   public createRunKernel(options: Omit<RunKernelOptions, 'securityAdapter' | 'trustRuntime'> = {}): RunKernel {
     return new RunKernel({ ...options, trustRuntime: this });

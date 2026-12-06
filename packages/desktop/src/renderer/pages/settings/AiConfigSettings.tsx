@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import NotActiveNotice from './components/NotActiveNotice';
 import ExternalImageProviderSettings from './ExternalImageProviderSettings';
 import SettingsPageWrapper from './components/SettingsPageWrapper';
+import PreferenceRow from '@/renderer/components/settings/SettingsModal/contents/SystemModalContent/PreferenceRow';
 
 /**
  * 2.4 Cấu hình AI:
@@ -27,10 +28,14 @@ const AiConfigSettings: React.FC = () => {
 
   return (
     <SettingsPageWrapper contentClassName='max-w-960px'>
-            <div className='flex flex-col gap-20px'>
+      <div className='settings-stack'>
         <ExternalImageProviderSettings />
         <NotActiveNotice detail={t('settings.notActive.aiConfig')} />
-        <Card title={t('settings.aiConfigSettings.inferenceParamsTitle')} bordered className='rd-12px'>
+        <Card
+          title={t('settings.aiConfigSettings.inferenceParamsTitle')}
+          bordered={false}
+          className='settings-flat-section'
+        >
           <div className='flex flex-col gap-16px'>
             <div>
               <div className='flex justify-between text-13px mb-6px'>
@@ -48,15 +53,12 @@ const AiConfigSettings: React.FC = () => {
               />
             </div>
 
-            <Divider className='my-4px' />
+            <Divider className='!my-0' />
 
-            <div className='flex items-center justify-between'>
-              <div>
-                <strong className='text-13px text-t-primary'>
-                  {t('settings.aiConfigSettings.contextWindowTitle')}
-                </strong>
-                <p className='text-12px text-t-tertiary m-0'>{t('settings.aiConfigSettings.contextWindowDesc')}</p>
-              </div>
+            <PreferenceRow
+              label={t('settings.aiConfigSettings.contextWindowTitle')}
+              description={t('settings.aiConfigSettings.contextWindowDesc')}
+            >
               <Select
                 disabled
                 value={contextWindow}
@@ -70,17 +72,14 @@ const AiConfigSettings: React.FC = () => {
                   { label: '128,000 tokens', value: 128000 },
                 ]}
               />
-            </div>
+            </PreferenceRow>
 
-            <Divider className='my-4px' />
+            <Divider className='!my-0' />
 
-            <div className='flex items-center justify-between'>
-              <div>
-                <strong className='text-13px text-t-primary'>
-                  {t('settings.aiConfigSettings.streamTimeoutTitle')}
-                </strong>
-                <p className='text-12px text-t-tertiary m-0'>{t('settings.aiConfigSettings.streamTimeoutDesc')}</p>
-              </div>
+            <PreferenceRow
+              label={t('settings.aiConfigSettings.streamTimeoutTitle')}
+              description={t('settings.aiConfigSettings.streamTimeoutDesc')}
+            >
               <div className='flex items-center gap-6px'>
                 <InputNumber
                   disabled
@@ -92,16 +91,15 @@ const AiConfigSettings: React.FC = () => {
                 />
                 <span className='text-11px text-t-tertiary'>{t('settings.aiConfigSettings.secondsUnit')}</span>
               </div>
-            </div>
+            </PreferenceRow>
           </div>
         </Card>
 
-        <Card title={t('settings.aiConfigSettings.resilienceTitle')} bordered className='rd-12px'>
-          <div className='flex items-center justify-between'>
-            <div>
-              <strong className='text-13px text-t-primary'>{t('settings.aiConfigSettings.fallbackModelTitle')}</strong>
-              <p className='text-12px text-t-tertiary m-0 mt-2px'>{t('settings.aiConfigSettings.fallbackModelDesc')}</p>
-            </div>
+        <Card title={t('settings.aiConfigSettings.resilienceTitle')} bordered={false} className='settings-flat-section'>
+          <PreferenceRow
+            label={t('settings.aiConfigSettings.fallbackModelTitle')}
+            description={t('settings.aiConfigSettings.fallbackModelDesc')}
+          >
             <Select
               disabled
               value={fallbackModel}
@@ -113,7 +111,7 @@ const AiConfigSettings: React.FC = () => {
                 { label: t('settings.aiConfigSettings.fallbackNone'), value: 'none' },
               ]}
             />
-          </div>
+          </PreferenceRow>
         </Card>
       </div>
     </SettingsPageWrapper>

@@ -26,6 +26,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { resolveFfmpeg } from '@process/testing/engines/toolResolver';
+import type { IResourceCoordinator } from '@process/resource/resourceCoordinator';
+import { checkVolumeCapacity, type FreeSpaceReader } from '@process/resource/diskCapacity';
 
 export type SpawnFn = (command: string, args: readonly string[]) => ChildProcessWithoutNullStreams;
 
@@ -44,7 +46,9 @@ const defaultFs: FinalExportFs = {
 export type FinalExportDeps = {
   ffmpegPath?: string;
   spawnImpl?: SpawnFn;
-  fs?: FinalExportFs;
+    fs?: FinalExportFs;
+    coordinator?: Pick<IResourceCoordinator, 'requestLease' | 'releaseLease'>;
+  readFreeSpace?: FreeSpaceReader;
 };
 
 export type ExportSegment = {
@@ -65,14 +69,43 @@ export const exportFinalVideo = async (
   deps?: FinalExportDeps,
   signal?: AbortSignal
 ): Promise<{ outputPath: string; durationSec: number }> => {
-  if (segments.length === 0) throw new Error('Cannot export: no segments provided.');
+    if (segments.length === 0) throw new Error('Cannot export: no segments provided.');
+  if (signal?.aborted) throw new Error('Export aborted.');
+  // Use the existing conversion budget for this CPU-heavy media conversion.
+  const lease = await deps?.coordinator?.requestLease(
+    { kind: 'docConvert', estCostMB: 512, deadlineAt: Date.now() + 120_000, owner: { processKind: 'main', serviceId: 'makevideo.export' } },
+    { signal }
+  );
+  try {
+    if (signal?.aborted) throw new Error('Export aborted.');
+    return await exportUnderLease(segments, outputPath, deps, signal);
+  } finally {
+    if (lease) deps?.coordinator?.releaseLease(lease.id);
+  }
+};
 
+const exportUnderLease = async (
+  segments: ExportSegment[],
+  outputPath: string,
+  deps?: FinalExportDeps,
+  signal?: AbortSignal
+): Promise<{ outputPath: string; durationSec: number }> => {
   const spawnImpl: SpawnFn =
     deps?.spawnImpl ?? ((cmd, args) => spawn(cmd, args as string[], { stdio: ['ignore', 'ignore', 'pipe'] }));
   const fsImpl = deps?.fs ?? defaultFs;
 
   const ffmpegPath = resolveFfmpegPath(deps?.ffmpegPath);
   const tmpDir = path.join(os.tmpdir(), `tomny-export-${randomUUID()}`);
+    // The encoded size is not known in advance. Enforce only a minimum free-space
+  // floor here; the encoder must still handle ENOSPC and clean temporary files.
+  if (!deps?.fs || deps.readFreeSpace) {
+    const volumes = await Promise.all([
+      checkVolumeCapacity(path.dirname(outputPath), 0, deps?.readFreeSpace),
+      checkVolumeCapacity(os.tmpdir(), 0, deps?.readFreeSpace),
+    ]);
+    if (volumes.includes('unknown')) console.warn('[MakeVideo] Disk capacity could not be verified.');
+  }
+  if (signal?.aborted) throw new Error('Export aborted.');
   await fsImpl.mkdir(tmpDir, { recursive: true });
 
   try {
@@ -268,16 +301,18 @@ const runFfmpeg = (
       } catch {
         /* ignore */
       }
-      reject(new Error('Export aborted.'));
+            // Wait for close before releasing the lease or deleting working files.
     };
     signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort();
     child.once('error', (error: Error) => {
       signal?.removeEventListener('abort', onAbort);
       reject(error);
     });
     child.once('close', (code: number | null) => {
       signal?.removeEventListener('abort', onAbort);
-      if (code === 0) resolve();
+            if (signal?.aborted) reject(new Error('Export aborted.'));
+      else if (code === 0) resolve();
       else reject(new Error(`ffmpeg exited with code ${code ?? 'null'}: ${stderr.trim()}`));
     });
   });

@@ -24,7 +24,12 @@ export type SkillSummary = {
   relative_location?: string;
   is_custom: boolean;
   source: 'builtin' | 'custom' | 'extension' | 'package';
-  packageId?: string;
+    packageId?: string;
+  /** Original declared name; package members use a stable, qualified name for selection and execution. */
+  displayName?: string;
+  collectionId?: string;
+  pluginPath?: string;
+  connectionKey?: string;
 };
 export type DetectedSkill = { name: string; description: string; path: string };
 export type SkillResource = {
@@ -47,6 +52,22 @@ const PACKAGE_SKILL_BYTES = 20 * 1024 * 1024;
 /** Stable, package-owned folder that cannot collide with a person's skill directory. */
 const packageSkillKey = (connectionKey: string): string =>
   createHash('sha256').update(connectionKey).digest('hex').slice(0, 32);
+
+/** Stable across restart and package updates; never derived from a mutable display name. */
+const packageSkillName = (packageId: string, folderKey: string): string =>
+  `pkg-${createHash('sha256').update(packageId).digest('hex').slice(0, 16)}-${folderKey}`;
+
+type PackageSkillOrigin = { connectionKey: string; pluginPath?: string };
+export type SkillCollection = { id: string; packageId: string; pluginPath?: string; skills: SkillSummary[] };
+
+const resolveSkill = (skills: readonly SkillSummary[], value: string, packageId?: string): SkillSummary | undefined => {
+  const key = skillLookupKey(value);
+  const eligible = skills.filter((skill) => packageId === undefined || skill.packageId === packageId);
+    const exact = eligible.filter((skill) => skill.name.toLowerCase() === key);
+  if (exact.length) return exact.length === 1 ? exact[0] : undefined;
+  const matches = eligible.filter((skill) => skill.displayName?.toLowerCase() === key);
+  return matches.length === 1 ? matches[0] : undefined;
+};
 
 /** Never follow links or special files into a package skill copied into the catalog. */
 const inspectPackageSkillTree = async (source: string): Promise<void> => {
@@ -144,18 +165,46 @@ export class NativeSkillCatalog {
     for (const skill of await scanRoot(this.userRoot)) {
       const relative = path.relative(this.userRoot, skill.path);
       const segments = relative.split(path.sep);
-      const packageId = segments[0] === PACKAGE_DIR && segments.length === 3 ? segments[1] : undefined;
+            // A nested skill's resources can contain another SKILL.md: only registered member roots count.
+      if (segments[0] === PACKAGE_DIR && segments.length !== 3) continue;
+      const packageId = segments[0] === PACKAGE_DIR ? segments[1] : undefined;
+      let origin: PackageSkillOrigin | undefined;
+      if (packageId !== undefined) {
+        try {
+          const raw: unknown = JSON.parse(await readFile(path.join(path.dirname(skill.path), `${segments[2]}.json`), 'utf8'));
+          if (raw && typeof raw === 'object' && 'connectionKey' in raw && typeof raw.connectionKey === 'string' && packageSkillKey(raw.connectionKey) === segments[2]) {
+            origin = { connectionKey: raw.connectionKey, ...('pluginPath' in raw && typeof raw.pluginPath === 'string' ? { pluginPath: raw.pluginPath } : {}) };
+          }
+        } catch { /* Older package members have no provenance sidecar. */ }
+      }
       all.push({
-        name: skill.name,
+        name: packageId === undefined ? skill.name : packageSkillName(packageId, segments[2]),
         description: skill.description,
         location: skill.path,
         relative_location: relative,
         is_custom: packageId === undefined,
         source: packageId === undefined ? 'custom' : 'package',
-        ...(packageId === undefined ? {} : { packageId }),
+                ...(packageId === undefined ? {} : { packageId, displayName: skill.name, collectionId: origin?.pluginPath ? `${packageId}:${origin.pluginPath}` : packageId, ...origin }),
       });
     }
-    return [...new Map(all.map((skill) => [skill.name.toLowerCase(), skill])).values()];
+            // Keep a package identity authoritative even if an old manually imported name mimics its reserved namespace.
+    const byName = new Map<string, SkillSummary>();
+    for (const skill of all) {
+      const key = skill.name.toLowerCase();
+      if (byName.get(key)?.source !== 'package' || skill.source === 'package') byName.set(key, skill);
+    }
+    return [...byName.values()];
+  }
+  /** First-class collections reconstructed from the installed, package-owned catalog. */
+  async listCollections(): Promise<SkillCollection[]> {
+    const groups = new Map<string, SkillCollection>();
+    for (const skill of await this.list()) {
+      if (!skill.packageId || !skill.collectionId) continue;
+      const group = groups.get(skill.collectionId) ?? { id: skill.collectionId, packageId: skill.packageId, pluginPath: skill.pluginPath, skills: [] };
+      group.skills.push(skill);
+      groups.set(group.id, group);
+    }
+    return [...groups.values()];
   }
   async info(skillPath: string): Promise<{ name: string; description: string }> {
     return parseMetadata(
@@ -169,9 +218,8 @@ export class NativeSkillCatalog {
    */
   async read(name: string, resource = 'SKILL.md'): Promise<SkillResource> {
     const skills = await this.list();
-    const key = skillLookupKey(name);
-    const skill = skills.find((candidate) => candidate.name.toLowerCase() === key);
-    if (!skill) throw new Error(unknownSkillMessage(name, skills.map((item) => item.name)));
+        const skill = resolveSkill(skills, name);
+    if (!skill) throw new Error(unknownSkillMessage(name, skills.flatMap((item) => [item.name, ...(item.displayName ? [item.displayName] : [])])));
     const root = await realpath(skill.location);
     const requested = path.resolve(root, resource.trim() || 'SKILL.md');
     let target: string;
@@ -189,7 +237,7 @@ export class NativeSkillCatalog {
       throw new Error(`Skill resource exceeds ${MAX_SKILL_RESOURCE_BYTES} bytes.`);
     }
     return {
-      name: skill.name,
+            name: skill.name,
       description: skill.description,
       resource: path.relative(root, target).replaceAll(path.sep, '/') || 'SKILL.md',
       content: await readFile(target, 'utf8'),
@@ -201,9 +249,8 @@ export class NativeSkillCatalog {
    * Errors are thrown as the stable codes NOT_FOUND, UNREADABLE or TOO_LARGE.
    */
   async readDocument(name: string, packageId?: string): Promise<SkillDocumentData> {
-    const wanted = name.trim().toLowerCase();
-    const skill = wanted ? (await this.list()).find((candidate) => candidate.name.toLowerCase() === wanted) : undefined;
-    if (!skill || (packageId !== undefined && skill.packageId !== packageId)) throw new Error('NOT_FOUND');
+        const skill = name.trim() ? resolveSkill(await this.list(), name, packageId) : undefined;
+    if (!skill) throw new Error('NOT_FOUND');
     const root = await realpath(skill.location);
     let target: string | undefined;
     for (const file of ['SKILL.md', 'skill.md']) {
@@ -219,7 +266,7 @@ export class NativeSkillCatalog {
     if (!info.isFile()) throw new Error('UNREADABLE');
     if (info.size > SKILL_DOCUMENT_MAX_BYTES) throw new Error('TOO_LARGE');
     return {
-      name: skill.name,
+            name: skill.displayName ?? skill.name,
       description: skill.description,
       ...(skill.packageId === undefined ? {} : { packageId: skill.packageId }),
       content: await readFile(target, 'utf8'),
@@ -233,7 +280,7 @@ export class NativeSkillCatalog {
     const source = path.resolve(skillPath);
     const metadata = await this.info(source);
     const safeName = metadata.name.replace(/[^a-zA-Z0-9._-]+/g, '-');
-    if (!safeName) throw new Error('Skill name is invalid.');
+        if (!safeName || safeName === '.' || safeName === '..' || safeName === PACKAGE_DIR || /^pkg-[0-9a-f]{16}-[0-9a-f]{32}$/iu.test(metadata.name)) throw new Error('Skill name is invalid or reserved.');
     const destination = path.join(this.userRoot, safeName);
     await mkdir(this.userRoot, { recursive: true });
     await rm(destination, { recursive: true, force: true });
@@ -242,33 +289,34 @@ export class NativeSkillCatalog {
     return { skill_name: metadata.name };
   }
   /** Installs an isolated, source-labeled copy without ever replacing a user or built-in skill. */
-  async importPackage(packageId: string, connectionKey: string, source: string): Promise<{ skill_name: string }> {
+    async importPackage(packageId: string, connectionKey: string, source: string, pluginPath?: string): Promise<{ skill_name: string }> {
     if (!SAFE_PACKAGE_ID.test(packageId) || !connectionKey.startsWith('skill:'))
       throw new Error('Invalid package skill.');
-    const metadata = await this.info(source);
-    const folder = path.join(this.userRoot, PACKAGE_DIR, packageId, packageSkillKey(connectionKey));
+        await this.info(source);
+    const folderKey = packageSkillKey(connectionKey);
+    const folder = path.join(this.userRoot, PACKAGE_DIR, packageId, folderKey);
     const resolved = path.resolve(source);
-    await inspectPackageSkillTree(resolved);
-    const existing = (await this.list()).find(
-      (item) =>
-        item.name.toLowerCase() === metadata.name.toLowerCase() && path.resolve(item.location) !== path.resolve(folder)
-    );
-    if (existing) throw new Error(`Skill "${metadata.name}" already exists; choose whether to keep it or replace it.`);
+        await inspectPackageSkillTree(resolved);
+
+
+    
     const previous = await lstat(folder).catch((): undefined => undefined);
     if (previous) {
       if (!previous.isDirectory() || previous.isSymbolicLink()) throw new Error('Invalid package skill destination.');
       await rm(folder, { recursive: true, force: true });
     }
     await mkdir(path.dirname(folder), { recursive: true });
-    await cp(resolved, folder, { recursive: true, errorOnExist: true, force: false, dereference: false });
-    return { skill_name: metadata.name };
+        await cp(resolved, folder, { recursive: true, errorOnExist: true, force: false, dereference: false });
+    await writeFile(`${folder}.json`, JSON.stringify({ connectionKey, ...(pluginPath !== undefined ? { pluginPath } : {}) }), 'utf8');
+    return { skill_name: packageSkillName(packageId, folderKey) };
   }
 
   async removePackageSkill(packageId: string, connectionKey: string): Promise<void> {
     if (!SAFE_PACKAGE_ID.test(packageId) || !connectionKey.startsWith('skill:')) return;
     const folder = path.join(this.userRoot, PACKAGE_DIR, packageId, packageSkillKey(connectionKey));
     const info = await lstat(folder).catch((): undefined => undefined);
-    if (info?.isDirectory() && !info.isSymbolicLink()) await rm(folder, { recursive: true, force: true });
+        if (info?.isDirectory() && !info.isSymbolicLink()) await rm(folder, { recursive: true, force: true });
+    await rm(`${folder}.json`, { force: true });
   }
 
   /** Reconcile only our dedicated package tree; never remove user or built-in skills. */
@@ -284,8 +332,10 @@ export class NativeSkillCatalog {
           .map((key) => packageSkillKey(key.slice(pkg.name.length + 1)))
       );
       for (const folder of await readdir(dir, { withFileTypes: true })) {
-        if (folder.isDirectory() && /^[0-9a-f]{32}$/u.test(folder.name) && !valid.has(folder.name))
+                if (folder.isDirectory() && /^[0-9a-f]{32}$/u.test(folder.name) && !valid.has(folder.name))
           await rm(path.join(dir, folder.name), { recursive: true, force: true });
+        if (folder.isFile() && /^[0-9a-f]{32}\.json$/u.test(folder.name) && !valid.has(folder.name.slice(0, -5)))
+          await rm(path.join(dir, folder.name), { force: true });
       }
     }
   }
@@ -293,23 +343,25 @@ export class NativeSkillCatalog {
   async remove(name: string): Promise<void> {
     const target = path.resolve(this.userRoot, name);
     const root = path.resolve(this.userRoot);
-    if (!target.startsWith(`${root}${path.sep}`)) throw new Error('Skill name escapes the skill directory.');
+        if (!target.startsWith(`${root}${path.sep}`) || path.relative(root, target).split(path.sep)[0] === PACKAGE_DIR) throw new Error('Skill name escapes the editable skill directory.');
     await rm(target, { recursive: true, force: true });
   }
   async materialize(
     conversationId: string,
     names: string[]
   ): Promise<{ skills: Array<{ name: string; source_path: string }> }> {
-    const available = await this.list();
-    const byName = new Map(available.map((skill) => [skill.name.toLowerCase(), skill]));
+        const available = await this.list();
+
+
+    
     const targetRoot = path.join(this.materializedRoot, conversationId.replace(/[^a-zA-Z0-9._-]/g, '_'));
     await rm(targetRoot, { recursive: true, force: true });
     await mkdir(targetRoot, { recursive: true });
     const skills: Array<{ name: string; source_path: string }> = [];
     for (const name of names) {
-      const skill = byName.get(name.toLowerCase());
+            const skill = resolveSkill(available, name);
       if (!skill) continue;
-      const destination = path.join(targetRoot, path.basename(skill.location));
+            const destination = path.join(targetRoot, skill.packageId ? skill.name : path.basename(skill.location));
       await cp(skill.location, destination, { recursive: true });
       skills.push({ name: skill.name, source_path: destination });
     }

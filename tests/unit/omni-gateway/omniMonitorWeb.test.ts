@@ -38,6 +38,27 @@ afterEach(async () => {
 });
 
 describe('Omni local browser monitor', () => {
+  it('uses the live Desktop gateway snapshot and does not fall back to stale files', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'omni-monitor-desktop-'));
+    tempDirs.push(root);
+    await mkdir(path.join(root, '.omni-sidecar'));
+    await writeFile(path.join(root, '.omni-sidecar', 'omni-gateway-activity.json'),
+      JSON.stringify({ version: 1, sessions: [{ sessionId: 'stale' }] }));
+    await writeFile(path.join(root, '.omni-sidecar', 'omni-traffic.json'),
+      JSON.stringify({ version: 1, rows: [{ id: 'traffic' }] }));
+    let gateway: unknown = { version: 1, sessions: [{ sessionId: 'live' }] };
+    const app = await startOmniMonitorWeb({
+      rootPath: root, openBrowser: false, log: () => undefined,
+      getGatewaySnapshot: () => gateway,
+    });
+    openServers.push(app);
+    const read = async () => (await fetch(app.url + '/api/state')).json();
+    expect(await read()).toMatchObject({
+      gateway: { sessions: [{ sessionId: 'live' }] }, traffic: { rows: [{ id: 'traffic' }] },
+    });
+    gateway = null;
+    expect(await read()).toMatchObject({ gateway: null });
+  });
   it('serves clickable UI and current session snapshots without exposing other paths', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'omni-monitor-web-'));
     tempDirs.push(root);

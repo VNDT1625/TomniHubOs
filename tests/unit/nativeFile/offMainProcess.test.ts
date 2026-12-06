@@ -11,17 +11,39 @@
  */
 import childProcess from 'node:child_process';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { runOffMainProcess, stopOffMainProcessRunner } from '@process/resources/nativeFile/offMainProcess';
+import { getOffMainProcessRunnerState, OFF_MAIN_IDLE_TIMEOUT_MS, runOffMainProcess, stopOffMainProcessRunner } from '@process/resources/nativeFile/offMainProcess';
 import { runHookProcess } from '@process/integrations/hooks/hookProcess';
 
 const NODE = process.execPath;
 
 describe('off-main-thread process runner', () => {
   afterEach(() => {
-    vi.restoreAllMocks();
+        vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   afterAll(async () => {
+    await stopOffMainProcessRunner();
+  });
+
+    it('does not start a worker for an already cancelled request', async () => {
+    await stopOffMainProcessRunner();
+    const controller = new AbortController();
+    controller.abort();
+    const result = await runOffMainProcess({ file: NODE, args: ['-e', 'process.exit(1)'], timeoutMs: 5000, maxOutputBytes: 100 }, controller.signal);
+    expect(result.aborted).toBe(true);
+    expect(getOffMainProcessRunnerState()).toEqual({ loaded: false, pending: 0 });
+  });
+
+  it('reclaims the idle worker and starts a new generation without losing its requests', async () => {
+    await stopOffMainProcessRunner();
+    vi.useFakeTimers();
+    const request = { file: NODE, args: ['-e', 'process.stdout.write("ok")'], timeoutMs: 5000, maxOutputBytes: 100 };
+    expect(await runOffMainProcess(request)).toMatchObject({ exitCode: 0, stdout: 'ok' });
+    expect(getOffMainProcessRunnerState()).toEqual({ loaded: true, pending: 0 });
+    await vi.advanceTimersByTimeAsync(OFF_MAIN_IDLE_TIMEOUT_MS);
+    expect(getOffMainProcessRunnerState()).toEqual({ loaded: false, pending: 0 });
+    expect(await runOffMainProcess(request)).toMatchObject({ exitCode: 0, stdout: 'ok' });
     await stopOffMainProcessRunner();
   });
 

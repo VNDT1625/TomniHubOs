@@ -1,4 +1,6 @@
 import { generateKeyPairSync } from 'node:crypto';
+import { wasmFixture } from '../../../packages/harness-sdk/src/wasmFixture';
+import { testHarnessPackage } from '@process/agentRuntime/harness/harnessDevKit';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import os from 'node:os';
@@ -21,9 +23,19 @@ import {
   assertPackageArtifactApprovedForPublication,
   assertPackageAppSurfaceForPublication,
   createPublicationReviewRecord,
-  inspectPackageArtifactForAutomatedReview,
+    inspectPackageArtifactForAutomatedReview,
+  isStoreCatalogRenewalDue,
 } from '../../../scripts/package-apps/publish';
 import { loadPublishCatalog, mergePublishCatalog } from '../../../scripts/package-apps/publishCatalog';
+
+describe('public catalog renewal schedule', () => {
+  it('renews an expired catalog or one within two days, but leaves a fresh revision unchanged', () => {
+    const now = new Date('2026-12-03T00:00:00Z');
+    expect(isStoreCatalogRenewalDue('2026-11-06T00:00:00Z', now)).toBe(true);
+    expect(isStoreCatalogRenewalDue('2026-12-05T00:00:00Z', now)).toBe(true);
+    expect(isStoreCatalogRenewalDue('2026-12-10T00:00:00Z', now)).toBe(false);
+  });
+});
 
 const roots: string[] = [];
 const servers: Server[] = [];
@@ -170,7 +182,7 @@ type PublishedFixture = {
   keyId: string;
 };
 
-const publishFixture = async (): Promise<PublishedFixture> => {
+const publishFixture = async (harness = false): Promise<PublishedFixture> => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'tomni-publish-e2e-'));
   roots.push(root);
   const store = await startTestReleaseStore();
@@ -186,8 +198,19 @@ const publishFixture = async (): Promise<PublishedFixture> => {
     privateKeyPath,
     keyId,
   });
+    const projectDirectory = await createPackageProject(root, 'com.example.published', 'Published package');
+  if (harness) {
+    const manifest = JSON.parse(await readFile(path.join(projectDirectory, 'tomny-package.json'), 'utf8'));
+    await writeFile(path.join(projectDirectory, 'tomny-package.json'), JSON.stringify({
+      ...manifest, type: 'agent-capsule', modules: [],
+      contributions: { version: 1,
+        harnessToolsets: [{ id: 'tools', title: 'Fixture tools', scope: 'chat', abi: 'wasm-json-v1', tools: [{ id: 'echo', description: 'Fixture tool', inputType: 'text', outputType: 'text', wasm: wasmFixture(['observed']) }] }],
+        harnessExecutions: [{ id: 'logic', title: 'Fixture logic', abi: 'wasm-json-v1', wasm: wasmFixture([{ kind: 'tool', id: 'echo', input: 'hello' }, { kind: 'return', text: 'installed harness result' }]) }],
+      },
+    }));
+  }
   const targetResult = await buildPackageProject({
-    projectDirectory: await createPackageProject(root, 'com.example.published', 'Published package'),
+    projectDirectory,
     outputDirectory,
     privateKeyPath,
     keyId,
@@ -457,6 +480,26 @@ describe('account-free Store publish lifecycle', () => {
     await expect(access(packageDirectory)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+    it('publishes, downloads, installs, executes and removes a harness capsule without changing App surfaces', async () => {
+    const fixture = await publishFixture(true);
+    const service = await createRemoteClient(fixture);
+    const id = fixture.target.manifest.id;
+    expect((await service.search({ query: id })).map(entry => entry.manifest.id)).toEqual([id]);
+    expect((await service.contributions()).snapshot.harnessExecutions ?? []).toEqual([]);
+    await service.install(id);
+    const installed = (await service.contributions()).snapshot;
+    expect(installed.apps).toEqual([]);
+    expect(installed.harnessToolsets).toHaveLength(1);
+    expect(installed.harnessExecutions).toHaveLength(1);
+    expect(await testHarnessPackage({ manifest: fixture.target.manifest, executionId: 'logic', toolsetId: 'tools', prompt: 'hello', modelResponses: [] }, () => {})).toMatchObject({ status: 'completed', text: 'installed harness result' });
+    await service.disable(id);
+    expect((await service.contributions()).snapshot.harnessExecutions ?? []).toEqual([]);
+    const restarted = await createRemoteClient(fixture);
+    await restarted.enable(id);
+    expect((await restarted.contributions()).snapshot.harnessExecutions).toHaveLength(1);
+    await restarted.uninstall(id);
+    expect((await restarted.contributions()).snapshot.harnessExecutions ?? []).toEqual([]);
+  });
   it('shows catalog metadata but fails closed when the published artifact is missing', async () => {
     const fixture = await publishFixture();
     fixture.store.remove(fixture.target.artifactUrl!);

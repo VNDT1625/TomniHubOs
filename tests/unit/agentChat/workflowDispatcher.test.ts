@@ -39,6 +39,19 @@ const closedLoopbackPort = (): Promise<number> =>
   });
 
 describe('workflow tool dispatcher', () => {
+    it('rejects interactive cleanup and legacy destructive operations before connecting any host', async () => {
+    const dispatcher = createWorkflowToolDispatcher({ servers: [], patterns: ['*'] });
+    const signal = new AbortController().signal;
+    try {
+      await expect(dispatcher.describe('storage_cleanup')).rejects.toThrow('WORKFLOW_TOOL_NOT_GRANTED');
+      await expect(dispatcher.invoke('storage_cleanup', { scope: 'managed-cache' }, signal)).rejects.toThrow('WORKFLOW_TOOL_NOT_GRANTED');
+      await expect(dispatcher.invoke('omni_storage_cleanup', { scope: 'old-temp' }, signal)).rejects.toThrow('WORKFLOW_TOOL_NOT_GRANTED');
+      await expect(dispatcher.invoke('system_manager', { operation: 'cleanup_managed' }, signal)).rejects.toThrow('WORKFLOW_TOOL_NOT_GRANTED');
+      await expect(dispatcher.invoke('system_manager', { operation: 'control_process' }, signal)).rejects.toThrow('WORKFLOW_TOOL_NOT_GRANTED');
+      await expect(dispatcher.invoke('system_manager', { operation: 'status' }, signal)).rejects.toThrow('WORKFLOW_TOOL_NOT_AVAILABLE');
+    } finally { await dispatcher.close(); }
+  });
+
   it('keeps healthy authorized servers callable when another authorized server is unreachable', async () => {
     const folder = mkdtempSync(path.join(tmpdir(), 'workflow-dispatch-'));
     folders.push(folder);

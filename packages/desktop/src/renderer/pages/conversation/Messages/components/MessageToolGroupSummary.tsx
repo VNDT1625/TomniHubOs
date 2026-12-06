@@ -7,6 +7,7 @@ import { ipcBridge } from '@/common';
 import type { NormalizedToolCall, NormalizedToolStatus, ToolMessage } from '@/common/chat/normalizeToolCall';
 import { normalizeToolMessages } from '@/common/chat/normalizeToolCall';
 import './MessageToolGroupSummary.css';
+import { ToolResultView } from '@/renderer/components/Markdown/richUi/ToolResultView';
 
 /** Keep the inline card readable; the full payload remains available in a bounded dialog. */
 const INLINE_DETAIL_LIMIT = 2_000;
@@ -200,6 +201,7 @@ const ToolItemDetail: React.FC<{ item: ToolDisplayItem }> = ({ item }) => {
                   </Button>
                 )}
               </div>
+                            {displayItem.status === 'completed' && !displayItem.truncated && <ToolResultView source={displayItem.output} />}
               <pre className='tool-detail-content'>
                 {displayItem.output.length > INLINE_DETAIL_LIMIT
                   ? `${displayItem.output.slice(0, INLINE_DETAIL_LIMIT)}\n…`

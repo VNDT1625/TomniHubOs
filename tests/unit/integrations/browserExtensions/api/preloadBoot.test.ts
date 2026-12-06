@@ -78,6 +78,16 @@ describe('bootFrame', () => {
     expect(unreachable).toBe(false);
   });
 
+    it('dispatches only known shim events to an approved popup',()=>{
+    const on=vi.fn((_channel:string,_listener:(event:unknown,message:unknown)=>void)=>undefined);
+    const executeInMainWorld=vi.fn();
+    expect(bootFrame({protocol:'chrome-extension:',ipcRenderer:{sendSync:()=>true,invoke:async()=>undefined,on},contextBridge:{executeInMainWorld}})).toBe(true);
+    const listener=on.mock.calls[0]![1];
+    listener(null,{name:'bogus',payload:{}});
+    listener(null,{name:'storage.sync.onChanged',payload:{key:{newValue:1}}});
+    expect(executeInMainWorld).toHaveBeenCalledTimes(2);
+    expect(executeInMainWorld).toHaveBeenLastCalledWith({func:dispatchEventInWorld,args:['storage.sync.onChanged',{key:{newValue:1}}]});
+  });
   it('gives the page a call function that only reaches the shim channel with a method and arguments', async () => {
     const { executeInMainWorld, invoke } = setup('chrome-extension:');
     const call = executeInMainWorld.mock.calls[0]?.[0].args[0] as (method: string, args: unknown[]) => Promise<unknown>;

@@ -25,6 +25,9 @@ interface SkillInfo {
   source?: 'builtin' | 'custom' | 'extension' | 'package';
   /** Installed package that contributed this skill (source=package). */
   packageId?: string;
+  displayName?: string;
+  collectionId?: string;
+  pluginPath?: string;
 }
 
 // Normalize skill name for data-testid usage
@@ -77,7 +80,7 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
     [availableSkills]
   );
   const packageSkills = useMemo(
-    () => availableSkills.filter((s) => s.source === 'package' && s.packageId !== undefined),
+    () => availableSkills.filter((s) => s.source === 'package' && s.packageId !== undefined && !s.pluginPath),
     [availableSkills]
   );
   const pluginNames = usePluginNames();
@@ -97,11 +100,11 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
     const matching = lowerQuery
       ? packageSkills.filter(
           (s) =>
-            s.name.toLowerCase().includes(lowerQuery) ||
+            (s.displayName ?? s.name).toLowerCase().includes(lowerQuery) ||
             (s.description && s.description.toLowerCase().includes(lowerQuery))
         )
       : packageSkills;
-    return groupByPlugin(matching, (s) => s.packageId);
+    return groupByPlugin(matching, (s) => s.collectionId ?? s.packageId);
   }, [packageSkills, search_query]);
 
   const fetchData = useCallback(async () => {
@@ -125,6 +128,11 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
 
   useEffect(() => {
     void fetchData();
+    const refresh = () => {
+      void fetchData();
+    };
+    window.addEventListener('tomni-packages-changed', refresh);
+    return () => window.removeEventListener('tomni-packages-changed', refresh);
   }, [fetchData]);
 
   // Scroll to and highlight a skill when navigated with ?highlight=skillName
@@ -203,12 +211,9 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
       ) : null}
       <div className='space-y-16px pb-24px'>
         {/* ======== 我的技能 / My Skills ======== */}
-        <div
-          data-testid='my-skills-section'
-          className='px-[16px] md:px-[32px] py-32px bg-base rd-16px md:rd-24px shadow-sm border border-b-base relative overflow-hidden transition-all'
-        >
+        <div data-testid='my-skills-section' className='settings-panel relative overflow-hidden'>
           {/* Toolbar for My Skills */}
-          <div className='flex flex-col lg:flex-row lg:items-center justify-between gap-16px mb-24px relative z-10'>
+          <div className='settings-section-header relative z-10'>
             <div className='flex items-center gap-10px shrink-0'>
               <span className='text-16px md:text-18px text-t-primary font-bold tracking-tight'>
                 {t('settings.skillsHub.mySkillsTitle', { defaultValue: 'My Skills' })}
@@ -268,7 +273,12 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
           )}
 
           {mySkills.length + packageSkills.length > 0 ? (
-            <div className='w-full flex flex-col gap-6px relative z-10'>
+            <div
+              className='w-full flex flex-col gap-6px relative z-10 settings-list-scroll'
+              role='region'
+              tabIndex={0}
+              aria-label={t('settings.skillsHub.mySkillsTitle', { defaultValue: 'My Skills' })}
+            >
               {filteredSkills.map((skill) => (
                 <div
                   key={skill.name}
@@ -332,11 +342,16 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
                   key={group.pluginId}
                   pluginId={group.pluginId}
                   testId={`plugin-skill-group-${normalizeTestId(group.pluginId)}`}
-                  label={t('settings.capabilitiesTab.fromPluginSkills', {
-                    name: pluginNames[group.pluginId] ?? group.pluginId,
+                  label={t('settings.capabilitiesTab.fromSkillCollection', {
+                    name:
+                      (pluginNames[group.items[0]?.packageId ?? group.pluginId] ??
+                        group.items[0]?.packageId ??
+                        group.pluginId) + (group.items[0]?.pluginPath ? ` / ${group.items[0].pluginPath}` : ''),
                     count: group.items.length,
                   })}
-                  onManage={(pluginId) => navigate(`/store/package/${encodeURIComponent(pluginId)}`)}
+                  onManage={(pluginId) =>
+                    navigate(`/store/package/${encodeURIComponent(group.items[0]?.packageId ?? pluginId)}`)
+                  }
                 >
                   <ul className='capability-list'>
                     {group.items.map((skill) => (
@@ -346,7 +361,7 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
                         data-testid={`plugin-skill-${normalizeTestId(skill.name)}`}
                       >
                         <div className='capability-row__main'>
-                          <span className='capability-row__name'>{skill.name}</span>
+                          <span className='capability-row__name'>{skill.displayName ?? skill.name}</span>
                           <button
                             type='button'
                             className='capability-group__link'
@@ -376,10 +391,7 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
 
         {/* ======== Extension Skills ======== */}
         {extensionSkills.length > 0 && (
-          <div
-            data-testid='extension-skills-section'
-            className='px-[16px] md:px-[32px] py-32px bg-base rd-16px md:rd-24px shadow-sm border border-b-base relative overflow-hidden transition-all'
-          >
+          <div data-testid='extension-skills-section' className='settings-panel relative overflow-hidden'>
             <div className='flex items-center gap-10px mb-24px'>
               <Puzzle theme='filled' size={20} fill='var(--color-primary-6)' />
               <span className='text-16px md:text-18px text-t-primary font-bold tracking-tight'>
@@ -389,7 +401,12 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
                 {extensionSkills.length}
               </span>
             </div>
-            <div className='w-full flex flex-col gap-6px'>
+            <div
+              className='w-full flex flex-col gap-6px settings-list-scroll'
+              role='region'
+              tabIndex={0}
+              aria-label={t('settings.extensionSkills', { defaultValue: 'Extension Skills' })}
+            >
               {extensionSkills.map((skill) => (
                 <div
                   key={skill.name}
@@ -422,10 +439,7 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
 
         {/* ======== Builtin Auto-injected Skills ======== */}
         {builtinAutoSkills.length > 0 && (
-          <div
-            data-testid='auto-skills-section'
-            className='px-[16px] md:px-[32px] py-32px bg-base rd-16px md:rd-24px shadow-sm border border-b-base relative overflow-hidden transition-all'
-          >
+          <div data-testid='auto-skills-section' className='settings-panel relative overflow-hidden'>
             <div className='flex items-center gap-10px mb-24px'>
               <Lightning theme='filled' size={20} fill='var(--color-primary-6)' />
               <span className='text-16px md:text-18px text-t-primary font-bold tracking-tight'>
@@ -435,7 +449,12 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
                 {builtinAutoSkills.length}
               </span>
             </div>
-            <div className='w-full flex flex-col gap-6px'>
+            <div
+              className='w-full flex flex-col gap-6px settings-list-scroll'
+              role='region'
+              tabIndex={0}
+              aria-label={t('settings.autoInjectedSkills')}
+            >
               {builtinAutoSkills.map((skill) => (
                 <div
                   key={skill.name}
@@ -467,7 +486,7 @@ const SkillsHubSettings: React.FC<SkillsHubSettingsProps> = ({ withWrapper = tru
         )}
 
         {/* ======== Usage Tip ======== */}
-        <div className='px-16px md:px-[24px] py-20px bg-base border border-b-base shadow-sm rd-16px flex items-start gap-12px text-t-secondary'>
+        <div className='settings-inset-panel flex items-start gap-12px text-t-secondary'>
           <Info size={18} className='text-primary-6 mt-2px shrink-0' />
           <div className='flex flex-col gap-4px'>
             <span className='font-bold text-t-primary text-14px'>

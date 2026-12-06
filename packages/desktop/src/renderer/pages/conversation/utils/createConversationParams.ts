@@ -178,11 +178,12 @@ export async function buildCliAgentParams(agent: AgentMetadata, workspace: strin
     backend: agentKey,
     name: agent.name,
     agent_id: agent.id,
-    agent_name: agent.name,
+        agent_name: agent.name,
     workspace,
     model,
     session_mode: preferredMode,
     current_model_id: preferredAcpModelId,
+    ...(agent.harness ? { extra: { tomny_harness: agent.harness } } : {}),
   });
 }
 

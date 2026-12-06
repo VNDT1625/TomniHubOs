@@ -3,13 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { OwnedStdioTransport as StdioClientTransport } from '@process/resources/nativePlatform/ownedStdioTransport';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { UnauthorizedError, extractWWWAuthenticateParams } from '@modelcontextprotocol/sdk/client/auth.js';
+import type { Transport, FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { IMcpServer, IMcpServerTransport } from '@/common/config/storage';
 import { isLoopbackMcpUrl } from '@/common/packages/adapter';
 import { connectorAnnotationCache } from '@process/connectors/toolClass';
+import { brokerRuntimeFetch } from '@process/connectors/brokerRuntimeAccess';
 import { redactResolvedSecrets, resolveCatalogTransport } from '@process/resources/mcpRegistry/packageMcpLaunch';
 
 export type McpTestResult = {
@@ -146,12 +147,13 @@ const describeLaunch = (transport: IMcpServerTransport): string => {
 };
 
 const httpHeaders = (transport: Extract<IMcpServerTransport, { url: string }>): RequestInit => ({
-  headers: transport.headers,
+    headers: transport.headers,
+  redirect: 'error',
 });
 
 type ProbeTransport = Readonly<{ transport: Transport; stderr?: TextTail }>;
 
-const createTransport = (transport: IMcpServerTransport): ProbeTransport => {
+const createTransport = (transport: IMcpServerTransport, onChallenge?: (response:Response)=>void, serverName?:string): ProbeTransport => {
   if (transport.type === 'stdio') {
     const stderr = new TextTail(STDERR_TAIL_CHARS);
     const stdio = new StdioClientTransport({
@@ -165,15 +167,22 @@ const createTransport = (transport: IMcpServerTransport): ProbeTransport => {
     stdio.stderr?.on('data', (chunk: Buffer | string) => stderr.push(chunk));
     return { transport: stdio, stderr };
   }
-  const url = new URL(transport.url);
+    const url = new URL(transport.url);
+  const fetchWithChallenge:FetchLike=async(target,init)=>{
+    if(new URL(target).origin!==url.origin)throw new Error('MCP_PROBE_ORIGIN_CHANGED');
+    const brokerFetch=serverName&&transport.type!=='sse'?brokerRuntimeFetch(serverName,url.href):undefined;
+    const response=await (brokerFetch??fetch)(target,{...init,redirect:'error'});
+    if(response.status===401||response.status===403)onChallenge?.(response);
+    return response;
+  };
   if (transport.type === 'sse')
-    return { transport: new SSEClientTransport(url, { requestInit: httpHeaders(transport) }) };
+    return { transport: new SSEClientTransport(url, { requestInit: httpHeaders(transport),fetch:fetchWithChallenge }) };
   // A loopback server (http://127.0.0.1:<port>) never follows a redirect: a hostile local answer could send the
   // request, and any header, to another host. The connection fails instead.
   const requestInit: RequestInit = isLoopbackMcpUrl(transport.url)
     ? { ...httpHeaders(transport), redirect: 'error' }
     : httpHeaders(transport);
-  return { transport: new StreamableHTTPClientTransport(url, { requestInit }) };
+  return { transport: new StreamableHTTPClientTransport(url, { requestInit,fetch:fetchWithChallenge }) };
 };
 
 /**
@@ -222,18 +231,29 @@ export class NativeMcpProbe {
     private readonly firstRunMs: number = FIRST_RUN_TIMEOUT_MS
   ) {}
 
-  async test(server: IMcpServer): Promise<McpTestResult> {
+    async test(server: IMcpServer, onAuthChallenge?: (challenge:{scope?:string;resourceMetadataUrl?:URL})=>void): Promise<McpTestResult> {
     const timeoutMs = probeTimeoutFor(server.transport, this.timeoutMs, this.firstRunMs);
     const client = new Client({ name: 'tomny-mcp-probe', version: '1.0.0' });
     let transport: Transport | undefined;
     let stderr: TextTail | undefined;
-    let secrets: string[] = [];
+        let secrets: string[] = [];
+    let challenged=false;
+    let basicChallenge=false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       // Resolution fails closed (missing secret, URL not the catalog's) and its error names only the variable.
       const resolved = await this.resolveTransport(server);
       secrets = [...resolved.secrets, ...declaredSecretValues(server.transport)];
-      const created = createTransport(resolved.transport);
+            const created = createTransport(resolved.transport,response=>{
+        const header=response.headers.get('www-authenticate')??'';
+        if(/^Basic\b/i.test(header)){basicChallenge=true;return;}
+        if(!/^Bearer\b/i.test(header))return;
+        challenged=true;
+        try{
+          const {scope,resourceMetadataUrl}=extractWWWAuthenticateParams(response);
+          onAuthChallenge?.({scope,resourceMetadataUrl});
+        }catch{/* Use default well-known discovery when the challenge is malformed. */}
+      },server.name);
       transport = created.transport;
       stderr = created.stderr;
       const timeout = new Promise<never>((_, reject) => {
@@ -242,12 +262,26 @@ export class NativeMcpProbe {
       // The SDK gives each request 60 seconds by default; the probe budget (up to 180 s for a first package download)
       // is passed to every request so that the SDK does not cut the first run short.
       await Promise.race([client.connect(transport, { timeout: timeoutMs }), timeout]);
-      const response = await Promise.race([client.listTools(undefined, { timeout: timeoutMs }), timeout]);
+            const first = await Promise.race([client.listTools(undefined, { timeout: timeoutMs }), timeout]);
+      const tools = [...first.tools];
+      const seen = new Set<string>();
+      let cursor = first.nextCursor;
+      while(cursor){
+        if(seen.has(cursor)||seen.size>=64||tools.length>4096)throw new Error('MCP_TOOL_CATALOG_LIMIT');
+        seen.add(cursor);
+        const page=await Promise.race([client.listTools({cursor},{timeout:timeoutMs}),timeout]);
+        tools.push(...page.tools);
+        cursor=page.nextCursor;
+      }
+      if(tools.length>4096||new Set(tools.map(tool=>tool.name)).size!==tools.length)throw new Error('MCP_TOOL_CATALOG_INVALID');
       // Hints (readOnlyHint, destructiveHint) are kept for the connector gate; they can raise a tool's risk class.
-      connectorAnnotationCache.note(server.name, response.tools);
+            // Refuse tool metadata that echoes credentials (including JSON escapes).
+      const serialized = JSON.stringify(tools);
+      if (secrets.some(secret => secret && (serialized.includes(secret) || serialized.includes(JSON.stringify(secret).slice(1,-1))))) throw new Error('MCP server returned credential-bearing tool metadata.');
+      connectorAnnotationCache.note(server.name, tools);
       return {
         success: true,
-        tools: response.tools.map((tool) => ({
+        tools: tools.map((tool) => ({
           name: tool.name,
           ...(tool.description ? { description: tool.description } : {}),
           input_schema: tool.inputSchema,
@@ -260,7 +294,7 @@ export class NativeMcpProbe {
       const message = redactProbeText(raw, secrets);
       const output = oneLine(redactProbeText(stderr?.value ?? '', secrets), OUTPUT_IN_ERROR_CHARS);
       const text = (output ? `${message} Server output: ${output}` : message).slice(0, ERROR_TEXT_CHARS);
-      const needsAuth = error instanceof UnauthorizedError || /\b(401|unauthori[sz]ed|oauth)\b/i.test(message);
+            const needsAuth = challenged||basicChallenge||error instanceof UnauthorizedError || /\b(401|unauthori[sz]ed|oauth)\b/i.test(message);
       const tail = oneLine(redactProbeText(stderr?.value ?? '', secrets), STDERR_TAIL_CHARS);
       this.log(
         [
@@ -272,13 +306,16 @@ export class NativeMcpProbe {
       return {
         success: false,
         error: text,
-        ...(needsAuth ? { needsAuth: true, authMethod: 'oauth' as const } : {}),
+        ...(needsAuth ? { needsAuth: true, authMethod: basicChallenge&&!challenged?'basic' as const:'oauth' as const } : {}),
       };
     } finally {
       if (timer) clearTimeout(timer);
       await client
         .close()
-        .catch(async (): Promise<void> => void (await transport?.close().catch((): void => undefined)));
+                .catch(async (): Promise<void> => {
+          await transport?.close().catch((): void => undefined);
+          this.log('[MCP probe] Transport cleanup failed; the SDK fallback was attempted.');
+        });
     }
   }
 }

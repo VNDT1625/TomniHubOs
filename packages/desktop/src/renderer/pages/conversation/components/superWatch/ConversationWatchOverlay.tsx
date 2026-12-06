@@ -5,6 +5,7 @@
 import React from 'react';
 import { ChatDockHost } from '../ChatDock';
 import AgentMeshInlineCard from './AgentMeshInlineCard';
+import DesktopMonitorCard from './DesktopMonitorCard';
 
 export type ConversationWatchOverlayProps = {
   conversationId?: string;
@@ -14,9 +15,12 @@ const ConversationWatchOverlay: React.FC<ConversationWatchOverlayProps> = ({ con
   if (!conversationId) return null;
 
   return (
-    <ChatDockHost>
-      <AgentMeshInlineCard conversationId={conversationId} />
-    </ChatDockHost>
+        <>
+      <DesktopMonitorCard conversationId={conversationId} />
+      <ChatDockHost>
+        <AgentMeshInlineCard conversationId={conversationId} />
+      </ChatDockHost>
+    </>
   );
 };
 

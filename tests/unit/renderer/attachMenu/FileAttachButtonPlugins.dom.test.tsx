@@ -74,6 +74,7 @@ const openPluginColumn = async (): Promise<void> => {
   await settle();
   fireEvent.click(screen.getByTestId('tomnyagentic-attach-folder-btn'));
   await screen.findByTestId('attach-menu');
+    fireEvent.click(screen.getByTestId('attach-category-capabilities'));
   fireEvent.click(screen.getByTestId('attach-category-plugins'));
   await screen.findByTestId('attach-menu-panel');
 };
@@ -111,7 +112,7 @@ describe('FileAttachButton Plugin column with installed plugins', () => {
   it('lists an installed plugin that is off under its package and counts it in Plugin', async () => {
     renderButton();
     await openPluginColumn();
-    expect(screen.getByTestId('attach-category-plugins').textContent).toContain('Plugin');
+        expect(screen.getByTestId('attach-category-capabilities').textContent).toContain('Capabilities');
     fireEvent.click(await screen.findByTestId(`attach-plugin-${PACKAGE}-toggle`));
     const row = await screen.findByTestId('attach-plugin-connector-mcp:context-mode-source');
     expect(row.textContent).toContain('context-mode');

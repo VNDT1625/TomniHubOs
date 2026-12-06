@@ -106,6 +106,41 @@ const approve = async (world: World) => {
   return world.registry.enable(PACKAGE_ID, KEY, approvalHash);
 };
 
+describe('multi-surface extension dispatch',()=>{
+    it('does not send a VS Code extension to Browser and requires explicit IDE support',async()=>{
+    const world=await createWorld({connection:{format:'vscode-extension',targetHost:'ide',hostApiVersion:1}});
+    const [view]=await world.registry.syncPackage(PACKAGE_ID);
+    expect(view?.state.status).toBe('unsupported');
+    expect(world.fake.loaded.size).toBe(0);
+    const context={packageId:PACKAGE_ID,packageVersion:'1.0.0',packageDirectory:world.packageDirectory,readPackageFile:async()=>Buffer.from('fixture')} as HostContext;
+    const connection=adapterOf(connectionJson({format:'vscode-extension',targetHost:'ide',hostApiVersion:1})).connections[0];
+    const manager=vi.fn(async()=>{throw new Error('Browser must not load');});
+    const adapter={kind:'extension' as const,check:vi.fn(async()=>({ok:true as const})),describe:vi.fn(async()=>({kind:'extension' as const,title:'IDE fixture',lines:[],files:['source/ext/manifest.json']})),enable:vi.fn(async()=>({installed:['fixture']})),disable:vi.fn(async()=>undefined)};
+    const wrong=createExtensionHost({manager,surfaceHosts:new Map([['ide',{apiVersion:1 as const,host:adapter,formats:['surface-extension-v1'] as const}]])});
+    expect(await wrong.check(context,connection)).toMatchObject({ok:false});
+    const right=createExtensionHost({manager,surfaceHosts:new Map([['ide',{apiVersion:1 as const,host:adapter,formats:['vscode-extension'] as const}]])});
+    expect(await right.check(context,connection)).toEqual({ok:true});
+    expect(await right.enable(context,connection)).toEqual({installed:['fixture']});
+    expect(manager).not.toHaveBeenCalled();
+  });
+  it('requires a compatible registered target and uses its own lifecycle without loading Browser',async()=>{
+    const world=await createWorld();
+    const context={packageId:PACKAGE_ID,packageVersion:'1.0.0',packageDirectory:world.packageDirectory,readPackageFile:async()=>Buffer.from('fixture')} as HostContext;
+    const connection=adapterOf(connectionJson({format:'surface-extension-v1',targetHost:'example.surface',hostApiVersion:1})).connections[0];
+    const manager=vi.fn(async()=>{throw new Error('Browser must not load');});
+    const empty=createExtensionHost({manager});
+    expect(await empty.check(context,connection)).toMatchObject({ok:false});
+    const adapter={kind:'extension' as const,check:vi.fn(async()=>({ok:true as const})),describe:vi.fn(async()=>({kind:'extension' as const,title:'Surface fixture',lines:[],files:['source/ext/manifest.json']})),enable:vi.fn(async()=>({installed:['fixture']})),disable:vi.fn(async()=>undefined)};
+    const host=createExtensionHost({manager,surfaceHosts:new Map([['example.surface',{apiVersion:1 as const,host:adapter}]])});
+    expect(await host.check(context,connection)).toEqual({ok:true});
+    expect((await host.describe(context,connection)).lines).toContainEqual({label:'Target host',value:'example.surface'});
+    expect(await host.enable(context,connection)).toEqual({installed:['fixture']});
+    await host.disable(context,connection,['fixture']);
+    expect(adapter.disable).toHaveBeenCalledOnce();
+    expect(manager).not.toHaveBeenCalled();
+  });
+});
+
 describe('extension host: approval', () => {
   it('lists permissions, site access, content script matches and unsupported APIs', async () => {
     const world = await createWorld();
@@ -158,6 +193,20 @@ describe('extension host: approval', () => {
 });
 
 describe('extension host: support check', () => {
+    it('loads an unmodified extension rooted at source, as emitted by RepoToPackage',async()=>{
+    const world=await createWorld({connection:{root:'source'}});
+    await writeExtension(path.join(world.packageDirectory,'source'), MV3_MANIFEST);
+    const [view]=await world.registry.syncPackage(PACKAGE_ID);
+    expect(view?.state.status).toBe('off');
+    expect(await approve(world)).toMatchObject({enabled:true,status:'on'});
+    expect(world.fake.loaded.size).toBe(1);
+  });
+  it('rejects a declared MV2 format for an MV3 manifest',async()=>{
+    const world=await createWorld({connection:{format:'chrome-mv2'}});
+    const [view]=await world.registry.syncPackage(PACKAGE_ID);
+    expect(view?.state.status).toBe('unsupported');
+    expect(world.fake.loaded.size).toBe(0);
+  });
   it('marks Manifest V2 with a background as unsupported with the Manifest V3 reason', async () => {
     const world = await createWorld({
       manifest: { manifest_version: 2, name: 'Old', version: '1', background: { scripts: ['bg.js'] } },

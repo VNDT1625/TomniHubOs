@@ -40,7 +40,40 @@ export type StorageCenterCategorySummary = Readonly<{
   state: StorageCenterState;
 }>;
 
+/** Host inventory is read-only; estimated app sizes are publisher-reported, not measured directory usage. */
+export type HostStorageInventory = Readonly<{
+  sampledAt: number;
+  source: 'windows-registry-cim';
+  disks: readonly { mount: string; totalBytes: number; freeBytes: number }[] | null;
+  apps: readonly { name: string; version: string; publisher: string; estimatedBytes: number | null; kind?: 'store'; id?: string; canMeasure?: boolean; canUninstall?: boolean }[] | null;
+  appsPartial: boolean;
+  storeAppsAvailable?: boolean;
+  recycleBin?: { items: number; bytes: number | null } | null;
+}>;
+
+export type StorageAnalysisCategory = 'documents' | 'images' | 'video' | 'audio' | 'archives' | 'development' | 'applications' | 'system' | 'temporary' | 'other';
+export type StorageAnalysisFile = Readonly<{ name: string; bytes: number }>;
+export type StorageAnalysisReport = Readonly<{
+  sampledAt: number;
+  files: number;
+  bytes: number;
+  partial: boolean;
+  skipped: number;
+  categories: readonly { category: StorageAnalysisCategory; bytes: number; files: number }[];
+  folders: readonly StorageAnalysisFile[];
+  largeFiles: readonly StorageAnalysisFile[];
+  duplicateGroups: readonly { bytesEach: number; files: readonly string[] }[];
+  duplicatePotentialBytes: number;
+  duplicatePartial: boolean;
+}>;
+export type StorageDiskReport = Readonly<{ mount: string; totalBytes: number; freeBytes: number; scannedBytes: number; unclassifiedBytes: number | null; partial: boolean; categories: StorageAnalysisReport['categories']; folders: StorageAnalysisReport['folders'] }>;
+export type StorageAppMeasurement = Readonly<{ appId: string; name: string; measuredBytes: number; files: number; partial: boolean; sampledAt: number; userDataBytes?: number | null; userDataPartial?: boolean }>;
+export type StorageActionResult = Readonly<{ state: 'completed' | 'cancelled' | 'unsupported' | 'changed' | 'failed'; affected?: number; bytes?: number }>;
+export type StorageHistoryPoint = Readonly<{ sampledAt: number; disks: NonNullable<HostStorageInventory['disks']> }>;
+export type StorageNativePage = 'storage' | 'apps' | 'temporary' | 'recycle';
 export type StorageCenterSummary = Readonly<{
+  history?: readonly StorageHistoryPoint[];
+  host?: HostStorageInventory;
   totalBytes: number;
   categories: readonly StorageCenterCategorySummary[];
 }>;

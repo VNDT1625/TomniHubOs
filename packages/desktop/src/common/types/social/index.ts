@@ -7,6 +7,18 @@
 export * from './socialChannels';
 
 export type SocialPlatform = 'x' | 'facebook' | 'threads' | 'reddit' | 'tiktok' | 'youtube';
+export type SocialWebSection = 'feed' | 'reels' | 'messages';
+/** Fixed first-party pages only; no API permissions are implied. */
+export const SOCIAL_WEB_PAGES: Readonly<Record<SocialPlatform, Readonly<Partial<Record<SocialWebSection, string>>>>> = {
+  facebook: { feed: 'https://www.facebook.com/', reels: 'https://www.facebook.com/reels/', messages: 'https://www.facebook.com/messages/' },
+  x: { feed: 'https://x.com/home', messages: 'https://x.com/messages' },
+  threads: { feed: 'https://www.threads.com/' },
+  reddit: { feed: 'https://www.reddit.com/', messages: 'https://chat.reddit.com/' },
+  tiktok: { feed: 'https://www.tiktok.com/', reels: 'https://www.tiktok.com/' },
+  youtube: { feed: 'https://www.youtube.com/', reels: 'https://www.youtube.com/shorts/' },
+};
+export const socialWebSections = (platform: SocialPlatform): SocialWebSection[] =>
+  (['feed', 'reels', 'messages'] as const).filter((section) => Boolean(SOCIAL_WEB_PAGES[platform]?.[section]));
 
 export interface SocialPermissions {
   canSyncFeed: boolean;

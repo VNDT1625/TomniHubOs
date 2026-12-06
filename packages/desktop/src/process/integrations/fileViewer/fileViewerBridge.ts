@@ -65,7 +65,8 @@ export type FileViewerBridgeOptions = {
   /** Explorer resolves a session-relative path inside the root it granted (links refused). */
   resolveExplorerFile: (ownerId: number, sessionId: string, relativePath: string) => Promise<string>;
   /** Path of a Library entry, or undefined when there is no such entry. */
-  resolveLibraryPath: (entryId: string) => Promise<string | undefined>;
+    resolveLibraryPath: (entryId: string) => Promise<string | undefined>;
+  assertFileAccess?: (filePath: string, source: 'view' | 'library', permission: 'read' | 'write') => Promise<void>;
   /** Operating-system hand-off; resolves with an error text, or empty on success (Electron `shell.openPath`). */
     openPath: (absolutePath: string) => Promise<string>;
   /** Main resolves a signed, installed, enabled package handler; never trusts renderer self-declaration. */
@@ -93,8 +94,13 @@ const fromExplorerError = (error: unknown): HubFileError => {
 export const registerFileViewerBridge = (options: FileViewerBridgeOptions): (() => void) => {
   // A one-use launch token binds an already validated file to one trusted first-party editor.
   // A future file-session@1 supersedes this narrow v1 compatibility bridge.
-    const launches = new Map<string, { filePath: string; ownerId: number; expires: number; packageId: string; moduleId: string }>();
-  const fileSessions = options.fileSessions ?? createFileSessionStore();
+    const launches = new Map<string, { filePath: string; source: 'view' | 'library'; ownerId: number; expires: number; packageId: string; moduleId: string }>();
+    const fileSessions = options.fileSessions ?? createFileSessionStore();
+  const sessionSources = new Map<string, 'view' | 'library'>();
+  const assertAccess = async (target: string, source: 'view' | 'library', permission: 'read' | 'write'): Promise<void> => {
+    try { await options.assertFileAccess?.(target, source, permission); }
+    catch { throw new HubFileError('DENIED'); }
+  };
   const execute = async <T>(event: IpcMainInvokeEvent, operation: () => Promise<T>): Promise<HubFileResult<T>> => {
     try {
       if (!options.verifySender(event)) throw new HubFileError('DENIED');
@@ -105,16 +111,20 @@ export const registerFileViewerBridge = (options: FileViewerBridgeOptions): (() 
   };
 
     const assertSessionAdmission = async (sessionRef: string, ownerId: number): Promise<void> => {
-    const identity = fileSessions.admission(sessionRef, ownerId);
+        const identity = fileSessions.admission(sessionRef, ownerId);
+    const source = sessionSources.get(sessionRef);
+    if (!source) throw new HubFileError('DENIED');
+    await assertAccess(identity.path, source, 'write');
     if (options.verifyEditor && !await options.verifyEditor(
       identity.packageId, identity.moduleId, identity.extension, identity.sizeBytes)) {
       throw new HubFileError('REVOKED');
     }
   };
 
-  const resolveRef = async (ref: FileViewerRef): Promise<string> => {
+    const resolveRef = async (ref: FileViewerRef, permission: 'read' | 'write' = 'read'): Promise<string> => {
     const target = ref.kind === 'view' ? options.grants.resolve(ref.id) : await options.resolveLibraryPath(ref.id);
-    if (!target) throw new HubFileError('NOT_FOUND');
+        if (!target) throw new HubFileError('NOT_FOUND');
+    await assertAccess(target, ref.kind, permission);
     return target;
   };
 
@@ -157,9 +167,9 @@ export const registerFileViewerBridge = (options: FileViewerBridgeOptions): (() 
 
     options.ipcMain.handle(FILE_VIEWER_CHANNELS.prepareEditor, (event, raw: unknown) =>
     execute(event, async () => {
-      const parsed = editorRequestSchema.safeParse(raw);
+            const parsed = editorRequestSchema.safeParse(raw);
       if (!parsed.success) throw new HubFileError('INVALID_REQUEST');
-      const file = await openRegularFile(await resolveRef(parsed.data.ref as FileViewerRef));
+      const file = await openRegularFile(await resolveRef(parsed.data.ref as FileViewerRef, 'write'));
       await file.handle.close().catch((): undefined => undefined);
             const extension = extensionOf(file.name);
       const admitted = options.verifyEditor
@@ -176,7 +186,7 @@ export const registerFileViewerBridge = (options: FileViewerBridgeOptions): (() 
         if (!oldest) break;
         launches.delete(oldest);
       }
-      launches.set(launchId, { filePath: file.path, ownerId: event.sender.id,
+      launches.set(launchId, { filePath: file.path, source: parsed.data.ref.kind, ownerId: event.sender.id,
         packageId: parsed.data.packageId, moduleId: parsed.data.moduleId,
         expires: Date.now() + EDITOR_LAUNCH_TTL_MS });
       return { launchId };
@@ -192,6 +202,7 @@ export const registerFileViewerBridge = (options: FileViewerBridgeOptions): (() 
             if (!launch || launch.ownerId !== event.sender.id || launch.expires < Date.now() ||
           launch.packageId !== parsed.data.packageId || launch.moduleId !== parsed.data.moduleId)
         throw new HubFileError('DENIED');
+            await assertAccess(launch.filePath, launch.source, 'write');
       const file = await openRegularFile(launch.filePath);
       await file.handle.close().catch((): undefined => undefined);
             const admitted = options.verifyEditor
@@ -213,6 +224,7 @@ export const registerFileViewerBridge = (options: FileViewerBridgeOptions): (() 
       if (!launch || launch.ownerId !== event.sender.id || launch.expires <= Date.now() ||
           launch.packageId !== parsed.data.packageId || launch.moduleId !== parsed.data.moduleId)
         throw new HubFileError('DENIED');
+            await assertAccess(launch.filePath, launch.source, 'write');
       const file = await openRegularFile(launch.filePath);
       await file.handle.close();
       const admitted = options.verifyEditor
@@ -220,7 +232,9 @@ export const registerFileViewerBridge = (options: FileViewerBridgeOptions): (() 
         : launch.packageId === 'com.tomni.document-studio' && launch.moduleId === 'document' &&
           EDITOR_EXTENSIONS.has(extensionOf(file.name));
       if (!admitted) throw new HubFileError('DENIED');
-      const opened = await fileSessions.issue(file.path, event.sender.id, launch.packageId, launch.moduleId);
+            const opened = await fileSessions.issue(file.path, event.sender.id, launch.packageId, launch.moduleId);
+      while (sessionSources.size >= 256) { const first = sessionSources.keys().next(); if (first.done) break; sessionSources.delete(first.value); }
+      sessionSources.set(opened.sessionRef, launch.source);
       // The legacy first-party editor still uses its trusted path-based API; other
       // installed handlers receive only a scoped file-session ref.
       return launch.packageId === 'com.tomni.document-studio'
@@ -257,7 +271,9 @@ export const registerFileViewerBridge = (options: FileViewerBridgeOptions): (() 
     execute(event, async () => {
       const parsed = sessionCloseSchema.safeParse(raw);
       if (!parsed.success) throw new HubFileError('INVALID_REQUEST');
-      return fileSessions.close(parsed.data.sessionRef, event.sender.id);
+            const result = fileSessions.close(parsed.data.sessionRef, event.sender.id);
+      sessionSources.delete(parsed.data.sessionRef);
+      return result;
     })
   );
 
@@ -287,7 +303,8 @@ export const registerFileViewerBridge = (options: FileViewerBridgeOptions): (() 
 
   return () => {
     fileSessions.dispose();
-    launches.clear();
+        launches.clear();
+    sessionSources.clear();
     for (const channel of Object.values(FILE_VIEWER_CHANNELS)) options.ipcMain.removeHandler(channel);
   };
 };

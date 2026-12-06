@@ -97,6 +97,7 @@ const AttachmentOfficePage: React.FC<{
       matchCount={occurrences} onFind={() => reader.current?.querySelector('mark')?.scrollIntoView?.({ block: 'center' })} />
         <div className='attachment-quick-view__notice attachment-quick-view__office-notice'>
       {t('common.attachmentQuickView.officeTextOnly')}
+      {current.truncated && <span>{t('guid.hubHome.fileViewer.truncated')}</span>}
       <QuickViewCopyMenu getRoot={() => reader.current} getVisibleText={() => current.content} />
     </div>
     <pre ref={reader} className='attachment-quick-view__content'

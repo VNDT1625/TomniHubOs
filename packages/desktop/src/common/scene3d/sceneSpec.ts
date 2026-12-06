@@ -12,8 +12,10 @@ import {
   type SceneVec3,
 } from './catalog';
 import { expandScenePattern } from './patterns';
+import {ENVIRONMENT_PRESETS,parseSceneEnhancements,type SceneEnhancements} from './sceneInteraction';
+import {parseSceneDynamics,type SceneDynamics} from './sceneDynamics';
 
-export type Scene3DEnvironmentPreset = 'lab' | 'space' | 'abstract';
+export type Scene3DEnvironmentPreset = typeof ENVIRONMENT_PRESETS[number];
 
 export type Scene3DAssetInstance = Readonly<{
   id: string;
@@ -21,7 +23,8 @@ export type Scene3DAssetInstance = Readonly<{
   at: SceneVec3;
   rotation: SceneVec3;
   scale: SceneVec3;
-  label?: string;
+    label?: string;
+  color?: string;
   tone?: 'neutral' | 'info' | 'success' | 'warning';
 }>;
 
@@ -47,6 +50,14 @@ export type Scene3DAction = Readonly<{
   impulse?: SceneVec3;
 }>;
 
+export type Scene3DKeyframe = Readonly<{
+  target: string;
+  at: number;
+  position: SceneVec3;
+  rotation?: SceneVec3;
+  scale?: SceneVec3;
+}>;
+
 export type Scene3DCameraMode = 'orbit' | 'follow' | 'lookAt' | 'top';
 
 export type Scene3DCameraShot = Readonly<{
@@ -60,30 +71,40 @@ export type Scene3DCameraShot = Readonly<{
 
 export type Scene3DCaption = Readonly<{ at: number; text: string; narration?: string }>;
 
-export type Scene3DSpec = Readonly<{
+export type Scene3DSpec = SceneEnhancements & Readonly<{
   title?: string;
   environment: Readonly<{ preset: Scene3DEnvironmentPreset; grid: boolean; axes: boolean }>;
-  durationSec: number;
+    durationSec: number;
   assets: readonly Scene3DAssetInstance[];
   physics?: Scene3DPhysics;
+  dynamics?: SceneDynamics;
+  keyframes?: readonly Scene3DKeyframe[];
   actions: readonly Scene3DAction[];
   camera: readonly Scene3DCameraShot[];
   captions: readonly Scene3DCaption[];
+  misconceptionGuards?: readonly string[];
+  prefetch?: readonly string[];
   fallbackText?: string;
   pattern?: string;
 }>;
 
 export type Scene3DPatternBase = Readonly<{
+  title?: string;
+  fallbackText?: string;
   assets: readonly Scene3DAssetInstance[];
   physics?: Scene3DPhysics;
+  keyframes?: readonly Scene3DKeyframe[];
   actions: readonly Scene3DAction[];
   camera: readonly Scene3DCameraShot[];
+  captions?: readonly Scene3DCaption[];
+  misconceptionGuards?: readonly string[];
+  prefetch?: readonly string[];
 }>;
 
 const ID_PATTERN = /^[a-z][a-z0-9_]{0,23}$/u;
 const ASSET_PATTERN = /^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+$/u;
 const TONES = ['neutral', 'info', 'success', 'warning'] as const;
-const PRESETS: readonly Scene3DEnvironmentPreset[] = ['lab', 'space', 'abstract'];
+const PRESETS: readonly Scene3DEnvironmentPreset[] = ENVIRONMENT_PRESETS;
 const ACTION_KINDS: readonly Scene3DAction['kind'][] = ['release', 'highlight', 'annotate', 'impulse'];
 const CAMERA_MODES: readonly Scene3DCameraMode[] = ['orbit', 'follow', 'lookAt', 'top'];
 
@@ -130,7 +151,9 @@ const parseAssets = (value: unknown, catalog: SceneAssetCatalog): readonly Scene
     const id = text(item?.id, 24);
     const assetId = text(item?.asset, 64);
     const label = optionalText(item?.label, 70);
-    const tone = toneValue(item?.tone);
+        const tone = toneValue(item?.tone);
+    const color=item?.color;
+    if(color!==undefined&&(typeof color!=='string'||!/^#[0-9a-f]{6}$/iu.test(color)))return null;
     const at = item?.at === undefined ? ([0, 0, 0] as SceneVec3) : vec3(item.at, 50);
     const rotation = item?.rotation === undefined ? ([0, 0, 0] as SceneVec3) : vec3(item.rotation, 360);
     const scale = item?.scale === undefined ? ([1, 1, 1] as SceneVec3) : scaleVec(item.scale);
@@ -155,20 +178,25 @@ const parseAssets = (value: unknown, catalog: SceneAssetCatalog): readonly Scene
       at,
       rotation,
       scale,
-      ...(label ? { label } : {}),
+            ...(label ? { label } : {}),
+      ...(typeof color==='string'?{color}:{}),
       ...(tone ? { tone } : {}),
     });
   }
   return assets;
 };
 
-const parsePhysics = (value: unknown, assets: readonly Scene3DAssetInstance[]): Scene3DPhysics | null | undefined => {
+const parsePhysics = (
+  value: unknown,
+  assets: readonly Scene3DAssetInstance[],
+  catalog: SceneAssetCatalog
+): Scene3DPhysics | null | undefined => {
   if (value === undefined) return undefined;
   const item = record(value);
   if (!item) return null;
   const gravity = item.gravity === undefined ? ([0, -9.81, 0] as SceneVec3) : vec3(item.gravity, 50);
   if (!gravity) return null;
-  const ids = new Set(assets.map((asset) => asset.id));
+  const assetById = new Map(assets.map((asset) => [asset.id, asset]));
   const bodies: Scene3DBody[] = [];
   const bodyTargets = new Set<string>();
   if (item.bodies !== undefined && (!Array.isArray(item.bodies) || item.bodies.length > 24)) return null;
@@ -176,8 +204,12 @@ const parsePhysics = (value: unknown, assets: readonly Scene3DAssetInstance[]): 
     const body = record(raw);
     const target = text(body?.target, 24);
     const type = body?.type;
-    if (!target || !ids.has(target) || bodyTargets.has(target)) return null;
+    const assetInstance = target ? assetById.get(target) : undefined;
+    if (!target || !assetInstance || bodyTargets.has(target)) return null;
     if (type !== 'dynamic' && type !== 'fixed' && type !== 'kinematic') return null;
+    if (type === 'dynamic' && findSceneAsset(catalog, assetInstance.asset)?.staticOnly === true) {
+      return null;
+    }
     const material = body?.material === undefined ? undefined : record(body.material);
     if (body?.material !== undefined && !material) return null;
     const restitution = material?.restitution === undefined ? undefined : finite(material.restitution, 0, 1);
@@ -207,7 +239,7 @@ const parsePhysics = (value: unknown, assets: readonly Scene3DAssetInstance[]): 
     const entry = record(raw);
     const target = text(entry?.target, 24);
     const velocity = vec3(entry?.velocity, 100);
-    if (!target || !ids.has(target) || !velocity) return null;
+    if (!target || !assetById.has(target) || !velocity) return null;
     if (!bodies.some((body) => body.target === target && body.type === 'dynamic')) return null;
     initial.push({ target, velocity });
   }
@@ -247,7 +279,37 @@ const parseActions = (
       ...(impulse ? { impulse } : {}),
     });
   }
-  return actions.sort((left, right) => left.at - right.at);
+  return actions.toSorted((left, right) => left.at - right.at);
+};
+
+const parseKeyframes = (
+  value: unknown,
+  durationSec: number,
+  assets: readonly Scene3DAssetInstance[]
+): readonly Scene3DKeyframe[] | null | undefined => {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 240) return null;
+  const ids = new Set(assets.map((asset) => asset.id));
+  const keyframes: Scene3DKeyframe[] = [];
+  for (const raw of value) {
+    const item = record(raw);
+    const target = text(item?.target, 24);
+    const at = finite(item?.at, 0, durationSec);
+    const position = vec3(item?.position, 50);
+    const rotation = item?.rotation === undefined ? undefined : vec3(item.rotation, 10800);
+    const scale = item?.scale === undefined ? undefined : scaleVec(item.scale);
+    if (!target || !ids.has(target) || at === undefined || !position || rotation === null || scale === null) {
+      return null;
+    }
+    keyframes.push({
+      target,
+      at,
+      position,
+      ...(rotation ? { rotation } : {}),
+      ...(scale ? { scale } : {}),
+    });
+  }
+  return keyframes.toSorted((left, right) => left.at - right.at);
 };
 
 const parseCamera = (
@@ -286,7 +348,7 @@ const parseCamera = (
       ...(target ? { target } : {}),
     });
   }
-  return shots.length ? shots.sort((left, right) => left.at - right.at) : null;
+  return shots.length ? shots.toSorted((left, right) => left.at - right.at) : null;
 };
 
 const parseCaptions = (value: unknown, durationSec: number): readonly Scene3DCaption[] | null => {
@@ -300,16 +362,20 @@ const parseCaptions = (value: unknown, durationSec: number): readonly Scene3DCap
     if (at === undefined || !label || narration === undefined) return null;
     captions.push({ at, text: label, ...(narration ? { narration } : {}) });
   }
-  return captions.sort((left, right) => left.at - right.at);
+  return captions.toSorted((left, right) => left.at - right.at);
 };
 
 const parseBase = (
   part: Record<string, unknown>,
   catalog: SceneAssetCatalog
-): { assets: readonly Scene3DAssetInstance[]; physics?: Scene3DPhysics } | null => {
+): {
+  assets: readonly Scene3DAssetInstance[];
+  physics?: Scene3DPhysics;
+  keyframes?: readonly Scene3DKeyframe[];
+} | null => {
   const assets = parseAssets(part.assets, catalog);
   if (!assets) return null;
-  const physics = parsePhysics(part.physics, assets);
+  const physics = parsePhysics(part.physics, assets, catalog);
   if (physics === null) return null;
   return { assets, ...(physics ? { physics } : {}) };
 };
@@ -328,9 +394,9 @@ export const sceneAssetEntry = (
 export const parseScene3DSpec = (raw: unknown, catalog: SceneAssetCatalog = DEV_SCENE_CATALOG): Scene3DSpec | null => {
   const part = record(raw);
   if (!part) return null;
-  const title = optionalText(part.title, 160);
-  const fallbackText = optionalText(part.fallbackText, 2000);
-  if (title === undefined || fallbackText === undefined) return null;
+  const explicitTitle = optionalText(part.title, 160);
+  const explicitFallback = optionalText(part.fallbackText, 2000);
+  if (explicitTitle === undefined || explicitFallback === undefined) return null;
 
   const durationSec = part.durationSec === undefined ? 6 : finite(part.durationSec, 1, 60);
   if (durationSec === undefined) return null;
@@ -345,41 +411,48 @@ export const parseScene3DSpec = (raw: unknown, catalog: SceneAssetCatalog = DEV_
     axes: envRaw?.axes === true,
   };
 
-  let base: {
-    assets: readonly Scene3DAssetInstance[];
-    physics?: Scene3DPhysics;
-    actions?: readonly Scene3DAction[];
-    camera?: readonly Scene3DCameraShot[];
-  } | null = null;
+  let base: Scene3DPatternBase | null = null;
   let pattern: string | undefined;
   if (part.pattern !== undefined) {
     if (typeof part.pattern !== 'string' || part.pattern.length > 40) return null;
     pattern = part.pattern;
-    base = expandScenePattern(part.pattern, part.bindings, catalog);
+    base = expandScenePattern(part.pattern, part.bindings, catalog, durationSec);
   } else {
-    base = parseBase(part, catalog);
+    base = parseBase(part, catalog) as Scene3DPatternBase | null;
   }
   if (!base) return null;
 
-  const physics = parsePhysics(base.physics, base.assets);
+  const physics = parsePhysics(base.physics, base.assets, catalog);
   if (physics === null) return null;
+  const keyframes = parseKeyframes(part.keyframes ?? base.keyframes, durationSec, base.assets);
   const actions = parseActions(part.actions ?? base.actions, durationSec, base.assets);
   const camera = parseCamera(part.camera ?? base.camera, durationSec, base.assets);
-  const captions = parseCaptions(part.captions, durationSec);
-  if (!actions || !camera || !captions) return null;
+  const captions = parseCaptions(part.captions ?? base.captions, durationSec);
+  if (keyframes === null || !actions || !camera || !captions) return null;
 
-  return {
+  const title = explicitTitle || base.title || '';
+  const fallbackText = explicitFallback || base.fallbackText || '';
+  const misconceptionGuards = base.misconceptionGuards?.filter((item) => item.trim().length > 0).slice(0, 8);
+  const prefetch = base.prefetch?.filter((id) => ASSET_PATTERN.test(id) && findSceneAsset(catalog, id)).slice(0, 12);
+
+    const spec:Scene3DSpec = {
     ...(title ? { title } : {}),
     environment,
     durationSec,
     assets: base.assets,
     ...(physics ? { physics } : {}),
+    ...(keyframes && keyframes.length > 0 ? { keyframes } : {}),
     actions,
     camera,
     captions,
+    ...(misconceptionGuards && misconceptionGuards.length > 0 ? { misconceptionGuards } : {}),
+    ...(prefetch && prefetch.length > 0 ? { prefetch } : {}),
     ...(fallbackText ? { fallbackText } : {}),
-    ...(pattern ? { pattern } : {}),
+        ...(pattern ? { pattern } : {}),
   };
+  const enhancements=parseSceneEnhancements(part,spec);
+    const dynamics=part.dynamics===undefined?undefined:parseSceneDynamics(part.dynamics,{...spec,...enhancements},catalog);
+  return enhancements&&dynamics!==null?{...spec,...enhancements,...(dynamics?{dynamics}:{})}:null;
 };
 
 export type { SceneAssetCatalog };

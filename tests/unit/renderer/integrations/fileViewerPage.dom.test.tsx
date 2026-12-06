@@ -104,6 +104,24 @@ describe('centre file viewer', () => {
     expect(screen.getByText('2.0 KB')).toBeTruthy();
   });
 
+    it('shows Office text without installing an editor and never interprets document text as HTML', async () => {
+    viewer.read.mockResolvedValue(ok(documentOf({ kind: 'office', format: 'docx', sections: [{ title: '1', text: '<script>untrusted</script> Xin chào' }], truncated: false }, { name: 'report.docx', extension: '.docx' })));
+    renderAt(VIEW_URL);
+    const office = await screen.findByTestId('file-viewer-office');
+    expect(office.textContent).toContain('<script>untrusted</script> Xin chào');
+    expect(office.querySelector('script')).toBeNull();
+    expect(screen.queryByTestId('file-viewer-edit')).toBeNull();
+  });
+
+  it('renders audio with controls and no autoplay', async () => {
+    viewer.read.mockResolvedValue(ok(documentOf({ kind: 'media', media: 'audio', mime: 'audio/wav', streamUrl: 'http://127.0.0.1:34567/quick-view-media/test' }, { name: 'sample.wav', extension: '.wav' })));
+    renderAt(VIEW_URL);
+    const audio = await screen.findByLabelText('sample.wav') as HTMLAudioElement;
+    expect(audio.tagName).toBe('AUDIO');
+    expect(audio.controls).toBe(true);
+    expect(audio.autoplay).toBe(false);
+  });
+
   it('renders Markdown through the shared Markdown view', async () => {
     viewer.read.mockResolvedValue(ok(documentOf({ kind: 'markdown', text: '# Title', truncated: false })));
     renderAt(LIBRARY_URL);

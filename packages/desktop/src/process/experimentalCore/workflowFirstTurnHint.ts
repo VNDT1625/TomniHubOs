@@ -25,7 +25,9 @@ export const buildWorkflowFirstTurnHint = (
     'No planning MCP tool is needed. Never call a tool simply to record a plan. The host independently checks clear multi-step requests.',
     'Before your FIRST tool call, identify the next 2–5 useful, already-authorized actions.',
     'When two or more are predictable, STRONGLY PREFER a single workflow_run over individual tool calls.',
-    'This includes independent work and consecutive calls with dependsOn; do not wait for a complete long-term plan.',
+        'This includes independent work and consecutive calls with dependsOn; do not wait for a complete long-term plan.',
+    'Simple workflow: provide steps with id, tool and input only; independent steps run in parallel and smart delivery is the default. Add dependsOn or conditions only when required.',
+    'When reading all data, set delivery.preview=false to avoid duplicate previews. Retrieve omitted outputs with workflow_result_get {requests:[{resultRef,offset}],limit:16000}; up to 8 unique refs share the budget adaptively. Continue partial results at nextOffset and re-submit unreturned requests. Do not retrieve already included outputs.',
     'Use a direct tool when there is only one useful action, an authorization is missing, or a model observation is essential before the next step.',
   ];
   if (directory) {

@@ -45,6 +45,8 @@ export type OffMainProcessResult = {
 
 /** Upper bound on concurrent runs inside the worker. Requests beyond it queue in the worker. */
 export const OFF_MAIN_MAX_CONCURRENT = 4;
+export const OFF_MAIN_MAX_PENDING = 128;
+export const OFF_MAIN_IDLE_TIMEOUT_MS = 60_000;
 
 const WORKER_SOURCE = `
 const { parentPort } = require('node:worker_threads');
@@ -197,6 +199,7 @@ parentPort.on('message', (message) => {
 `;
 
 type Pending = {
+  worker: Worker;
   resolve: (result: OffMainProcessResult) => void;
   reject: (error: Error) => void;
 };
@@ -205,27 +208,64 @@ let worker: Worker | undefined;
 let nextId = 1;
 const pending = new Map<number, Pending>();
 
-const rejectAll = (error: Error): void => {
-  for (const entry of pending.values()) entry.reject(error);
-  pending.clear();
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+
+const clearIdleTimer = (): void => {
+  if (idleTimer !== undefined) clearTimeout(idleTimer);
+  idleTimer = undefined;
 };
 
+const rejectWorker = (target: Worker, error: Error): void => {
+  for (const [id, entry] of pending) {
+    if (entry.worker !== target) continue;
+    pending.delete(id);
+    entry.reject(error);
+  }
+};
+
+const scheduleIdleReclaim = (target: Worker): void => {
+  if (worker !== target || pending.size !== 0) return;
+  clearIdleTimer();
+  idleTimer = setTimeout(() => {
+    idleTimer = undefined;
+    if (worker !== target || pending.size !== 0) return;
+    worker = undefined;
+        void target.terminate().catch((): undefined => undefined);
+  }, OFF_MAIN_IDLE_TIMEOUT_MS);
+  idleTimer.unref?.();
+};
+
+/** Diagnostic state; no command or environment contents are exposed. */
+export const getOffMainProcessRunnerState = (): { loaded: boolean; pending: number } => ({
+  loaded: worker !== undefined,
+  pending: pending.size,
+});
+
 const ensureWorker = (): Worker => {
+    clearIdleTimer();
   if (worker) return worker;
   const created = new Worker(WORKER_SOURCE, { eval: true });
   created.on('message', (message: { type?: unknown; id?: unknown; outcome?: OffMainProcessResult }) => {
     if (message.type !== 'result' || typeof message.id !== 'number' || !message.outcome) return;
     const entry = pending.get(message.id);
+        if (!entry || entry.worker !== created) return;
     pending.delete(message.id);
-    entry?.resolve(message.outcome);
+    entry.resolve(message.outcome);
+    scheduleIdleReclaim(created);
   });
   created.on('error', (error: Error) => {
-    if (worker === created) worker = undefined;
-    rejectAll(new Error(`process runner failed: ${error.message}`));
+        if (worker === created) {
+      worker = undefined;
+      clearIdleTimer();
+    }
+    rejectWorker(created, new Error(`process runner failed: ${error.message}`));
   });
   created.on('exit', () => {
-    if (worker === created) worker = undefined;
-    rejectAll(new Error('process runner stopped'));
+        if (worker === created) {
+      worker = undefined;
+      clearIdleTimer();
+    }
+    rejectWorker(created, new Error('process runner stopped'));
   });
   worker = created;
   return created;
@@ -255,6 +295,14 @@ export const runOffMainProcess = (
         timedOut: false,
         aborted: false,
       });
+        if (signal?.aborted) {
+      resolve({ exitCode: null, stdout: '', stderr: '', stdoutBytes: 0, stderrBytes: 0, stdoutTruncated: false, stderrTruncated: false, timedOut: false, aborted: true });
+      return;
+    }
+    if (pending.size >= OFF_MAIN_MAX_PENDING) {
+      failed(new Error('Process runner queue is full.'));
+      return;
+    }
     let target: Worker;
     try {
       target = ensureWorker();
@@ -262,24 +310,47 @@ export const runOffMainProcess = (
       failed(error instanceof Error ? error : new Error(String(error)));
       return;
     }
-    const onAbort = (): void => target.postMessage({ type: 'cancel', id });
+        const onAbort = (): void => {
+      try {
+        target.postMessage({ type: 'cancel', id });
+      } catch (error) {
+        pending.delete(id);
+        signal?.removeEventListener('abort', onAbort);
+        failed(error instanceof Error ? error : new Error(String(error)));
+        scheduleIdleReclaim(target);
+      }
+    };
     pending.set(id, {
+      worker: target,
       resolve: (result) => {
         signal?.removeEventListener('abort', onAbort);
         resolve(result);
       },
-      reject: failed,
+      reject: (error) => {
+        signal?.removeEventListener('abort', onAbort);
+        failed(error);
+      },
     });
-    if (signal?.aborted) onAbort();
-    else signal?.addEventListener('abort', onAbort, { once: true });
-    target.postMessage({ type: 'run', id, ...request });
+    try {
+      target.postMessage({ type: 'run', id, ...request });
+      signal?.addEventListener('abort', onAbort, { once: true });
+      if (signal?.aborted) onAbort();
+    } catch (error) {
+      pending.delete(id);
+      signal?.removeEventListener('abort', onAbort);
+      failed(error instanceof Error ? error : new Error(String(error)));
+      scheduleIdleReclaim(target);
+    }
   });
 };
 
 /** Test helper: stops the worker and fails anything still pending. */
 export const stopOffMainProcessRunner = async (): Promise<void> => {
-  const current = worker;
+    const current = worker;
   worker = undefined;
-  rejectAll(new Error('process runner stopped'));
-  await current?.terminate();
+  clearIdleTimer();
+  if (current) {
+    rejectWorker(current, new Error('process runner stopped'));
+    await current.terminate();
+  }
 };

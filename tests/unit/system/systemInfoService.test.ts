@@ -107,6 +107,20 @@ describe('createSystemInfoService', () => {
     expect(h.getInterval()).toBe(SNAPSHOT_INTERVAL_MS);
   });
 
+    it('delivers passive pressure samples without increasing sampling or probing host telemetry', async () => {
+    const probeHostTelemetry = vi.fn(async () => null);
+    const h = harness({ probeHostTelemetry });
+    await h.service.start();
+    const listener = vi.fn();
+    const off = h.service.onPressureSample(listener);
+    expect(listener).toHaveBeenLastCalledWith({ sampledAt: 2000, cpu: 10, memory: 50 });
+    h.tick();expect(listener).toHaveBeenCalledTimes(2);
+    expect(h.getInterval()).toBe(SNAPSHOT_INTERVAL_MS);
+    expect(h.service.getSnapshot()?.monitor?.viewerActive).toBe(false);
+    expect(probeHostTelemetry).not.toHaveBeenCalled();
+    off();h.tick();expect(listener).toHaveBeenCalledTimes(2);
+    h.service.stop();
+  });
   it('emits to subscribers only while streaming', async () => {
     const h = harness();
     await h.service.start();

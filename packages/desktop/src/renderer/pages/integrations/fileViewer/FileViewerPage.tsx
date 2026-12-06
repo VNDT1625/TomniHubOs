@@ -130,7 +130,7 @@ const FileViewerPage: React.FC = () => {
     setOpeningEditor(true);
     try {
       const result = await api.prepareEditor({ ref, packageId: editor.packageId, moduleId: editor.moduleId });
-      if (!result.ok) {
+      if (result.ok === false) {
         setActionError(result.code);
         return;
       }

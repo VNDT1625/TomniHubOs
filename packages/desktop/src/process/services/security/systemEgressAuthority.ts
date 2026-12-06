@@ -3,14 +3,26 @@
  * intentionally a closed allowlist; caller-supplied destinations never expand
  * a class policy, whether the route runs before or after Account authentication.
  */
+import {isApprovedSceneRemoteUrl} from '@/common/scene3d/remoteSources';
+import {isSceneDiscoveryUrl} from '@/common/scene3d/discoverySources';
+import {isApprovedHdriUrl} from '@/common/scene3d/hdriCatalog';
+import {isDynamicProviderUrl} from '@/common/scene3d/dynamicSources';
+
 export type SystemEgressClass =
   | 'oidc-auth'
   | 'signed-app-update'
   | 'signed-store-catalog'
-  | 'signed-store-artifact'
+    | 'signed-store-artifact'
+    | 'reviewed-scene-hdri'
+    | 'reviewed-scene-model'
+    | 'scene-model-metadata'
+  | 'scene-model-provider'
   | 'opt-in-diagnostics'
-  | 'publisher-authority'
-  | 'local-office-probe';
+    | 'publisher-authority'
+    | 'cloud-device'
+  | 'cloud-fishing'
+    | 'local-office-probe'
+  | 'youtube-public-preview';
 
 export type SystemEgressRequest = Readonly<{
   egressClass: SystemEgressClass;
@@ -39,8 +51,13 @@ export type SystemEgressDecision = Readonly<{
     | 'SYSTEM_EGRESS_STORE_ARTIFACT_DESTINATION_DENIED'
     | 'SYSTEM_EGRESS_DIAGNOSTICS_CONSENT_REQUIRED'
     | 'SYSTEM_EGRESS_DIAGNOSTICS_DESTINATION_DENIED'
-    | 'SYSTEM_EGRESS_PUBLISHER_AUTHORITY_DESTINATION_DENIED'
-    | 'SYSTEM_EGRESS_LOCAL_OFFICE_PROBE_DESTINATION_DENIED';
+        | 'SYSTEM_EGRESS_PUBLISHER_AUTHORITY_DESTINATION_DENIED'
+    | 'SYSTEM_EGRESS_CLOUD_DEVICE_DESTINATION_DENIED'
+        | 'SYSTEM_EGRESS_LOCAL_OFFICE_PROBE_DESTINATION_DENIED'
+        | 'SYSTEM_EGRESS_SCENE_HDRI_DESTINATION_DENIED'
+    | 'SYSTEM_EGRESS_SCENE_MODEL_DESTINATION_DENIED'
+        | 'SYSTEM_EGRESS_SCENE_METADATA_DESTINATION_DENIED'
+    | 'SYSTEM_EGRESS_SCENE_PROVIDER_DESTINATION_DENIED';
   decision: 'allow' | 'deny';
   destination?: string;
 }>;
@@ -49,8 +66,10 @@ export type SystemEgressAuthority = Readonly<{
   authorize(request: SystemEgressRequest): SystemEgressDecision;
 }>;
 
+import { isPackagedCloudUpdateFeed, isCloudDeviceDestination, isCloudFishingDestination } from '../../../common/config/cloudUpdateBuildConfig';
+
 const PACKAGED_UPDATE_HOST = 'github.com';
-const PACKAGED_UPDATE_PATH = '/VNDT1625/OmniAgent/releases/download/';
+const PACKAGED_UPDATE_PATH = '/VNDT1625/Tomny/releases/download/';
 const PACKAGED_STORE_CATALOG_HOST = 'github.com';
 const PACKAGED_STORE_CATALOG_PATH = '/VNDT1625/Tomny-Store/releases/download/tomni-store-v1/catalog.json';
 
@@ -152,9 +171,9 @@ export const createSystemEgressAuthority = (): SystemEgressAuthority => ({
       }
       case 'signed-app-update':
         if (
-          destination.hostname !== PACKAGED_UPDATE_HOST ||
+                    !isPackagedCloudUpdateFeed(destination) && (destination.hostname !== PACKAGED_UPDATE_HOST ||
           destination.port ||
-          !destination.pathname.startsWith(PACKAGED_UPDATE_PATH)
+          !destination.pathname.startsWith(PACKAGED_UPDATE_PATH))
         ) {
           return { decision: 'deny', code: 'SYSTEM_EGRESS_UPDATE_DESTINATION_DENIED' };
         }
@@ -185,7 +204,24 @@ export const createSystemEgressAuthority = (): SystemEgressAuthority => ({
         }
         return { decision: 'allow', code: 'SYSTEM_EGRESS_ALLOWED', destination: destination.toString() };
       }
+                  case 'scene-model-metadata': {
+        if(!isSceneDiscoveryUrl(destination.toString()))return {decision:'deny',code:'SYSTEM_EGRESS_SCENE_METADATA_DESTINATION_DENIED'};
+        return {decision:'allow',code:'SYSTEM_EGRESS_ALLOWED',destination:destination.toString()};
+      }
+            case 'scene-model-provider': {
+        if(!isDynamicProviderUrl(destination.toString()))return {decision:'deny',code:'SYSTEM_EGRESS_SCENE_PROVIDER_DESTINATION_DENIED'};
+        return {decision:'allow',code:'SYSTEM_EGRESS_ALLOWED',destination:destination.toString()};
+      }
+      case 'reviewed-scene-hdri': {
+        if(!isApprovedHdriUrl(destination.toString()))return {decision:'deny',code:'SYSTEM_EGRESS_SCENE_HDRI_DESTINATION_DENIED'};
+        return {decision:'allow',code:'SYSTEM_EGRESS_ALLOWED',destination:destination.toString()};
+      }
+      case 'reviewed-scene-model': {
+        if(!isApprovedSceneRemoteUrl(destination.toString()))return {decision:'deny',code:'SYSTEM_EGRESS_SCENE_MODEL_DESTINATION_DENIED'};
+        return {decision:'allow',code:'SYSTEM_EGRESS_ALLOWED',destination:destination.toString()};
+      }
       case 'opt-in-diagnostics':
+
         if (request.diagnosticsConsent !== true) {
           return { decision: 'deny', code: 'SYSTEM_EGRESS_DIAGNOSTICS_CONSENT_REQUIRED' };
         }
@@ -193,12 +229,25 @@ export const createSystemEgressAuthority = (): SystemEgressAuthority => ({
           return { decision: 'deny', code: 'SYSTEM_EGRESS_DIAGNOSTICS_DESTINATION_DENIED' };
         }
         return { decision: 'allow', code: 'SYSTEM_EGRESS_ALLOWED', destination: destination.toString() };
+            case 'cloud-device': {
+        if(!isCloudDeviceDestination(destination))return {decision:'deny',code:'SYSTEM_EGRESS_CLOUD_DEVICE_DESTINATION_DENIED'};
+        return {decision:'allow',code:'SYSTEM_EGRESS_ALLOWED',destination:destination.toString()};
+      }
+            case 'cloud-fishing': {
+        return isCloudFishingDestination(destination)?{decision:'allow',code:'SYSTEM_EGRESS_ALLOWED',destination:destination.toString()}:{decision:'deny',code:'SYSTEM_EGRESS_DESTINATION_INVALID'};
+      }
       case 'publisher-authority': {
         const configuredOrigin = parseHttpsDestination(request.publisherAuthorityOrigin);
         if (!configuredOrigin || configuredOrigin.origin !== destination.origin) {
           return { decision: 'deny', code: 'SYSTEM_EGRESS_PUBLISHER_AUTHORITY_DESTINATION_DENIED' };
         }
         return { decision: 'allow', code: 'SYSTEM_EGRESS_ALLOWED', destination: destination.toString() };
+      }
+            case 'youtube-public-preview': {
+        const query = destination.searchParams.get('search_query');
+        const search = destination.hostname === 'www.youtube.com' && destination.pathname === '/results' && query !== null && query.length >= 2 && query.length <= 160 && Array.from(destination.searchParams.keys()).length === 1;
+        const image = destination.hostname === 'i.ytimg.com' && /^\/vi\/[A-Za-z0-9_-]{11}\/mqdefault\.jpg$/u.test(destination.pathname) && !destination.search;
+        return !destination.port && (search || image) ? {decision:'allow',code:'SYSTEM_EGRESS_ALLOWED',destination:destination.toString()} : {decision:'deny',code:'SYSTEM_EGRESS_DESTINATION_INVALID'};
       }
       case 'local-office-probe':
         if (!isLoopbackOfficeProbeDestination(destination)) {

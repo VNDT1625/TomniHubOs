@@ -47,6 +47,7 @@ import { useAutoScroll } from './useAutoScroll';
 import { useAutoPreviewOfficeFiles } from '@/renderer/hooks/file/useAutoPreviewOfficeFiles';
 import SelectionContextMenu from './components/SelectionContextMenu';
 import SelectionReplyButton from './components/SelectionReplyButton';
+import ChatFollowUps from './components/ChatFollowUps';
 
 type IMessageVO =
   | TMessage
@@ -188,7 +189,7 @@ const MessageItem: React.FC<{ message: TMessage; highlighted?: boolean }> = Reac
         data-message-type={message.type}
         data-message-position={message.position}
         className={classNames(
-          'min-w-0 flex items-start message-item [&>div]:max-w-full px-8px m-t-10px max-w-full md:max-w-780px mx-auto',
+          'min-w-0 w-full box-border flex items-start message-item [&>div]:max-w-full px-8px m-t-10px max-w-full md:max-w-780px mx-auto',
           message.type,
           {
             'justify-center': message.position === 'center',
@@ -639,6 +640,9 @@ const MessageList: React.FC<{ className?: string; emptySlot?: React.ReactNode }>
                                  <div className='message-item px-8px m-t-10px max-w-full md:max-w-780px mx-auto' data-testid='media-generation-pending-row'>
                                      <MediaGenerationPending kind={mediaKind} />
                                  </div>
+              )}
+                            {!isMessageListLoading && !isStreaming && !mediaRunActive && !showMediaPending && (
+                <ChatFollowUps messages={list} conversation={conversationContext} />
               )}
               <div className='h-20px' />
             </div>

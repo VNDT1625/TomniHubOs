@@ -28,6 +28,14 @@
 
 import { ipcBridge } from '@/common';
 import { getSystemInfoService } from './systemInfoService';
+import { app, BrowserWindow, dialog } from 'electron';
+import { createWindowsProcessController, processControlAudit, runWindowsProcessAction } from './windowsProcessControl';
+
+let sharedProcessControl: ReturnType<typeof createWindowsProcessController> | undefined;
+export const requestWindowsProcessControl = (request: unknown) => {
+  if (!sharedProcessControl) return Promise.resolve({ ok: false as const, code: 'unsupported' as const, affected: 0 });
+  return sharedProcessControl(request);
+};
 
 /** Unsubscribe handle for the service's metrics subscription. */
 let unsubscribeMetrics: (() => void) | undefined;
@@ -51,6 +59,32 @@ export function registerSystemInfoBridge(): void {
   ipcBridge.systemInfo.setProcessPriority.provider(({ pid, level }) =>
     Promise.resolve(service.setProcessPriority(pid, level))
   );
+
+    sharedProcessControl ??= createWindowsProcessController({
+    platform: process.platform,
+    run: runWindowsProcessAction,
+    audit: processControlAudit(app.getPath('userData')),
+    confirm: async (request, targets) => {
+      const parent = BrowserWindow.getFocusedWindow();
+      if (!parent || parent.isDestroyed()) return false;
+      const vi = app.getLocale().startsWith('vi');
+      const actions = vi
+        ? { end: 'Kết thúc tiến trình', endTree: 'Kết thúc cây tiến trình', high: 'Ưu tiên cao', aboveNormal: 'Trên bình thường', normal: 'Bình thường', belowNormal: 'Dưới bình thường', low: 'Ưu tiên thấp' }
+        : { end: 'End process', endTree: 'End process tree', high: 'High priority', aboveNormal: 'Above normal', normal: 'Normal', belowNormal: 'Below normal', low: 'Low priority' };
+      const { response } = await dialog.showMessageBox(parent, {
+        type: 'warning',
+        title: vi ? 'Xác nhận quản lý tiến trình' : 'Confirm process action',
+        message: actions[request.action],
+        detail: (vi ? 'Thao tác có thể làm mất dữ liệu chưa lưu. Các tiến trình được xác nhận:' : 'This may cause unsaved data loss. Confirmed targets:') +
+          '\n' + targets.slice(0, 12).map(t => t.name.replace(/[\x00-\x1f\x7f]/g, '') + ' (PID ' + t.pid + ')').join('\n') +
+          (targets.length > 12 ? '\n+' + (targets.length - 12) : ''),
+        buttons: [vi ? 'Xác nhận' : 'Confirm', vi ? 'Hủy' : 'Cancel'],
+        defaultId: 1, cancelId: 1, noLink: true,
+      });
+      return response === 0;
+    },
+  });
+  ipcBridge.systemInfo.controlProcess.provider(requestWindowsProcessControl);
 
   // Ref-counted streaming: the renderer calls these on mount/unmount so the
   // sampler only runs at the fast cadence while the page is visible.

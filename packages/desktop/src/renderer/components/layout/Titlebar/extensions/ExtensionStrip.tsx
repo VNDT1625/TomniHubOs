@@ -50,7 +50,7 @@ const ExtensionStrip: React.FC<ExtensionStripProps> = ({ surface, sidePanelOpen 
   const [spare, setSpare] = useState(0);
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState({ bottom: 0, right: 0 });
-  const { items, pinnedIds, failed, actionFailed, refresh, togglePin, setSiteAccess, allowSite, uninstall } =
+  const { items, pinnedIds, failed, actionFailed, refresh, togglePin, setSiteAccess, allowSite, invokeAction, uninstall } =
     useExtensionStrip();
 
   // Follow the header's width and the strip's own width, since the strip itself takes part in the budget.
@@ -110,8 +110,8 @@ const ExtensionStrip: React.FC<ExtensionStripProps> = ({ surface, sidePanelOpen 
           type='button'
           className='extension-strip__pin'
           title={item.name}
-          aria-label={item.name}
-          onClick={togglePopup}
+                    aria-label={item.name}
+          onClick={()=>{if(surface===BROWSER_SURFACE)void invokeAction(item.id);else togglePopup();}}
         >
           {item.iconDataUrl === undefined ? (
             item.name.charAt(0).toUpperCase()
@@ -138,6 +138,7 @@ const ExtensionStrip: React.FC<ExtensionStripProps> = ({ surface, sidePanelOpen 
           sections={sections}
           failed={failed}
           actionFailed={actionFailed}
+                    onInvoke={surface===BROWSER_SURFACE?id=>{setOpen(false);void invokeAction(id);}:undefined}
           onTogglePin={(id) => void togglePin(id)}
           onSetSiteAccess={(id, mode) => void setSiteAccess(id, mode)}
           onAllowSite={(id) => void allowSite(id)}

@@ -1,6 +1,6 @@
 {
   "name": "@tomny/desktop",
-  "version": "1.0.0",
+  "version": "0.0.0",
   "private": true,
   "description": "Tomny Agentic desktop Electron application",
   "main": "../../out/main/index.js",

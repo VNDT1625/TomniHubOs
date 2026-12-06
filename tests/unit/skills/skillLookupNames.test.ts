@@ -36,7 +36,9 @@ describe('skill lookup names', () => {
     const bare = await catalog.read('context-mode');
     const withId = await catalog.read('skill:context-mode');
     expect(bare.content).toContain('# Context Mode');
-    expect(withId.name).toBe('context-mode');
+        expect(withId.name).toMatch(/^pkg-/u);
+    expect(withId.name).toBe(bare.name);
+    expect((await catalog.read(withId.name)).content).toBe(bare.content);
   });
 
   it('names close candidates when a skill does not resolve', async () => {

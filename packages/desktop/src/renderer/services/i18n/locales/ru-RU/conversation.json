@@ -659,7 +659,8 @@
   "skills": {
     "loaded": "Загруженные навыки"
   },
-  "attachMenu": {
+    "attachMenu": {
+    "capabilities": "Возможности",
 
     "hookLabel": "Хуки",
     "hookCount": "{{count}} хук.",

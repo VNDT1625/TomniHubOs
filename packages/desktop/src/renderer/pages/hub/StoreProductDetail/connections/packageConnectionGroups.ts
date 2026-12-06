@@ -8,7 +8,9 @@ import type { PackageConnectionView } from '@/common/types/platform/packageConne
 export type BlockedNote = Readonly<{ reason: string; items: readonly PackageConnectionView[] }>;
 
 export type ConnectionGroup = Readonly<{
-  kind: string;
+    kind: string;
+  id?: string;
+  label?: string;
   /** Every connection of this kind, in the order Main listed them. */
   items: readonly PackageConnectionView[];
   /** The connections that have their own row (everything that is not unsupported). */
@@ -48,6 +50,22 @@ export const groupByKind = (items: readonly PackageConnectionView[]): readonly C
     };
   });
   return [...groups.filter(hasRunsCode), ...groups.filter((group) => !hasRunsCode(group))];
+};
+
+/** Keep private members together by owner, matching the chat capability menu.
+ * A directory hint alone is not plugin ownership. */
+export const groupByCapabilityOwner = (items: readonly PackageConnectionView[]): readonly ConnectionGroup[] => {
+  const standalone = items.filter(item => !item.pluginOwned || !item.plugin);
+  const plugins = new Map<string, PackageConnectionView[]>();
+  for (const item of items) {
+    if (!item.pluginOwned || !item.plugin) continue;
+    const members = plugins.get(item.plugin) ?? [];
+    members.push(item);
+    plugins.set(item.plugin, members);
+  }
+  return [...groupByKind(standalone), ...[...plugins.entries()].flatMap(([owner, members]) =>
+    groupByKind(members).map(group => ({ ...group, id: 'plugin:' + owner + ':' + group.kind, label: 'Plugin ' + owner + ' · ' + kindLabel(group.kind) }))
+  )];
 };
 
 /** The summary line of the package, e.g. `1 MCP · 14 hook · 8 skill · 10 rules · 1 CLI`. */

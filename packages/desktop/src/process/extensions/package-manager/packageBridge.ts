@@ -111,6 +111,7 @@ import {
   type PackageSandboxMutationLease,
 } from './PackageManagerService';
 import { packageArtifactManifestsMatch } from './artifactSecurity';
+import { configureHarnessCatalogSource } from '@process/agentRuntime/harness/packageHarnessRuntime';
 import {
   LIBRARY_SYNC_CHANNELS,
   isTrustedLibrarySender,
@@ -424,13 +425,13 @@ const LOCAL_DEV_PACKAGE_IDS = new Set([
   'com.tomni.document-studio',
   'com.tomni.automation-studio',
   'com.tomni.company',
-  'com.tomni.knowledge',
-    'com.tomni.pet',
-  // Optional connector package; local development artifacts require explicit opt-in.
+    'com.tomni.knowledge',
   'com.tomni.connector.blender',
+  'com.tomni.pet',
+  
 ]);
-const LOCAL_DEV_ARTIFACT_NAME = /^[a-z0-9.-]+\.tomni-package\.json$/;
-const LOCAL_DEV_BLENDER_ARTIFACT_NAME = /^com\.tomni\.connector\.blender-\d+\.\d+\.\d+\.dev\.tomny$/;
+const LOCAL_DEV_ARTIFACT_NAME = /^[a-z0-9.-]+\.dev\.(?:tomny|tomni-package\.json)$/;
+
 
 type LocalDevelopmentPackageMetadata = Readonly<{
   keyId: string;
@@ -475,9 +476,8 @@ export const loadLocalDevelopmentPackageCatalog = ():
           !LOCAL_DEV_PACKAGE_IDS.has(parsedManifest.id) ||
           parsedManifest.publisherId !== 'com.tomni' ||
           parsedManifest.artifact?.signature.keyId !== LOCAL_DEV_PACKAGE_KEY_ID ||
-                    !(parsedManifest.id === 'com.tomni.connector.blender'
-            ? LOCAL_DEV_BLENDER_ARTIFACT_NAME.test(artifactUrl)
-            : LOCAL_DEV_ARTIFACT_NAME.test(artifactUrl))
+                              !LOCAL_DEV_ARTIFACT_NAME.test(artifactUrl) ||
+          ![`${parsedManifest.id}-${parsedManifest.version}.dev.tomny`, `${parsedManifest.id}-${parsedManifest.version}.dev.tomni-package.json`].includes(artifactUrl)
         ) {
           throw new Error('Local development metadata contains an unadmitted package.');
         }
@@ -3113,6 +3113,11 @@ export const registerPackageManagerBridge = (
   ipcBridge.packagePlatform.uninstall.provider(async () => {
     throw new Error('PACKAGE_MUTATION_TRUSTED_CHANNEL_REQUIRED');
   });
+    configureHarnessCatalogSource(async () => {
+    requireAuthenticatedPackageAccount();
+    await ensureReady();
+    return (await service.contributions()).snapshot;
+  });
   ipcBridge.packagePlatform.contributions.provider(async () => {
     requireAuthenticatedPackageAccount();
     await ensureReady();
@@ -3176,6 +3181,7 @@ export const registerPackageManagerBridge = (
 };
 
 export const disposePackageManagerBridge = (): void => {
+  configureHarnessCatalogSource(undefined);
   void disposeConnectionRuntime();
   designViuPackageActivationLifecycle?.dispose();
     void petPackageActivationLifecycle?.dispose();

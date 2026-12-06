@@ -134,7 +134,10 @@ const extensionInstallDeps = async (): Promise<ExtensionInstallDeps> => {
   return {
     build: (request) =>
       buildTomnyPackageFromRepo({
-        source: request.source,
+                source: request.source,
+        packageId:request.packageId,
+        version:request.version,
+        name:request.name,
         allowLocalOutsideWorkspace: true,
         outputDirectory: environment.outputDirectory,
         signing: {
@@ -295,6 +298,11 @@ export const registerDesktopPackageConnections = (options: Options): (() => void
   );
 
   const unsubscribeServices = options.runtime?.services.subscribe(createServiceNotifier(notifyHub));
+    // Read-only checks when the person opens the Store. Cache by installed version,
+  // bound network concurrency and do not install or activate anything.
+  type ChromeCheck={status:'update-available'|'up-to-date'|'unknown';installedVersion:string;latestVersion?:string};
+  const chromeChecks=new Map<string,{version:string;expires:number;result:ChromeCheck}>();
+  const chromeChecksInFlight=new Map<string,Promise<ChromeCheck>>();
   const disposeRepoStore = registerRepoStoreBridge({
     ipcMain,
     verifySender: trusted,
@@ -359,7 +367,37 @@ export const registerDesktopPackageConnections = (options: Options): (() => void
       return { packageId: result.install.packageId, version: result.install.version };
     },
     chromeWebStoreEnabled: () => CHROME_WEB_STORE_SOURCE_ENABLED,
-    checkUpdate: async (packageId) => {
+        checkUpdate: async (packageId) => {
+      const chromeId=/^com\.community\.chrome\.([a-p]{32})$/u.exec(packageId)?.[1];
+      if(chromeId){
+        const [packageBridge,{checkChromeWebStoreUpdate,createFetchStorePort},{extensionIdFromKey}]=await Promise.all([
+          import('@process/extensions/package-manager/packageBridge'),
+          import('@process/integrations/repoSources/chromeWebStore'),
+          import('@process/integrations/browserExtensions/workingCopy'),
+        ]);
+        const loaded=await packageBridge.getConnectionRuntime().loadPackage(packageId);
+        if(!loaded)throw Object.assign(new Error('Not installed'),{code:'NOT_INSTALLED'});
+        if(loaded.trust!=='local-built')throw Object.assign(new Error('Not local built'),{code:'NOT_LOCAL_BUILT'});
+        const extension=loaded.adapter.connections.find(item=>item.kind==='extension'&&item.publicKey&&extensionIdFromKey(item.publicKey)===chromeId);
+        if(extension?.kind!=='extension'||!extension.version)throw Object.assign(new Error('No verified Chrome identity'),{code:'NO_PROVENANCE'});
+                const version=extension.version;
+        const cached=chromeChecks.get(packageId);
+        if(cached?.version===version&&cached.expires>Date.now())return cached.result;
+        const key=packageId+':'+version;
+        const pending=chromeChecksInFlight.get(key);
+        if(pending)return pending;
+        if(chromeChecksInFlight.size>=3)throw Object.assign(new Error('Too many update checks'),{code:'BUSY'});
+        const job=(async():Promise<ChromeCheck>=>{
+          const latest=await checkChromeWebStoreUpdate(createFetchStorePort(net.fetch as unknown as Parameters<typeof createFetchStorePort>[0],{chromiumVersion:process.versions.chrome}),chromeId,version,{timeoutMs:15_000});
+          const result:ChromeCheck={status:latest?(latest.newer?'update-available':'up-to-date'):'unknown',installedVersion:version,latestVersion:latest?.latestVersion};
+          if(chromeChecks.size>=256)chromeChecks.delete(chromeChecks.keys().next().value!);
+          chromeChecks.set(packageId,{version,expires:Date.now()+3600_000,result});
+          if(latest?.newer)notifyHub(packageUpdateEvent({packageId,title:extension.title,remoteCommit:latest.latestVersion}));
+          return result;
+        })();
+        chromeChecksInFlight.set(key,job);
+        try{return await job;}finally{chromeChecksInFlight.delete(key);}
+      }
       const [{ checkSourceUpdate }, { createGitRemote }, packageBridge] = await Promise.all([
         import('@process/integrations/repoSources/update'),
         import('@process/integrations/repoSources/gitRemote'),
@@ -412,7 +450,7 @@ export const registerDesktopPackageConnections = (options: Options): (() => void
     createConnectorToolIndex({
       catalogServers: async () => {
         const { getMcpRegistry } = await import('@process/resources/mcpRegistry/mcpRegistryBridge');
-        return (await getMcpRegistry().list()).map((server) => ({ id: server.id, name: server.name }));
+        return (await getMcpRegistry().list()).map((server) => ({ id: server.id, name: server.name, enabled:server.enabled,last_test_status:server.last_test_status,transport:server.transport,tools:server.tools }));
       },
       enabledMcp: async () =>
         (await options.registry.enabledOfKind('mcp')).map((entry) => ({
@@ -685,8 +723,9 @@ export const registerDesktopPackageConnections = (options: Options): (() => void
     verifySender: trusted,
     records: () => loadedStripRecords(),
     userState: () => sharedExtensionUserState(userStatePath),
-    activeOrigin,
+        activeOrigin,
     actions: stripActions,
+    invokeAction:async id=>{const parent=options.getWindow();if(!parent||parent.isDestroyed()||!activeOrigin())return false;return await (await defaultExtensionHostManager()).invokeAction?.(id,parent)===true;},
   });
   return () => {
     setInstallActivationConfirm(undefined);

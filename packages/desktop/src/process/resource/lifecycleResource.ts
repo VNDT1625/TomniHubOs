@@ -12,7 +12,7 @@ const CONTROL_CHARACTER = /[\u0000-\u001F\u007F]/;
 const PRESSURE_RANK: Record<ResourcePressure, number> = { healthy: 0, constrained: 1, critical: 2 };
 
 export type LifecycleResourceState = 'cold' | 'prewarming' | 'warm' | 'active' | 'suspended' | 'evicted';
-export type LifecycleResourceKind = 'package' | 'tab';
+export type LifecycleResourceKind = 'package' | 'tab' | 'core';
 
 export type LifecycleResourceSpec = {
   id: string;
@@ -56,7 +56,9 @@ type LifecycleLeaseGate = {
 export type LifecycleResourcePoolOptions = LifecycleLeaseGate & {
   /** Maximum number of registered package/tab resources retained in the pool. */
   maxResources: number;
-  maxWarmResources: number;
+    maxWarmResources: number;
+  /** Optional idle timeout for warm resources retaining a lease. */
+  warmIdleTimeoutMs?: number;
   now: () => number;
   generateRequestId: () => string;
   scheduleDeadline: (handler: () => void, ms: number) => unknown;
@@ -71,7 +73,8 @@ type LifecycleRecord = {
   controller?: AbortController;
   lastUsedAt: number;
   transitionSequence: number;
-  operation?: Promise<LifecycleResourceSnapshotEntry>;
+    operation?: Promise<LifecycleResourceSnapshotEntry>;
+  idleTimer?: unknown;
   /**
    * Non-activation lifecycle work started by pressure or an explicit
    * suspend/evict request. Disposal must wait for it before invoking another
@@ -161,7 +164,8 @@ export class LifecycleResourcePool {
   private readonly unregisterWork = new Map<string, Promise<void>>();
   private sequence = 0;
   private pendingPressure?: ResourcePressure;
-  private pressureWork?: Promise<void>;
+    private pressureWork?: Promise<void>;
+  private reclaimWork?: Promise<void>;
   private disposeWork?: Promise<void>;
   private disposed = false;
 
@@ -175,8 +179,8 @@ export class LifecycleResourcePool {
     }
     if (this.records.has(id)) throw new LifecycleOperationFailedError();
     if (this.records.size >= this.options.maxResources) throw new LifecycleResourceCapacityError();
-    this.records.set(id, {
-      spec: { ...spec, id, estCostMB: Math.round(spec.estCostMB) },
+        this.records.set(id, {
+      spec: { ...spec, id, estCostMB: Math.ceil(spec.estCostMB) },
       state: 'cold',
       lastUsedAt: this.options.now(),
       transitionSequence: ++this.sequence,
@@ -193,6 +197,7 @@ export class LifecycleResourcePool {
       this.emit();
       return cloneEntry(record);
     }
+        this.clearWarmIdleTimer(record);
     const operation = this.activateInternal(record, activation);
     record.operation = operation;
     try {
@@ -200,7 +205,8 @@ export class LifecycleResourcePool {
     } catch (error) {
       throw this.publicOperationError(error);
     } finally {
-      if (record.operation === operation) record.operation = undefined;
+            if (record.operation === operation) record.operation = undefined;
+      if (record.state === 'warm') this.scheduleWarmIdleTimer(record);
     }
   }
 
@@ -209,7 +215,8 @@ export class LifecycleResourcePool {
     const record = this.requireRecord(id);
     if (record.operation || record.maintenance || record.quarantine) throw new LifecycleResourceBusyError(id);
     if (record.state !== 'active') return;
-    this.transition(record, 'warm');
+        this.transition(record, 'warm');
+    this.scheduleWarmIdleTimer(record);
     try {
       await this.enforceWarmBound();
     } catch (error) {
@@ -263,6 +270,32 @@ export class LifecycleResourcePool {
     } finally {
       if (this.unregisterWork.get(resourceId) === work) this.unregisterWork.delete(resourceId);
     }
+  }
+
+    /** Reclaim only idle warm resources that can unblock waiting work. Never interrupt active work. */
+  reclaimWarmResources(needed: (entry: LifecycleResourceSnapshotEntry) => boolean): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    if (this.reclaimWork) return this.reclaimWork;
+    const work = Promise.resolve().then(async () => {
+      while (!this.disposed) {
+                const candidate = this.lruRecords(
+          (record) =>
+            record.state === 'warm' && !record.operation && !record.maintenance && !record.quarantine && needed(cloneEntry(record))
+        )[0];
+        if (!candidate) return;
+        await this.runMaintenance(candidate, () => this.suspendRecord(candidate));
+      }
+    });
+    this.reclaimWork = work;
+    void work.then(
+            () => {
+        if (this.reclaimWork === work) this.reclaimWork = undefined;
+      },
+      () => {
+        if (this.reclaimWork === work) this.reclaimWork = undefined;
+      }
+    );
+    return work;
   }
 
   handlePressure(pressure: ResourcePressure): Promise<void> {
@@ -345,6 +378,7 @@ export class LifecycleResourcePool {
       pendingQuarantine: record.quarantine,
     }));
     for (const { record, pendingOperation, pendingMaintenance, pendingQuarantine } of cleanup) {
+            this.clearWarmIdleTimer(record);
       record.controller?.abort();
       if (record.requestId) this.options.cancelQueuedRequest(record.requestId);
       if (pendingOperation || pendingMaintenance || pendingQuarantine) continue;
@@ -671,7 +705,29 @@ export class LifecycleResourcePool {
     this.options.releaseLease(leaseId);
   }
 
+    private clearWarmIdleTimer(record: LifecycleRecord): void {
+    if (record.idleTimer !== undefined) this.options.clearDeadline(record.idleTimer);
+    record.idleTimer = undefined;
+  }
+
+  private scheduleWarmIdleTimer(record: LifecycleRecord): void {
+    this.clearWarmIdleTimer(record);
+    const timeout = this.options.warmIdleTimeoutMs;
+    if (this.disposed || record.state !== 'warm' || timeout === undefined || timeout <= 0) return;
+    let handle: unknown;
+    handle = this.options.scheduleDeadline(() => {
+      if (record.idleTimer !== handle) return;
+      record.idleTimer = undefined;
+      if (this.disposed || record.state !== 'warm' || record.operation || record.maintenance || record.quarantine) return;
+      void this.runMaintenance(record, () => this.suspendRecord(record)).catch(() => {
+        console.warn('[Resource] Idle lifecycle cleanup failed.');
+      });
+    }, timeout);
+    record.idleTimer = handle;
+  }
+
   private transition(record: LifecycleRecord, state: LifecycleResourceState): void {
+    if (state !== 'warm') this.clearWarmIdleTimer(record);
     record.state = state;
     record.lastUsedAt = this.options.now();
     record.transitionSequence = ++this.sequence;

@@ -171,21 +171,22 @@ const FilePreview: React.FC<FilePreviewProps> = ({ path, onRemove, readonly = fa
           <Image
             src={imageUrl}
             alt={file_name}
-            width={60}
-            height={60}
+                        width={readonly ? 60 : 88}
+            height={readonly ? 60 : 88}
             className='object-cover cursor-pointer'
             style={{ display: imageUrl ? 'block' : 'none' }}
             preview={Boolean(imageUrl)}
           />
-          {!imageUrl && <div className='w-60px h-60px bg-bg-3'></div>}
+          {!imageUrl && <div className='bg-bg-3' style={{ width: readonly ? 60 : 88, height: readonly ? 60 : 88 }} />}
         </div>
         {!readonly && (
-          <div
-            className='absolute -top-4px -right-4px w-16px h-16px rd-50% bg-white dark:bg-gray-700 cursor-pointer flex items-center justify-center shadow-md hover:shadow-lg transition-all z-10 border-1 border-solid border-gray-200 dark:border-gray-600'
+                    <button type='button'
+            aria-label={'Remove ' + file_name}
+            className='absolute top-4px right-4px w-24px h-24px rd-50% bg-gray-900/80 text-white cursor-pointer flex items-center justify-center z-10 border-0'
             onClick={handleRemove}
           >
-            <Close theme='filled' size='10' fill='#666' />
-          </div>
+            <Close theme='filled' size='14' fill='currentColor' />
+          </button>
         )}
       </div>
     );

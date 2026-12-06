@@ -1,9 +1,10 @@
 /**
- * Read-only System Monitor in the persistent right rail.
- * This reuses the trusted System Insight IPC sampler rather than starting a
- * second polling loop or exposing OS process-control operations to the rail.
+  * System Monitor in the persistent right rail. Reuses the trusted sampler;
+ * explicit process actions go through the guarded native desktop provider.
  */
 import type { HubActivityItem } from '@/common/types/agent/hubActivity';
+import { systemInfo } from '@/common/adapter/ipcBridge';
+import type { ProcessControlAction, ProcessControlResult } from '@process/system/systemInfoTypes';
 import { useSystemMetrics } from '@/renderer/pages/settings/ResourceSettings/system/useSystemMetrics';
 import Sparkline from '@/renderer/pages/settings/ResourceSettings/system/Sparkline';
 import {
@@ -77,7 +78,10 @@ export const HubSystemMonitor: React.FC<Props> = ({ activities, onOpenActivity }
   const [sort, setSort] = useState<MonitorProcessSort>('cpu');
   const [query, setQuery] = useState('');
   const [processScope, setProcessScope] = useState<'os' | 'tomni'>('os');
-  const [refreshing, setRefreshing] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
+  const [selected, setSelected] = useState<{ pid: number; name: string } | null>(null);
+  const [controlling, setControlling] = useState(false);
+  const [controlResult, setControlResult] = useState<ProcessControlResult | null>(null);
 
   const label = (key: string, fallback: string): string =>
     t(`guid.hubHome.systemMonitor.${key}`, { defaultValue: fallback });
@@ -99,6 +103,31 @@ export const HubSystemMonitor: React.FC<Props> = ({ activities, onOpenActivity }
   const disk = staticInfo?.disks.find((volume) => volume.totalMB > 0);
   const diskUsed = disk ? Math.max(0, disk.totalMB - disk.freeMB) : 0;
 
+    const selectedProcess = filteredProcesses.find(p => p.pid === selected?.pid && p.name === selected?.name);
+  const canControl = Boolean(selectedProcess && processScope === 'os' && staticInfo?.os.platform === 'win32' && !stale &&
+    (processScope !== 'os' || !telemetryStale) && !controlling);
+  const control = async (action: ProcessControlAction): Promise<void> => {
+    if (!canControl || !selectedProcess) return;
+    setControlling(true);
+    setControlResult(null);
+    try {
+      setControlResult(await systemInfo.controlProcess.invoke({ pid: selectedProcess.pid, action }));
+      setSelected(null);
+    } catch {
+      setControlResult({ ok: false, code: 'failed', affected: 0 });
+    } finally {
+      setControlling(false);
+    }
+  };
+  const resultLabels: Record<ProcessControlResult['code'], string> = {
+    done: label('controlDone', 'Đã thực hiện'),
+    cancelled: label('controlCancelled', 'Đã hủy'),
+    protected: label('controlProtected', 'Tiến trình được bảo vệ hoặc không có quyền'),
+    changed: label('controlChanged', 'Tiến trình đã thay đổi. Hãy chọn lại.'),
+    failed: label('controlFailed', 'Không thực hiện được hoặc kết quả chưa xác định'),
+    busy: label('controlBusy', 'Đang xử lý thao tác khác'),
+    unsupported: label('controlUnsupported', 'Chỉ hỗ trợ Windows'),
+  };
   const refresh = (): void => {
     if (refreshing) return;
     setRefreshing(true);
@@ -333,13 +362,13 @@ export const HubSystemMonitor: React.FC<Props> = ({ activities, onOpenActivity }
         </div>
         <p className='hub-system-note'>
           {processScope === 'os'
-            ? label('osProcessScope', 'Danh sách tiến trình toàn Windows từ CIM (chỉ xem, cập nhật chậm hơn CPU/RAM).')
+            ? label('osProcessScope', 'Danh sách tiến trình toàn Windows từ CIM. Chọn tiến trình để quản lý; cập nhật chậm hơn CPU/RAM.')
             : label('processScope', 'Chỉ tiến trình Electron/Tomni có số liệu CPU/RAM.')}
         </p>
         <div className='hub-system-process-controls'>
           <select
             value={processScope}
-            onChange={(event) => setProcessScope(event.currentTarget.value as 'os' | 'tomni')}
+            onChange={(event) => { setSelected(null); setProcessScope(event.currentTarget.value as 'os' | 'tomni'); }}
             aria-label={label('processSource', 'Nguồn tiến trình')}
           >
             <option value='os'>{label('osSource', 'Windows')}</option>
@@ -382,7 +411,11 @@ export const HubSystemMonitor: React.FC<Props> = ({ activities, onOpenActivity }
             filteredProcesses.map((process) => (
               <div className='hub-system-process-row' key={process.pid}>
                 <div className='hub-system-process-name' title={`${process.name} · PID ${process.pid}`}>
-                  <strong>{process.name}</strong>
+                                                      <button type='button' style={{ maxWidth: '100%', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left' }} aria-pressed={selectedProcess?.pid === process.pid}
+                    disabled={controlling} onClick={() => { setSelected({ pid: process.pid, name: process.name }); setControlResult(null); }}
+                    title={label('selectProcess', 'Chọn tiến trình')}>
+                    {process.name}
+                  </button>
                   <small>
                     {'type' in process ? `${process.type} · ` : ''}PID {process.pid}
                   </small>
@@ -399,6 +432,24 @@ export const HubSystemMonitor: React.FC<Props> = ({ activities, onOpenActivity }
             <p className='hub-system-note'>{label('noProcesses', 'Không có tiến trình phù hợp.')}</p>
           )}
         </div>
+                {selectedProcess && (
+          <div className='hub-system-process-controls'>
+            <small>{selectedProcess.name} · PID {selectedProcess.pid}</small>
+            <button type='button' disabled={!canControl} onClick={() => void control('end')}>{label('endProcess', 'Kết thúc')}</button>
+            <button type='button' disabled={!canControl} onClick={() => void control('endTree')}>{label('endTree', 'Kết thúc cây')}</button>
+            <select aria-label={label('priority', 'Độ ưu tiên')} value='' disabled={!canControl}
+              onChange={event => { if (event.currentTarget.value) void control(event.currentTarget.value as ProcessControlAction); }}>
+              <option value=''>{label('priority', 'Độ ưu tiên')}</option>
+              <option value='high'>{label('priorityHigh', 'Cao')}</option>
+              <option value='aboveNormal'>{label('priorityAboveNormal', 'Trên bình thường')}</option>
+              <option value='normal'>{label('priorityNormal', 'Bình thường')}</option>
+              <option value='belowNormal'>{label('priorityBelowNormal', 'Dưới bình thường')}</option>
+              <option value='low'>{label('priorityLow', 'Thấp')}</option>
+            </select>
+          </div>
+        )}
+        {controlling && <p role='status'>{label('controlPending', 'Đang chờ xác nhận hoặc xử lý…')}</p>}
+        {controlResult && <p role='status'>{resultLabels[controlResult.code]} · {label('affected', 'Đã tác động')}: {controlResult.affected}</p>}
         {processCount !== null && processCount > 24 && (
           <small className='hub-system-note'>
             {label('topProcesses', 'Hiển thị tối đa 24 tiến trình theo bộ lọc.')}

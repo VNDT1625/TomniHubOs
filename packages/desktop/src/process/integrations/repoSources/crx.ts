@@ -35,7 +35,10 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
-  buildAndInstallExtension,
+    buildAndInstallExtension,
+  chromePackageId,
+  chromePackageVersion,
+
   createStagingDirectory,
   DEFAULT_EXTENSION_LIMITS,
   EXTENSION_MANIFEST_FILE,
@@ -429,7 +432,7 @@ export const installExtensionFromCrx = async (
     // Writes the staged copy only; the user's `.crx` is never modified.
     await writeFile(manifestFile, injectManifestKey(original, verified.publicKey), 'utf8');
     const info = await inspectExtensionFolder(folder, { limits: deps.limits, signal: options.signal });
-    const install = await buildAndInstallExtension(deps, folder, options, verified.publicKey);
+    const install = await buildAndInstallExtension(deps, folder, options, verified.publicKey,{packageId:chromePackageId(verified.extensionId),version:chromePackageVersion(info.manifest.version),name:info.manifest.name.slice(0,120)});
     return {
       from: 'crx',
       extensionId: verified.extensionId,

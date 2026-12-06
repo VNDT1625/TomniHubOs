@@ -48,6 +48,7 @@ import { resolveBinaryPath } from '@process/backend';
 import './process/bridge/feedbackBridge';
 import { registerClipboardImageBridge } from './process/resources/nativePlatform/clipboardImageBridge';
 import { startQuickViewMediaServer, stopQuickViewMediaServer } from './process/resources/quickViewMediaServer';
+import { stopSceneAssetServer } from './process/scene3d/sceneAssetServer';
 import { wasLaunchedAtLogin } from '@process/bridge/applicationBridge';
 import { onLanguageChanged } from './process/bridge/systemSettingsBridge';
 import { setInitialLanguage } from '@process/services/i18n';
@@ -111,11 +112,18 @@ app.on('web-contents-created', (_event, contents) => {
 const skipSingleInstanceLock = isE2ETestMode || process.env.TOMNY_MULTI_INSTANCE === '1';
 const deepLinkFromArgv = process.argv.find(isHandledUrlArg);
 const gotTheLock = skipSingleInstanceLock ? true : app.requestSingleInstanceLock({ deepLinkUrl: deepLinkFromArgv });
-if (!gotTheLock) {
-  console.warn('[Tomny] Another instance is already running; current process will exit.');
+const isAcceptanceQuitRequest = !app.isPackaged && process.platform === 'win32' && process.argv.some(arg => /^--tomny-dev-acceptance-quit=\d+$/.test(arg));
+if (isAcceptanceQuitRequest || !gotTheLock) {
+  console.warn('[Tomny] Secondary instance or local acceptance quit request; current process will exit.');
   app.quit();
 } else {
   app.on('second-instance', (_event, argv, _workingDirectory, additionalData) => {
+        // Local, opt-in development acceptance only. No remote IPC/HTTP quit endpoint.
+    if (!app.isPackaged && process.platform === 'win32' && process.env.TOMNY_DESKTOP_OFF_ACCEPTANCE === '1' &&
+        argv.includes(`--tomny-dev-acceptance-quit=${process.pid}`)) {
+      if (appReadyDone) requestAppExit(0);
+      return;
+    }
     // Prefer additionalData (reliable on all platforms), fallback to argv scan
     const deepLinkUrl = (additionalData as { deepLinkUrl?: string })?.deepLinkUrl || argv.find(isHandledUrlArg);
     if (deepLinkUrl) {
@@ -578,7 +586,7 @@ const handleAppReady = async (): Promise<void> => {
     await startQuickViewMediaServer().catch((error: unknown) => {
     console.error('[QuickView] Unable to start internal video streaming:', error);
   });
-  app.once('before-quit', () => { void stopQuickViewMediaServer(); });
+  app.once('before-quit', () => { void stopQuickViewMediaServer(); void stopSceneAssetServer(); });
   const t0 = performance.now();
   const mark = (label: string) => console.log(`[Tomny:ready] ${label} +${Math.round(performance.now() - t0)}ms`);
   mark('start');
@@ -835,7 +843,13 @@ const handleAppReady = async (): Promise<void> => {
       !(wasLaunchedAtLogin() && getCloseToTrayEnabled());
 
     createWindow({ showOnReady: showMainWindowOnReady });
-    appReadyDone = true;
+        appReadyDone = true;
+    if (!app.isPackaged && process.platform === 'win32' && process.env.TOMNY_DESKTOP_OFF_ACCEPTANCE === '1' && process.env.LOCALAPPDATA) {
+      try {
+        const acceptanceDir = path.join(process.env.LOCALAPPDATA, 'TomnySupabaseMigration-20261204');
+        fs.writeFileSync(path.join(acceptanceDir, `desktop-off-opt-in-${process.pid}.json`), JSON.stringify({ pid: process.pid, ready: true }));
+      } catch { console.warn('[Tomny] Desktop-off acceptance receipt unavailable'); }
+    }
     mark('createWindow');
 
     // 读取语言设置并初始化主进程 i18n，然后刷新托盘菜单

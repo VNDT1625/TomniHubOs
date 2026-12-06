@@ -218,8 +218,12 @@ const URL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
 export const startTunnel = (key: string, localUrl: string, timeoutMs = 40000): Promise<TunnelResult> =>
   new Promise((resolve) => {
     const existing = tunnels.get(key);
-    if (existing && existing.url) {
+        if (existing && existing.url) {
       resolve({ ok: true, url: existing.url });
+      return;
+    }
+    if (existing) {
+      resolve({ ok: false, reason: 'start-failed', detail: 'Tunnel startup is already in progress.' });
       return;
     }
     let settled = false;
@@ -243,7 +247,7 @@ export const startTunnel = (key: string, localUrl: string, timeoutMs = 40000): P
 
     const onData = (buf: Buffer): void => {
       const match = buf.toString().match(URL_RE);
-      if (match && !entry.url) {
+            if (match && !entry.url && !settled && tunnels.get(key) === entry) {
         entry.url = match[0];
         finish({ ok: true, url: entry.url });
       }
@@ -253,11 +257,11 @@ export const startTunnel = (key: string, localUrl: string, timeoutMs = 40000): P
 
     child.on('error', () => {
       sawSpawnError = true;
-      tunnels.delete(key);
+            if (tunnels.get(key) === entry) tunnels.delete(key);
       finish({ ok: false, reason: 'not-installed' });
     });
     child.on('close', () => {
-      tunnels.delete(key);
+            if (tunnels.get(key) === entry) tunnels.delete(key);
       if (!settled && !sawSpawnError) finish({ ok: false, reason: 'start-failed' });
     });
 
@@ -268,7 +272,7 @@ export const startTunnel = (key: string, localUrl: string, timeoutMs = 40000): P
         } catch {
           /* ignore */
         }
-        tunnels.delete(key);
+                if (tunnels.get(key) === entry) tunnels.delete(key);
         finish({ ok: false, reason: 'timeout' });
       }
     }, timeoutMs);

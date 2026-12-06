@@ -1,6 +1,7 @@
 /** Windows desktop automation transport. Only fixed, typed operations reach PowerShell. */
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { windowsBackgroundNative } from './desktopBackgroundNative';
 
 export type DesktopWindow = {
   id: string;
@@ -16,8 +17,13 @@ export type TargetWindow = { windowId: string; processId: number; title: string 
 export type NativeRequest =
   | { operation: 'windows' }
   | { operation: 'foreground' }
-  | { operation: 'isPassword' }
-  | ({ operation: 'focus' } & TargetWindow)
+    | { operation: 'isPassword' }
+  | ({ operation: 'uiaInspect' } & TargetWindow)
+  | ({ operation: 'uiaInvoke'; elementId: string } & TargetWindow)
+  | ({ operation: 'uiaSetValue'; elementId: string; value: string } & TargetWindow)
+    | ({ operation: 'focus' } & TargetWindow)
+  | ({ operation: 'close' } & TargetWindow)
+  | ({ operation: 'fullCapture' } & TargetWindow)
   | { operation: 'move'; x: number; y: number }
   | ({ operation: 'click'; x: number; y: number; button: DesktopButton; count: 1 | 2 } & TargetWindow)
   | ({
@@ -50,7 +56,12 @@ export type NativeRequest =
     } & TargetWindow)
   | ({ operation: 'capture'; x: number; y: number; width: number; height: number } & TargetWindow);
 
+export type DesktopElement = { id: string; name: string; type: string; depth: number; enabled: boolean; canInvoke: boolean; canSetValue: boolean; value?: string };
 export type NativeResult = {
+  elements?: DesktopElement[];
+    bounded?: boolean;
+    width?: number; height?: number; x?: number; y?: number;
+  point?: { x: number; y: number };
   windows?: DesktopWindow[];
   inputSize?: number;
   foreground?: string;
@@ -95,6 +106,13 @@ public class TomnyDesktop {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
+  [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  public static bool Hits(string id, int x, int y) {
+    var hit=WindowFromPoint(new POINT { X=x, Y=y });
+    return hit!=IntPtr.Zero && GetAncestor(hit,2)==Handle(id);
+  }
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
@@ -159,10 +177,10 @@ const POWERSHELL_SOURCE = [
   'Add-Type -AssemblyName System.Windows.Forms',
   "$r = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__PAYLOAD__')))",
   '$output = @{ ok = $true }',
-  "if($r.operation -in @('focus','click','drag','scroll','type','key','capture')) {",
+  "if($r.operation -in @('focus','close','click','drag','scroll','type','key','capture','fullCapture')) {",
   "  if(-not [TomnyDesktop]::Matches([string]$r.windowId,[int]$r.processId,[string]$r.title)) { throw 'DESKTOP_TARGET_CHANGED' }",
   '}',
-  "if($r.operation -in @('click','drag','scroll','type','key','capture')) {",
+  "if($r.operation -in @('click','drag','scroll','type','key','capture','fullCapture')) {",
   "  if([TomnyDesktop]::Current() -ne [string]$r.windowId) { throw 'DESKTOP_FOREGROUND_CHANGED' }",
   "  if($r.operation -in @('click','scroll')) {",
   "    if(-not [TomnyDesktop]::Contains([string]$r.windowId,[int]$r.x,[int]$r.y)) { throw 'DESKTOP_POINT_OUTSIDE_APPROVED_WINDOW' }",
@@ -186,9 +204,11 @@ const POWERSHELL_SOURCE = [
   '     $output=@{isPassword=($null -eq $focused -or [bool]$focused.Current.IsPassword)}',
   '   } catch { $output=@{isPassword=$true} }',
   ' }',
-  " 'focus' { if (-not [TomnyDesktop]::Focus([string]$r.windowId)) { throw 'WINDOW_FOCUS_FAILED' } }",
+    " 'focus' { if (-not [TomnyDesktop]::Focus([string]$r.windowId)) { throw 'WINDOW_FOCUS_FAILED' } }",
+  " 'close' { if (-not [TomnyDesktop]::PostMessage([TomnyDesktop]::Handle([string]$r.windowId),16,[IntPtr]::Zero,[IntPtr]::Zero)) { throw 'DESKTOP_CLOSE_FAILED' } }",
   " 'move' { if (-not [TomnyDesktop]::SetCursorPos([int]$r.x,[int]$r.y)) { throw 'CURSOR_MOVE_FAILED' } }",
   " 'click' {",
+    "   if (-not [TomnyDesktop]::Hits([string]$r.windowId,[int]$r.x,[int]$r.y)) { throw 'DESKTOP_POINT_OCCLUDED' }",
   '   [TomnyDesktop]::SetCursorPos([int]$r.x,[int]$r.y) | Out-Null',
   "   $down = if ($r.button -eq 'right') { 8 } elseif ($r.button -eq 'middle') { 32 } else { 2 }",
   "   $up = if ($r.button -eq 'right') { 16 } elseif ($r.button -eq 'middle') { 64 } else { 4 }",
@@ -200,15 +220,18 @@ const POWERSHELL_SOURCE = [
   " 'drag' {",
   "   $down=if($r.button -eq 'right'){8}else{2}",
   "   $up=if($r.button -eq 'right'){16}else{4}",
+    "   if (-not [TomnyDesktop]::Hits([string]$r.windowId,[int]$r.fromX,[int]$r.fromY) -or -not [TomnyDesktop]::Hits([string]$r.windowId,[int]$r.toX,[int]$r.toY)) { throw 'DESKTOP_POINT_OCCLUDED' }",
   '   [TomnyDesktop]::SetCursorPos([int]$r.fromX,[int]$r.fromY) | Out-Null',
   '   [TomnyDesktop]::Down([uint32]$down)',
   '   try { for($i=1;$i -le 24;$i++) {',
   '     $x=[int]([int]$r.fromX + ([int]$r.toX-[int]$r.fromX)*$i/24)',
   '     $y=[int]([int]$r.fromY + ([int]$r.toY-[int]$r.fromY)*$i/24)',
+    "     if ([TomnyDesktop]::Current() -ne [string]$r.windowId -or -not [TomnyDesktop]::Hits([string]$r.windowId,$x,$y)) { throw 'DESKTOP_POINT_OCCLUDED' }",
   '     [TomnyDesktop]::SetCursorPos($x,$y) | Out-Null; Start-Sleep -Milliseconds 13',
   '   } } finally { [TomnyDesktop]::Down([uint32]$up) }',
   ' }',
   " 'scroll' {",
+    "   if (-not [TomnyDesktop]::Hits([string]$r.windowId,[int]$r.x,[int]$r.y)) { throw 'DESKTOP_POINT_OCCLUDED' }",
   '   [TomnyDesktop]::SetCursorPos([int]$r.x,[int]$r.y) | Out-Null',
   '   $amount=[int]$r.amount',
   '   $signedBits=[BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$amount),0)',
@@ -240,6 +263,20 @@ const POWERSHELL_SOURCE = [
   '     finally { $stream.Dispose() }',
   '   } finally { $bitmap.Dispose() }',
   ' }',
+    " 'fullCapture' {",
+  '   $rect=[System.Windows.Forms.SystemInformation]::VirtualScreen',
+  "   if($rect.Width -lt 1 -or $rect.Height -lt 1 -or ([long]$rect.Width * $rect.Height) -gt 20000000) { throw 'DESKTOP_CAPTURE_TOO_LARGE' }",
+  '   $bitmap=New-Object System.Drawing.Bitmap($rect.Width,$rect.Height)',
+  '   try {',
+  '     $g=[Drawing.Graphics]::FromImage($bitmap)',
+  '     try { $g.CopyFromScreen($rect.X,$rect.Y,0,0,$bitmap.Size) } finally { $g.Dispose() }',
+  '     $scale=[Math]::Min(1,[Math]::Min(1920.0/$rect.Width,1080.0/$rect.Height))',
+  '     $small=New-Object System.Drawing.Bitmap($bitmap,[int]($rect.Width*$scale),[int]($rect.Height*$scale))',
+  '     $stream=New-Object System.IO.MemoryStream',
+  '     try { $small.Save($stream,[Drawing.Imaging.ImageFormat]::Png); $output=@{png=[Convert]::ToBase64String($stream.ToArray());width=$rect.Width;height=$rect.Height;x=$rect.X;y=$rect.Y} }',
+  '     finally { $small.Dispose(); $stream.Dispose() }',
+  '   } finally { $bitmap.Dispose() }',
+  ' }',
   " default { throw 'UNKNOWN_DESKTOP_OPERATION' }",
   '}',
   '$output | ConvertTo-Json -Compress -Depth 5',
@@ -247,6 +284,7 @@ const POWERSHELL_SOURCE = [
 
 export const windowsDesktopNative: DesktopNative = async (request) => {
   if (process.platform !== 'win32') throw new Error('DESKTOP_WINDOWS_ONLY');
+  if (request.operation === 'uiaInspect' || request.operation === 'uiaInvoke' || request.operation === 'uiaSetValue') return windowsBackgroundNative(request);
   const payload = Buffer.from(JSON.stringify(request), 'utf8').toString('base64');
   const encoded = Buffer.from(POWERSHELL_SOURCE.replace('__PAYLOAD__', payload), 'utf16le').toString('base64');
   const { stdout } = await runFile(

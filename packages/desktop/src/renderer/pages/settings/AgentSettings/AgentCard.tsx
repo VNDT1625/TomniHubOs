@@ -51,7 +51,7 @@ type AgentCardProps =
 
 const AgentCard: React.FC<AgentCardProps> = (props) => {
   const { t } = useTranslation();
-  const goToChatButtonClassName = '!w-full !justify-center !rounded-10px !text-12px';
+  const goToChatButtonClassName = '!justify-center !text-12px';
 
   if (props.type === 'detected') {
     const { agent, onGoToChat } = props;
@@ -68,23 +68,26 @@ const AgentCard: React.FC<AgentCardProps> = (props) => {
       });
 
     return (
-      <div className='flex min-h-[154px] flex-col rounded-12px border border-solid border-[var(--color-border-2)] bg-[var(--color-bg-2)] p-12px transition-colors hover:border-[var(--color-border-3)]'>
-        <div className='mb-10px flex justify-center'>
+      <div className='settings-agent-card'>
+        <div className='settings-agent-card__identity'>
           <Avatar size={40} shape='square' style={{ flexShrink: 0, backgroundColor: 'transparent' }}>
-            {logo ? <img src={logo} alt={displayName} className='h-full w-full object-contain' /> : '🤖'}
+            {logo ? (
+              <img src={logo} alt={displayName} className='h-full w-full object-contain' />
+            ) : (
+              <Robot theme='outline' size='24' />
+            )}
           </Avatar>
+          <div className='settings-agent-card__info'>
+            <Typography.Text className='block text-14px font-medium leading-20px line-clamp-2'>
+              {displayName}
+            </Typography.Text>
+            <Typography.Text className='mt-2px block text-12px text-t-secondary'>
+              {t('settings.agentManagement.detected')}
+            </Typography.Text>
+          </div>
         </div>
 
-        <div className='mb-10px flex-1 text-center'>
-          <Typography.Text className='block text-13px font-medium leading-18px line-clamp-2'>
-            {displayName}
-          </Typography.Text>
-          <Typography.Text className='mt-4px block text-11px text-t-secondary'>
-            {t('settings.agentManagement.detected')}
-          </Typography.Text>
-        </div>
-
-        <Button size='small' type='secondary' onClick={onGoToChat} className={goToChatButtonClassName}>
+        <Button size='small' type='text' onClick={onGoToChat} className={goToChatButtonClassName}>
           {t('settings.agentManagement.goToChat')}
         </Button>
       </div>
@@ -94,7 +97,7 @@ const AgentCard: React.FC<AgentCardProps> = (props) => {
   const { agent, onGoToChat, onEdit, onDelete, onToggle } = props;
 
   return (
-    <div className='flex items-center justify-between px-16px py-10px rd-8px bg-aou-1 hover:bg-aou-2'>
+    <div className='settings-agent-card'>
       <div className='flex items-center gap-12px min-w-0 flex-1'>
         <Avatar
           size={32}

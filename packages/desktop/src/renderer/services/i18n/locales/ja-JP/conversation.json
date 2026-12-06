@@ -659,7 +659,8 @@
   "skills": {
     "loaded": "ロード済みスキル"
   },
-  "attachMenu": {
+    "attachMenu": {
+    "capabilities": "機能",
 
     "hookLabel": "フック",
     "hookCount": "{{count}} 件のフック",

@@ -12,7 +12,7 @@ const isIdentifier = (value: unknown): value is string =>
   value.length > 0 &&
   value.length <= 512 &&
   value.trim() === value &&
-  !/[\u0000-\u001f\u007f]/u.test(value);
+  !Array.from(value).some((char) => char.charCodeAt(0) <= 0x1f || char.charCodeAt(0) === 0x7f);
 
 /** Strictly parse persisted references; never carry extra fields (including credentials) forward. */
 export function parseMediaDefaults(value: unknown): MediaDefaults {

@@ -96,7 +96,7 @@ const MAX_FILLER_WORDS = 5;
 const CONNECTOR_RE = /\s*(?:(?:là|la|is)(?![\p{L}\p{N}])|:=|=>|->|→|:|=)\s*/iuy;
 const LEAD_RE = /\s*/uy;
 const QUOTE_RE = /["'`“”‘’]?/uy;
-const VALUE_RE = /[^\s"'`“”‘’<>(){}\[\],;，。]{1,256}/uy;
+const VALUE_RE = /[^\s"'`“”‘’<>(){}[\],;，。]{1,256}/uy;
 const TRAILING_PUNCT_RE = /[.?:…]+$/u;
 /** One digit group after a space: the continuation of a spaced number such as "0912 345 678". */
 const DIGIT_GROUP_RE = / [0-9]{2,6}(?![\p{L}\p{N}])/uy;
@@ -104,7 +104,7 @@ const DIGIT_TAIL_RE = /(?:^|\s)\+?[0-9]+$/u;
 const MAX_DIGIT_GROUPS = 4;
 
 const MASK_RE = /^[*•·xX#?._-]{3,}$/u;
-const TEMPLATE_RE = /^[<\[{$]/u;
+const TEMPLATE_RE = /^[<[{$]/u;
 const PLACEHOLDER_RE = /your|example|sample|placeholder|dummy|changeme|redacted|replace|điền|xxxx/iu;
 const DIGIT_RE = /[0-9]/;
 const NON_ALNUM_RE = /[^\p{L}\p{N}]/u;
@@ -193,7 +193,7 @@ const PHONE_SHAPE_RE = /^(?:84|0)[35789][0-9]{8}$/;
 const DIGIT_CUE_SCOPE_BEFORE = 64;
 const DIGIT_CUE_SCOPE_AFTER = 32;
 
-const ENTROPY_TOKEN_RE = /[A-Za-z0-9_+\/=-]{16,}/g;
+const ENTROPY_TOKEN_RE = /[A-Za-z0-9_+/=-]{16,}/g;
 const ENTROPY_MIN_BITS = 3.2;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

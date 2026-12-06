@@ -5,6 +5,10 @@
  */
 
 import { ipcBridge } from '@/common';
+import {dialog} from 'electron';
+import {parseSceneVideoSettings} from '@/common/scene3d/sceneVideo';
+import {openSceneVideo,appendSceneVideoFrame,finishSceneVideo,cancelSceneVideo} from './sceneVideoEncoder';
+import {suggestedExportName} from './richUiExportHtml';
 import { resolveReadyLocalTtsEngine } from '@/common/types/provider/localVoice';
 
 import { getLocalTtsService } from '../voice/localTtsBridge';
@@ -39,6 +43,16 @@ export const initRichUiExportBridge = (): void => {
     });
   };
 
+    ipcBridge.richUiExport.sceneBegin.provider(async params=>{
+    const win=resolveExportWindow();
+    if(!win||win.isDestroyed()||!parseSceneVideoSettings(params?.settings))throw new Error('SCENE_VIDEO_REQUEST_INVALID');
+    const picked=await dialog.showSaveDialog(win,{title:'Xuất video Scene 3D',defaultPath:suggestedExportName(String(params?.label??'tomny-scene').slice(0,180),'.mp4'),filters:[{name:'MP4 video',extensions:['mp4']}]});
+    if(picked.canceled||!picked.filePath)return {sessionId:null};
+    return {sessionId:await openSceneVideo(picked.filePath,params.settings)};
+  });
+  ipcBridge.richUiExport.sceneFrame.provider(params=>appendSceneVideoFrame(params?.sessionId,params?.index,params?.png));
+  ipcBridge.richUiExport.sceneFinish.provider(params=>finishSceneVideo(params?.sessionId));
+  ipcBridge.richUiExport.sceneCancel.provider(params=>cancelSceneVideo(params?.sessionId));
   ipcBridge.richUiExport.saveHtml.provider((params) =>
     saveExportHtml(resolveExportWindow(), params?.html, params?.label ?? 'tomni-block')
   );

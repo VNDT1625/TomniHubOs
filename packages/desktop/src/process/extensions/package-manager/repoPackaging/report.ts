@@ -106,6 +106,9 @@ export const renderSuccess = (result: RepoToPackageResult): string => {
     `- Đã đóng gói: ${result.includedFileCount} tệp`,
     `- Đã loại: ${countsLine(result.excludedCounts)}`,
   ];
+    const kinds = new Map<string, number>();
+  for (const connection of result.adapter?.connections ?? []) kinds.set(connection.kind, (kinds.get(connection.kind) ?? 0) + 1);
+  if (kinds.size) lines.push(`- Thành phần phát hiện: ${[...kinds].map(([kind, count]) => `${kind}: ${count}`).join(', ')} (chưa kiểm chứng thực thi).`);
   if (!classification.runnable && (result.adapter?.connections.length ?? 0) === 0) {
     lines.push(
       '- ⏸ Chỉ lưu mã nguồn trong `source/`: chưa có kết nối được nhận diện hoặc runtime phù hợp. Gói không tự chạy; cần cấu hình hoặc bổ sung host trước khi sử dụng.'
@@ -146,9 +149,10 @@ export const renderSuccess = (result: RepoToPackageResult): string => {
       `- 🔒 Tệp có thể chứa bí mật đã được loại khỏi gói: ${shown.join(', ')}${sensitive.length > shown.length ? `, … (+${sensitive.length - shown.length})` : ''}`
     );
   }
-  lines.push(
-    '- Kiểm tra tĩnh: không chạy mã của repository; chỉ loại tệp nhạy cảm và báo các điểm đáng chú ý bên dưới. Đây không phải quét mã độc và không kiểm tra tên thư viện với registry.'
-  );
+    for (const pin of result.registryVerification ?? []) {
+    lines.push(`- Registry ${pin.registry}: ${pin.name}@${pin.version} — ${pin.status === 'available' ? 'phiên bản tồn tại' : pin.status === 'missing' ? 'không tìm thấy' : 'chưa xác minh'}.`);
+  }
+  lines.push('- Kiểm tra tĩnh: không chạy mã của repository, không phải quét mã độc. Kiểm tra registry (nếu có) chỉ xác nhận phiên bản tồn tại, không xác nhận mã an toàn hoặc MCP hoạt động.');
   if (result.warnings.length > 0) {
     lines.push('', '⚠️ **Cảnh báo**');
     for (const warning of result.warnings.slice(0, 8)) lines.push(`- ${warning.message}`);

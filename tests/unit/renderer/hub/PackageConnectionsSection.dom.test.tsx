@@ -89,6 +89,17 @@ describe('Store detail package cluster T2.6', () => {
     expect(within(rowOf(skillKey)).queryByRole('switch')).toBeNull();
   });
 
+    it('does not flatten plugin-owned members into independent capability groups', async () => {
+    mock.list.mockResolvedValue({ ok: true, data: [skill, {...mcp, pluginOwned:true, plugin:'source/docs'}, {...skill, key:'skill:source/docs/a', pluginOwned:true, plugin:'source/docs'}, {...mcp, key:'mcp:other', pluginOwned:true, plugin:'source/other'}] });
+    render(<PackageConnectionsSection packageId={pkg} />);
+    expect(await screen.findByTestId('package-summary')).toHaveTextContent('2 MCP · 2 skill');
+    expect(screen.queryByTestId('package-group-mcp')).toBeNull();
+    expect(screen.getByTestId('package-group-plugin:source/docs:mcp')).toBeInTheDocument();
+    expect(screen.getByTestId('package-group-plugin:source/docs:skill')).toBeInTheDocument();
+    expect(screen.getByTestId('package-group-plugin:source/other:mcp')).toBeInTheDocument();
+    expect(screen.getByTestId('package-group-skill')).toBeInTheDocument();
+  });
+
   it('gives a code-running row its own switch, and asks for approval before enabling it', async () => {
     mock.list.mockResolvedValue({ ok: true, data: [{ ...mcp, enabled: false, status: 'off' }] });
     render(<PackageConnectionsSection packageId={pkg} />);

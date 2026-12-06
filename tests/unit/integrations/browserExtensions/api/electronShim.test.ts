@@ -126,6 +126,28 @@ describe('installElectronShim', () => {
     expect(ipcMain.handle).not.toHaveBeenCalled();
   });
 
+    it('delivers events to approved extension frames only, stopping after navigation or revocation',async()=>{
+    const {shim,onHandlers,profile}=await world();
+    const hello=onHandlers.get(SHIM_HELLO_CHANNEL)!;
+    const a={url:extScope(ID_A)+'popup.html',send:vi.fn()};
+    const b={url:extScope(ID_B)+'popup.html',send:vi.fn()};
+    const other={url:extScope(ID_A)+'popup.html',send:vi.fn()};
+    for(const frame of [a,b])hello({sender:{session:profile},senderFrame:frame,returnValue:false});
+    hello({sender:{session:{}},senderFrame:other,returnValue:false});
+    const event={extensionId:ID_A,name:'storage.sync.onChanged',payload:{a:{newValue:1}}};
+    shim.events.emit(event);
+    expect(a.send).toHaveBeenCalledOnce();
+    expect(a.send).toHaveBeenCalledWith(SHIM_EVENT_CHANNEL,{name:event.name,payload:event.payload});
+    expect(b.send).not.toHaveBeenCalled();expect(other.send).not.toHaveBeenCalled();
+    a.url='https://example.com/';
+    shim.events.emit(event);
+    expect(a.send).toHaveBeenCalledOnce();
+    a.url=extScope(ID_A)+'popup.html';
+    hello({sender:{session:profile},senderFrame:a,returnValue:false});
+    shim.port.detach(ID_A);
+    shim.events.emit(event);
+    expect(a.send).toHaveBeenCalledOnce();
+  });
   describe('service workers', () => {
     it('attaches the handler synchronously at starting, for a loaded extension only', async () => {
       const { status, addWorker, handle } = await world();

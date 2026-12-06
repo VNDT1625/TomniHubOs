@@ -171,7 +171,8 @@ export const isPackageOwnedMcpServer = (server: Pick<IMcpServer, 'id'>): boolean
 export type PackageConnectionMcpEntry = Readonly<{
   packageId: string;
   packageVersion: string;
-  connectionId: string;
+    connectionId: string;
+  pluginScope?: string;
   title: string;
   description?: string;
   /** May carry secret placeholders (see `packageSecretPlaceholder`), never a secret value. */
@@ -201,11 +202,15 @@ export const upsertPackageConnectionMcp = (registry: McpRegistry, entry: Package
     const existing = servers.find((server) => server.id === id);
     const taken = (name: string): boolean =>
       servers.some((server) => server.id !== id && server.name.trim().toLowerCase() === name.toLowerCase());
-    const name = taken(entry.title) ? `${entry.title} (${entry.packageId})` : entry.title;
-    if (taken(name)) throw new Error(`An MCP server named "${name}" already exists.`);
-    const original_json = JSON.stringify({ mcpServers: { [name]: entry.transport } }, null, 2);
+    const base = taken(entry.title) ? `${entry.title} (${entry.packageId})` : entry.title;
+    const qualified = `${base} [${entry.connectionId}]`;
+    let name = base;
+    if (taken(name)) name = qualified;
+    for (let index = 2; taken(name); index++) name = `${qualified} ${index}`;
+        const original_json = JSON.stringify({ mcpServers: { [name]: entry.transport } }, null, 2);
+    const extension = { name: `package:${entry.packageId}`, displayName: entry.title, version: entry.packageVersion, ...(entry.pluginScope ? { pluginScope: entry.pluginScope } : {}) };
     if (existing) {
-      await registry.update(id, { name, description: entry.description, transport: entry.transport, original_json });
+      await registry.update(id, { name, description: entry.description, transport: entry.transport, original_json, extension });
       if (!existing.enabled) await registry.toggle(id);
       return id;
     }
@@ -217,7 +222,7 @@ export const upsertPackageConnectionMcp = (registry: McpRegistry, entry: Package
         enabled: true,
         transport: entry.transport,
         original_json,
-        extension: { name: `package:${entry.packageId}`, displayName: entry.title, version: entry.packageVersion },
+        extension,
       },
     ]);
     if (imported.length === 0) throw new Error(`The MCP server "${name}" could not be added.`);

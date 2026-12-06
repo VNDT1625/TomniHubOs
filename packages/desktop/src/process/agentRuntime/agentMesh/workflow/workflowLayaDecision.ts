@@ -27,6 +27,7 @@ export type WorkflowLayaReadiness = Readonly<{
   state: 'ready' | 'warming' | 'unavailable';
   waitedMs: number;
   resourceAdmission: 'checked_per_decision';
+  diagnostics?: ReturnType<typeof getSharedLayaSidecarClient>['diagnostics'];
 }>;
 
 export const prepareWorkflowLaya = async (waitMs: number): Promise<WorkflowLayaReadiness> => {
@@ -39,6 +40,7 @@ export const prepareWorkflowLaya = async (waitMs: number): Promise<WorkflowLayaR
       state: ready ? 'ready' : client.state === 'failed' ? 'unavailable' : 'warming',
       waitedMs: Date.now() - start,
       resourceAdmission: 'checked_per_decision',
+      diagnostics: client.diagnostics,
     };
   } catch {
     return {
@@ -46,6 +48,7 @@ export const prepareWorkflowLaya = async (waitMs: number): Promise<WorkflowLayaR
       state: 'unavailable',
       waitedMs: Date.now() - start,
       resourceAdmission: 'checked_per_decision',
+      diagnostics: client.diagnostics,
     };
   }
 };
@@ -65,6 +68,7 @@ export type WorkflowLayaDecisionOutput = Readonly<{
   confidence: number | null;
   needsAgent: boolean;
   reason?: 'low_confidence' | 'invalid_prediction' | 'model_unavailable';
+  readiness?: WorkflowLayaReadiness;
 }>;
 
 export const validateWorkflowLayaDecision = (config: WorkflowLayaDecision, dependsOn: readonly string[]): void => {

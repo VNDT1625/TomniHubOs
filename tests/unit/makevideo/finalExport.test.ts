@@ -48,6 +48,33 @@ const memFs = () => ({
 });
 
 describe('exportFinalVideo', () => {
+    it('waits for shared resource admission and releases the lease after export failure', async () => {
+    const spawnImpl = vi.fn<SpawnFn>(() => fakeChild(1) as unknown as ReturnType<SpawnFn>);
+    const releaseLease = vi.fn();
+    let grant!: (lease: import('@process/resource/leaseTypes').Lease) => void;
+    const requestLease = vi.fn(() => new Promise<import('@process/resource/leaseTypes').Lease>((resolve) => { grant = resolve; }));
+    const result = exportFinalVideo([{ videoClipPath: '/a.mp4' }], '/out.mp4', {
+      ffmpegPath: '/ff', spawnImpl, fs: memFs(), coordinator: { requestLease, releaseLease },
+    });
+    const rejected = expect(result).rejects.toThrow('ffmpeg exited');
+    await vi.waitFor(() => expect(requestLease).toHaveBeenCalledOnce());
+    expect(spawnImpl).not.toHaveBeenCalled();
+    grant({ id: 'export', kind: 'docConvert', grantedAt: Date.now(), estCostMB: 512 });
+    await rejected;
+    expect(spawnImpl).toHaveBeenCalledOnce();
+    expect(releaseLease).toHaveBeenCalledWith('export');
+  });
+
+    it('does not start FFmpeg when the output volume is below the free-space floor', async () => {
+    const spawnImpl = okSpawn();
+    const fs = memFs();
+    await expect(exportFinalVideo([{ videoClipPath: '/a.mp4' }], '/out/final.mp4', {
+      ffmpegPath: '/ff', spawnImpl, fs, readFreeSpace: async () => 100,
+    })).rejects.toMatchObject({ code: 'DISK_SPACE_LOW' });
+    expect(spawnImpl.calls).toHaveLength(0);
+    expect(fs.mkdir).not.toHaveBeenCalled();
+  });
+
   it('rejects an empty segment list', async () => {
     await expect(
       exportFinalVideo([], '/out.mp4', { ffmpegPath: '/ff', spawnImpl: okSpawn(), fs: memFs() })

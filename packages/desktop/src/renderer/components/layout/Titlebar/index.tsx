@@ -119,7 +119,7 @@ const Titlebar: React.FC<TitlebarProps> = ({ workspaceAvailable }) => {
   const siderTooltip = layout?.siderCollapsed
     ? t('common.expandMore', { defaultValue: 'Expand sidebar' })
     : t('common.collapse', { defaultValue: 'Collapse sidebar' });
-  const showHistoryNav = Boolean(navigationHistory) && !layout?.isMobile;
+      const showHistoryNav = Boolean(navigationHistory) && !layout?.isMobile;
   const historyBackTooltip = t('common.historyBack', { defaultValue: 'Back' });
   const historyForwardTooltip = t('common.forward', { defaultValue: 'Forward' });
 
@@ -297,7 +297,7 @@ const Titlebar: React.FC<TitlebarProps> = ({ workspaceAvailable }) => {
           'app-titlebar--desktop': isDesktopRuntime,
           'app-titlebar--mac': isMacRuntime,
           'app-titlebar--home': isHome,
-          'app-titlebar--page': isHome && !onGuidRoute,
+                              'app-titlebar--page': isHome && !onGuidRoute,
         })}
       >
         {/* Left Section: Menu Controls, History & Brand Logo */}
@@ -336,7 +336,7 @@ const Titlebar: React.FC<TitlebarProps> = ({ workspaceAvailable }) => {
             >
               <SidebarIcon size={iconSize} strokeWidth={desktopIconStroke} />
             </button>
-          )}
+                    )}
           {showHistoryNav && (
             <>
               <button

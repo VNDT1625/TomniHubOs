@@ -624,7 +624,7 @@ describe('human Explorer filesystem integration', () => {
       expect(reopened.entries.find((entry) => entry.name === 'vault')?.blocked).toBe(false);
     });
 
-    it('marks descendants of a blocked folder in its own listing', async () => {
+    it('refuses listing a blocked folder and marks it in the parent', async () => {
       await mkdir(path.join(root, 'vault'));
       await writeFile(path.join(root, 'vault', 'secret.txt'), 'data');
       blockedRoots = [path.join(root, 'vault')];
@@ -632,8 +632,9 @@ describe('human Explorer filesystem integration', () => {
       deps.isBlocked = vi.fn(async (canonicalPaths: readonly string[]) =>
         canonicalPaths.some((candidate) => blockedRoots.includes(candidate))
       );
-      const tree = await service.list(7, session.id, 'vault');
-      expect(tree.entries.find((entry) => entry.name === 'secret.txt')?.blocked).toBe(true);
+            await expect(service.list(7, session.id, 'vault')).rejects.toMatchObject({ code: 'DENIED' });
+      await expect(service.resolveForOpen(7, session.id, 'vault/secret.txt')).rejects.toMatchObject({ code: 'DENIED' });
+      await expect(service.quickView(7, session.id, 'vault/secret.txt')).rejects.toMatchObject({ code: 'DENIED' });
       const parent = await service.list(7, session.id, '');
       expect(parent.entries.find((entry) => entry.name === 'vault')?.blocked).toBe(true);
     });

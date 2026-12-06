@@ -14,7 +14,7 @@ export type ArtifactEntry = {
 
 type ConversationRef = { id: string; name?: string };
 
-/** Never fan out more than this many per-conversation requests when the page opens. */
+/** Conversation page size; additional pages are available on demand. */
 export const MAX_ARTIFACT_CONVERSATIONS = 60;
 
 /**
@@ -23,23 +23,35 @@ export const MAX_ARTIFACT_CONVERSATIONS = 60;
  */
 export const collectArtifactEntries = async (
   conversations: readonly ConversationRef[],
-  listArtifacts: (conversationId: string) => Promise<IConversationArtifact[]>
+    listArtifacts: (conversationId: string) => Promise<IConversationArtifact[]>,
+  onFailure?: (conversation: ConversationRef) => void
+
 ): Promise<ArtifactEntry[]> => {
-  const recent = conversations.slice(0, MAX_ARTIFACT_CONVERSATIONS);
-  const settled = await Promise.allSettled(recent.map((conversation) => listArtifacts(conversation.id)));
-  const entries: ArtifactEntry[] = [];
-  settled.forEach((result, index) => {
-    if (result.status !== 'fulfilled' || !Array.isArray(result.value)) return;
-    const conversation = recent[index];
-    for (const artifact of result.value) {
-      entries.push({
-        artifact,
-        conversationId: conversation.id,
-        conversationName: conversation.name ?? conversation.id,
-      });
-    }
-  });
+    const entries: ArtifactEntry[] = [];
+  const unique = [...new Map(conversations.map((item) => [item.id, item])).values()];
+  for (let offset = 0; offset < unique.length; offset += 8) {
+    const batch = unique.slice(offset, offset + 8);
+    const settled = await Promise.allSettled(batch.map((conversation) => listArtifacts(conversation.id)));
+    settled.forEach((result, index) => {
+            const conversation = batch[index];
+      if (result.status !== 'fulfilled' || !Array.isArray(result.value)) { onFailure?.(conversation); return; }
+      for (const artifact of result.value) {
+        entries.push({ artifact, conversationId: conversation.id, conversationName: conversation.name ?? conversation.id });
+      }
+    });
+  }
   return entries.toSorted((a, b) => b.artifact.created_at - a.artifact.created_at);
+};
+
+/** Merge authoritative records without rolling a newer revision back when an earlier read completes. */
+export const mergeArtifactEntries = (current: readonly ArtifactEntry[], incoming: readonly ArtifactEntry[]): ArtifactEntry[] => {
+  const key = (entry: ArtifactEntry): string => JSON.stringify([entry.conversationId, entry.artifact.id]);
+  const merged = new Map(current.map((entry) => [key(entry), entry]));
+  for (const entry of incoming) {
+    const previous = merged.get(key(entry));
+    if (!previous || previous.artifact.updated_at <= entry.artifact.updated_at) merged.set(key(entry), entry);
+  }
+  return [...merged.values()].toSorted((a, b) => b.artifact.created_at - a.artifact.created_at || a.artifact.id.localeCompare(b.artifact.id));
 };
 
 /** Short human title for an artifact record; the payload is the only source, nothing is invented. */

@@ -8,6 +8,8 @@ import { NativeMcpConfigScanner, NativeMcpProbe, type McpTestResult } from './mc
 import { NativeSkillCatalog } from './skillCatalog';
 
 import { McpOAuthVault, NativeMcpOAuthService } from './oauthDriver';
+import { googleWorkspaceReadScopes, type GoogleWorkspaceClient } from '@/common/integrations/connectorCatalog';
+import { getMcpRegistry } from '../mcpRegistry/mcpRegistryBridge';
 
 export const nativeCapabilityChannels = {
   mcpConfigs: bridge.buildProvider<
@@ -17,9 +19,10 @@ export const nativeCapabilityChannels = {
   mcpTest: bridge.buildProvider<McpTestResult, IMcpServer>('native-mcp.test'),
 
   oauthStatus: bridge.buildProvider<{ authenticated: boolean }, { server_url: string }>('native-mcp.oauth-status'),
-  oauthLogin: bridge.buildProvider<{ success: boolean; error?: string }, { server_url: string }>(
+  oauthLogin: bridge.buildProvider<{ success: boolean; error?: string }, { server_url: string; googleClient?: GoogleWorkspaceClient; googleAccess?:import('@/common/integrations/connectorCatalog').GoogleWorkspaceAccess }>(
     'native-mcp.oauth-login'
   ),
+    oauthCancel: bridge.buildProvider<{cancelled:boolean},{server_url:string}>('native-mcp.oauth-cancel'),
   oauthLogout: bridge.buildProvider<void, { server_url: string }>('native-mcp.oauth-logout'),
   oauthAuthenticated: bridge.buildProvider<string[], void>('native-mcp.oauth-authenticated'),
   skillList: bridge.buildProvider<Awaited<ReturnType<NativeSkillCatalog['list']>>, void>('native-skills.list'),
@@ -66,11 +69,29 @@ export const registerNativeCapabilityBridge = (
   )
 ): void => {
   nativeCapabilityChannels.mcpConfigs.provider(() => scanner.scan());
-  nativeCapabilityChannels.mcpTest.provider((server) => probe.test(server));
+    nativeCapabilityChannels.mcpTest.provider(async (server) => {
+    if (!server.name.startsWith('connector-')) return probe.test(server);
+    const registry = getMcpRegistry();
+    const saved = (await registry.list()).find(item => item.id === server.id && item.name === server.name);
+    if (!saved || JSON.stringify(saved.transport) !== JSON.stringify(server.transport)) return { success:false,error:'CONNECTOR_CONFIGURATION_CHANGED' };
+            // Google permits anonymous tools/list. Discovery alone must not mark an account connected.
+    const googleUrl=saved.transport.type!=='stdio'&&googleWorkspaceReadScopes(saved.transport.url)?saved.transport.url:undefined;
+    const result: McpTestResult = googleUrl && !(await oauth.status(googleUrl)).authenticated
+      ? {success:false,needsAuth:true,authMethod:'oauth',error:'CONNECTOR_AUTH_REQUIRED'}
+      : await probe.test(saved,challenge=>{if(saved.transport.type!=='stdio')oauth.rememberChallenge(saved.transport.url,challenge);});
+    try {
+      await registry.recordTest(saved.id, {success:result.success,tools:result.success?result.tools?.map(tool=>({name:tool.name,description:tool.description})):undefined,error:result.needsAuth?'CONNECTOR_AUTH_REQUIRED':result.success?undefined:'CONNECTOR_TEST_FAILED'}, saved.transport, saved.updated_at);
+      return result;
+    } catch { return {success:false,error:'CONNECTOR_CONFIGURATION_CHANGED'}; }
+  });
 
   nativeCapabilityChannels.oauthStatus.provider(({ server_url }) => oauth.status(server_url));
-  nativeCapabilityChannels.oauthLogin.provider(({ server_url }) => oauth.login(server_url));
-  nativeCapabilityChannels.oauthLogout.provider(({ server_url }) => oauth.logout(server_url));
+    nativeCapabilityChannels.oauthLogin.provider(({ server_url, googleClient,googleAccess }) => oauth.login(server_url, googleClient,googleAccess));
+  nativeCapabilityChannels.oauthCancel.provider(async ({server_url})=>({cancelled:typeof server_url==='string' && oauth.cancel(server_url)}));
+    nativeCapabilityChannels.oauthLogout.provider(async ({server_url}) => {
+    await getMcpRegistry().invalidateConnectorEndpoint(server_url);
+    await oauth.logout(server_url);
+  });
   nativeCapabilityChannels.oauthAuthenticated.provider(() => oauth.authenticated());
   nativeCapabilityChannels.skillList.provider(() => skills.list());
   nativeCapabilityChannels.skillMaterialize.provider(({ conversation_id, skills: names }) =>

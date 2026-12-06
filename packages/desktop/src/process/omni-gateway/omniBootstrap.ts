@@ -22,7 +22,8 @@ export type OmniBootstrapInput = Readonly<{
   sessionTtlMs: number;
     state: OmniGatewayState;
   clientName?: string;
-  chatName?: string;
+    chatName?: string;
+  capabilitiesAvailable?: boolean;
 }>;
 
 /** Short operational guidance only; never duplicate repository policy text. */
@@ -51,7 +52,7 @@ export const buildOmniBootstrapResult = (input: OmniBootstrapInput): OmniBootstr
       name: path.basename(session.rootPath) || session.rootPath,
     },
     mode: 'strict-ide',
-    guide: { rules: COMPACT_GUIDE },
+    guide: { rules: input.capabilitiesAvailable ? [...COMPACT_GUIDE, 'For non-IDE tasks, use omni_capability_groups, then omni_capability_tools and omni_capability_call with sessionId; local approval is required.'] : COMPACT_GUIDE },
     policy: {
       allowDangerous: session.allowDangerous,
       sessionTtlMs: input.sessionTtlMs,

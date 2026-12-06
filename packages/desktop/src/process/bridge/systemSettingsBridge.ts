@@ -13,6 +13,11 @@
  */
 
 import { ipcBridge } from '@/common';
+import { searchYoutubeVideos } from '@process/browser/research/youtubeVideoSearch';
+import { getComponentSetupSnapshot } from '../system/componentSetupService';
+import { ollamaSetupAdapter } from '../system/ollamaSetupAdapter';
+import { changeOptionalChromium } from '@process/browser/engine/optionalChromiumService';
+import { startOptionalAiSetup } from '../system/optionalAiSetup';
 import { getPlatformServices } from '@/common/platform';
 import { app } from 'electron';
 import { mkdir, stat } from 'node:fs/promises';
@@ -34,7 +39,8 @@ import {
 } from '@process/resources/packageProcessRuntime/petPackageRuntime';
 import type { PetSize } from '@process/pet/petTypes';
 
-import { getCloseToTrayEnabled, setCloseToTrayEnabled } from '@process/utils/tray';
+import { getCloseToTrayEnabled } from '@process/utils/tray';
+import { writeCloseToTray, reportAppGuide } from '@process/system/desktopAgent/tomnyAppControl';
 import type { SleepMetricsMonitor } from '@process/system/backgroundMedia/sleepMetrics';
 
 let backgroundSleepMetrics: SleepMetricsMonitor | undefined;
@@ -97,6 +103,12 @@ export const getDefaultWorkspaceManager = (): DefaultWorkspaceManager => {
 };
 
 export function initSystemSettingsBridge(): void {
+  ipcBridge.systemSettings.searchYoutubeVideos.provider(params => searchYoutubeVideos(params?.query));
+      ipcBridge.systemSettings.getComponentSetup.provider(() => getComponentSetupSnapshot());
+    ipcBridge.systemSettings.changeOptionalChromium.provider(params => changeOptionalChromium(params?.action));
+  ipcBridge.systemSettings.startOptionalAiSetup.provider(async (params) => { startOptionalAiSetup(params?.component); });
+  ipcBridge.systemSettings.pullSetupOllamaModel.provider((params) => ollamaSetupAdapter.pull(params?.model));
+  ipcBridge.systemSettings.cancelSetupOllamaPull.provider(async () => { ollamaSetupAdapter.cancel(); });
   ipcBridge.systemSettings.getDefaultWorkspace.provider(() => getDefaultWorkspaceManager().resolve());
 
       ipcBridge.systemSettings.setDefaultWorkspace.provider(async ({ path: folder }) => {
@@ -128,19 +140,10 @@ export function initSystemSettingsBridge(): void {
   // getKeepAwake is served by the backend via HTTP; only the setter remains
   // because it drives the local power.preventDisplaySleep blocker.
   ipcBridge.systemSettings.getCloseToTray.provider(async () => getCloseToTrayEnabled());
+  ipcBridge.systemSettings.appGuideReport.provider(async payload => reportAppGuide(payload));
 
   ipcBridge.systemSettings.setCloseToTray.provider(async ({ enabled }) => {
-    const previous = getCloseToTrayEnabled();
-    // First ensure the tray exists before accepting the preference. A failed
-    // Windows tray creation must never leave Tomny hidden and inaccessible.
-    setCloseToTrayEnabled(enabled);
-    try {
-      await ProcessConfig.set('system.closeToTray', enabled);
-    } catch (error) {
-      // Keep the runtime behavior in sync if the persisted write fails.
-      setCloseToTrayEnabled(previous);
-      throw error;
-    }
+        await writeCloseToTray(enabled);
   });
 
   ipcBridge.systemSettings.getNotificationEnabled.provider(async () => {

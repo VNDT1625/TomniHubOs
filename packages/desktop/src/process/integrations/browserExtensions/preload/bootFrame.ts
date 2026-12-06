@@ -14,9 +14,10 @@
  * Electron's objects are passed in, so this runs under Node in the unit tests.
  */
 
-import { SHIM_HELLO_CHANNEL, SHIM_NAMESPACES } from '@/process/integrations/browserExtensions/api/contract';
+import { SHIM_EVENT_CHANNEL, SHIM_EVENT_NAMES, SHIM_HELLO_CHANNEL, SHIM_NAMESPACES } from '@/process/integrations/browserExtensions/api/contract';
 import {
-  createCall,
+    createCall,
+  dispatchEventInWorld,
   installShimInWorld,
   type InvokeRenderer,
 } from '@/process/integrations/browserExtensions/preload/bridge';
@@ -24,7 +25,7 @@ import {
 export type FrameEnvironment = Readonly<{
   /** `location.protocol` of the frame. */
   protocol: string;
-  ipcRenderer: InvokeRenderer & Readonly<{ sendSync: (channel: string) => unknown }>;
+    ipcRenderer: InvokeRenderer & Readonly<{ sendSync: (channel: string) => unknown; on?: (channel:string,listener:(event:unknown,message:unknown)=>void)=>unknown }>;
   contextBridge: Readonly<{
     executeInMainWorld: (script: { func: (...args: never[]) => unknown; args: unknown[] }) => unknown;
   }>;
@@ -44,6 +45,15 @@ export const bootFrame = (environment: FrameEnvironment): boolean => {
     environment.contextBridge.executeInMainWorld({
       func: installShimInWorld as unknown as (...args: never[]) => unknown,
       args: [createCall(environment.ipcRenderer), SHIM_NAMESPACES],
+    });
+        environment.ipcRenderer.on?.(SHIM_EVENT_CHANNEL, (_event,message)=>{
+      if(typeof message!=='object'||message===null)return;
+      const {name,payload,args}=message as {name?:unknown;payload?:unknown;args?:unknown};
+      if(typeof name!=='string'||!SHIM_EVENT_NAMES.includes(name))return;
+      try {environment.contextBridge.executeInMainWorld({
+        func:dispatchEventInWorld as unknown as (...args:never[])=>unknown,
+        args:args===undefined?[name,payload]:[name,payload,args],
+      });}catch{/* the page may have navigated */}
     });
     return true;
   } catch {

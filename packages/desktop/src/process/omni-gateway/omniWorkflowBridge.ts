@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 import { createIdeServer, type IdeServerDeps } from '@package-apps/ide/process/mcp/ideServer';
 import type { ToolGuardResult } from '@package-apps/ide/process/mcp/ideServerToolGuard';
-import { createWorkflowMcpServer, workflowStepSchema } from '@process/agentRuntime/agentMesh/workflow/server';
+import { createWorkflowMcpServer, workflowStepSchema, workflowResultGetSchema } from '@process/agentRuntime/agentMesh/workflow/server';
 import { createWorkflowResultStore } from '@process/agentRuntime/agentMesh/workflow/resultDelivery';
 import { createWorkflowMailbox } from '@process/agentRuntime/agentMesh/workflow/mailbox';
 import {
@@ -21,6 +21,7 @@ import {
 } from '@process/resource/resourceCoordinator';
 
 import { OMNI_IDE_EXTERNAL_ALLOWLIST_NAMES } from './omniIdeAllowlist';
+import { sharedToolRequiresInteractiveApproval } from '@/common/types/platform/sharedToolCatalog';
 import type { OmniGatewayState } from './omniGatewayState';
 import type { OmniRequestMode } from './omniGatewayHost';
 import type { LayaPredictor } from '@process/services/security/layaSemanticEgressModel';
@@ -119,6 +120,7 @@ export const registerOmniWorkflowTools = ({
   let shuttingDown = false;
 
   const childDecision = (tool: string, input: Record<string, unknown>): ToolGuardResult => {
+            if (sharedToolRequiresInteractiveApproval(tool, input)) return { allow: false, reason: 'SHARED_TOOL_REQUIRES_INTERACTIVE_APPROVAL' };
     if (DENIED_CHILD.test(tool) || tool === 'tomny_workflow_smoke_test') {
       return { allow: false, reason: 'WORKFLOW_CHILD_RECURSION_FORBIDDEN' };
     }
@@ -314,7 +316,8 @@ export const registerOmniWorkflowTools = ({
       delivery: z
         .object({
           mode: z.enum(['smart', 'full', 'selected', 'errorsOnly']).optional(),
-          maxChars: z.number().int().min(8_000).max(64_000).optional(),
+                    maxChars: z.number().int().min(8_000).max(64_000).optional(),
+          preview: z.boolean().optional().describe('Set false when all omitted results will be retrieved.'),
           select: z
             .array(z.object({ stepId: z.string(), path: z.array(z.string()) }))
             .max(32)
@@ -347,16 +350,13 @@ export const registerOmniWorkflowTools = ({
   );
   server.tool(
     'workflow_result_get',
-    'Read a bounded JSON chunk from a resultRef previously returned by workflow_run in this same session.',
-    {
-      sessionId: session,
-      resultRef: z.string().uuid(),
-      offset: z.number().int().nonnegative().optional(),
-      limit: z.number().int().min(1).max(16_000).optional(),
-    },
-    async ({ sessionId, resultRef, offset, limit }) =>
+        'Read one resultRef, legacy resultRefs (even split), or requests:[{resultRef,offset}] (adaptive shared budget, up to 8 unique refs). Adaptive returns a processed prefix and pendingCount; continue partial chunks using nextOffset and include unreturned requests. Limit is total payload characters, max 16000.',
+    { sessionId: session, ...workflowResultGetSchema },
+        async ({ sessionId, resultRef, resultRefs, requests, offset, limit }) =>
       forward(sessionId, 'workflow_result_get', {
-        resultRef,
+        ...(resultRef === undefined ? {} : { resultRef }),
+                ...(resultRefs === undefined ? {} : { resultRefs }),
+        ...(requests === undefined ? {} : { requests }),
         ...(offset === undefined ? {} : { offset }),
         ...(limit === undefined ? {} : { limit }),
       })

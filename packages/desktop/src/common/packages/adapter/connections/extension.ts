@@ -5,6 +5,7 @@
  */
 
 import { z } from 'zod';
+import { EXTENSION_FORMATS } from '@/common/integrations/extensions/compatibility';
 import { commonFields, connectionId, packagePath, title, type Shaped } from '../primitives';
 
 /** Standard base64 (no URL-safe alphabet, no whitespace). */
@@ -22,7 +23,9 @@ export const buildExtensionConnection = (shaped: Shaped) =>
     kind: z.literal('extension'),
     id: connectionId,
     title,
-    format: z.enum(['chrome-mv3', 'chrome-mv2', 'userscript']),
+    format: z.enum(EXTENSION_FORMATS),
+    targetHost: z.string().min(1).max(128).regex(/^[a-z0-9][a-z0-9._-]*$/u).optional(),
+    hostApiVersion: z.literal(1).optional(),
     /** A folder for a Chrome extension, a file for a userscript. */
     root: packagePath,
     version: z.string().min(1).max(64).optional(),

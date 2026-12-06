@@ -27,7 +27,8 @@ export type RepoToPackageChatEnvironment = Readonly<{
     protect?: (plain: Buffer) => Buffer;
     unprotect?: (cipher: Buffer) => Buffer;
   }>;
-  allowedGitHosts?: readonly string[];
+    allowedGitHosts?: readonly string[];
+  resolveInstalledId?: import('./types').RepoToPackageOptions['resolveInstalledId'];
 }>;
 
 export type RepoToPackageChatUpdate = Readonly<{
@@ -90,11 +91,13 @@ export const runRepoToPackageChat = async (
       outputDirectory: environment.outputDirectory,
       ref: command.ref,
       subdirectory: command.subdirectory,
-      packageId: command.packageId,
+            packageId: command.packageId,
+      resolveInstalledId: environment.resolveInstalledId,
       name: command.name,
       version: command.version,
       publisherId: command.publisherId,
-      allowedGitHosts: environment.allowedGitHosts,
+            allowedGitHosts: environment.allowedGitHosts,
+      verifyPublishedMcp: parsed.kind === 'git',
       signing: {
         keyDirectory: environment.keyStore.directory,
         protect: environment.keyStore.protect,

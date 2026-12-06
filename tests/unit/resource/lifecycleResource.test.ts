@@ -115,6 +115,57 @@ describe('ResourceCoordinator package/tab lifecycle', () => {
     expect(coordinator.getState().active).toHaveLength(1);
   });
 
+      it('expires warm core leases without suspending an active core', async () => {
+    vi.useFakeTimers();
+    const coordinator = create({ idleTimeoutMs: 100, maxWarmResources: 3 });
+    await coordinator.init();
+    const suspend = vi.fn();
+    coordinator.registerLifecycleResource({
+      id: 'idle-core', kind: 'core', taskKind: 'agent', estCostMB: 64, suspend,
+    });
+    await coordinator.activateLifecycleResource('idle-core');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(suspend).not.toHaveBeenCalled();
+    await coordinator.deactivateLifecycleResource('idle-core');
+    await vi.advanceTimersByTimeAsync(50);
+    await coordinator.activateLifecycleResource('idle-core');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(suspend).not.toHaveBeenCalled();
+    await coordinator.deactivateLifecycleResource('idle-core');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(suspend).toHaveBeenCalledOnce();
+    expect(coordinator.getLifecycleSnapshot().entries[0]).toMatchObject({ state: 'suspended', hasLease: false });
+  });
+
+  it('reclaims an idle core when its retained lease blocks queued work', async () => {
+    const coordinator = create({ maxWarmResources: 3 });
+    await coordinator.init();
+    coordinator.setBudget({ maxConcurrent: { agent: 1 } });
+    const suspend = vi.fn();
+    coordinator.registerLifecycleResource({ id: 'optional-core', kind: 'core', taskKind: 'agent', estCostMB: 64, suspend });
+    await coordinator.activateLifecycleResource('optional-core');
+    const queued = coordinator.requestLease({ kind: 'agent', estCostMB: 32 });
+    expect(suspend).not.toHaveBeenCalled();
+    await coordinator.deactivateLifecycleResource('optional-core');
+    const lease = await queued;
+    expect(suspend).toHaveBeenCalledOnce();
+    expect(coordinator.getLifecycleSnapshot().entries[0]).toMatchObject({ state: 'suspended', hasLease: false });
+    coordinator.releaseLease(lease.id);
+  });
+
+  it('reclaims already-warm resources on admission without disturbing active work', async () => {
+    const coordinator = create({ maxWarmResources: 3 });
+    await coordinator.init();
+    coordinator.setBudget({ maxConcurrent: { browser: 1 } });
+    const suspend = vi.fn();
+    coordinator.registerLifecycleResource({ id: 'warm-tab', kind: 'tab', taskKind: 'browser', estCostMB: 64, suspend });
+    await coordinator.activateLifecycleResource('warm-tab');
+    await coordinator.deactivateLifecycleResource('warm-tab');
+    const lease = await coordinator.requestLease({ kind: 'browser', estCostMB: 32 });
+    expect(suspend).toHaveBeenCalledOnce();
+    coordinator.releaseLease(lease.id);
+  });
+
   it('cancels a queued activation without creating a phantom lease', async () => {
     const coordinator = create();
     await coordinator.init();
@@ -476,8 +527,9 @@ describe('ResourceCoordinator package/tab lifecycle', () => {
     now = 20;
     deadline?.();
 
-    await expect(activation).rejects.toBeInstanceOf(LifecycleOperationDeadlineError);
-    expect(clearTimeout).toHaveBeenCalledTimes(1);
+        await expect(activation).rejects.toBeInstanceOf(LifecycleOperationDeadlineError);
+    // Both the previous warm-idle timer and the activation deadline are cancelled.
+    expect(clearTimeout).toHaveBeenCalledTimes(2);
     const disposal = coordinator.dispose();
     finishActivate?.();
     await disposal;

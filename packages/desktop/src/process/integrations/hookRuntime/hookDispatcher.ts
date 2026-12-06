@@ -35,7 +35,8 @@ export type HookPermissionMode = 'read-only' | 'workspace-write' | 'full-access'
 export type HookTurnContext = {
   /** Core session id: the `session_id` hooks see and the key of the context queue. */
   sessionId: string;
-  conversationId?: string;
+    conversationId?: string;
+  appliedPluginScopes?: readonly string[];
   workspaceDir?: string;
   permissionMode: HookPermissionMode;
   surface?: string;
@@ -271,7 +272,9 @@ const runEvent = async (
   try {
     const registry = await getHookRegistry();
     if (!registry) return undefined;
+        const resolved = turn.conversationId ? await resolveHookConversation(turn.conversationId) : undefined;
     const summary = await registry.run(event, basePayload(turn, extra), {
+      appliedPluginScopes: resolved?.appliedPluginScopes ?? turn.appliedPluginScopes ?? [],
       ...(turn.workspaceDir ? { workspaceDir: turn.workspaceDir } : {}),
       ...(turn.signal ? { signal: turn.signal } : {}),
     });

@@ -51,7 +51,8 @@ export const TOMNI_MODEL_CONSUMER_CHANNELS = {
   gatewayEndpoint: 'tomni-model-consumer.gateway-endpoint',
   replayExport: 'tomni-model-consumer.replay-export',
   deleteReplay: 'tomni-model-consumer.delete-replay',
-  apply: 'tomni-model-consumer.apply',
+    apply: 'tomni-model-consumer.apply',
+  restoreConfiguration: 'tomni-model-consumer.restore-configuration',
 } as const;
 export const modelConsumerChannels = {
   issue: bridge.buildProvider<TomniModelConsumerResult<TomniModelConsumerIssueResult>, TomniModelConsumerIssueRequest>(
@@ -86,6 +87,7 @@ export const modelConsumerChannels = {
   deleteReplay: bridge.buildProvider<TomniModelConsumerResult<number>, Readonly<{ sampleId?: string }>>(
     TOMNI_MODEL_CONSUMER_CHANNELS.deleteReplay
   ),
+    restoreConfiguration: bridge.buildProvider<TomniModelConsumerResult<boolean>, void>(TOMNI_MODEL_CONSUMER_CHANNELS.restoreConfiguration),
   apply: bridge.buildProvider<TomniModelConsumerResult<TomniModelConsumerApplyResult>, TomniModelConsumerApplyRequest>(
     TOMNI_MODEL_CONSUMER_CHANNELS.apply
   ),

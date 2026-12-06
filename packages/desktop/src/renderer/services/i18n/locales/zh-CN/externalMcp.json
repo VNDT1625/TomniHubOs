@@ -1,5 +1,42 @@
 {
-  "title": "外部 MCP 网关",
+    "title": "Agent Connect",
+    "dashboard": {
+    "title": "连接 Agent",
+    "configure": "连接设置",
+    "configuredUrl": "已保存的公共 URL（未验证可访问性）",
+    "remoteUrl": "远程 MCP URL",
+    "noUrl": "尚无远程 URL",
+    "copyUrl": "复制远程 URL",
+    "copyLocalToken": "复制本地令牌",
+    "copyWebToken": "复制 Web 会话令牌",
+    "copyRemoteJson": "复制远程 MCP JSON",
+        "toolsHint": "工具访问 · 允许 / 拒绝",
+    "searchTools": "搜索工具",
+    "copyLocalJson": "复制本地 MCP JSON",
+    "localUrl": "本地 MCP URL",
+    "copyLocalUrl": "复制本地 URL",
+    "debug": "调试访问"
+  },
+    "fields": {
+    "editable": "可编辑",
+    "generated": "系统生成 · 只读",
+    "selected": "选择文件夹"
+  },
+    "product": {
+    "custom": "自定义域名",
+    "unavailable": "尚不可用",
+    "cloudHint": "由 Tomny Hub Cloud 管理的固定 URL。云服务部署并注册设备后可用。"
+  },
+  "sections": {
+    "connection": "连接",
+    "connectionHint": "Quick / Setup · 远程地址",
+    "local": "本地设置",
+    "localHint": "工作区 · 端口 · 令牌",
+    "security": "安全与权限",
+    "securityHint": "身份验证 · 会话期限 · OAuth",
+    "advanced": "高级设置",
+    "advancedHint": "MCP JSON · 调试"
+  },
   "description": "允许外部 AI 主机（Claude Desktop、Cursor、ChatGPT）通过受令牌保护的回环端点调用 Omni 的 IDE 工具。默认关闭；仅本机（127.0.0.1）可访问。",
   "internalHint": "Omni 内置 AI 已直接使用 MTUI、终端和 IDE 工具。仅在其他本地应用或 Web AI 需要访问时启用此网关。",
   "enable": "启用网关",

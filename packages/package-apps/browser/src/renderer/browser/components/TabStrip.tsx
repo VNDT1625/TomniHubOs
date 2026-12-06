@@ -33,22 +33,22 @@ const TabStrip: React.FC<{
   const { t } = useTranslation();
 
   return (
-    <div className='flex items-center gap-6px w-full overflow-x-auto'>
-      <ul className='flex items-center gap-6px m-0 p-0 list-none min-w-0'>
+    <div className='browser-tabs'>
+      <ul className='browser-tabs__list'>
         {tabs.map((tab) => {
           const active = tab.id === activeTabId;
           return (
             <li
               key={tab.id}
-              className={`group flex items-center gap-6px max-w-200px h-30px pl-12px pr-6px rd-8px cursor-pointer transition-colors ${active ? '!bg-fill-3' : 'bg-fill-1 hover:bg-fill-2'}`}
-              onClick={() => onSelect(tab.id)}
+              className={`browser-tabs__item group ${active ? 'is-active' : ''}`}
+                            onClick={() => onSelect(tab.id)}
             >
               <span className={`size-6px rd-full shrink-0 ${active ? 'bg-primary' : 'bg-fill-4'}`} />
-              <span className='text-12px truncate text-t-primary'>{tabLabel(tab, t('browser.tab.untitled'))}</span>
+              <button type='button' className='browser-tabs__select' aria-current={active ? 'page' : undefined} title={tabLabel(tab, t('browser.tab.untitled'))} onClick={(event) => { event.stopPropagation(); onSelect(tab.id); }}>{tabLabel(tab, t('browser.tab.untitled'))}</button>
               <Button
                 type='text'
                 size='mini'
-                className='shrink-0 opacity-0 group-hover:opacity-100'
+                className='browser-tabs__close shrink-0' disabled={disabled}
                 aria-label={t('browser.tab.close')}
                 icon={<CloseSmall theme='outline' size='13' />}
                 onClick={(event) => {

@@ -5,6 +5,7 @@
  */
 
 import { execFile } from 'node:child_process';
+import { REFERENCE_NATIVE_AGENTS } from '@/common/models/providerAlternativeRoutes';
 import { createHash } from 'node:crypto';
 import { access, copyFile, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -98,7 +99,7 @@ export const CORE_ADAPTER_DEFINITIONS: CoreAdapterDefinition[] = [
     id: 'antigravity',
     name: 'Antigravity',
     protocol: 'acp',
-    candidates: process.platform === 'win32' ? ['agi.exe', 'agi'] : ['agi'],
+    candidates: ['agy'],
     args: ['acp'],
     detail: 'Antigravity ACP',
     runnable: true,
@@ -112,6 +113,17 @@ export const CORE_ADAPTER_DEFINITIONS: CoreAdapterDefinition[] = [
     detail: 'Gemini CLI ACP',
     runnable: true,
   },
+  ...REFERENCE_NATIVE_AGENTS.filter((p) => ['qoder', 'qoder-cn', 'trae', 'windsurf'].includes(p.referenceId)).map(
+    (p) => ({
+      id: p.id,
+      name: p.name,
+      protocol: 'acp' as const,
+      candidates: [p.command],
+      args: p.args.split(' '),
+      detail: 'Native ACP agent (account usage not yet verified)',
+      runnable: true,
+    })
+  ),
   {
     id: 'deepseek',
     name: 'DeepSeek TUI',

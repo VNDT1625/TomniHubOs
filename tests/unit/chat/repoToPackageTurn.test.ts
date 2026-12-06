@@ -100,12 +100,12 @@ describe('running /repotopackage as a turn with no model', () => {
     expect(frames.map((frame) => frame.data.content)).toContain('step 1');
     expect(repo.saveMessage.mock.calls[1][0]).toMatchObject({ position: 'left', content: { content: 'done' } });
     expect(emitted.completed).toHaveLength(1);
-    expect(emitted.completed[0]).toMatchObject({ state: 'stopped', can_send_message: true, session_id: 'c1' });
+    expect(emitted.completed[0]).toMatchObject({ state: 'error', can_send_message: true, session_id: 'c1' });
     // The chat page leaves its processing state only on a stream finish frame.
     const finishes = (emitted.stream as Array<{ type: string; conversation_id: string }>).filter(
       (event) => event.type === 'finish'
     );
-    expect(finishes).toEqual([expect.objectContaining({ conversation_id: 'c1', data: { state: 'stopped' } })]);
+    expect(finishes).toEqual([expect.objectContaining({ conversation_id: 'c1', data: { state: 'error' } })]);
     expect((emitted.stream.at(-1) as { type: string }).type).toBe('finish');
   });
 
@@ -248,8 +248,8 @@ describe('running /repotopackage as a turn with no model', () => {
     const saved = repo.saveMessage.mock.calls[1][0] as { content: { content: string } };
     expect(saved.content.content).toContain('done');
     expect(saved.content.content).toContain('signature mismatch');
-    expect(saved.content.content).not.toContain('Cài đặt → MCP');
-    expect(emitted.completed[0]).toMatchObject({ state: 'stopped', can_send_message: true });
+        expect(saved.content.content).not.toContain('Cài đặt → MCP');
+    expect(emitted.completed[0]).toMatchObject({ state: 'error', can_send_message: true, detail: 'Package built but installation failed' });
   });
 
   it('reports a failed packaging as an error turn, and still releases the chat', async () => {

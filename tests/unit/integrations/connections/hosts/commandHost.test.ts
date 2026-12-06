@@ -259,12 +259,12 @@ describe('command host', () => {
     const { turnOn, service } = await setup([
       {
         id: 'com.community.kit',
-        connections: [command('plan', { path: 'source/commands/plan.toml', format: 'gemini-toml' })],
+        connections: [command('plan-docs', { path: 'source/commands/plan.toml', format: 'gemini-toml' })],
         files: { 'source/commands/plan.toml': 'description = "Plan"\nprompt = "Plan this: {{args}}"\n' },
       },
     ]);
-    await turnOn('com.community.kit', 'command:plan');
-    expect((await service.expand('/plan the move'))?.modelInput).toBe('Plan this: the move');
+    await turnOn('com.community.kit', 'command:plan-docs');
+    expect((await service.expand('/plan-docs the move'))?.modelInput).toBe('Plan this: the move');
   });
 
   it('reports the command as unavailable, not as plain text, when its file vanished after it was turned on', async () => {

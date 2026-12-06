@@ -11,7 +11,9 @@
  */
 import type { PackageListing } from '@/common/packages';
 import type { LibraryRow } from '@/common/packages/libraryContract';
-import { Button, Checkbox, Message, Modal } from '@arco-design/web-react';
+import { Button, Checkbox, Modal, Radio } from '@arco-design/web-react';
+import { ComponentCenter } from '@/renderer/components/settings/ComponentSetup';
+import LocalVoicePanel from '@/renderer/components/settings/SettingsModal/contents/SystemModalContent/LocalVoicePanel';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_ONBOARDING_APPS } from '../guid/HubHome/sidebarPins';
@@ -101,7 +103,9 @@ const defaultSelection = (options: readonly Option[]): string[] =>
 
 export const PackageRestoreOnboarding: React.FC<{ userId?: string; ready: boolean }> = ({ userId, ready }) => {
   const { t } = useTranslation();
-  const [prompt, setPrompt] = useState<Prompt | null>(null);
+    const [prompt, setPrompt] = useState<Prompt | null>(null);
+  const [mode, setMode] = useState<'quick' | 'custom'>('quick');
+  const [refreshing, setRefreshing] = useState(false);
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState(false);
   const [installing, setInstalling] = useState<string>();
@@ -111,7 +115,8 @@ export const PackageRestoreOnboarding: React.FC<{ userId?: string; ready: boolea
 
   useEffect(() => {
     let alive = true;
-    setPrompt(null);
+        setPrompt(null);
+    setMode('quick');
     setSelected([]);
     setFailed([]);
     setExtrasCount(0);
@@ -153,7 +158,20 @@ export const PackageRestoreOnboarding: React.FC<{ userId?: string; ready: boolea
   }, [userId, ready]);
 
   const selectedSet = useMemo(() => new Set(selected), [selected]);
-  const isFirstLogin = prompt?.kind === 'first-login';
+    const isFirstLogin = prompt?.kind === 'first-login';
+  const refreshOptions = async (): Promise<void> => {
+    setRefreshing(true);
+    try {
+      await packageClient.refresh();
+      const listings = await packageClient.list();
+      const available = new Set(listings.filter(isAvailableSignedAppPackage).map(item => item.manifest.id));
+      const installed = new Set(listings.filter(isPackageListingInstalled).map(item => item.manifest.id));
+      setPrompt(current => current?.kind === 'first-login' ? { ...current, options: current.options.map(item => ({ ...item, available: available.has(item.id), onDevice: installed.has(item.id) })) } : current);
+      if (mode === 'quick') setSelected(DEFAULT_ONBOARDING_APPS.filter(item => available.has(item.id) && !installed.has(item.id)).map(item => item.id));
+    } catch {
+      setFailed([t('guid.hubHome.layout.setupRefreshFailed', { defaultValue: 'Could not refresh the Store. Try again or continue without downloads.' })]);
+    } finally { setRefreshing(false); }
+  };
 
   /** "Không tải" or closing a suggest prompt declines every listed app; closing the chooser only remembers the answer. */
   const notNow = (): void => {
@@ -176,7 +194,8 @@ export const PackageRestoreOnboarding: React.FC<{ userId?: string; ready: boolea
       await declineIds(prompt.options.filter((item) => !selectedSet.has(item.id)).map((item) => item.id));
     }
     const errors: string[] = [];
-    const retryIds: string[] = [];
+        const retryIds: string[] = [];
+    const installedIds: string[] = [];
     for (const item of prompt.options) {
       if (!selectedSet.has(item.id)) continue;
       if (!item.available) {
@@ -199,7 +218,8 @@ export const PackageRestoreOnboarding: React.FC<{ userId?: string; ready: boolea
         }
         // Main performs the verified download and filesystem transaction.
         // eslint-disable-next-line no-await-in-loop -- The signed installer is serialized for predictable recovery.
-        await packageClient.install(item.id, consentId ?? undefined);
+                await packageClient.install(item.id, consentId ?? undefined);
+        installedIds.push(item.id);
       } catch (error) {
         // The install itself failed: the app stays out of the account list until a retry succeeds.
         retryIds.push(item.id);
@@ -225,9 +245,9 @@ export const PackageRestoreOnboarding: React.FC<{ userId?: string; ready: boolea
     setBusy(false);
     if (errors.length > 0) {
       // Failed items stay in this prompt for this session only; completed installs are never repeated.
+            setPrompt(current => current ? { ...current, options: current.options.map(item => installedIds.includes(item.id) ? { ...item, onDevice: true } : item) } : current);
       setSelected(retryIds);
-      setFailed(errors);
-      Message.warning(t('guid.hubHome.layout.someInstallFailed'));
+            setFailed(errors);
       return;
     }
     if (prompt.kind === 'first-login' && userId) markFirstLoginHandled(userId);
@@ -251,12 +271,30 @@ export const PackageRestoreOnboarding: React.FC<{ userId?: string; ready: boolea
             ? t('guid.hubHome.sync.suggestDescription', { count: prompt.options.length })
             : t('guid.hubHome.layout.firstLoginDescription')}
         </p>
+                {isFirstLogin && <div className='space-y-12px mb-12px'>
+          <Radio.Group value={mode} disabled={busy || refreshing} onChange={value => {
+            if (value !== 'quick' && value !== 'custom') return;
+            setMode(value);
+            if (value === 'quick' && prompt) setSelected(defaultSelection(prompt.options));
+          }} direction='vertical' data-testid='onboarding-mode'>
+            <Radio value='quick'>{t('guid.hubHome.layout.setupQuick', { defaultValue: 'Quick Setup — download recommended apps, keep existing AI settings' })}</Radio>
+            <Radio value='custom'>{t('guid.hubHome.layout.setupCustom', { defaultValue: 'Custom Setup — choose apps and optional AI components' })}</Radio>
+          </Radio.Group>
+          <div className='max-h-40vh overflow-y-auto space-y-12px'>
+            <ComponentCenter compact={mode === 'quick'} active />
+            {mode === 'custom' && <div id='component-voice-models'><LocalVoicePanel /></div>}
+          </div>
+          <div className='flex items-center justify-between gap-8px'>
+            <strong>{t('guid.hubHome.layout.setupApps', { defaultValue: 'Recommended applications' })}</strong>
+            <Button size='mini' disabled={busy} loading={refreshing} onClick={() => void refreshOptions()}>{t('common.refresh')}</Button>
+          </div>
+        </div>}
         <div className='hub-onboarding-options' data-testid='hub-onboarding-options'>
           {prompt?.options.map((item) => (
             <label className='hub-onboarding-option' key={item.id}>
               <Checkbox
-                checked={selectedSet.has(item.id)}
-                disabled={busy || !item.available || item.onDevice}
+                checked={item.onDevice || selectedSet.has(item.id)}
+                disabled={busy || refreshing || !item.available || item.onDevice || (isFirstLogin && mode === 'quick')}
                 onChange={(checked) => setSelected((current) =>
                   checked ? [...current.filter((id) => id !== item.id), item.id] : current.filter((id) => id !== item.id)
                 )}
@@ -282,10 +320,10 @@ export const PackageRestoreOnboarding: React.FC<{ userId?: string; ready: boolea
           </p>
         )}
         <div className='hub-onboarding-actions'>
-          <Button disabled={busy} onClick={notNow}>
+          <Button disabled={busy || refreshing} onClick={notNow}>
             {t(isFirstLogin ? 'guid.hubHome.layout.skip' : 'guid.hubHome.sync.suggestDecline')}
           </Button>
-          <Button type='primary' loading={busy} onClick={() => void confirm()}>
+          <Button type='primary' disabled={refreshing} loading={busy} onClick={() => void confirm()}>
             {t(isFirstLogin ? 'guid.hubHome.layout.installSelected' : 'guid.hubHome.sync.suggestConfirm')}
           </Button>
         </div>

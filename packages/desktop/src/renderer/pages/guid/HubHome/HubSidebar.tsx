@@ -21,6 +21,7 @@ import { resizeSidebarSections, type SidebarSectionHeights, type SidebarSplitter
 import { MIN_SIDEBAR_PINS, orderSidebarEntries } from './sidebarPins';
 import { useDeleteChat, useDeleteChats } from './useDeleteChat';
 import { useLiveSessions } from './useLiveSessions';
+import SettingsSider from '@/renderer/pages/settings/components/SettingsSider';
 
 type PinnedPackageApp = {
   id: string;
@@ -32,6 +33,9 @@ type PinnedPackageApp = {
 };
 
 type HubSidebarProps = {
+    settingsMode?: boolean;
+  onBackFromSettings?: () => void;
+  onOpenSettingsSidebar?: () => void;
   onNavigate: (path: string, state?: Record<string, unknown>) => void;
   pinnedApps: readonly HubAppDefinition[];
     pinnedPackageApps: readonly PinnedPackageApp[];
@@ -114,6 +118,9 @@ const APP_TITLE_KEY: Readonly<Record<string, string>> = {
 };
 
 export const HubSidebar: React.FC<HubSidebarProps> = ({
+    settingsMode = false,
+  onBackFromSettings,
+  onOpenSettingsSidebar,
   onNavigate,
   pinnedApps,
     pinnedPackageApps,
@@ -484,8 +491,15 @@ export const HubSidebar: React.FC<HubSidebarProps> = ({
   };
 
   return (
-    <aside className='hub-sider' data-testid='global-hub-sidebar' onMouseLeave={onPeekLeave}>
-      <div ref={contentRef} className='hub-sider-content'>
+        <aside className='hub-sider' data-testid='global-hub-sidebar' data-settings-mode={settingsMode} onMouseLeave={onPeekLeave}>
+      {settingsMode && <SettingsSider onBack={onBackFromSettings} />}
+      {!settingsMode && onOpenSettingsSidebar && (
+        <button type='button' className='hub-nav-item hub-settings-sidebar-return' data-testid='hub-open-settings-sidebar' onClick={onOpenSettingsSidebar}>
+          <span className='hub-n-icon'><ChevronRight size={16} aria-hidden='true' /></span>
+          <span className='hub-n-label'>{t('common.settings', { defaultValue: 'Settings' })}</span>
+        </button>
+      )}
+      <div ref={contentRef} className='hub-sider-content' hidden={settingsMode}>
         <div ref={tomnySectionRef} className='hub-sider-section hub-sider-tomny'>
           <div className='hub-sider-brand'>
             <span className='hub-sider-name'>TOMNY</span>
@@ -639,7 +653,7 @@ export const HubSidebar: React.FC<HubSidebarProps> = ({
           </div>
         </div>
       </div>
-      <div className='hub-sidebar-status' role='status' data-testid='hub-sidebar-running'>
+            <div className='hub-sidebar-status' role='status' data-testid='hub-sidebar-running' hidden={settingsMode}>
         <span className='hub-dot hub-dot-g' />
         {t('guid.hubHome.live.running', { count: runningAgentCount })}
         <button

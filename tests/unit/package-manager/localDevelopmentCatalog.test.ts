@@ -24,8 +24,9 @@ describe('local development Store catalog', () => {
     expect(
       excludeDefaultSurfaceCatalogEntries([
         entry('com.tomni.browser'),
-        entry('com.tomni.company'),
+                entry('com.tomni.company'),
         entry('com.tomni.ide'),
+        entry('com.tomni.studio'),
       ]).map((item) => item.manifest.id)
     ).toEqual(['com.tomni.browser', 'com.tomni.company']);
     const signedIde = {
@@ -62,9 +63,10 @@ describe('local development Store catalog', () => {
     expect(ids).toEqual(
       expect.arrayContaining([
         'com.tomni.company',
-        'com.tomni.knowledge',
-        'com.tomni.pet',
+                'com.tomni.knowledge',
         'com.tomni.connector.blender',
+        'com.tomni.pet',
+
       ])
     );
     const admitted = new Set([
@@ -73,15 +75,19 @@ describe('local development Store catalog', () => {
       'com.tomni.company',
       'com.tomni.document-studio',
       'com.tomni.ide',
-      'com.tomni.knowledge',
-      'com.tomni.pet',
+            'com.tomni.knowledge',
       'com.tomni.connector.blender',
+      'com.tomni.pet',
+
     ]);
     expect(ids?.every((id) => admitted.has(id))).toBe(true);
-    const blender = catalog?.catalog.find((entry) => entry.manifest.id === 'com.tomni.connector.blender');
-    expect(blender?.artifactUrl).toBe('https://tomni.local.dev/com.tomni.connector.blender-0.1.0.dev.tomny');
-    expect(blender?.manifest.artifact?.signature.keyId).toBe('tomni-store-dev-local');
+            expect(ids).toContain('com.tomni.connector.blender');
+    expect(ids).not.toContain('com.tomni.ai-challenge');
+    expect(ids).not.toContain('com.tomni.sample.notes');
     expect(catalog).toBeDefined();
-    expect(() => verifyArtifactSignature(blender!.manifest, catalog!.trustedKeys)).not.toThrow();
+    for (const entry of catalog!.catalog) {
+      expect(entry.manifest.artifact?.signature.keyId).toBe('tomni-store-dev-local');
+      expect(() => verifyArtifactSignature(entry.manifest, catalog!.trustedKeys)).not.toThrow();
+    }
   });
 });

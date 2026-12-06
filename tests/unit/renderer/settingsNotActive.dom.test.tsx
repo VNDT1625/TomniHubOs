@@ -7,7 +7,11 @@ const ipc = vi.hoisted(() => ({
   get: vi.fn(),
   set: vi.fn(),
   stages: vi.fn(),
-  definition: vi.fn(),
+    definition: vi.fn(),
+  harnessList: vi.fn(),
+    harnessCreate: vi.fn(),
+  harnessUpdate: vi.fn(),
+  simulate: vi.fn(),
 }));
 const hub = vi.hoisted(() => ({ saveRules: vi.fn(), rules: undefined as unknown }));
 
@@ -19,7 +23,11 @@ vi.mock('@/common', () => ({
     },
     conversation: {
       getPipelineAvailableStages: { invoke: ipc.stages },
-      getPipelineDefinition: { invoke: ipc.definition },
+            getPipelineDefinition: { invoke: ipc.definition },
+      listHarnessProfiles: { invoke: ipc.harnessList },
+            createHarnessProfile: { invoke: ipc.harnessCreate },
+      updateHarnessProfile: { invoke: ipc.harnessUpdate },
+      simulatePipeline: { invoke: ipc.simulate },
     },
   },
 }));
@@ -34,6 +42,7 @@ vi.mock('@/renderer/pages/conversation/components/pipeline/ChatPipelineModal', (
   ChatPipelineModal: ({ visible }: { visible: boolean }) =>
     visible ? <div data-testid='pipeline-editor'>editor</div> : null,
 }));
+vi.mock('react-router-dom', async (original) => ({ ...(await original<typeof import('react-router-dom')>()), useNavigate: () => vi.fn() }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -54,7 +63,11 @@ const rules = (patch: Partial<NotificationRules> = {}): NotificationRules => ({
 beforeEach(() => {
   ipc.get.mockReset().mockResolvedValue(true);
   ipc.set.mockReset().mockResolvedValue(undefined);
-  ipc.stages.mockReset().mockResolvedValue([]);
+    ipc.stages.mockReset().mockResolvedValue([]);
+  ipc.harnessList.mockReset().mockResolvedValue([]);
+    ipc.harnessCreate.mockReset();
+  ipc.harnessUpdate.mockReset();
+  ipc.simulate.mockReset().mockResolvedValue({ success: true, totalDurationMs: 1, stageMetrics: [], initialContextBytes: 0, finalContextBytes: 0, addedContextBytes: 0, finalQuery: 'probe' });
   ipc.definition.mockReset().mockResolvedValue({
     schemaVersion: 1,
     id: 'default',
@@ -99,6 +112,32 @@ describe('settings pages that are not connected yet', () => {
 });
 
 describe('the pipeline page', () => {
+    it('creates a separate harness from the actual default pipeline', async () => {
+    const { Message } = await import('@arco-design/web-react');
+    const toast = vi.spyOn(Message, 'success').mockReturnValue({ close: vi.fn() });
+    ipc.harnessCreate.mockImplementation(async (draft) => {
+      const profile = { ...draft, schemaVersion: 1, id: 'h1', revision: 1 };
+      ipc.harnessList.mockResolvedValue([profile]);
+      return profile;
+    });
+    render(<PipelineChatSettings />);
+    await screen.findByTestId('pipeline-default-chain');
+        fireEvent.click(screen.getByRole('button', { name: 'settings.harnessCenter.create' }));
+    const editor = await screen.findByTestId('harness-pipeline-editor');
+    expect(ipc.harnessCreate).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('settings.harnessCenter.name'), { target: { value: 'Tomny Research' } });
+    fireEvent.change(screen.getByLabelText('settings.harnessCenter.purpose'), { target: { value: 'Research with sources' } });
+    fireEvent.click(within(editor).getAllByRole('switch')[0]);
+    fireEvent.click(screen.getByRole('tab', { name: 'settings.harnessCenter.toolset' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'settings.harnessCenter.execution' }));
+    expect(ipc.harnessCreate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'settings.harnessCenter.saveHarness' }));
+    await screen.findByRole('button', { name: 'settings.harnessCenter.version' });
+    expect(ipc.harnessCreate).toHaveBeenCalledTimes(1);
+    expect(ipc.harnessCreate).toHaveBeenCalledWith(expect.objectContaining({ name: 'Tomny Research', description: 'Research with sources', toolsetId: 'builtin:chat-default', executionId: 'builtin:tomny', pipeline: expect.objectContaining({ id: 'default', stages: expect.arrayContaining([expect.objectContaining({ id: 's1', enabled: false })]) }) }));
+    toast.mockRestore();
+  });
+
   it('shows the real default chain and opens the editor for it', async () => {
     render(<PipelineChatSettings />);
     const chain = await screen.findByTestId('pipeline-default-chain');

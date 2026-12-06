@@ -5,7 +5,7 @@
  */
 
 import type { IConversationMcpStatus, IConversationMcpStatusKind } from '@/common/config/storage';
-import { Shield } from '@icon-park/react';
+import { Shield, Plus } from '@icon-park/react';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { MenuItem } from './AttachMenuItem';
@@ -24,12 +24,14 @@ export type ConnectorsMenuPanelProps = {
   packageConnectors?: readonly ConnectorPackageRow[];
   onTogglePackage?: (packageId: string, enabled: boolean) => void;
   /** Connections that belong to no plugin, as the conversation sees them. */
-  connectors: readonly IConversationMcpStatus[];
+  connectors: readonly (IConversationMcpStatus & {displayName?:string})[];
   /** Selection mode (send box): ids switched on for this chat. Rows then show a check instead of a status dot. */
   selectedIds?: readonly string[];
-  onToggle?: (id: string) => void;
+    onToggle?: (id: string) => void;
+  canToggle?: (id:string)=>boolean;
   onManage: () => void;
-  onAdd: () => void;
+    onAdd?: () => void;
+  internalTools?:boolean;
 };
 
 /**
@@ -41,9 +43,11 @@ export const ConnectorsMenuPanel: React.FC<ConnectorsMenuPanelProps> = ({
   onTogglePackage,
   connectors,
   selectedIds,
-  onToggle,
+    onToggle,
+  canToggle,
   onManage,
-  onAdd,
+    onAdd,
+  internalTools=false,
 }) => {
   const { t } = useTranslation();
   return (
@@ -66,11 +70,12 @@ export const ConnectorsMenuPanel: React.FC<ConnectorsMenuPanelProps> = ({
           </div>
         ) : (
           connectors.map((connector) =>
-            onToggle ? (
+                        onToggle && (!canToggle || canToggle(connector.id)) ? (
               <MenuItem
                 key={`connector-${connector.id}`}
                 icon={<Shield theme='outline' size={15} strokeWidth={2.5} />}
-                label={connector.name}
+                label={connector.displayName??connector.name}
+                description={selectedIds?.includes(connector.id)?t('conversation.attachMenu.selectedForChat',{defaultValue:'Selected for chat'}):t('conversation.attachMenu.notSelectedForChat',{defaultValue:'Not selected for chat'})}
                 suffix={
                   <span
                     className={
@@ -88,7 +93,7 @@ export const ConnectorsMenuPanel: React.FC<ConnectorsMenuPanelProps> = ({
               <MenuItem
                 key={`connector-${connector.id}`}
                 icon={<Shield theme='outline' size={15} strokeWidth={2.5} />}
-                label={connector.name}
+                label={connector.displayName??connector.name}
                 suffix={
                   <>
                     <span className={DOT_CLASS_NAME[connector.status]} aria-hidden='true' />
@@ -111,16 +116,16 @@ export const ConnectorsMenuPanel: React.FC<ConnectorsMenuPanelProps> = ({
         <div className='attach-menu__divider' />
         <MenuItem
           icon={<Shield theme='outline' size={15} strokeWidth={2.5} />}
-          label={t('conversation.attachMenu.manageConnectors', { defaultValue: 'Manage connectors' })}
+                    label={internalTools?t('conversation.attachMenu.manageMcpTools',{defaultValue:'Manage MCP tools'}):t('conversation.attachMenu.manageConnectors', { defaultValue: 'Manage connectors' })}
           onClick={onManage}
           testId='attach-connectors-manage'
         />
-        <MenuItem
-          icon={<Shield theme='outline' size={15} strokeWidth={2.5} />}
+                {onAdd&&<MenuItem
+          icon={<Plus theme='outline' size={15} strokeWidth={2.5} />}
           label={t('conversation.attachMenu.addConnector', { defaultValue: 'Add connector' })}
           onClick={onAdd}
-          testId='attach-connectors-add'
-        />
+                    testId='attach-connectors-add'
+        />}
       </div>
     </>
   );

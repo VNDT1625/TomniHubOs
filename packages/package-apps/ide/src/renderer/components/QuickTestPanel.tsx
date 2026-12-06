@@ -86,6 +86,7 @@ import type { LocatedElement } from '@package-apps/ide/process/execution/inspect
 import { renderMultiElementBrief } from '@package-apps/ide/process/execution/inspection/elementInspectorLocator';
 import QuickTestBrowser, { QuickTestAddressBar } from '@package-apps/ide/renderer/components/QuickTestBrowser';
 import QuickTestInsightsModal from '@package-apps/ide/renderer/components/quick-test/index';
+import HarnessDevKitDialog from './HarnessDevKitDialog';
 import type { PlatformOption, QuickRunMode, QuickRunState } from '@package-apps/ide/renderer/components/useQuickRun';
 import type { RunPlatform, RunServiceKind } from '@package-apps/ide/renderer/services/ideClient';
 
@@ -127,6 +128,7 @@ const QuickTestPanel: React.FC<QuickTestPanelProps> = ({
   const [timelineVisible, setTimelineVisible] = useState(false);
   const [assetsVisible, setAssetsVisible] = useState(false);
   const [insightsVisible, setInsightsVisible] = useState(false);
+  const [harnessDevKitVisible, setHarnessDevKitVisible] = useState(false);
   const [assetsBusy, setAssetsBusy] = useState(false);
   const [assets, setAssets] = useState<QuickTestAssetState | null>(null);
   const [runDiff, setRunDiff] = useState<QuickTestRunDiff | null>(null);
@@ -543,6 +545,8 @@ const QuickTestPanel: React.FC<QuickTestPanelProps> = ({
         onStopObservation={() => void handleStop()}
         onOverlayVisibleChange={setRunOverlayVisible}
       />
+      <div className='flex justify-end px-2 py-1'><Button size='mini' onClick={() => setHarnessDevKitVisible(true)}>Harness DevKit</Button></div>
+      <HarnessDevKitDialog visible={harnessDevKitVisible} onClose={() => setHarnessDevKitVisible(false)} />
       {platform === 'web' ? null : (
         <QuickTestAddressBar
           address={target}

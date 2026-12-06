@@ -53,6 +53,28 @@ describe('Tomny model discovery containment', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+    it('does not report a recognizable URL as a verified provider connection', async () => {
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const request = { base_url: 'https://api.openai.com/v1' };
+    const readCredential = vi.fn(() => { throw new Error('credential access forbidden'); });
+    Object.defineProperty(request, 'api_key', { get: readCredential });
+    await expect(detectProviderProtocol(request as never, fetchImpl)).resolves.toMatchObject({
+      success: false, protocol: 'openai', error: PROVIDER_MODEL_DISCOVERY_REMOTE_DISABLED,
+    });
+    expect(readCredential).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+  it('does not inspect a credential to guess an unknown endpoint protocol', async () => {
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const request = { base_url: 'https://example.test' };
+    const readCredential = vi.fn(() => { throw new Error('credential access forbidden'); });
+    Object.defineProperty(request, 'api_key', { get: readCredential });
+    await expect(detectProviderProtocol(request as never, fetchImpl)).resolves.toMatchObject({
+      success: false, protocol: 'unknown', error: PROVIDER_MODEL_DISCOVERY_REMOTE_DISABLED,
+    });
+    expect(readCredential).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
   it('keeps an explicit protocol as display-only metadata and refuses remote verification', async () => {
     const fetchImpl = vi.fn() as unknown as typeof fetch;
     const request = { preferredProtocol: 'gemini' } as Record<string, unknown>;

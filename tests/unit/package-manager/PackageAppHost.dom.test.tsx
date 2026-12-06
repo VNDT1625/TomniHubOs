@@ -119,7 +119,9 @@ const ARTIFACT_MOUNT_SCRIPT = String.raw`
   globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   win.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   win.__backendPort = 13400;
-  win.electronAPI = { emit: async () => undefined, on: () => undefined };
+    // This isolated DOM harness has no native Main process. Reject IPC explicitly so
+  // config initialization can use its supported HTTP fallback instead of awaiting an absent response.
+  win.electronAPI = { emit: () => { throw new Error('Native IPC unavailable in artifact smoke test'); }, on: () => undefined };
   globalThis.fetch = async () => new Response(JSON.stringify({ data: {} }), { status: 200, headers: { 'content-type': 'application/json' } });
   const runtime = await import(new URL('file:///' + modulePath.replaceAll('\\\\', '/')).href);
   if (typeof runtime.mount !== 'function') throw new Error('Artifact has no mount export.');
@@ -442,16 +444,14 @@ describe('downloaded package app sandbox', () => {
 
   it('imports, mounts and unmounts the installed Document and Design artifact ESM', async () => {
     const packageIds = ['com.tomni.document-studio', 'com.tomni.design-studio'] as const;
+        const entries = packageIds.map(packageId => {
+      const entry = FIRST_PARTY_PACKAGE_CATALOG.find(item => item.manifest.id === packageId);
+      if (!entry?.artifactUrl) throw new Error('Missing reviewed artifact: ' + packageId);
+      return { entry, filename: path.posix.basename(new URL(entry.artifactUrl).pathname) };
+    });
     const artifacts = new Map<string, Buffer>(
-      await Promise.all(
-        packageIds.map(
-          async (packageId) =>
-            [
-              '/' + packageId + '-1.0.0.tomni-package.json',
-              await readFile(path.resolve('store-artifacts', packageId + '-1.0.0.tomni-package.json')),
-            ] as const
-        )
-      )
+      await Promise.all(entries.map(async ({ filename }) =>
+        ['/' + filename, await readFile(path.resolve('store-artifacts', filename))] as const))
     );
     const server = createServer((request, response) => {
       const artifact = artifacts.get(request.url ?? '');
@@ -461,7 +461,7 @@ describe('downloaded package app sandbox', () => {
       }
       response.writeHead(200, {
         'content-length': String(artifact.byteLength),
-        'content-type': 'application/vnd.tomni.package+json',
+        'content-type': request.url?.endsWith('.tomny') ? 'application/zip' : 'application/vnd.tomni.package+json',
       });
       response.end(artifact);
     });
@@ -469,11 +469,9 @@ describe('downloaded package app sandbox', () => {
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Artifact server did not start.');
     const rootDir = await mkdtemp(path.join(os.tmpdir(), 'tomny-package-mount-'));
-    const catalog = FIRST_PARTY_PACKAGE_CATALOG.filter((entry) =>
-      packageIds.includes(entry.manifest.id as (typeof packageIds)[number])
-    ).map((entry) => ({
+        const catalog = entries.map(({ entry, filename }) => ({
       ...entry,
-      artifactUrl: 'http://127.0.0.1:' + address.port + '/' + entry.manifest.id + '-1.0.0.tomni-package.json',
+      artifactUrl: 'http://127.0.0.1:' + address.port + '/' + filename,
     }));
     const service = createPackageManagerService({
       rootDir,

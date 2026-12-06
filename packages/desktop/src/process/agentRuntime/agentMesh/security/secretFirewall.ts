@@ -85,6 +85,11 @@ const KNOWN_PATTERNS: KnownPattern[] = [
   { name: 'GOOGLE_OAUTH_CLIENT_SECRET', type: 'secret', pattern: /\bGOCSPX-[A-Za-z0-9_-]{12,255}\b/g },
   { name: 'NPM_TOKEN', type: 'npm-token', pattern: /\bnpm_[A-Za-z0-9]{20,255}\b/g },
   {
+    name: 'TELEGRAM_BOT_TOKEN',
+    type: 'telegram-bot-token',
+    pattern: /\b\d{6,12}:[A-Za-z0-9_-]{30,40}\b/g,
+  },
+  {
     name: 'BEARER_TOKEN',
     type: 'token',
     pattern: /\b(Bearer\s+)([A-Za-z0-9._~+/=-]{16,})/gi,

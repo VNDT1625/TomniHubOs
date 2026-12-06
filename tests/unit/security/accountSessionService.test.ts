@@ -31,6 +31,33 @@ const vault = (): AccountSessionVault => {
 };
 
 describe('account session execution state', () => {
+  it('renews online validation before the five-minute deadline without requiring another login',async()=>{
+    vi.useFakeTimers();
+    try{
+      vi.setSystemTime(new Date('2026-08-20T09:00:00Z'));
+      const validateOnline=vi.fn(async()=>({status:'valid' as const}));
+      const service=createAccountSessionService({vault:vault(),autoRevalidate:true,onlineValidationMaxAgeMs:300000,validateOnline});
+      await service.recordVerifiedSession(session());
+      await vi.advanceTimersByTimeAsync(301000);
+      expect(validateOnline).toHaveBeenCalledTimes(1);
+      expect(service.requireOnlineSession().accountId).toBe('account-1');
+      await service.signOut();
+      await vi.advanceTimersByTimeAsync(300000);
+      expect(validateOnline).toHaveBeenCalledTimes(1);
+      expect(()=>service.requireOnlineSession()).toThrow();
+    }finally{vi.useRealTimers();}
+  });
+  it('does not extend a revoked or unverified session',async()=>{
+    vi.useFakeTimers();
+    try{
+      vi.setSystemTime(new Date('2026-08-20T09:00:00Z'));
+      const service=createAccountSessionService({vault:vault(),autoRevalidate:true,onlineValidationMaxAgeMs:300000,validateOnline:async()=>({status:'revoked'})});
+      await service.recordVerifiedSession(session());
+      await vi.advanceTimersByTimeAsync(270000);
+      expect(()=>service.requireOnlineSession()).toThrow();
+      expect(service.snapshot().phase).toBe('unauthenticated');
+    }finally{vi.useRealTimers();}
+  });
   it('notifies when a restored session becomes online-valid and when it signs out', async () => {
     const persistedVault = vault();
     await persistedVault.save(session());

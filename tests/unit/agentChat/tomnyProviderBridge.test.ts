@@ -107,6 +107,8 @@ describe('tomnyProviderBridge IPC registration and secret redaction', () => {
     // API Key must be completely empty
     expect(providers[0].id).toBe('provider-test-1');
     expect(providers[0].api_key).toBe('');
+    expect(providers[0].api_key_count).toBe(1);
+    expect(providers[1].api_key_count).toBe(0);
 
     // Bedrock secret must be completely undefined
     expect(providers[1].id).toBe('provider-test-2');

@@ -40,20 +40,82 @@ const LOCALE_PREFIXES: Record<string, string> = {
   'vi-VN': 'vi-VN',
 };
 
-/** Prefer the OS neural voices when present, then the matching locale. */
+const VIETNAMESE_TEXT_RE = /[àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ]/iu;
+
+/** Detects Vietnamese script so Vietnamese lessons still get a Vietnamese voice under an English UI locale. */
+export const resolveSpokenLanguage = (content: string, uiLanguage: string): string => {
+  const normalized = uiLanguage.toLowerCase();
+  if (!normalized.startsWith('vi') && VIETNAMESE_TEXT_RE.test(content)) {
+    return 'vi-VN';
+  }
+  return uiLanguage;
+};
+
+/** Normalizes compact math/physics symbols so TTS reads them cleanly without altering visual captions. */
+export const normalizeNarrationText = (text: string): string =>
+  text
+    .replace(/m\/s²/g, 'mét trên giây bình phương')
+    .replace(/m\/s/g, 'mét trên giây')
+    .replace(/₀/g, '0')
+    .replace(/₁/g, '1')
+    .replace(/₂/g, '2')
+    .replace(/ₓ/g, 'x')
+    .replace(/ᵧ/g, 'y')
+    .replace(/²/g, ' bình phương')
+    .replace(/³/g, ' lập phương')
+    .replace(/≈/g, ' xấp xỉ ')
+    .replace(/×/g, ' nhân ')
+    .replace(/→/g, ' sang ')
+    .replace(/−/g, '-')
+    .replace(/°/g, ' độ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const scoreNarrationVoice = (
+  voice: SpeechSynthesisVoice,
+  localeLower: string,
+  prefix: string,
+  offline: boolean
+): number => {
+  const voiceLanguage = voice.lang.toLowerCase().replace('_', '-');
+  let score = 0;
+  if (voiceLanguage === localeLower) score += 25;
+  else if (voiceLanguage === prefix || voiceLanguage.startsWith(`${prefix}-`)) score += 12;
+
+  if (/natural|neural|online|wavenet|studio|premium|enhanced/iu.test(voice.name)) score += 40;
+  if (/hoaimy|namminh|linh|google|microsoft/iu.test(voice.name)) score += 15;
+  if (/espeak|compact|festival/iu.test(voice.name)) score -= 30;
+  if (offline && voice.localService) score += 20;
+  if (!offline && !voice.localService) score += 5;
+  if (voice.default) score += 2;
+  return score;
+};
+
+/** Prefer high-quality OS neural/natural voices matching the spoken locale without forcing an unrelated language. */
 export const pickNarrationVoice = (
   voices: readonly SpeechSynthesisVoice[],
   language: string
 ): SpeechSynthesisVoice | null => {
   const locale = LOCALE_PREFIXES[language] ?? language;
-  const prefix = locale.split('-')[0]?.toLowerCase() ?? '';
+  const localeLower = locale.toLowerCase();
+  const prefix = localeLower.split('-')[0] ?? '';
   const candidates = voices.filter((voice) => {
     const voiceLanguage = voice.lang.toLowerCase().replace('_', '-');
-    return voiceLanguage === locale.toLowerCase() || voiceLanguage.startsWith(`${prefix}-`);
+    return voiceLanguage === localeLower || voiceLanguage === prefix || voiceLanguage.startsWith(`${prefix}-`);
   });
-  const pool = candidates.length > 0 ? candidates : [...voices];
-  const natural = pool.find((voice) => /natural|neural|online|premium|enhanced/iu.test(voice.name));
-  return natural ?? pool[0] ?? null;
+  if (candidates.length === 0) return null;
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  let best = candidates[0];
+  let bestScore = scoreNarrationVoice(best, localeLower, prefix, offline);
+  for (let i = 1; i < candidates.length; i += 1) {
+    const candidate = candidates[i];
+    const score = scoreNarrationVoice(candidate, localeLower, prefix, offline);
+    if (score > bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+  return best;
 };
 
 const synth = (): SpeechSynthesis | null => {
@@ -106,7 +168,9 @@ let localStatus: LocalTtsStatus | null = null;
 let statusSubscribed = false;
 let activeTicket = 0;
 let activeAudio: HTMLAudioElement | null = null;
+let _activeUtterance: SpeechSynthesisUtterance | null = null;
 let activeCleanup: ((reason: NarrationEndReason) => void) | null = null;
+let voicesWarmed = false;
 
 const getSnapshot = (): NarrationSnapshot => snapshot;
 
@@ -123,6 +187,16 @@ const subscribe = (listener: () => void): (() => void) => {
 };
 
 const ensureLocalStatus = (): void => {
+  if (!voicesWarmed) {
+    voicesWarmed = true;
+    const engine = synth();
+    if (engine) {
+      engine.getVoices();
+      engine.addEventListener?.('voiceschanged', () => {
+        engine.getVoices();
+      });
+    }
+  }
   if (statusSubscribed) return;
   statusSubscribed = true;
   try {
@@ -189,6 +263,7 @@ const stopSpeaking = (): void => {
   activeTicket += 1;
   const cleanup = activeCleanup;
   activeCleanup = null;
+  _activeUtterance = null;
   if (activeAudio) {
     stopAudio(activeAudio);
     activeAudio = null;
@@ -209,6 +284,8 @@ const speakSystem = (
   if (!engine) return false;
   engine.cancel();
   const utterance = new SpeechSynthesisUtterance(content);
+  // Retain reference at module scope so Chromium GC cannot drop an active utterance's end event.
+  _activeUtterance = utterance;
   const voice = pickNarrationVoice(engine.getVoices(), language);
   if (voice) {
     utterance.voice = voice;
@@ -231,11 +308,14 @@ const speakSystem = (
 };
 
 const play = (
-  content: string,
-  language: string,
+  rawContent: string,
+  uiLanguage: string,
   ownerId: string,
   onEnd?: (reason: NarrationEndReason) => void
 ): boolean => {
+  const content = normalizeNarrationText(rawContent).slice(0, NARRATION_TEXT_LIMIT);
+  if (!content) return false;
+  const language = resolveSpokenLanguage(content, uiLanguage);
   stopSpeaking();
   const ticket = ++activeTicket;
   speakingId = ownerId;
@@ -246,6 +326,7 @@ const play = (
     settled = true;
     if (activeTicket !== ticket) return;
     activeAudio = null;
+    _activeUtterance = null;
     activeCleanup = null;
     speakingId = null;
     notify();
@@ -255,6 +336,7 @@ const play = (
   activeCleanup = (reason) => {
     if (settled) return;
     settled = true;
+    _activeUtterance = null;
     onEnd?.(reason);
   };
 
@@ -281,9 +363,10 @@ const play = (
   return true;
 };
 
-const prefetchNarration = (text: string, language: string): void => {
-  const content = text.trim().slice(0, NARRATION_TEXT_LIMIT);
+const prefetchNarration = (text: string, uiLanguage: string): void => {
+  const content = normalizeNarrationText(text).slice(0, NARRATION_TEXT_LIMIT);
   if (!content) return;
+  const language = resolveSpokenLanguage(content, uiLanguage);
   const status = localStatus;
   if (!status) return;
   const engine = resolveReadyLocalTtsEngine(status.config, language, status.models);

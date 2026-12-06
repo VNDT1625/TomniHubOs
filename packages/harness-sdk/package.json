@@ -1,0 +1,10 @@
+{
+  "name": "@tomny/harness-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./checkpoint-file-store": "./src/checkpoint-file-store.ts"
+  }
+}

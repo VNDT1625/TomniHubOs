@@ -5,6 +5,7 @@
  */
 
 import { configService } from '@/common/config/configService';
+import { isHarnessAgentKey } from '@/common/types/harness';
 import type { AgentSource } from '@/renderer/utils/model/agentTypes';
 
 /** Save preferred mode to the agent's own config key */
@@ -62,7 +63,7 @@ export const getAgentKey = (agent: {
   id?: string;
   is_preset?: boolean;
 }): string => {
-  const rowScoped = agent.agent_type === 'remote' || agent.agent_source === 'custom';
+    const rowScoped = agent.agent_type === 'remote' || agent.agent_source === 'custom' || isHarnessAgentKey(agent.id);
   if (rowScoped && agent.id) return agent.id;
   return agent.backend || agent.agent_type;
 };

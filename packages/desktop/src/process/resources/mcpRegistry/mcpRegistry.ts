@@ -11,7 +11,7 @@ export type McpRegistryStore = {
   set(key: 'mcp.config', value: IMcpServer[]): Promise<unknown>;
 };
 
-export type McpServerDraft = Pick<IMcpServer, 'name' | 'description' | 'transport' | 'original_json' | 'builtin'>;
+export type McpServerDraft = Pick<IMcpServer, 'name' | 'description' | 'transport' | 'original_json' | 'builtin' | 'extension'> & { enabled?: boolean };
 
 export type McpServerImport = Partial<IMcpServer> & Pick<IMcpServer, 'name' | 'transport'>;
 
@@ -52,7 +52,7 @@ export class McpRegistry {
         ...draft,
         id: this.createId(),
         name,
-        enabled: true,
+                enabled: draft.enabled !== false && !name.startsWith('connector-'),
         created_at: timestamp,
         updated_at: timestamp,
       };
@@ -84,6 +84,7 @@ export class McpRegistry {
         name: nextName,
         ...(transportChanged
                     ? {
+                            ...(nextName.startsWith('connector-') ? {enabled:false} : {}),
               tools: undefined,
               last_test_status: undefined,
               last_test_at: undefined,
@@ -111,7 +112,9 @@ export class McpRegistry {
     return this.mutate((servers) => {
       const index = servers.findIndex((server) => server.id === id);
       if (index < 0) throw new Error(`MCP server "${id}" was not found.`);
-      const next = { ...servers[index], enabled: !servers[index].enabled, updated_at: this.now() };
+            const current = servers[index];
+      if (current.name.startsWith('connector-') && !current.enabled && current.last_test_status !== 'connected') throw new Error('CONNECTOR_TEST_REQUIRED');
+      const next = { ...current, enabled: !current.enabled, updated_at: this.now() };
       servers[index] = next;
       return cloneServer(next);
     });
@@ -144,17 +147,28 @@ export class McpRegistry {
     });
   }
 
-  recordTest(id: string, result: McpTestSnapshot): Promise<IMcpServer> {
+      /** Credential removal invalidates health and disables every preset sharing this exact endpoint. */
+  invalidateConnectorEndpoint(url: string): Promise<void> {
+    return this.mutate(servers => {
+      for (const [index, server] of servers.entries()) {
+        if (!server.name.startsWith('connector-') || server.transport.type==='stdio' || server.transport.url!==url) continue;
+        servers[index]={...server,enabled:false,tools:[],last_test_status:'disconnected',last_test_at:undefined,last_connected:undefined,last_test_error:undefined,updated_at:this.now()};
+      }
+    });
+  }
+
+  recordTest(id: string, result: McpTestSnapshot, expectedTransport?: IMcpServerTransport, expectedUpdatedAt?: number): Promise<IMcpServer> {
     return this.mutate((servers) => {
       const index = servers.findIndex((server) => server.id === id);
       if (index < 0) throw new Error(`MCP server ${id} was not found.`);
+                  if ((expectedTransport && JSON.stringify(servers[index].transport) !== JSON.stringify(expectedTransport)) || (expectedUpdatedAt !== undefined && servers[index].updated_at !== expectedUpdatedAt)) throw new Error('MCP_CONNECTION_CHANGED');
       const testedAt = result.testedAt ?? this.now();
       const next: IMcpServer = {
         ...servers[index],
         last_test_status: result.success ? 'connected' : 'error',
         last_test_at: testedAt,
         ...(result.success ? { last_connected: testedAt, tools: result.tools ?? [], last_test_error: undefined } : {}),
-        ...(!result.success ? { last_test_error: result.error?.slice(0, 2_000) || 'MCP connection test failed.' } : {}),
+        ...(!result.success ? { last_test_error: result.error?.slice(0, 2_000) || 'MCP connection test failed.', ...(servers[index].name.startsWith('connector-') ? {enabled:false,tools:[]} : {}) } : {}),
         updated_at: this.now(),
       };
       servers[index] = next;

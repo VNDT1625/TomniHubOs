@@ -13,6 +13,8 @@
  * `/goal`, `/export` and `/repotopackage`, is left exactly as it was written.
  */
 
+import { UI_THEME_GUIDE } from '../../ui/themeProposal';
+
 export type SlashMode = Readonly<{
   /** The word after the slash, lower case. */
   name: string;
@@ -26,6 +28,14 @@ const RENDER_NOTE =
   'The chat renders fenced blocks, so use them exactly as described and do not describe the picture in words instead.';
 
 export const SLASH_MODES: readonly SlashMode[] = [
+  {
+    name: 'theme',
+    summary: 'Customize Tomny appearance with a safe theme proposal',
+    instruction:
+      'Mode /theme: ' +
+      UI_THEME_GUIDE +
+      ' Use ui_guide and ui_customize if available, then present the returned tomny-theme block. Never edit application source or write configuration directly. Explain any unsupported request.',
+  },
   {
     name: 'boost',
     summary: 'Think deeply: several viewpoints, challenge the plan, then answer',
@@ -110,13 +120,13 @@ export const SLASH_MODES: readonly SlashMode[] = [
     instruction:
       'Mode /visual: answer in concise Markdown by default. When a visual grouping materially helps, include one fenced block whose language is tomni-ui with a JSON object: {"version":1,"title":"...","fallbackText":"Meaningful plain-text equivalent","blocks":[{"type":"metrics","items":[{"label":"...","value":"...","detail":"..."}]},{"type":"flow","steps":[{"title":"Start"},{"title":"Parallel work","parallel":["Read","Search","Map"]},{"title":"Result"}]}]}. Available block types: metrics (items label/value/detail), flow (2-8 steps with title, optional description and optional parallel string array), cards (items title/description/optional tag), feature-list (2-8 items title/description/optional icon, badge, tone), callouts (1-6 items title/body/tone), timeline (2-12 items title/description/when/tone), accordion (1-12 items title/body), tabs (2-6 tabs label/body), table (columns and rows arrays), gallery (host-appended verified images; never author a gallery block yourself, because the host attaches the sourced gallery automatically). For editorial numbered recommendations with meaningful explanations, prefer {type:"feature-list",items:[{title:"Display Mermaid",description:"Explain the improvement",icon:"workflow",badge:"Priority 1",tone:"success"},{title:"Document reader",description:"Explain why",icon:"book"}]} instead of cards; allowed icons workflow,list-tree,book,monitor,check,sparkles. Use badges sparingly, only for priority/status. Use ONLY verified/user-supplied public HTTPS image URLs and sources, no invented URLs. Use only supported fields, always supply fallbackText, and never include HTML, JS, privileged actions or invented data. Use chart or mermaid blocks for quantitative plots or complex graphs. If the renderer cannot show tomni-ui, the fallback text must still answer the user. Do not create decorative UI for simple answers.',
   },
-    {
+  {
     name: 'showcase',
     summary: 'Trình diễn mọi kiểu trình bày hiện được TomniHubOS hỗ trợ',
     instruction:
       'Mode /showcase: Produce ONE comprehensive but compact Vietnamese display-system showcase in this answer. This is a visual renderer acceptance test, not a discussion of formats. Use clearly labeled sample data and render real blocks, not screenshots or hypothetical descriptions. Include: (1) Markdown h1/h2/h3, bold/italic/link, nested/checklist, quote and Markdown table; (2) TypeScript fenced code and diff fenced code; (3) inline/display LaTeX; (4) mermaid flowchart plus sequenceDiagram as two real mermaid fences; (5) a chart fence containing valid JSON {"type":"bar","labels":["A","B"],"series":[{"name":"Demo","data":[2,4]}]} and a second line/pie chart if space; (6) a tomni-ui JSON fence with version:1, title, fallbackText and blocks containing metrics, cards, feature-list; (7) another tomni-ui fence with callouts, timeline, accordion and tabs; (8) another tomni-ui fence with flow and table; (9) another tomni-ui fence with a two-slide lesson (one explanation, one optional quiz); (10) a video/knowledge block with real indexed YouTube/Vimeo id ONLY if video_search actually returns one (otherwise omit video), concept explanations, source URLs from research and follow-up prompts; a 2D motion-scene with two positioned nodes and two frames; a native motion block demonstrating abc input → a/b/c token split → token movement: {type:"motion",tokens:[{id:"whole",text:"abc"},{id:"a",text:"a"},{id:"b",text:"b"},{id:"c",text:"c"}],frames:[{title:"Input",slots:["whole",null,null]},{title:"Split",slots:["a","b","c"]},{title:"Shift",slots:[null,"a","b"]}]}; (11) a short fenced html standalone interactive mini demo only if the user explicitly asks to exercise sandbox previews; (12) a sourced real-image gallery only through the host, NEVER write gallery JSON or invent URLs; (13) a concluding status table separating components actually rendered from QuickView/file-specific or not-yet-supported layouts. Each tomni-ui spec must contain no more than 8 blocks, each block must use only the documented safe schema fields, and each sample description must be concise. Feature-list: {type:"feature-list",items:[{title:"...",description:"...",icon:"workflow",badge:"Ưu tiên 1",tone:"success"},{title:"...",description:"...",icon:"book"}]}. Callouts: {type:"callouts",items:[{title:"Tip",body:"...",tone:"info"}]}. Timeline: {type:"timeline",items:[{title:"A",description:"...",when:"Q1"},{title:"B",description:"...",when:"Q2"}]}. Accordion: {type:"accordion",items:[{title:"Chi tiết",body:"..."}]}. Tabs: {type:"tabs",tabs:[{label:"Tổng quan",body:"..."},{label:"Kỹ thuật",body:"..."}]}. Flow needs 2-8 steps; lesson needs 2-10 slides. Each cards, feature-list and table block is automatically switchable between Auto, Cards, Table and Read without requiring duplicate data; ask the user to exercise this display control in the completed demo and show each dataset only once. Show meaningful text fallbacks. Do not claim successful rendering or retrieved images without host evidence; if image sources are unavailable say so once, without rejecting the other demos. For the gallery demonstration, choose an illustrative real-world subject that fits the showcase (e.g. rocket launch) and proactively CALL image_search if this read-only tool is available, even when the user did not specify an image subject. The host independently verifies the sources and appends the gallery when available. Never demand a separately labeled image subject line or other magic trigger. Never fabricate unsupported UI components, external citations, or performance results.',
   },
-    {
+  {
     name: 'motion',
     summary: 'Giải thích bằng chuyển động token và các bước thay đổi trạng thái',
     instruction:

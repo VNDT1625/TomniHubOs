@@ -49,6 +49,22 @@ describe('large Word / PowerPoint text-only section fallback', () => {
     await expect(gateway.attachmentQuickView(id, 999)).rejects.toThrow('Invalid Office preview page');
   });
 
+    it('uses the same bounded spreadsheet reader for chat attachments', async () => {
+    const zip = new JSZip();
+    zip.file('[Content_Types].xml', '<Types/>');
+    zip.file('xl/workbook.xml', '<workbook/>');
+    zip.file('xl/worksheets/sheet1.xml', '<worksheet><row><c r="A1"><v>42</v></c></row></worksheet>');
+    zip.file('xl/worksheets/sheet2.xml', '<worksheet><row><c r="B2" t="inlineStr"><is><t>Tomny</t></is></c></row></worksheet>');
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'tomny-office-section-'));
+    directories.push(directory);
+    const target = path.join(directory, 'sample.xlsx');
+    await writeFile(target, await zip.generateAsync({ type: 'nodebuffer' }));
+    const gateway = new NativeFileGateway();
+    const id = gateway.registerAttachmentQuickView(target).id;
+    await expect(gateway.attachmentQuickView(id)).resolves.toMatchObject({ kind: 'office-page', format: 'xlsx', page: 0, pageCount: 2, content: 'A1: 42' });
+    await expect(gateway.attachmentQuickView(id, 1)).resolves.toMatchObject({ kind: 'office-page', format: 'xlsx', page: 1, content: 'B2: Tomny' });
+  });
+
   it('loads one PowerPoint slide text preview at a time', async () => {
     const target = await makeLargeOffice('pptx');
     const gateway = new NativeFileGateway();

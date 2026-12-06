@@ -54,13 +54,15 @@ export const CHROME_API_SUPPORT: readonly ChromeApiRow[] = [
       'tabs.create',
       'tabs.update',
       'tabs.remove',
-      'tabs.get',
+            'tabs.get',
+      'tabs.reload',
       'tabs.query',
       'tabs.onCreated',
       'tabs.onUpdated',
       'tabs.onRemoved',
       'tabs.onActivated',
-      'tabs.sendMessage',
+            'tabs.sendMessage',
+      'tabs.captureVisibleTab', // Approved all-sites or a scoped Main user-action grant.
     ],
     status: 'shim',
     hub: 'BrowserViewManager, chỉ tab của hồ sơ duyệt web',
@@ -120,29 +122,29 @@ export const CHROME_API_SUPPORT: readonly ChromeApiRow[] = [
     status: 'shim',
     hub: 'Trạng thái quyền đã duyệt',
   },
-  { permissions: [], apis: ['storage.sync'], status: 'shim', hub: 'Bí danh của storage.local' },
+  { permissions: [], apis: ['storage.sync','storage.session'], status: 'shim', hub: 'Sync lưu riêng trên máy; session chỉ nằm trong RAM' },
   {
     permissions: [],
     apis: ['action.openPopup', 'action.setPopup', 'action.setIcon', 'action.setTitle'],
     status: 'shim',
     hub: 'Nút extension trên thanh Browser',
   },
-  { permissions: [], apis: ['commands.getAll'], status: 'shim', hub: 'Danh sách lệnh (phím tắt: đợt sau)' },
+  { permissions: [], apis: ['commands.getAll'], status: 'shim', hub: 'Phím tắt trong Browser và mở action; chưa có trình chỉnh phím tắt' },
 ];
 
 /** Permissions design 12.3 names as "Chưa làm ở v1", with the reason shown to the user. */
 export const UNSUPPORTED_CHROME_PERMISSIONS: Readonly<Record<string, string>> = {
-  webRequest: 'chưa chặn được request; dùng declarativeNetRequest',
+    webRequest: 'Chỉ quan sát kết quả request khi không có DNR; không đọc header/body hay chặn request',
   webRequestBlocking: 'chưa chặn được request; dùng declarativeNetRequest',
   webRequestAuthProvider: 'chưa chặn được request; dùng declarativeNetRequest',
-  history: 'Browser chưa có lịch sử',
-  bookmarks: 'Browser chưa có dấu trang',
-  identity: 'chưa có API identity',
+    history: 'Lịch sử phiên được cấp quyền; chưa có lịch sử Browser đầy đủ',
+    bookmarks: 'Có kho dấu trang cục bộ; chưa đủ API di chuyển và giao diện Browser',
+    identity: 'Có đăng nhập web tương tác; chưa cấp token Google hay identity.email',
   'identity.email': 'chưa có API identity',
-  sidePanel: 'chưa có side panel',
-  offscreen: 'chưa có offscreen document',
-  debugger: 'chưa có API debugger',
-  nativeMessaging: 'chưa có native messaging',
+  sidePanel: 'Có panel gắn tab; chưa hỗ trợ mọi tùy chọn theo tab và sự kiện Chrome',
+    offscreen: 'Có tài liệu nền HTML giới hạn; chưa hỗ trợ mọi lý do và runtime.getContexts',
+  debugger: 'Chỉ chẩn đoán bố cục và hiệu năng tab đang mở; chưa có CDP đầy đủ',
+  nativeMessaging: 'Có gửi tin một lần tới host Windows do người dùng chọn; chưa có connectNative hoặc tự tìm host',
 };
 
 /** Manifest keys (not permissions) that need an API the host lacks, mapped to the entry recorded as `unsupported`. */

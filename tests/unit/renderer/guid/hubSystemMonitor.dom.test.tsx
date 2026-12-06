@@ -11,7 +11,8 @@ import {
 import type { HubActivityItem } from '@/common/types/agent/hubActivity';
 import type { ProcessMetric } from '@process/system/systemInfoTypes';
 
-const metrics = vi.hoisted(() => ({ useSystemMetrics: vi.fn() }));
+const metrics = vi.hoisted(() => ({ useSystemMetrics: vi.fn(), control: vi.fn() }));
+vi.mock('@/common/adapter/ipcBridge', () => ({ systemInfo: { controlProcess: { invoke: metrics.control } } }));
 vi.mock('@/renderer/pages/settings/ResourceSettings/system/useSystemMetrics', () => metrics);
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -138,6 +139,15 @@ describe('System Monitor right rail content', () => {
     expect(listing.queryByText('Other App')).toBeNull();
     expect(listing.getByTitle('Tomni · PID 12')).toBeInTheDocument();
     expect(listing.getByText('Gpu Worker')).toBeInTheDocument();
+  });
+
+    it('invokes the guarded desktop operation only after selecting a process', async () => {
+    metrics.control.mockResolvedValue({ ok: true, code: 'done', affected: 1 });
+    render(<HubSystemMonitor activities={[]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Other App' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Kết thúc', exact: true }));
+    expect(metrics.control).toHaveBeenCalledWith({ pid: 341, action: 'end' });
+    expect(await screen.findByText(/Đã thực hiện/)).toBeInTheDocument();
   });
 
   it('does not show invented GPU/disk/network values when OS counters are absent', () => {

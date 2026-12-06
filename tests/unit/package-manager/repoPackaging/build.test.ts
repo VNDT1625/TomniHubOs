@@ -46,7 +46,67 @@ const build = (root: string, overrides: Partial<RepoToPackageOptions> & { out?: 
   });
 };
 
+describe('custom Plugin Builder signed artifact', () => {
+  it('packages real generated skills, commands and characters with a verified signature', async()=>{
+    const {materializePluginDraft}=await import('@process/integrations/connections/ipc/pluginDraftSource');
+    const draft=await materializePluginDraft({name:'my-custom-plugin',description:'A personal extension',components:[
+      {kind:'skill',id:'review',description:'Review a change',body:'Review the changed files.'},
+      {kind:'command',id:'check',description:'Check results',body:'Check the results.'},
+      {kind:'character',id:'reviewer',description:'Review assistant',body:'You are a review assistant.'},
+      {kind:'mcp',id:'docs',description:'Remote documentation',url:'https://docs.example.com/mcp'},
+    ]});
+    try {
+      await withTemp(async parent=>{
+        const result=await build(draft.root,{out:path.join(parent,'out')});
+        expect(result.manifest.type).toBe('agent-capsule');
+        expect(result.verified).toBe(true);
+        expect(()=>verifyArtifactSignature(result.manifest,{[result.keyId]:result.publicKeyPem})).not.toThrow();
+        const entries=await readArchive(result.artifactPath);
+        expect([...entries.keys()].some(name=>name.endsWith('skills/review/SKILL.md'))).toBe(true);
+        expect([...entries.keys()].some(name=>name.endsWith('commands/check.md'))).toBe(true);
+        expect([...entries.keys()].some(name=>name.endsWith('agents/reviewer.md'))).toBe(true);
+      });
+    } finally {await draft.dispose();}
+  });
+});
+
+describe('built Chrome distribution',()=>{
+    it('refuses to sign an imported Chrome distribution whose required asset was screened out',async()=>{
+    await withTemp(async parent=>{
+      const dir=path.join(parent,'missing');
+      await writeTree(dir,{'manifest.json':JSON.stringify({manifest_version:3,name:'Missing runtime',version:'1.0.0',background:{service_worker:'./build/missing.js'}}),'README.md':'fixture'});
+      await expect(build(dir,{packageId:'com.community.chrome.'+'a'.repeat(32),out:path.join(parent,'out')})).rejects.toMatchObject({code:'NOT_RUNNABLE'});
+    });
+  });
+  it('preserves nested built runtime assets but never credential files',async()=>{
+    await withTemp(async parent=>{
+      const dir=path.join(parent,'chrome');
+      await writeTree(dir,{
+        'manifest.json':JSON.stringify({manifest_version:3,name:'Built Chrome',version:'1.0.0',background:{service_worker:'build/worker.js'},content_scripts:[{matches:['https://example.com/*'],js:['build/content.js']}]}),
+        'build/worker.js':'self.ready=true;',
+        'build/content.js':'document.title="extension";',
+        'build/.env':'TEST=secret',
+      });
+      const result=await build(dir,{out:path.join(parent,'out')});
+      const entries=await readArchive(result.artifactPath);
+      expect(entries.has('source/build/worker.js')).toBe(true);
+      expect(entries.has('source/build/content.js')).toBe(true);
+      expect(entries.has('source/build/.env')).toBe(false);
+      expect(result.verified).toBe(true);
+    });
+  });
+});
 describe('a static web app', () => {
+  it('normalizes manifest metadata before signing so the installed signature remains valid',async()=>{
+    await withTemp(async parent=>{
+      const site=path.join(parent,'normalization');
+      await writeTree(site,{'index.html':PAGE,'app.js':'document.title="x";'});
+      const result=await build(site,{name:'  Extension name  ',out:path.join(parent,'out')});
+      expect(result.manifest.name).toBe('Extension name');
+      expect(result.verified).toBe(true);
+      expect(()=>verifyArtifactSignature(result.manifest,{[result.keyId]:result.publicKeyPem})).not.toThrow();
+    });
+  });
   it('produces a package the installer’s own integrity check accepts, even with mixed-case file names', async () => {
     await withTemp(async (parent) => {
       const site = path.join(parent, 'site');
@@ -90,7 +150,7 @@ describe('a static web app', () => {
       const result = await build(site, { out: path.join(parent, 'out') });
 
       expect(result.classification.archetype).toBe('web-surface-app');
-      expect(result.manifest).toMatchObject({ id: 'com.community.color-tool', version: '0.3.0', type: 'app' });
+      expect(result.manifest).toMatchObject({ id: expect.stringMatching(/^com\.community\.color-tool-[a-f0-9]{16}$/u), version: '0.3.0', type: 'app' });
       expect(result.manifest.modules[0]).toMatchObject({ runtime: 'sandboxed-web', entrypoint: 'index.html' });
       expect(result.manifest.permissions).toEqual([]);
       expect(result.verified).toBe(true);
@@ -100,6 +160,18 @@ describe('a static web app', () => {
       expect('privateKeyPem' in result).toBe(false);
       expect(path.dirname(result.artifactPath)).toBe(path.join(parent, 'out'));
       await expect(stat(result.artifactPath)).resolves.toBeTruthy();
+    });
+  });
+
+    it('isolates unrelated repositories with the same package name and preserves explicit ids', async () => {
+    await withTemp(async parent => {
+      const a=path.join(parent,'a'), b=path.join(parent,'b');
+      const files={'index.html':PAGE,'app.js':'1','package.json':JSON.stringify({name:'same-name',version:'1.0.0'})};
+      await writeTree(a, files); await writeTree(b, files);
+      const first=await build(a); const second=await build(b);
+      expect(first.manifest.id).not.toBe(second.manifest.id);
+      expect((await build(a)).manifest.id).toBe(first.manifest.id);
+      expect((await build(a,{packageId:'com.community.explicit'})).manifest.id).toBe('com.community.explicit');
     });
   });
 
@@ -502,7 +574,7 @@ describe('a remote repository', () => {
 
       expect(path.dirname(result.artifactPath)).toBe(out);
       await expect(stat(result.artifactPath)).resolves.toBeTruthy();
-      expect(result.manifest.id).toBe('com.community.site');
+      expect(result.manifest.id).toMatch(/^com\.community\.site-[a-f0-9]{16}$/u);
       expect(result.source.kind).toBe('git');
       expect(result.source.commit).toBe(runGit(bare, 'rev-parse', 'main'));
       expect([...(await readArchive(result.artifactPath)).keys()]).not.toContain('.env');

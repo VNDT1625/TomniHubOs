@@ -8,6 +8,8 @@ Reuse the shared sidecar client and existing early bootstrap. Do not create a se
 
 State machine: stopped -> starting -> loading -> warming -> ready. Initialization or warm-up failure -> failed; limited exponential retry -> starting. Backend fallback is visible as degraded and must successfully warm before serving. Shutdown -> stopping -> stopped rejects outstanding requests and prevents restart. Process generations prevent late exit/ready events from mutating a replacement process.
 
+Laya is an optional local model. If the verified packaged installation is missing, the shared client reports unavailable immediately without spawning Python, retrying, downloading assets or consuming the readiness budget. Existing deterministic security checks and rule-based routing remain available; unresolved security-sensitive operations fail closed and workflow decisions abstain or request an agent rather than fabricating scores. Installing the verified model requires a restart under the current packaging contract. This fallback is not equivalent to full semantic-model coverage.
+
 The ready handshake carries protocol version, backend, model/tokenizer identity and successful warm-up status. A bare process spawn is not readiness. Offline startup must not contact a model registry; provisioning is a separate explicit action.
 
 ## Request contract

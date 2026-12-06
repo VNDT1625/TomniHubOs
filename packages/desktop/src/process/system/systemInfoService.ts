@@ -34,7 +34,7 @@ import {
 } from './processPriorityManager';
 import { createSnapshotStore, defaultSnapshotStoreDeps, type SnapshotStore } from './systemSnapshotStore';
 import { probeStaticSystemInfo } from './staticInfoProbe';
-import { probeWindowsTelemetry } from './windowsTelemetryProbe';
+import { getSharedWindowsTelemetry } from './windowsTelemetryProbe';
 import type {
   LiveSystemMetrics,
   HostTelemetry,
@@ -89,7 +89,7 @@ export const buildDefaultDeps = (dataDir: string): SystemInfoServiceDeps => ({
   sampler: createLiveSampler(),
   snapshotStore: createSnapshotStore(defaultSnapshotStoreDeps(dataDir)),
   priorityManager: createPriorityManager(defaultPriorityManagerDeps(dataDir)),
-  probeHostTelemetry: process.platform === 'win32' ? probeWindowsTelemetry : undefined,
+  probeHostTelemetry: process.platform === 'win32' ? getSharedWindowsTelemetry : undefined,
   setInterval: (handler, ms) => setInterval(handler, ms),
   clearInterval: (handle) => clearInterval(handle),
 });
@@ -108,7 +108,9 @@ export type SystemInfoService = {
   /** Apply a priority level to a live pid and remember the choice by identity. */
   setProcessPriority: (pid: number, level: ProcessPriorityLevel) => SetPriorityResult;
   /** Subscribe to live samples; the returned function unsubscribes. */
-  onMetrics: (listener: MetricsListener) => () => void;
+    onMetrics: (listener: MetricsListener) => () => void;
+  /** Passive listeners reuse existing sample cadence and receive only pressure aggregates. */
+  onPressureSample: (listener: (sample: { sampledAt: number; cpu: number; memory: number }) => void) => () => void;
   /** Ref-counted: start fast streaming (Quan sát page mounted). */
   startStream: () => void;
   /** Ref-counted: stop fast streaming (Quan sát page unmounted). */
@@ -120,7 +122,8 @@ export const createSystemInfoService = (deps: SystemInfoServiceDeps): SystemInfo
   let staticInfo: StaticSystemInfo | null = null;
   let latestLive: LiveSystemMetrics | null = null;
   const history: MetricSample[] = [];
-  const listeners = new Set<MetricsListener>();
+    const listeners = new Set<MetricsListener>();
+  const pressureListeners = new Set<(sample: { sampledAt: number; cpu: number; memory: number }) => void>();
 
   let timer: NodeJS.Timeout | null = null;
   let currentInterval = 0;
@@ -197,7 +200,11 @@ export const createSystemInfoService = (deps: SystemInfoServiceDeps): SystemInfo
     latestLive = streamRefCount > 0 ? { ...live, hostTelemetry: fresh } : live;
     maybeProbeHostTelemetry(live.sampledAt);
 
-    history.push({ t: live.sampledAt, cpu: live.cpu.overallPercent, mem: live.memory.usedPercent });
+        history.push({ t: live.sampledAt, cpu: live.cpu.overallPercent, mem: live.memory.usedPercent });
+    for (const listener of pressureListeners) {
+      try { listener({ sampledAt: live.sampledAt, cpu: live.cpu.overallPercent, memory: live.memory.usedPercent }); }
+      catch (error) { console.warn('[SystemInfo] Passive pressure listener failed:', error); }
+    }
     if (history.length > HISTORY_MAX) history.splice(0, history.length - HISTORY_MAX);
 
     identityByPid = new Map(live.processes.map((process) => [process.pid, processIdentity(process)]));
@@ -210,8 +217,9 @@ export const createSystemInfoService = (deps: SystemInfoServiceDeps): SystemInfo
       persistSnapshot(live.sampledAt);
     }
 
-    if (streamRefCount > 0) {
-      for (const listener of listeners) listener(live);
+        if (streamRefCount > 0) {
+      // Keep the latest OS telemetry attached between slower host probes.
+      for (const listener of listeners) listener(latestLive);
     }
   };
 
@@ -239,7 +247,8 @@ export const createSystemInfoService = (deps: SystemInfoServiceDeps): SystemInfo
     if (timer) deps.clearInterval(timer);
     timer = null;
     currentInterval = 0;
-    listeners.clear();
+        listeners.clear();
+    pressureListeners.clear();
     streamRefCount = 0;
   };
 
@@ -278,7 +287,15 @@ export const createSystemInfoService = (deps: SystemInfoServiceDeps): SystemInfo
     refreshStatic,
     getSnapshot: buildSnapshot,
     setProcessPriority,
-    onMetrics,
+        onMetrics,
+    onPressureSample: (listener) => {
+      pressureListeners.add(listener);
+      if (latestLive) {
+        try { listener({ sampledAt: latestLive.sampledAt, cpu: latestLive.cpu.overallPercent, memory: latestLive.memory.usedPercent }); }
+        catch (error) { console.warn('[SystemInfo] Passive pressure listener failed:', error); }
+      }
+      return () => { pressureListeners.delete(listener); };
+    },
     startStream,
     stopStream,
   };

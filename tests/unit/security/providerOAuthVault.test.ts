@@ -47,6 +47,41 @@ describe('provider OAuth vault', () => {
     }
   });
 
+  it('does not bind queued credentials to an account that signs in later', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tomni-provider-oauth-'));
+    try {
+      let actorId = 'account-a';
+      const vault = createProviderOAuthVault({
+        filePath: path.join(root, 'oauth.json'),
+        actorId: () => actorId,
+        codec,
+      });
+      const pending = vault.save(tokenSet('provider-a'));
+      actorId = 'account-b';
+      await expect(pending).rejects.toThrow('PROVIDER_OAUTH_ACCOUNT_CHANGED');
+      await expect(vault.load('provider-a')).resolves.toBeUndefined();
+      actorId = 'account-a';
+      await expect(vault.load('provider-a')).resolves.toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  it('stores more than 64 independent provider accounts without changing the v1 file format', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tomni-provider-oauth-'));
+    try {
+      const filePath = path.join(root, 'oauth.json');
+      const vault = createProviderOAuthVault({ filePath, actorId: () => 'actor', codec });
+      await Promise.all(Array.from({ length: 100 }, (_, i) => vault.save(tokenSet('provider-' + i))));
+      const reopened = createProviderOAuthVault({ filePath, actorId: () => 'actor', codec });
+      await expect(reopened.load('provider-0')).resolves.toMatchObject({ providerId: 'provider-0' });
+      await expect(reopened.load('provider-99')).resolves.toMatchObject({ providerId: 'provider-99' });
+      await reopened.remove('provider-99');
+      await expect(reopened.load('provider-99')).resolves.toBeUndefined();
+      await expect(reopened.load('provider-0')).resolves.toBeDefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it('serializes concurrent saves and removes only the active account record', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'tomni-provider-oauth-'));
     try {

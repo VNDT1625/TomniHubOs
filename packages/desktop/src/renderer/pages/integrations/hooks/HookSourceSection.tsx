@@ -110,7 +110,14 @@ const HookSourceSection: React.FC<HookSourceSectionProps> = ({
         )}
       </header>
       <p className='hooks-hint'>{t(`settings.hooks.sourceHint.${source}`)}</p>
-      {renderBody()}
+      <div
+        className='settings-list-scroll'
+        role='region'
+        aria-labelledby={headingId}
+        tabIndex={hooks.length ? 0 : undefined}
+      >
+        {renderBody()}
+      </div>
     </section>
   );
 };

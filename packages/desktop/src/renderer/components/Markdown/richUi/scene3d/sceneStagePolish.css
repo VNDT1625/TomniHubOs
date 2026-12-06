@@ -1,0 +1,69 @@
+/* Native scene surface; no document-global control overrides. */
+.tomni-scene3d {
+  font-family: system-ui, "Segoe UI", sans-serif;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  border-radius: 14px;
+  box-sizing: border-box;
+}
+.tomni-scene3d-heading strong { font-size: 16px; line-height: 1.4; }
+.tomni-scene3d-stage > .tomni-scene3d-guide-card {
+  box-sizing: border-box;
+  width: min(42%, 280px);
+  max-width: calc(100% - 24px);
+  min-width: 0;
+  padding: 10px;
+  overflow: hidden;
+}
+.tomni-scene3d-guide-card :is(strong,span) {
+  min-width: 0; max-width: 100%;
+  white-space: normal; overflow-wrap: anywhere; word-break: normal;
+  font-family: inherit; font-size: 12px; line-height: 1.45;
+}
+.tomni-scene3d-guide-card span {
+  display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; overflow: hidden;
+}
+.tomni-scene3d-toolbar {
+  display: grid; gap: 8px; padding: 10px;
+  min-width: 0; grid-template-columns: minmax(0,1fr);
+  background: var(--md-surface); border: 1px solid var(--md-border);
+  border-radius: 10px;
+}
+.tomni-scene3d-control-row { min-width: 0; align-items: center; gap: 8px; }
+.tomni-scene3d-control-label {
+  flex: 0 0 100%; font-size: 11px; font-weight: 650; color: var(--md-muted);
+}
+.tomni-scene3d-playback {
+  display: flex; align-items: center; flex-wrap: wrap;
+  border-block: 1px solid var(--md-border); padding-block: 8px; min-width: 0;
+}
+.tomni-scene3d :is(button,select) {
+  box-sizing: border-box; font-family: inherit;
+  color: var(--md-text); background: var(--md-card);
+  border: 1px solid var(--md-border); border-radius: 7px;
+  font-size: 12px; line-height: 1.4; min-height: 32px;
+  max-width: 100%; padding: 5px 9px;
+}
+.tomni-scene3d select { color-scheme: light dark; min-width: 0; cursor: pointer; }
+.tomni-scene3d button:not(:disabled):hover { border-color: var(--md-link); cursor: pointer; }
+.tomni-scene3d button[aria-pressed='true'] { border-color: var(--md-link); color: var(--md-link); }
+.tomni-scene3d :is(button,select):disabled { opacity: .5; cursor: not-allowed; }
+.tomni-scene3d button.tomni-scene3d-export-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+.tomni-scene3d-toolbar label {
+  display: inline-flex; align-items: center; flex-wrap: wrap;
+  gap: 6px; font-size: 12px; min-width: 0; max-width: 100%; color: var(--md-muted);
+}
+.tomni-scene3d-mark-select { flex: 1 1 150px; min-width: 0; }
+.tomni-scene3d-playback input[type='range'] { min-width: 80px; flex: 1 1 120px; }
+.tomni-scene3d-guide-list button { flex: 1 1 140px; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.tomni-scene3d-guide-description {
+  font-size: 13px; line-height: 1.6; color: var(--md-text);
+  white-space: normal; overflow-wrap: anywhere; padding: 8px 10px; border-left: 2px solid var(--md-link);
+}
+.tomni-scene3d-export-error { color: #ef6b6b; font-size: 13px; overflow-wrap: anywhere; }
+@container tomni-chat (max-width: 420px) {
+  .tomni-scene3d-toolbar { padding: 8px; }
+  .tomni-scene3d-guide-card span { display: none; }
+  .tomni-scene3d-stage > .tomni-scene3d-guide-card { width: min(46%, 200px); }
+}

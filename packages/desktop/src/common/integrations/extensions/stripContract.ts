@@ -16,7 +16,8 @@ export const EXTENSION_STRIP_CHANNELS = {
   list: 'core.extension-strip.list',
   setPinned: 'core.extension-strip.set-pinned',
   setSiteAccess: 'core.extension-strip.set-site-access',
-  allowSite: 'core.extension-strip.allow-site',
+    allowSite: 'core.extension-strip.allow-site',
+  invokeAction: 'core.extension-strip.invoke-action',
   uninstall: 'core.extension-strip.uninstall',
 } as const;
 
@@ -62,7 +63,8 @@ export type ExtensionStripNativeAPI = {
   setPinned: (payload: { id: string; pinned: boolean }) => Promise<ExtensionStripActionResult>;
   setSiteAccess: (payload: { id: string; mode: SiteAccessMode }) => Promise<ExtensionStripActionResult>;
   /** Allows the active tab's site for one extension (saved for "on specific sites", this run only for "on click"). */
-  allowSite: (payload: { id: string }) => Promise<ExtensionStripActionResult>;
+    allowSite: (payload: { id: string }) => Promise<ExtensionStripActionResult>;
+  invokeAction?: (payload:{id:string})=>Promise<ExtensionStripActionResult>;
   /** Removes the package that holds the extension, after a native confirmation. */
   uninstall: (payload: { packageId: string }) => Promise<ExtensionStripActionResult>;
 };

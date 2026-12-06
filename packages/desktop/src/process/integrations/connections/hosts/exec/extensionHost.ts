@@ -22,6 +22,7 @@
  */
 
 import { realpath } from 'node:fs/promises';
+import { browserExtensionRoute, extensionTarget, surfaceSupports, EXTENSION_FORMATS, type ExtensionFormat } from '@/common/integrations/extensions/compatibility';
 import path from 'node:path';
 import { inspectManifest, type ManifestSummary } from '@process/integrations/browserExtensions/manifest';
 import type { ExtensionHostManager } from '@process/integrations/browserExtensions/host';
@@ -39,12 +40,14 @@ import {
   defineConnectionHost,
   type AnyConnectionHost,
   type ApprovalSubject,
-  type ConnectionOf,
+    type ConnectionOf,
+  type ConnectionHost,
   type HostCheck,
   type HostContext,
 } from '../../core/types';
 
 type ExtensionConnection = ConnectionOf<'extension'>;
+type RegisteredSurfaceHost = Readonly<{apiVersion:1; formats?: readonly ExtensionFormat[]; host:ConnectionHost<'extension'>}>;
 
 const SOURCE_PREFIX = 'source/';
 
@@ -53,7 +56,9 @@ export type ExtensionHostDeps = Readonly<{
    * The manager that loads extensions. Defaults to the real one (Electron, `userData`), created on first use so
    * building the registry never needs Electron. `onLoadError` is given to it for startup failures.
    */
-  manager?: () => Promise<ExtensionHostManager>;
+    manager?: () => Promise<ExtensionHostManager>;
+  /** Trusted Main adapters only. */
+  surfaceHosts?: ReadonlyMap<string, RegisteredSurfaceHost>;
   /** Reports an extension that should be on but could not be loaded at startup (shown as the connection status). */
   onLoadError?: (packageId: string, connectionId: string, reason: string) => void | Promise<void>;
 }>;
@@ -69,12 +74,13 @@ const isInside = (root: string, candidate: string): boolean => {
 /** Resolves the extension folder of a connection, below the package's `source/` folder. */
 const resolveSourceRoot = async (context: HostContext, connection: ExtensionConnection): Promise<string | Problem> => {
   const root = connection.root.replace(/\/+$/, '');
-  if (!root.startsWith(SOURCE_PREFIX)) {
+  if (root !== 'source' && !root.startsWith(SOURCE_PREFIX)) {
     return { ok: false, reason: 'Thư mục tiện ích phải nằm trong thư mục source của gói.' };
   }
   try {
     const packageReal = await realpath(context.packageDirectory);
     const sourceReal = await realpath(path.join(packageReal, 'source'));
+        if (!isInside(packageReal, sourceReal)) return { ok:false,reason:'Thư mục tiện ích nằm ngoài gói.' };
     const target = await realpath(path.join(packageReal, ...root.split('/')));
     return isInside(sourceReal, target) || target === sourceReal
       ? target
@@ -96,7 +102,8 @@ const inspectSource = async (context: HostContext, connection: ExtensionConnecti
   try {
     const scan = await scanExtensionSource(sourceRoot);
     const verdict = inspectManifest(await readManifestFile(sourceRoot));
-    if (verdict.ok === false) return { ok: false, reason: verdict.reason };
+        if (verdict.ok === false) return { ok: false, reason: verdict.reason };
+    if (connection.format !== `chrome-mv${verdict.summary.manifestVersion}`) return {ok:false,reason:'Định dạng Chrome Extension không khớp manifest.json.'};
     return { ok: true, sourceRoot, summary: verdict.summary, codeFiles: scan.codeFiles };
   } catch (error) {
     if (error instanceof WorkingCopyError) return { ok: false, reason: error.message };
@@ -201,10 +208,30 @@ export const loadedStripRecords = async (): Promise<readonly StripRecord[]> =>
       : []
   );
 
+/** Host registration is owned by the reviewed Main integration, never by installed extension code. */
+const surfaceExtensionHosts = new Map<string, RegisteredSurfaceHost>();
+export function registerSurfaceExtensionHost(id:string, adapter:RegisteredSurfaceHost): () => void {
+  if (!/^[a-z0-9][a-z0-9._-]{0,127}$/u.test(id) || adapter.apiVersion !== 1 || (adapter.formats !== undefined && (!adapter.formats.length || adapter.formats.some(format => !EXTENSION_FORMATS.includes(format)))) || adapter.host.kind !== 'extension' || surfaceExtensionHosts.has(id)) throw new Error('EXTENSION_HOST_REGISTRATION_INVALID');
+  surfaceExtensionHosts.set(id,adapter);
+  return () => { if (surfaceExtensionHosts.get(id) === adapter) surfaceExtensionHosts.delete(id); };
+}
+
 export const createExtensionHost = (deps: ExtensionHostDeps = {}): AnyConnectionHost => {
+  const registered = deps.surfaceHosts ?? surfaceExtensionHosts;
   const managerOf = deps.manager ?? (() => defaultExtensionHostManager(deps.onLoadError));
 
+    const target = extensionTarget;
+  const surfaceHost = (connection: ExtensionConnection): ConnectionHost<'extension'> | undefined => {
+    const id = target(connection);
+    const adapter = id ? registered.get(id) : undefined;
+    return id && adapter && surfaceSupports({surface:id,apiVersion:adapter.apiVersion,formats:adapter.formats ?? ['surface-extension-v1']}, connection) ? adapter.host : undefined;
+  };
+  const browserCompatible = browserExtensionRoute;
   const check = async (context: HostContext, connection: ExtensionConnection): Promise<HostCheck> => {
+    if (!browserCompatible(connection)) {
+      const host = surfaceHost(connection);
+      return host ? host.check(context,connection) : {ok:false,reason:'No compatible extension host is registered for this target.'};
+    }
     const inspected = await inspectSource(context, connection);
     return inspected.ok === false ? { ok: false, reason: inspected.reason } : { ok: true };
   };
@@ -212,12 +239,25 @@ export const createExtensionHost = (deps: ExtensionHostDeps = {}): AnyConnection
   return defineConnectionHost({
     kind: 'extension',
     check,
-    describe: async (context, connection: ExtensionConnection) => {
+        describe: async (context, connection: ExtensionConnection) => {
+      if (!browserCompatible(connection)) {
+        const host = surfaceHost(connection);
+        if (!host) throw new Error('EXTENSION_HOST_UNAVAILABLE');
+        const subject = await host.describe(context,connection);
+        return {...subject,lines:[{label:'Target host',value:target(connection)!},{label:'Extension format',value:connection.format},{label:'Host API version',value:'1'},...subject.lines]};
+      }
       const inspected = await inspectSource(context, connection);
       if (inspected.ok === false) throw new Error(inspected.reason);
       return subjectOf(connection, inspected);
     },
-    enable: async (context, connection: ExtensionConnection) => {
+        enable: async (context, connection: ExtensionConnection) => {
+      if (!browserCompatible(connection)) {
+        const host = surfaceHost(connection);
+        if (!host) throw new Error('EXTENSION_HOST_UNAVAILABLE');
+        const checked = await host.check(context,connection);
+        if (checked.ok === false) throw new Error(checked.reason);
+        return host.enable(context,connection);
+      }
       const inspected = await inspectSource(context, connection);
       if (inspected.ok === false) throw new Error(inspected.reason);
       const { extensionId } = await (
@@ -227,17 +267,23 @@ export const createExtensionHost = (deps: ExtensionHostDeps = {}): AnyConnection
         connectionId: connection.id,
         sourceRoot: inspected.sourceRoot,
         ...(connection.publicKey === undefined ? {} : { publicKey: connection.publicKey }),
-        surfaces: connection.surfaces ?? [],
+        surfaces: ['browser'],
         siteAccess: declaredSiteAccessOf(inspected.summary),
         optionalSiteAccess: inspected.summary.optionalHostPermissions,
       });
       return { installed: [extensionId] };
     },
     disable: async (context, connection: ExtensionConnection, _installed) => {
+            if (!browserCompatible(connection)) {
+        const host = surfaceHost(connection);
+        if (!host) throw new Error('EXTENSION_HOST_UNAVAILABLE');
+        return host.disable(context,connection,_installed);
+      }
       await (await managerOf()).disable(context.packageId, connection.id);
     },
     reconcile: async ({ keep }) => {
-      await (await managerOf()).reconcile(keep);
+            await (await managerOf()).reconcile(keep);
+      for (const adapter of registered.values()) await adapter.host.reconcile?.({keep});
     },
   });
 };

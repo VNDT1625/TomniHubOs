@@ -60,7 +60,8 @@ export const PluginsMenuPanel: React.FC<PluginsMenuPanelProps> = ({
   const loadedServerIds = new Set(statuses.filter((item) => item.status === 'loaded').map((item) => item.id));
 
   const renderPlugin = (pkg: InstalledPackageView) => {
-    const pluginSkills = skills.filter((skill) => skill.packageId === pkg.packageId);
+    const pluginSkills = skills.filter((skill) => skill.packageId === pkg.packageId && (pkg.pluginPath ? skill.pluginPath === pkg.pluginPath : !skill.pluginPath));
+    const scopeId = pkg.scopeId ?? pkg.packageId;
     const hooks = pkg.connections.filter((connection) => connection.kind === 'hook');
     const connectors = pkg.connections.filter(
       (connection) => connection.kind === 'mcp' && connection.key.startsWith(MCP_KEY_PREFIX)
@@ -68,17 +69,17 @@ export const PluginsMenuPanel: React.FC<PluginsMenuPanelProps> = ({
     const itemCount = pluginSkills.length + hooks.length + connectors.length;
     return (
       <PluginGroup
-        key={pkg.packageId}
-        groupKey={`plugins:${pkg.packageId}`}
-        testId={`attach-plugin-${pkg.packageId}`}
+        key={scopeId}
+        groupKey={`plugins:${scopeId}`}
+        testId={`attach-plugin-${scopeId}`}
         name={pkg.name}
         countLabel={String(itemCount)}
         check={{
           state: pkg.enabled ? 'checked' : 'unchecked',
           label: t('conversation.attachMenu.pluginSwitch', { defaultValue: 'Turn plugin on or off' }),
-          testId: `attach-plugin-switch-${pkg.packageId}`,
+          testId: `attach-plugin-switch-${scopeId}`,
           onToggle: () => {
-            if (pendingPackageId !== pkg.packageId) onToggle(pkg.packageId, !pkg.enabled);
+            if (pendingPackageId !== pkg.packageId) onToggle(scopeId, !pkg.enabled);
           },
         }}
       >
@@ -96,10 +97,10 @@ export const PluginsMenuPanel: React.FC<PluginsMenuPanelProps> = ({
           <div key={`skill-${pkg.packageId}-${skill.name}`} className='attach-menu__skill-row' data-testid={`attach-plugin-skill-${skill.name}`}>
             <MenuItem
               icon={<Lightning theme='outline' size={15} strokeWidth={2.5} />}
-              label={skill.name}
+              label={skill.displayName ?? skill.name}
               description={skill.description}
-              onClick={() => onPickSkill(skill.name)}
-              title={skill.name}
+                            onClick={skill.pluginPath ? undefined : () => onPickSkill(skill.name)}
+              title={skill.pluginPath ? `${skill.pluginPath} / ${skill.displayName ?? skill.name}` : skill.displayName ?? skill.name}
               className='attach-menu__skill-main'
             />
             <Button

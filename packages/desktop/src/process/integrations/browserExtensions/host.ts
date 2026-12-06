@@ -108,7 +108,9 @@ export type ExtensionHostManager = Readonly<{
    */
   reconcile: (keep: ReadonlySet<string>) => Promise<void>;
   /** Extension ids loaded by this process, for the Browser UI and tests. */
-  loadedIds: () => readonly string[];
+    loadedIds: () => readonly string[];
+  /** Main-only activation of the actual extension action from the trusted header. */
+  invokeAction?: (extensionId:string,parent:import('electron').BrowserWindow)=>Promise<boolean>;
   /** Records of the extensions loaded by this process, for the header strip. Read-only copies. */
   loadedRecords: () => readonly LoadedExtensionRecord[];
   /**

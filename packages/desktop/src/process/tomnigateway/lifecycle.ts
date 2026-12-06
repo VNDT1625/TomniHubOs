@@ -5,7 +5,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { readdir } from 'node:fs/promises';
+import { readdir, readFile, writeFile, rename, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { CoreScheduledTaskService } from '@process/cron/scheduledTasks';
 import type { NativeConversationService } from '@process/services/database/nativeConversation';
@@ -143,10 +143,12 @@ export const startProductionTomniGateway = (deps: ProductionTomniGatewayDeps): P
   if (endpointPromise) return endpointPromise;
   const sessionToken =
     deps.sessionToken ?? process.env.TOMNI_GATEWAY_SESSION_TOKEN ?? randomBytes(32).toString('base64url');
-  const port = deps.port ?? Number(process.env.TOMNI_GATEWAY_PORT || 0);
-  serverPromise = startTomniGateway({
+    const explicitPort = deps.port ?? (process.env.TOMNI_GATEWAY_PORT ? Number(process.env.TOMNI_GATEWAY_PORT) : undefined);
+  const portPath = path.join(deps.dataDir, 'tomny-core', 'gateway-port');
+  const validPort = (port: number): boolean => Number.isSafeInteger(port) && port >= 0 && port <= 65535;
+  const start = (port: number) => startTomniGateway({
     host: '127.0.0.1',
-    port: Number.isSafeInteger(port) && port >= 0 ? port : 0,
+        port: validPort(port) ? port : 0,
     auth: {
       sessionTokens: [sessionToken],
       allowedOrigins: [],
@@ -158,6 +160,28 @@ export const startProductionTomniGateway = (deps: ProductionTomniGatewayDeps): P
 
     webAuth: new TomniWebAuth(deps.dataDir),
   });
+    serverPromise = (async () => {
+    let savedPort = 0;
+    if (explicitPort === undefined) {
+      try { savedPort = Number(await readFile(portPath, 'utf8')); } catch { /* first start */ }
+    }
+    let server: TomniGatewayServer;
+    try {
+      server = await start(explicitPort ?? savedPort);
+    } catch (error) {
+      if (explicitPort !== undefined || !savedPort || (error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
+      server = await start(0);
+    }
+    if (explicitPort === undefined) {
+      try {
+        await mkdir(path.dirname(portPath), { recursive: true });
+        const temp = portPath + '.' + process.pid + '.tmp';
+        await writeFile(temp, String(server.port), { mode: 0o600 });
+        await rename(temp, portPath);
+      } catch { /* endpoint is still usable; persistence is best effort */ }
+    }
+    return server;
+  })();
   endpointPromise = serverPromise.then((server) => {
     activeGatewayPort = server.port;
     (globalThis as typeof globalThis & { __backendPort?: number }).__backendPort = server.port;

@@ -75,6 +75,88 @@ describe('Library store', () => {
     expect((await readdir(path.dirname(stateFile))).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
 
+    it('keeps metadata through restart and repick without copying files or duplicating tags', async () => {
+    const { service, file, stateFile } = await setup();
+    const [entry] = await service.addPicked([await file('report.txt')]);
+    await service.setTags(entry!.id, [' Đồ án ', 'đồ án', 'IT']);
+    await service.repick(entry!.id, await file('new.txt'));
+    const reopened = createJsonLibraryStore(stateFile);
+    await reopened.initialize();
+    expect(reopened.get(entry!.id)?.tags).toEqual(['đồ án', 'IT']);
+    expect((await createLibraryService(reopened).search('do an'))[0]?.id).toBe(entry!.id);
+    await reopened.setTags(entry!.id, []);
+    expect(reopened.get(entry!.id)?.tags).toEqual([]);
+  });
+
+    it('renames, merges and removes a tag across documents atomically without removing files', async () => {
+    const { service, file, stateFile } = await setup();
+    const [a, b] = await service.addPicked([await file('a.txt'), await file('b.txt')]);
+    await service.setTags(a!.id, ['Work', 'School']);
+    await service.setTags(b!.id, ['work']);
+    expect(await service.replaceTag('WORK', 'School')).toBe(2);
+    const reopened = createJsonLibraryStore(stateFile);
+    await reopened.initialize();
+    expect(reopened.list().map((entry) => entry.tags)).toEqual([['School'], ['School']]);
+    expect(await reopened.replaceTag('School', null)).toBe(2);
+    expect(reopened.list()).toHaveLength(2);
+    expect(await readFile(a!.path, 'utf8')).toBe('a.txt');
+    expect(await readFile(b!.path, 'utf8')).toBe('b.txt');
+  });
+
+    it('persists an opt-in word index, verifies read permissions and rejects stale files', async () => {
+    const { store, file, stateFile, service } = await setup();
+    const target = await file('report.txt', 'Đồ án tốt nghiệp');
+    const [entry] = await service.addPicked([target]);
+    await expect(service.buildContentIndex(entry!.id, target)).rejects.toMatchObject({ code: 'DENIED' });
+    let allowed = true;
+    const access = async (): Promise<void> => { if (!allowed) throw new Error('denied'); };
+    const indexed = createLibraryService(store, Promise.resolve(), access);
+    expect(await indexed.buildContentIndex(entry!.id, target)).toEqual({ truncated: false });
+    expect(await readFile(stateFile, 'utf8')).not.toContain('tốt nghiệp');
+    const reopened = createJsonLibraryStore(stateFile);
+    await reopened.initialize();
+    const restored = createLibraryService(reopened, Promise.resolve(), access);
+    expect((await restored.searchContentIndex('do an tot nghiep')).ids).toEqual([entry!.id]);
+    allowed = false;
+    expect(await restored.searchContentIndex('do an')).toEqual({ ids: [], stale: 1, truncated: 0 });
+    allowed = true;
+    await writeFile(target, 'Different content and size');
+    expect(await restored.searchContentIndex('do an')).toEqual({ ids: [], stale: 1, truncated: 0 });
+        expect((await restored.searchContentIndex('different', true)).ids).toEqual([entry!.id]);
+    expect((await restored.searchContentIndex('different')).ids).toEqual([entry!.id]);
+    await restored.clearContentIndex();
+    expect((await restored.get(entry!.id))?.indexed).toBe(false);
+    expect(await readFile(target, 'utf8')).toBe('Different content and size');
+  });
+
+  it('invalidates the index when an entry moves or is removed', async () => {
+    const { store, file, service } = await setup();
+    const target = await file('a.txt', 'hello');
+    const [entry] = await service.addPicked([target]);
+    const indexed = createLibraryService(store, Promise.resolve(), async (): Promise<void> => {});
+    await indexed.buildContentIndex(entry!.id, target);
+    const moved = await file('b.txt', 'other');
+    await indexed.repick(entry!.id, moved);
+    expect((await indexed.get(entry!.id))?.indexed).toBe(false);
+    await expect(indexed.buildContentIndex(entry!.id, target)).rejects.toMatchObject({ code: 'CONFLICT' });
+    await indexed.buildContentIndex(entry!.id, moved);
+    await indexed.remove(entry!.id);
+    expect((await indexed.searchContentIndex('other')).ids).toEqual([]);
+  });
+
+  it('serializes duplicate adds and keeps failed concurrent transactions out of memory', async () => {
+    const { store, docs, dir } = await setup();
+    const target = path.join(docs, 'same.txt');
+    const results = await Promise.all([store.add(target), store.add(target)]);
+    expect(results[0].id).toBe(results[1].id);
+    const blocker = path.join(dir, 'blocked');
+    await writeFile(blocker, 'not a directory');
+    const broken = createJsonLibraryStore(path.join(blocker, 'library.json'));
+    const failures = await Promise.allSettled([broken.add('a.txt'), broken.add('b.txt')]);
+    expect(failures.every((item) => item.status === 'rejected')).toBe(true);
+    expect(broken.list()).toEqual([]);
+  });
+
   it('treats a corrupt or foreign file as an empty Library and drops invalid records', async () => {
     const { stateFile, store } = await setup();
     await store.add('C:\\keep\\a.txt');
@@ -258,6 +340,20 @@ describe('Library IPC', () => {
     });
     expect(await first.call(LIBRARY_CHANNELS.remove, { entryId })).toEqual({ ok: true, data: null });
     expect(await first.call(LIBRARY_CHANNELS.list)).toEqual({ ok: true, data: [] });
+  });
+
+    it('validates tag edits and refuses untrusted senders or renderer supplied paths', async () => {
+    const ctx = await bridge(null);
+    const [entry] = await ctx.service.addPicked([await ctx.file('report.txt')]);
+    const request = { entryId: entry!.id, tags: ['Study'] };
+    expect(await ctx.call(LIBRARY_CHANNELS.setTags, request, false)).toEqual({ ok: false, code: 'DENIED' });
+    expect(await ctx.call(LIBRARY_CHANNELS.setTags, { ...request, path: 'other' })).toEqual({ ok: false, code: 'INVALID_REQUEST' });
+    expect(await ctx.call(LIBRARY_CHANNELS.setTags, { ...request, tags: ['x'.repeat(49)] })).toEqual({ ok: false, code: 'INVALID_REQUEST' });
+        expect(await ctx.call(LIBRARY_CHANNELS.setTags, request)).toMatchObject({ ok: true, data: { tags: ['Study'] } });
+    expect(await ctx.call(LIBRARY_CHANNELS.replaceTag, { from: 'Study', to: 'Class' }, false)).toEqual({ ok: false, code: 'DENIED' });
+    expect(await ctx.call(LIBRARY_CHANNELS.replaceTag, { from: 'Study', to: '', path: 'other' })).toEqual({ ok: false, code: 'INVALID_REQUEST' });
+    expect(await ctx.call(LIBRARY_CHANNELS.replaceTag, { from: 'Study', to: 'Class' })).toEqual({ ok: true, data: 1 });
+    expect((await ctx.service.get(entry!.id))?.tags).toEqual(['Class']);
   });
 
   it('adds a file opened from Explorer by its view id only', async () => {

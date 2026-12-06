@@ -15,7 +15,7 @@ type Realm = Record<string | symbol, unknown>;
  * Electron ships `func.toString()` to the page or worker, so each function must work from its source text alone.
  * Rebuilding it inside an empty realm (nothing but the globals a page has) proves it references nothing outside its body.
  */
-const makeRealm = (seed: Realm = {}): Realm => vm.createContext({ console, ...seed }) as Realm;
+const makeRealm = (seed: Realm = {}): Realm => vm.createContext({ console,URL, ...seed }) as Realm;
 const load = <T>(func: unknown, realm: Realm): T => vm.runInContext(`(${String(func)})`, realm) as T;
 
 type Call = (method: string, args: unknown[]) => Promise<{ ok: boolean; value?: unknown; message?: string }>;
@@ -111,6 +111,19 @@ describe('installShimInWorld', () => {
     expect(runtime.lastError).toBeUndefined();
   });
 
+    it('returns context menu IDs synchronously and queues parent then child creation',async()=>{
+    const call=vi.fn<Call>(async()=>({ok:true,value:'stored'}));
+    const {chromeObject}=install(call);
+    const menu=chromeObject.contextMenus as {create:(value:unknown,callback?:()=>void)=>string;update:(...args:unknown[])=>Promise<unknown>};
+    const done=vi.fn();
+    const parent=menu.create({title:'Parent'},done);
+    expect(typeof parent).toBe('string');
+    const child=menu.create({id:'child',parentId:parent,title:'Child'});
+    expect(child).toBe('child');
+    await menu.update('child',{title:'Changed'});
+    expect(call.mock.calls).toEqual([['contextMenus.create',[{id:parent,title:'Parent'}]],['contextMenus.create',[{id:'child',parentId:parent,title:'Child'}]],['contextMenus.update',['child',{title:'Changed'}]]]);
+    expect(done).toHaveBeenCalledWith(undefined);
+  });
   it('does not send the callback to Main', async () => {
     const call = vi.fn<Call>(async () => ({ ok: true, value: true }));
     const { permissions } = install(call);
@@ -163,6 +176,49 @@ describe('installShimInWorld', () => {
     expect(tabs.onCreated).toBe(nativeEvent);
   });
 
+    it('replaces getter-only Chromium event accessors and patches stable native event objects',()=>{
+    for(const configurable of [true,false]){
+      const nativeEvent={addListener:native,removeListener:native,hasListener:native,hasListeners:native};
+      const sync={};
+      Object.defineProperty(sync,'onChanged',{get:()=>nativeEvent,configurable});
+      const global=makeRealm({chrome:{storage:{sync}}});
+      load<(c:Call,n:unknown)=>void>(installShimInWorld,global)(async()=>({ok:true}),SHIM_NAMESPACES);
+      const event=(sync as {onChanged?:Listenable}).onChanged!;
+      const received:unknown[]=[];
+      event.addListener((value:unknown)=>received.push(value));
+      load<(name:string,payload:unknown)=>void>(dispatchEventInWorld,global)('storage.sync.onChanged',{a:{newValue:1}});
+      expect(received).toEqual([{a:{newValue:1}}]);
+    }
+  });
+    it('combines native local and shim session/sync events without forwarding duplicates',()=>{
+    let emitNative:(...args:unknown[])=>void=()=>undefined;
+    const {global,chromeObject}=install(async()=>({ok:true}),{chrome:{storage:{onChanged:{addListener:(fn:typeof emitNative)=>{emitNative=fn;}}}}});
+    const received:unknown[][]=[];
+    (chromeObject.storage as {onChanged:Listenable}).onChanged.addListener((...args:unknown[])=>received.push(args));
+    const dispatch=load<(name:string,payload:unknown)=>void>(dispatchEventInWorld,global);
+    emitNative({a:{newValue:1}},'local');
+    emitNative({b:{newValue:2}},'sync');
+    dispatch('storage.sync.onChanged',{b:{newValue:2}});
+    dispatch('storage.session.onChanged',{c:{newValue:3}});
+    expect(received).toEqual([[{a:{newValue:1}},'local'],[{b:{newValue:2}},'sync'],[{c:{newValue:3}},'session']]);
+  });
+    it('filters read-only webRequest callbacks by URL, type and tab; rejects blocking listeners',()=>{
+    const {global,chromeObject}=install(async()=>({ok:true}));
+    const event=(chromeObject.webRequest as {onCompleted:Listenable&{addListener:(fn:unknown,filter:unknown,extra?:unknown)=>void}}).onCompleted;
+    const listener=vi.fn();
+    expect(()=>event.addListener(listener,{urls:['<all_urls>']},['blocking'])).toThrow();
+    event.addListener(listener,{urls:['https://*.example.com/assets/*'],types:['script'],tabId:1});
+    const dispatch=load<(name:string,payload:unknown)=>void>(dispatchEventInWorld,global);
+    dispatch('webRequest.onCompleted',{url:'https://a.example.com/assets/a.js',type:'image',tabId:1});
+    dispatch('webRequest.onCompleted',{url:'https://private.test/assets/a.js',type:'script',tabId:1});
+    dispatch('webRequest.onCompleted',{url:'https://a.example.com/assets/a.js',type:'script',tabId:2});
+    const ok={url:'https://a.example.com/assets/a.js',type:'script',tabId:1};
+    dispatch('webRequest.onCompleted',ok);
+    expect(listener).toHaveBeenCalledExactlyOnceWith(ok);
+    event.removeListener(listener);
+    dispatch('webRequest.onCompleted',ok);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
   it('calls listeners with every argument of a multi-argument event', () => {
     const world = makeRealm();
     load<(c: Call, n: unknown) => void>(installShimInWorld, world)(
@@ -190,7 +246,16 @@ describe('installShimInWorld', () => {
       'notifications',
       'webNavigation',
       'downloads',
-      'storage.sync',
+            'storage.sync',
+            'storage.session',
+                                          'runtime',
+      'debugger',
+      'sidePanel',
+      'identity',
+      'webRequest',
+      'bookmarks',
+      'history',
+      'offscreen',
       'commands',
     ]);
   });

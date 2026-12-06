@@ -9,8 +9,9 @@ import { mcpService } from '@/common/adapter/ipcBridge';
 import type { IMcpServer } from '@/common/config/storage';
 import type { PackageListing } from '@/common/packages';
 import type { PackageConnectionView } from '@/common/types/platform/packageConnections';
-import { Input, Message, Modal } from '@arco-design/web-react';
+import { Alert, Button, Dropdown, Input, Menu, Message, Modal } from '@arco-design/web-react';
 import ToolsModalContent from '@/renderer/components/settings/SettingsModal/contents/ToolsModalContent';
+import { PluginBuilder } from './PluginBuilder';
 import SkillDocumentModal from '@/renderer/components/skills/SkillDocumentModal';
 import { isPackageListingInstalled } from '@/renderer/pages/hub/installedPackageApps';
 import { packageClient } from '@/renderer/pages/hub/packageClient';
@@ -19,7 +20,10 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMcpServers } from '@/renderer/hooks/mcp';
 import { packageOwnerOfMcpServer } from '@process/resources/mcpRegistry/packageMcpSync';
-import ExternalMcpGatewaySettings from './ExternalMcpGatewaySettings';
+import { Link, useNavigate } from 'react-router-dom';
+const StoreControls = React.lazy(() =>
+  import('@/renderer/pages/integrations/store/StoreControls').then((module) => ({ default: module.StoreControls }))
+);
 import {
   CapabilityKindExplainer,
   HubPluginCard,
@@ -60,6 +64,10 @@ type PluginsSettingsTabProps = {
  */
 const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = false }) => {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const [newPlugin, setNewPlugin] = useState(false);
+  const [customMcp, setCustomMcp] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [tab, setTab] = useState<HubTab>('available');
   const [filter, setFilter] = useState<HubFilter>('all');
   const [query, setQuery] = useState('');
@@ -98,9 +106,7 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
   useEffect(() => {
     let cancelled = false;
     const load = async (): Promise<void> => {
-      const items = await packageClient
-        .list({ installedOnly: true, includeUnhealthy: true })
-        .catch((): PackageListing[] => []);
+      const items = await packageClient.list({ installedOnly: true, includeUnhealthy: true });
       // Apps (for example Calculator and IDE) have their own launcher entries; only plugins are listed here.
       const plugins = items.filter((item) => isHubPlugin(item));
       const installed = plugins.filter((item) => isPackageListingInstalled(item));
@@ -111,13 +117,17 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
         Promise.all(
           installed.map(async (item) => {
             const packageId = (item.installedManifest ?? item.manifest).id;
-            const response = await window.electronAPI?.packageConnections?.list({ packageId }).catch((): undefined => undefined);
-            return [packageId, response?.ok === true ? response.data : []] as const;
+            const response = await window.electronAPI?.packageConnections
+              ?.list({ packageId })
+              .catch((): undefined => undefined);
+            if (response?.ok !== true) throw new Error('PACKAGE_CONNECTIONS_UNAVAILABLE');
+            return [packageId, response.data] as const;
           })
         ),
         ipcBridge.fs.listAvailableSkills.invoke().catch((): HubSkill[] => []),
       ]);
       if (cancelled) return;
+      setLoadFailed(false);
       setPackages(installed);
       setUnhealthy(broken);
       setConnectionsByPackage(Object.fromEntries(entries));
@@ -125,10 +135,7 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
     };
     void load().catch(() => {
       if (!cancelled) {
-        setPackages([]);
-        setUnhealthy([]);
-        setConnectionsByPackage({});
-        setSkills([]);
+        setLoadFailed(true);
       }
     });
     return () => {
@@ -150,12 +157,16 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
   }, [openExternal]);
 
   const connectionsOf = (packageId: string): PackageConnectionView[] => connectionsByPackage[packageId] ?? [];
-  const pluginEnabled = (packageId: string): boolean => connectionsOf(packageId).some((item) => item.enabled);
+  const pluginEnabled = (packageId: string): boolean =>
+    connectionsOf(packageId).some((connection) => connection.enabled);
 
   /** The whole-plugin switch: the same package master switch the Store page uses. */
   const setPluginEnabled = async (packageId: string, enabled: boolean): Promise<void> => {
     const api = window.electronAPI?.packageConnections;
-    if (!api) return;
+    if (!api) {
+      Message.error(t('guid.hubHome.connections.unavailable'));
+      return;
+    }
     setPendingKey(`pkg:${packageId}`);
     try {
       const result = await api.setPackageEnabled({ packageId, enabled });
@@ -175,7 +186,10 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
   /** The start-again switch: the start-again choice of each code-running connection, through the same bridge. */
   const setPluginAutoStart = async (packageId: string, autoStart: boolean): Promise<void> => {
     const api = window.electronAPI?.packageConnections;
-    if (!api) return;
+    if (!api) {
+      Message.error(t('guid.hubHome.connections.unavailable'));
+      return;
+    }
     const codeItems = connectionsOf(packageId).filter((item) => item.runsCode === true);
     setPendingKey(`pkg:${packageId}`);
     try {
@@ -385,10 +399,34 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
   };
 
   return (
-    <div className='flex flex-col gap-24px min-h-0' data-testid='plugins-settings-tab'>
-      <header className='flex flex-col gap-4px'>
-        <div className='text-14px text-t-primary'>
-          {t('settings.capabilitiesTab.plugins', { defaultValue: 'Plugins' })}
+    <div className='flex flex-col gap-16px min-h-0' data-testid='plugins-settings-tab'>
+      <header className='settings-panel settings-capability-header'>
+        <div className='settings-panel__heading'>
+          <div className='settings-action-strip'>
+            {t('settings.capabilitiesTab.plugins', { defaultValue: 'Plugins' })}
+            <Dropdown
+              trigger='click'
+              droplist={
+                <Menu
+                  onClickMenuItem={(key) => {
+                    if (key === 'plugin') setNewPlugin(true);
+                    else setCustomMcp(true);
+                  }}
+                >
+                  <Menu.Item key='plugin'>
+                    {t('settings.capabilitiesTab.newPlugin', { defaultValue: 'New Plugin' })}
+                  </Menu.Item>
+                  <Menu.Item key='mcp'>
+                    {t('settings.capabilitiesTab.customMcp', { defaultValue: 'Custom MCP' })}
+                  </Menu.Item>
+                </Menu>
+              }
+            >
+              <Button type='primary' size='small' data-testid='plugin-new'>
+                + {t('settings.capabilitiesTab.new', { defaultValue: 'New' })}
+              </Button>
+            </Dropdown>
+          </div>
         </div>
         <div className='text-12px text-t-secondary'>
           {t('settings.capabilitiesTab.pluginsDescription', {
@@ -399,7 +437,7 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
 
       <CapabilityKindExplainer />
 
-      <section className='plugin-hub' data-testid='plugin-hub'>
+      <section className='plugin-hub settings-plugin-hub' data-testid='plugin-hub'>
         <div className='plugin-hub__tabs' role='tablist'>
           {HUB_TABS.map((key) => (
             <button
@@ -444,19 +482,94 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
             ))}
           </div>
         </div>
-        <div className='plugin-hub__scroll' role='tabpanel' data-testid='plugin-hub-scroll'>
-          {panels[tab]}
+        <div
+          className='plugin-hub__scroll settings-list-scroll'
+          role='tabpanel'
+          tabIndex={0}
+          aria-label={tabLabels[tab]}
+          data-testid='plugin-hub-scroll'
+        >
+          {loadFailed && tab === 'installed' ? (
+            <Alert
+              type='error'
+              content={
+                <div>
+                  {t('guid.hubHome.connections.unavailable')}{' '}
+                  <Button size='mini' onClick={() => setRevision((value) => value + 1)}>
+                    {t('common.retry', { defaultValue: 'Retry' })}
+                  </Button>
+                </div>
+              }
+            />
+          ) : (
+            panels[tab]
+          )}
           {tab === 'custom' ? (
             <details className='plugin-hub__manage' data-testid='plugin-hub-manage'>
-              <summary className='plugin-hub__manage-summary'>
-                {t('settings.capabilitiesTab.userMcpTitle')}
-              </summary>
+              <summary className='plugin-hub__manage-summary'>{t('settings.capabilitiesTab.userMcpTitle')}</summary>
               <ToolsModalContent />
             </details>
           ) : null}
         </div>
       </section>
 
+      {newPlugin && (
+        <Modal
+          title={t('settings.capabilitiesTab.newPlugin', { defaultValue: 'New Plugin' })}
+          visible
+          footer={null}
+          onCancel={() => setNewPlugin(false)}
+          unmountOnExit
+        >
+          <PluginBuilder
+            onInstalled={() => {
+              setRevision((value) => value + 1);
+              setTab('installed');
+            }}
+          />
+          <details className='mt-12px'>
+            <summary>
+              {t('settings.capabilitiesTab.pluginImportExisting', { defaultValue: 'Import an existing plugin' })}
+            </summary>
+            <p>
+              {t('settings.capabilitiesTab.pluginImportHint', {
+                defaultValue:
+                  'Build from an existing plugin source folder or GitHub repository. The native package importer validates and installs the source.',
+              })}
+            </p>
+            <React.Suspense fallback={<div>{t('common.loading', { defaultValue: 'Loading...' })}</div>}>
+              <StoreControls
+                sourceOnly
+                filter='all'
+                onFilter={() => undefined}
+                onImported={() => {
+                  setRevision((value) => value + 1);
+                  setTab('installed');
+                }}
+                onKeyRevoked={() => setRevision((value) => value + 1)}
+                onOpenDetails={(id) => {
+                  setNewPlugin(false);
+                  navigate(`/store/package/${encodeURIComponent(id)}`);
+                }}
+              />
+            </React.Suspense>
+          </details>
+        </Modal>
+      )}
+      {customMcp && (
+        <Modal
+          title={t('settings.capabilitiesTab.customMcp', { defaultValue: 'Custom MCP' })}
+          visible
+          footer={null}
+          onCancel={() => {
+            setCustomMcp(false);
+            setTab('custom');
+          }}
+          unmountOnExit
+        >
+          <ToolsModalContent />
+        </Modal>
+      )}
       {viewing ? (
         <SkillDocumentModal
           name={viewing.name}
@@ -484,7 +597,7 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
           </span>
         </summary>
         <div className='plugins-external__body'>
-          <ExternalMcpGatewaySettings />
+          <Link to='/settings/webui?tab=mcp'>{t('externalMcp.title')}</Link>
         </div>
       </details>
     </div>

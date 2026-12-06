@@ -14,6 +14,12 @@
  */
 
 import path from 'node:path';
+import {createDebuggerPort} from '@process/integrations/browserExtensions/wiring/debuggerPort';
+import {createNativeMessagingPort} from '@process/integrations/browserExtensions/wiring/nativeMessagingPort';
+import {createIdentityPort} from '@process/integrations/browserExtensions/wiring/identityPort';
+import {createWebRequestPort} from '@process/integrations/browserExtensions/wiring/webRequestPort';
+import {createBookmarksPort} from '@process/integrations/browserExtensions/wiring/bookmarksPort';
+import {createOffscreenPort} from '@process/integrations/browserExtensions/wiring/offscreenPort';
 import type { ShimPorts } from '@process/integrations/browserExtensions/api/shim';
 import {
   createBrowserTabsAdapter,
@@ -164,13 +170,19 @@ export const createDefaultShimPorts = async (
   log: (message: string, error?: unknown) => void
 ): Promise<BuiltShimPorts | undefined> => {
   try {
-    const { app, BrowserWindow, Menu, Notification, session } = await import('electron');
+    const { app, BrowserWindow, Menu, Notification, session,dialog } = await import('electron');
     const { getBrowserProfileSession } = await import('@process/integrations/browserExtensions/profile');
     const { getBrowserServices } = await import('@process/browser/browserBridge');
     const { getApplicationMainWindow } = await import('@process/bridge/applicationBridge');
     const { viewManager } = getBrowserServices(getApplicationMainWindow);
-    return createShimPorts({
-      profileSession: getBrowserProfileSession(),
+        const profile=getBrowserProfileSession();
+        const offscreen=createOffscreenPort(profile,BrowserWindow);
+        const webRequest=createWebRequestPort(profile);
+        const identity=createIdentityPort(BrowserWindow,partition=>session.fromPartition(partition),dialog);
+    const debuggerPort=createDebuggerPort(viewManager,profile,getApplicationMainWindow,dialog);
+    const nativeMessaging=createNativeMessagingPort(getApplicationMainWindow,dialog);
+    const built=createShimPorts({
+      profileSession: profile,
       defaultSession: session.defaultSession,
       viewManager: viewManager as unknown as TabsViewManager,
       popup: (contents, template) => {
@@ -185,8 +197,9 @@ export const createDefaultShimPorts = async (
         supported: () => Notification.isSupported(),
       },
       syncStorageDirectory: path.join(app.getPath('userData'), SYNC_STORAGE_DIRECTORY),
-      log,
+            log,
     });
+    return {ports:{...built.ports,offscreen,webRequest,identity,debugger:debuggerPort,nativeMessaging,sidePanel:{open:(id,tab,url,toggle)=>viewManager.openExtensionPanel?.(id,tab,url,toggle)??Promise.resolve(false),close:id=>viewManager.closeExtensionPanel?.(id)},bookmarks:createBookmarksPort(path.join(app.getPath('userData'),'browser-bookmarks.json'))},dispose:()=>{offscreen.dispose();webRequest.dispose();identity.dispose();debuggerPort.dispose();nativeMessaging.dispose();viewManager.closeExtensionPanel?.();built.dispose();}};
   } catch (error) {
     log('The Hub services for the Chrome API shim are not available; its ports are off.', error);
     return undefined;

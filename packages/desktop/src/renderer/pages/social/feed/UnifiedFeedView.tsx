@@ -18,10 +18,11 @@ export interface UnifiedFeedViewProps {
   selectedAccountId?: string | null;
     refreshKey?: number;
   accounts?: SocialAccount[];
-  onOpenSettings?: () => void;
+    onOpenSettings?: () => void;
+  onOpenWeb?: (accountId: string) => void;
 }
 
-export const UnifiedFeedView: React.FC<UnifiedFeedViewProps> = ({ selectedAccountId, refreshKey, accounts = [], onOpenSettings }) => {
+export const UnifiedFeedView: React.FC<UnifiedFeedViewProps> = ({ selectedAccountId, refreshKey, accounts = [], onOpenSettings, onOpenWeb }) => {
   const { t } = useTranslation();
   const [platform, setPlatform] = useState<'all' | SocialPlatform>('all');
   const [webOpenError, setWebOpenError] = useState(false);
@@ -30,9 +31,10 @@ export const UnifiedFeedView: React.FC<UnifiedFeedViewProps> = ({ selectedAccoun
       (!selectedAccountId || account.id === selectedAccountId) &&
       (platform === 'all' || account.platform === platform)
   );
-  const webOnly = visibleAccounts.length > 0 && visibleAccounts.every((account) => account.status !== 'connected');
+    const webOnly = visibleAccounts.length > 0 && visibleAccounts.every((account) => account.status !== 'connected' || !account.permissions.canSyncFeed);
   const openWebSession = async (accountId: string) => {
-    setWebOpenError(false);
+        setWebOpenError(false);
+    if (onOpenWeb) { onOpenWeb(accountId); return; }
     try {
       await socialApi.openLoginWindow.invoke({ accountId });
     } catch {

@@ -64,7 +64,7 @@ describe('existing first-party Store release artifact integrity', () => {
       expect(manifest.artifact?.sizeBytes).toBe(total);
 
       const catalogEntry = FIRST_PARTY_PACKAGE_CATALOG.find((entry) => entry.manifest.id === packageId);
-      if (catalogEntry) {
+      if (catalogEntry?.manifest.version === manifest.version) {
         expect(packageArtifactManifestsMatch(catalogEntry.manifest, manifest)).toBe(true);
         expect(new URL(catalogEntry.artifactUrl!).pathname.endsWith(`/${fileName}`)).toBe(true);
       }

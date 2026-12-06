@@ -2,10 +2,31 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   createProviderDestinationAuthority,
-  ProviderDestinationAuthorityError,
+    ProviderDestinationAuthorityError,
+  resolveChatDestination,
+  resolveProviderModelListDestination,
 } from '@process/services/security/providerExecution/providerDestinationAuthority';
 
 describe('ProviderDestinationAuthority', () => {
+  it('keeps 9Router-compatible root, /v1 and full URLs consistent with discovery',()=>{
+    for(const endpoint of ['http://127.0.0.1:20128','http://127.0.0.1:20128/v1','http://127.0.0.1:20128/v1/']){
+      const binding={providerId:'router',version:1,endpoint,isFullUrl:false,platform:'openai'};
+      expect(resolveChatDestination(binding)).toBe('http://127.0.0.1:20128/v1/chat/completions');
+      expect(resolveProviderModelListDestination(binding)).toBe('http://127.0.0.1:20128/v1/models');
+    }
+    expect(resolveChatDestination({endpoint:'https://router.example/custom/api',isFullUrl:false,platform:'openai'})).toBe('https://router.example/custom/api/chat/completions');
+    expect(resolveChatDestination({endpoint:'https://router.example/custom/chat',isFullUrl:true,platform:'openai'})).toBe('https://router.example/custom/chat');
+    expect(resolveChatDestination({endpoint:'http://user:password@127.0.0.1:20128',isFullUrl:false,platform:'openai'})).toContain('user:password@');
+    expect(
+      resolveProviderModelListDestination({
+        providerId: 'openai-oauth:test',
+        version: 1,
+        endpoint: 'https://chatgpt.com/backend-api/codex/responses',
+        isFullUrl: true,
+        platform: 'codex',
+      })
+    ).toBe('https://chatgpt.com/backend-api/codex/models?client_version=0.104.0');
+  });
   it('binds destination evidence to the live Main account and saved provider revision', async () => {
     let accountId = 'account-1';
     const source = {

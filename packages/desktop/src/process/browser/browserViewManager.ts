@@ -229,6 +229,9 @@ export type IBrowserViewManager = {
    * or already-destroyed tabs.
    */
   getWebContents: (id: BrowserTabId) => WebContents | undefined;
+    /** Main-only extension panel, bound to a visible user Browser tab. */
+  openExtensionPanel?: (extensionId:string,tabId:number,url:string,toggle:boolean)=>Promise<boolean>;
+  closeExtensionPanel?: (extensionId?:string)=>void;
   /** Destroy every tab and release all resources. */
   dispose: () => void;
 };
@@ -286,6 +289,7 @@ class BrowserViewManagerImpl implements IBrowserViewManager {
   private readonly generateId: () => string;
   private readonly onTabUpdate?: (update: TabUpdate) => void;
     private readonly tabs = new Map<BrowserTabId, TabRecord>();
+    private extensionPanel?:{extensionId:string;tabId:BrowserTabId;url:string;view:WebContentsView;window:BrowserWindow};
   private readonly savedThrottling = new Map<BrowserTabId, boolean>();
 
   constructor(deps: BrowserViewManagerDeps) {
@@ -343,6 +347,7 @@ class BrowserViewManagerImpl implements IBrowserViewManager {
       }
     }
 
+        if(visible)this.closeExtensionPanel();
     window.contentView.addChildView(view);
     this.tabs.set(id, { id, view, bounds: { ...bounds }, visible, background });
     emitBrowserTabLifecycle({ type: 'created', id });
@@ -364,6 +369,7 @@ class BrowserViewManagerImpl implements IBrowserViewManager {
         const record = this.tabs.get(id);
         const win = this.getWindow();
         if (!record || !win || win.isDestroyed()) return;
+                this.closeExtensionPanel();
         record.htmlFullScreen = true;
         win.contentView.addChildView(record.view); // re-adding moves it above all other views
         win.setFullScreen(true);
@@ -439,6 +445,7 @@ class BrowserViewManagerImpl implements IBrowserViewManager {
     this.savedThrottling.delete(id);
     const record = this.tabs.get(id);
     if (!record) return;
+        if(this.extensionPanel?.tabId===id)this.closeExtensionPanel();
     this.tabs.delete(id);
 
     emitBrowserTabLifecycle({ type: 'destroyed', id });
@@ -458,7 +465,58 @@ class BrowserViewManagerImpl implements IBrowserViewManager {
     if (!record) return;
     record.bounds = { ...bounds };
     if (record.htmlFullScreen) return; // page owns the whole window until it leaves fullscreen
-    record.view.setBounds(bounds);
+        this.layoutExtensionPanel(record);
+  }
+
+  private layoutExtensionPanel(record:TabRecord):void {
+    const panel=this.extensionPanel;
+    if(!panel||panel.tabId!==record.id){record.view.setBounds(record.bounds);return;}
+    const b=record.bounds;
+    if(!record.visible||record.htmlFullScreen||b.width<680||b.height<180){this.closeExtensionPanel();return;}
+    const width=Math.min(420,Math.max(300,Math.floor(b.width*0.34)));
+    record.view.setBounds({...b,width:b.width-width});
+    panel.view.setBounds({x:b.x+b.width-width,y:b.y,width,height:b.height});
+  }
+
+  closeExtensionPanel(extensionId?:string):void {
+    const panel=this.extensionPanel;
+    if(!panel||extensionId!==undefined&&panel.extensionId!==extensionId)return;
+    this.extensionPanel=undefined;
+    if(!panel.window.isDestroyed())panel.window.contentView.removeChildView(panel.view);
+    if(!panel.view.webContents.isDestroyed())panel.view.webContents.close();
+    const record=this.tabs.get(panel.tabId);
+    if(record&&!record.htmlFullScreen&&!record.view.webContents.isDestroyed())record.view.setBounds(record.bounds);
+  }
+
+  async openExtensionPanel(extensionId:string,tabId:number,url:string,toggle:boolean):Promise<boolean> {
+    const window=this.getWindow();
+    const record=[...this.tabs.values()].find(tab=>tab.view.webContents.id===tabId);
+    let target:URL;try{target=new URL(url);}catch{return false;}
+    if(!window||window.isDestroyed()||!window.isFocused()||!record||!record.visible||record.background||record.htmlFullScreen||record.bounds.width<680||record.bounds.height<180||[...this.tabs.values()].filter(tab=>tab.visible).length!==1||!/^https?:\/\//u.test(record.view.webContents.getURL())||target.protocol!=='chrome-extension:'||target.hostname!==extensionId||!(/^[a-p]{32}$/u.test(extensionId))||target.username||target.password||target.port)return false;
+    if(this.extensionPanel?.extensionId===extensionId&&this.extensionPanel.tabId===record.id&&this.extensionPanel.url===url){if(toggle)this.closeExtensionPanel();return true;}
+    this.closeExtensionPanel();
+    const view=this.createView({webPreferences:{...DEFAULT_WEB_PREFERENCES,partition:BROWSER_PROFILE_PARTITION,webviewTag:false}});
+        if(view.webContents.session!==record.view.webContents.session){view.webContents.close();return false;}
+    const panel={extensionId,tabId:record.id,url,view,window};
+    this.extensionPanel=panel;
+    const wc=view.webContents;
+    const close=():void=>{if(this.extensionPanel===panel)this.closeExtensionPanel();};
+    const navigate=(event:Electron.Event,next:string):void=>{try{const value=new URL(next);if(value.protocol!=='chrome-extension:'||value.hostname!==extensionId)event.preventDefault();}catch{event.preventDefault();}};
+    wc.setWindowOpenHandler(()=>({action:'deny'}));
+    wc.on('will-navigate',navigate);wc.on('will-redirect',navigate);
+    wc.on('will-attach-webview',event=>event.preventDefault());
+    wc.on('before-input-event',(event,input)=>{if(input.type==='keyDown'&&input.key==='Escape'){event.preventDefault();close();}});
+    wc.on('render-process-gone',close);
+    const page=record.view.webContents;
+    const onNavigation=():void=>close();
+    page.once('did-start-navigation',onNavigation);
+    page.once('did-navigate-in-page',onNavigation);
+    wc.once('destroyed',()=>{page.removeListener('did-start-navigation',onNavigation);page.removeListener('did-navigate-in-page',onNavigation);close();});
+    view.setVisible(false);
+    window.contentView.addChildView(view);this.layoutExtensionPanel(record);
+    const timeout=setTimeout(close,10_000);
+    try{await wc.loadURL(url);if(this.extensionPanel!==panel||wc.isDestroyed()||!record.visible||record.htmlFullScreen){close();return false;}view.setVisible(true);return true;}
+    catch{close();return false;}finally{clearTimeout(timeout);}
   }
 
   async loadURL(id: BrowserTabId, url: string): Promise<void> {
@@ -609,6 +667,8 @@ class BrowserViewManagerImpl implements IBrowserViewManager {
   private setVisibility(id: BrowserTabId, visible: boolean): void {
     const record = this.tabs.get(id);
     if (!record) return;
+        if(!visible&&this.extensionPanel?.tabId===id)this.closeExtensionPanel();
+    if(visible&&this.extensionPanel&&this.extensionPanel.tabId!==id)this.closeExtensionPanel();
     record.visible = visible;
     record.view.setVisible(visible);
     // Audio policy: a BACKGROUND tab stays muted no matter what. A real USER tab

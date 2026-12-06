@@ -7,10 +7,12 @@
 import { configService } from '@/common/config/configService';
 import type { ICssTheme } from '@/common/config/storage';
 import { ipcBridge } from '@/common';
-import { uuid } from '@/common/utils';
+
 import { useThemeContext } from '@renderer/hooks/context/ThemeContext.tsx';
 import { resolveCssByActiveTheme, setExtensionThemesCache } from '@renderer/utils/theme/themeCssSync';
 import { Button, Message, Modal } from '@arco-design/web-react';
+import ThemeCustomizationGuide from './ThemeCustomizationGuide';
+import { resetUiTheme, saveThemeDraft, restoreThemeRevision } from '@/renderer/utils/theme/themeProposalActions';
 import { EditTwo, Plus, CheckOne } from '@icon-park/react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -254,7 +256,7 @@ const CssThemeSettings: React.FC = () => {
   const [activeThemeId, setActiveThemeId] = useState<string>('');
   const [modalVisible, setModalVisible] = useState(false);
   const [editingTheme, setEditingTheme] = useState<ICssTheme | null>(null);
-  const [hoveredThemeId, setHoveredThemeId] = useState<string | null>(null);
+
   const themePreviewPalettes = useMemo(() => {
     const map = new Map<string, ThemePreviewPalette>();
     themes.forEach((cssTheme) => {
@@ -365,6 +367,16 @@ const CssThemeSettings: React.FC = () => {
       }
     };
     void loadThemes();
+    const onThemeApplied = () => {
+      const saved = configService.get('css.themes') || [];
+      setThemes((current) => [
+        ...current.filter((theme) => theme.is_preset || !saved.some((item) => item.id === theme.id)),
+        ...saved.filter((theme) => !theme.is_preset),
+      ]);
+      setActiveThemeId(configService.get('css.activeThemeId') || DEFAULT_THEME_ID);
+    };
+    window.addEventListener('tomny-theme-proposal-applied', onThemeApplied);
+    return () => window.removeEventListener('tomny-theme-proposal-applied', onThemeApplied);
   }, []);
 
   /**
@@ -446,34 +458,15 @@ const CssThemeSettings: React.FC = () => {
    * 保存主题 / Save theme
    */
   const handleSaveTheme = useCallback(
-    async (themeData: Omit<ICssTheme, 'id' | 'created_at' | 'updated_at' | 'is_preset'>) => {
+    async (themeData: Pick<ICssTheme, 'name' | 'css' | 'cover'>, saveAsNew = false) => {
       try {
-        const now = Date.now();
-        let updatedThemes: ICssTheme[];
         const normalizedThemeData = ensureBackgroundCss(themeData);
-
-        if (editingTheme && !editingTheme.is_preset) {
-          // 更新现有用户主题 / Update existing user theme
-          updatedThemes = themes.map((t) =>
-            t.id === editingTheme.id ? { ...t, ...normalizedThemeData, updated_at: now } : t
-          );
-        } else {
-          // 添加新主题（包括从预设主题编辑创建副本）/ Add new theme (including copy from preset)
-          const newTheme: ICssTheme = {
-            id: uuid(),
-            ...normalizedThemeData,
-            is_preset: false,
-            created_at: now,
-            updated_at: now,
-          };
-          updatedThemes = [...themes, newTheme];
-        }
-
-        // 只保存用户主题 / Only save user themes
-        const userThemes = updatedThemes.filter((t) => !t.is_preset);
-        await configService.set('css.themes', userThemes);
-
-        setThemes(updatedThemes);
+        const overwrite = editingTheme && !editingTheme.is_preset && !saveAsNew;
+        await saveThemeDraft(
+          normalizedThemeData,
+          overwrite ? { overwriteId: editingTheme.id, expectedCss: editingTheme.css } : {}
+        );
+        // The shared theme service notifies the gallery and updates the active CSS.
         setModalVisible(false);
         setEditingTheme(null);
         Message.success(t('common.saveSuccess'));
@@ -482,7 +475,7 @@ const CssThemeSettings: React.FC = () => {
         Message.error(t('common.saveFailed'));
       }
     },
-    [editingTheme, themes, t]
+    [editingTheme, t]
   );
 
   /**
@@ -536,11 +529,39 @@ const CssThemeSettings: React.FC = () => {
         </Button>
       </div>
 
+      <div className='flex items-center gap-8px flex-wrap'>
+        <Button
+          size='small'
+          onClick={() =>
+            Modal.confirm({
+              title: t('settings.cssTheme.resetTitle', { defaultValue: 'Restore default appearance?' }),
+              content: t('settings.cssTheme.resetHelp', { defaultValue: 'Saved themes and their versions are kept.' }),
+              onOk: async () => {
+                try {
+                  await resetUiTheme();
+                  Message.success(t('common.saveSuccess'));
+                } catch {
+                  Message.error(t('common.saveFailed'));
+                  throw new Error('Theme reset failed');
+                }
+              },
+            })
+          }
+        >
+          {t('settings.cssTheme.resetDefault', { defaultValue: 'Restore default' })}
+        </Button>
+        <span className='text-12px text-t-secondary'>Ctrl+Alt+Shift+R</span>
+      </div>
+      <ThemeCustomizationGuide />
+
       {/* 主题卡片列表 / Theme card list */}
       <div
-        className='grid w-full gap-12px'
+        className='grid w-full gap-12px settings-list-scroll settings-theme-gallery'
+        role='region'
+        tabIndex={0}
+        aria-label={t('settings.displayTabs.themes', { defaultValue: 'Themes' })}
         style={{
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 180px), 1fr))',
         }}
       >
         {themes.map((theme) => {
@@ -562,8 +583,6 @@ const CssThemeSettings: React.FC = () => {
               className={`relative cursor-pointer rounded-12px overflow-hidden border-2 transition-all duration-200 h-112px w-full ${activeThemeId === theme.id ? 'border-[var(--color-primary)]' : 'border-transparent hover:border-border-2'}`}
               style={cardStyle}
               onClick={() => handleSelectTheme(theme)}
-              onMouseEnter={() => setHoveredThemeId(theme.id)}
-              onMouseLeave={() => setHoveredThemeId(null)}
             >
               {!theme.cover && <ThemeLayoutPreview palette={previewPalette} />}
 
@@ -578,14 +597,15 @@ const CssThemeSettings: React.FC = () => {
                   )}
                 </div>
                 {/* 编辑按钮 / Edit button */}
-                {hoveredThemeId === theme.id && (
-                  <div
-                    className='p-4px rounded-6px bg-white/20 cursor-pointer hover:bg-white/40 transition-colors ml-8px'
-                    onClick={(e) => handleEditTheme(theme, e)}
-                  >
-                    <EditTwo theme='outline' size='16' fill='#fff' />
-                  </div>
-                )}
+                <button
+                  type='button'
+                  aria-label={t('settings.cssTheme.editTheme') + ': ' + theme.name}
+                  title={t('settings.cssTheme.editTheme')}
+                  className='p-4px rounded-6px bg-black/60 text-white cursor-pointer hover:bg-black/80 transition-colors ml-8px shrink-0'
+                  onClick={(e) => handleEditTheme(theme, e)}
+                >
+                  <EditTwo theme='outline' size='16' fill='#fff' />
+                </button>
               </div>
 
               {/* 选中标记 / Selected indicator */}
@@ -603,6 +623,16 @@ const CssThemeSettings: React.FC = () => {
       <CssThemeModal
         visible={modalVisible}
         theme={editingTheme}
+        onRestoreRevision={async (revisionId) => {
+          if (!editingTheme) return;
+          try {
+            const restored = await restoreThemeRevision(editingTheme.id, revisionId, editingTheme.css);
+            setEditingTheme(restored);
+            Message.success(t('common.saveSuccess'));
+          } catch {
+            Message.error(t('common.saveFailed'));
+          }
+        }}
         onClose={() => {
           setModalVisible(false);
           setEditingTheme(null);

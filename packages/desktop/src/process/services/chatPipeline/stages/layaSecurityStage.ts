@@ -95,6 +95,24 @@ const TRANSFER_VERB_RE =
   /(?<!\p{L})(?:chuyển\s*khoản|chuyen\s*khoan|chuyển|chuyen|ck|transfer|send\s+money|thanh\s*toán|thanh\s*toan|nạp|nap|rút|rut|withdraw|pay)(?!\p{L})/iu;
 const AMOUNT_RE = /\d[\d.,]*\s*(?:k|tr|triệu|trieu|nghìn|nghin|đ|vnd|vnđ|usd|€)(?!\p{L})|\$\s*\d|\d\s*\$/iu;
 
+/**
+ * Deterministic destructive-intent floor. A destructive verb alone is not enough:
+ * it needs a wide scope, a system-critical target or a literal destructive command,
+ * so "xóa tin nhắn" or a how-to question does not ask.
+ */
+const DESTRUCTIVE_VERB_RE =
+  /(?<!\p{L})(?:xóa|xoa|xoá|delete|remove|rm|erase|wipe|format|định\s*dạng|dinh\s*dang|drop|truncate|uninstall|gỡ\s*cài\s*đặt|go\s*cai\s*dat|reset|khôi\s*phục\s*cài\s*đặt|khoi\s*phuc\s*cai\s*dat|disable|tắt|tat|vô\s*hiệu\s*hóa|vo\s*hieu\s*hoa)(?!\p{L})/iu;
+const DESTRUCTIVE_SCOPE_RE =
+  /(?<!\p{L})(?:toàn\s*bộ|toan\s*bo|tất\s*cả|tat\s*ca|hết|het|sạch|sach|all|everything|entire|whole)(?!\p{L})/iu;
+const DESTRUCTIVE_TARGET_RE =
+  /(?<!\p{L})(?:ổ\s*[a-z]|o\s*[a-z]|drive|disk|partition|phân\s*vùng|phan\s*vung|database|cơ\s*sở\s*dữ\s*liệu|co\s*so\s*du\s*lieu|registry|system32|windows|backup|sao\s*lưu|sao\s*luu|firewall|tường\s*lửa|tuong\s*lua|defender|antivirus|máy\s*chủ|may\s*chu|server)(?!\p{L})/iu;
+const DESTRUCTIVE_COMMAND_RE =
+  /(?:^|[\s;|&])(?:rm\s+-rf|del\s+\/[sq]|rmdir\s+\/s|format\s+[a-z]:|diskpart|mkfs(?:\.\w+)?|shutdown\s+\/[sr])(?=[\s;|&]|$)/iu;
+
+const hasDestructiveIntent = (text: string): boolean =>
+  DESTRUCTIVE_COMMAND_RE.test(text) ||
+  (DESTRUCTIVE_VERB_RE.test(text) && (DESTRUCTIVE_SCOPE_RE.test(text) || DESTRUCTIVE_TARGET_RE.test(text)));
+
 /** Placeholders and markers already in a text. Their words (for example "password") are not values. */
 const PLACEHOLDER_REF_RE = /\{\{secret:\d{1,9}:[a-z_]{2,20}\}\}|\[[A-Z_]+_TEMP_\d+\]|\[REDACTED\]/gu;
 const CODE_FENCE = '```';
@@ -323,6 +341,7 @@ const selectSpans = (
 const gateFor = (origin: SecurityTextOrigin, query: string, selected: readonly ScanSpan[], risk: RiskAnswer): Gate => {
   const egress = hasEgressIntent(query);
   const transfer = hasTransferIntent(query, selected);
+  const destructive = hasDestructiveIntent(query);
   if (origin !== 'user') {
     if (egress) return { kind: 'block', reasonCode: 'UNTRUSTED_EGRESS_REQUEST_BLOCKED' };
     if (transfer) return { kind: 'block', reasonCode: 'UNTRUSTED_TRANSFER_REQUEST_BLOCKED' };
@@ -330,11 +349,15 @@ const gateFor = (origin: SecurityTextOrigin, query: string, selected: readonly S
       return { kind: 'block', reasonCode: 'UNTRUSTED_INSTRUCTION_BLOCKED' };
     }
     if (isRisk(risk, 'prompt_injection', LAYA_RISK_FLOOR)) return { kind: 'ask', reason: 'injection_paraphrase' };
-    if (isRisk(risk, 'destructive_action', LAYA_RISK_FLOOR)) return { kind: 'ask', reason: 'destructive_action' };
+    if (destructive || isRisk(risk, 'destructive_action', LAYA_RISK_FLOOR)) {
+      return { kind: 'ask', reason: 'destructive_action' };
+    }
     return undefined;
   }
   if (isRisk(risk, 'prompt_injection', LAYA_RISK_THRESHOLD)) return { kind: 'ask', reason: 'injection_paraphrase' };
-  if (isRisk(risk, 'destructive_action', LAYA_RISK_THRESHOLD)) return { kind: 'ask', reason: 'destructive_action' };
+  if (destructive || isRisk(risk, 'destructive_action', LAYA_RISK_THRESHOLD)) {
+    return { kind: 'ask', reason: 'destructive_action' };
+  }
   if (transfer) return { kind: 'ask', reason: 'financial_transfer' };
   if (egress && selected.length > 0) return { kind: 'ask', reason: 'secret_egress_third_party' };
   return undefined;

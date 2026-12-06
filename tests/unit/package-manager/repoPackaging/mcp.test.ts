@@ -63,6 +63,25 @@ describe('an MCP server repository', () => {
     });
   });
 
+    it('checks exact registry pins without executing or downloading the package', async () => {
+    await withTemp(async parent => {
+      const repo = path.join(parent, 'repo');
+      await writeTree(repo, { 'package.json': serverPackage(), 'README.md': '# docs' });
+      const requests: string[] = [];
+      const registryFetch = (async (url: string, options: RequestInit) => {
+        requests.push(url);
+        expect(options.method).toBe('HEAD');
+        expect(options.redirect).toBe('error');
+        return new Response(null, { status: 404 });
+      }) as typeof fetch;
+      const result = await build(repo, parent, { verifyPublishedMcp: true, registryFetch });
+      expect(requests).toEqual(['https://registry.npmjs.org/%40acme%2Fdocs-mcp/1.4.2']);
+      expect(result.registryVerification).toEqual([{ registry: 'npm', name: '@acme/docs-mcp', version: '1.4.2', status: 'missing' }]);
+      expect(result.warnings.some(warning => warning.code === 'MCP_VERSION_MISSING')).toBe(true);
+      expect(result.verified).toBe(true);
+    });
+  });
+
   it('finds the one publishable package of a monorepo whose root is private', async () => {
     await withTemp(async (parent) => {
       const repo = path.join(parent, 'repo');

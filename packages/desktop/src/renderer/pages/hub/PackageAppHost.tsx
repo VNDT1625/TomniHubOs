@@ -318,7 +318,7 @@ const TrustedPackageModuleHost: React.FC<{
       ? (api?.sessionOpen
           ? api.sessionOpen({ launchId: fileLaunchId, packageId, moduleId })
           : api?.consumeEditor({ launchId: fileLaunchId, packageId, moduleId })
-        )?.then((result) => result.ok ? result.data : undefined).catch(() => undefined)
+        )?.then((result) => result.ok ? result.data : undefined).catch((): undefined => undefined)
       : Promise.resolve(undefined);
     let sessionToClose: string | undefined;
 

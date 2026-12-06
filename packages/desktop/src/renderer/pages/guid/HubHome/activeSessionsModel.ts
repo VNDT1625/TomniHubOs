@@ -161,7 +161,7 @@ const buildPackageRow = (app: LiveSessionApp, input: BuildInput): { row: ActiveA
   if (app.sessions.length === 0) return undefined;
   // Package apps are the parent in Active; their sessions are direct children,
   // unlike Chat (workspace) and Telegram (speaker) which need an intermediate level.
-  const groups = [{ items: app.sessions }];
+  const groups = [{ name: undefined as string | undefined, items: app.sessions }];
   const label = input.labelFor(app.appId);
   return {
     recency: app.updatedAt,

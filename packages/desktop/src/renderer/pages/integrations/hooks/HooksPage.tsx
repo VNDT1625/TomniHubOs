@@ -42,7 +42,7 @@ const HooksPage: React.FC = () => {
 
   return (
     <div className='hooks-page' data-testid='hooks-page'>
-      <header className='hooks-header'>
+      <header className='hooks-header settings-hook-header'>
         <div>
           <h2 className='hooks-title'>{t('settings.hooks.title')}</h2>
           <p className='hooks-hint'>{t('settings.hooks.description')}</p>
@@ -88,19 +88,21 @@ const HooksPage: React.FC = () => {
 
       <HookCoverage coverage={state.coverage} />
 
-      {SOURCES.map((source) => (
-        <HookSourceSection
-          key={source}
-          source={source}
-          hooks={hooks.filter((hook) => hook.source === source)}
-          enabled={switches.sources[source]}
-          busy={busy}
-          onToggleSource={(name, enabled) => void act(() => api.setSourceEnabled({ source: name, enabled }))}
-          onReview={(hook: HookSettingsRow) => setReviewing(hook.id)}
-          onSetEnabled={(hook, enabled) => void act(() => api.setEnabled({ hookId: hook.id, enabled }))}
-          onRemove={(hook) => void act(() => api.removeUser({ hookId: hook.id }), t('settings.hooks.done.removed'))}
-        />
-      ))}
+      <div className='settings-hook-sources'>
+        {SOURCES.map((source) => (
+          <HookSourceSection
+            key={source}
+            source={source}
+            hooks={hooks.filter((hook) => hook.source === source)}
+            enabled={switches.sources[source]}
+            busy={busy}
+            onToggleSource={(name, enabled) => void act(() => api.setSourceEnabled({ source: name, enabled }))}
+            onReview={(hook: HookSettingsRow) => setReviewing(hook.id)}
+            onSetEnabled={(hook, enabled) => void act(() => api.setEnabled({ hookId: hook.id, enabled }))}
+            onRemove={(hook) => void act(() => api.removeUser({ hookId: hook.id }), t('settings.hooks.done.removed'))}
+          />
+        ))}
+      </div>
 
       <HookCreateForm
         busy={busy}

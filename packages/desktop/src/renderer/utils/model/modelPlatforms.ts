@@ -13,6 +13,20 @@
  */
 
 import { resolveBackendAssetUrl } from '@/renderer/utils/platform';
+import { isGoogleApisHost } from '@/common/utils/urlValidation';
+
+/** A non-Google OpenAI-style endpoint should not use native Gemini headers and response parsing. */
+export const resolvePlatformForEndpoint = (platform: string, endpoint: string): string => {
+  if (platform === 'gemini') {
+    try {
+      const url = new URL(endpoint);
+      if (!isGoogleApisHost(endpoint) && /(?:^|\/)v1(?:\/|$)/u.test(url.pathname)) return 'custom';
+    } catch {
+      // Invalid endpoints are handled by Main.
+    }
+  }
+  return platform;
+};
 
 const buildLogoAssetUrl = (path: string): string => {
   return resolveBackendAssetUrl(`/api/assets/logos/${path}`) ?? `/api/assets/logos/${path}`;
@@ -22,7 +36,18 @@ const buildLogoAssetUrl = (path: string): string => {
  * 平台类型
  * Platform type
  */
-export type PlatformType = 'gemini' | 'gemini-vertex-ai' | 'anthropic' | 'custom' | 'new-api' | 'bedrock';
+export type PlatformType =
+  | 'gemini'
+  | 'gemini-vertex-ai'
+  | 'anthropic'
+  | 'custom'
+  | 'new-api'
+  | 'bedrock'
+  | 'cline-pass'
+  | 'qoder-service'
+  | 'qoder-cn-service'
+  | 'codebuddy-cn-key'
+  | 'codebuddy-intl-key';
 
 /**
  * 模型平台配置接口
@@ -64,6 +89,28 @@ export const MODEL_PLATFORMS: PlatformConfig[] = [
   // 自定义选项（需要用户输入 base url）/ Custom option (requires user to input base url)
   { name: 'Custom', value: 'custom', logo: null, platform: 'custom', i18nKey: 'settings.platformCustom' },
 
+  {
+    name: 'CodeBuddy CN (API Key · approval required)',
+    value: 'CodeBuddy-CN-Key',
+    logo: null,
+    platform: 'codebuddy-cn-key',
+    base_url: 'https://copilot.tencent.com/v2',
+  },
+  {
+    name: 'CodeBuddy International (API Key · approval required)',
+    value: 'CodeBuddy-Intl-Key',
+    logo: null,
+    platform: 'codebuddy-intl-key',
+    base_url: 'https://www.codebuddy.ai/v2',
+  },
+  // Qoder service accounts require an administrator-approved transport, not a guessed URL.
+  { name: 'Qoder (Service Account · approved URL)', value: 'Qoder-Service', logo: null, platform: 'qoder-service' },
+  {
+    name: 'Qoder CN (Service Account · approved URL)',
+    value: 'Qoder-CN-Service',
+    logo: null,
+    platform: 'qoder-cn-service',
+  },
   // New API 多模型网关 / New API multi-model gateway
   {
     name: 'New API',
@@ -125,6 +172,13 @@ export const MODEL_PLATFORMS: PlatformConfig[] = [
     base_url: 'https://api.minimaxi.com/v1',
   },
   {
+    name: 'MiniMax Global (API Key)',
+    value: 'MiniMax-Global',
+    logo: buildLogoAssetUrl('ai-china/minimax.png'),
+    platform: 'custom',
+    base_url: 'https://api.minimax.io/v1',
+  },
+  {
     name: 'Novita',
     value: 'Novita',
     logo: buildLogoAssetUrl('ai-cloud/novita.svg'),
@@ -137,6 +191,98 @@ export const MODEL_PLATFORMS: PlatformConfig[] = [
     logo: buildLogoAssetUrl('ai-cloud/openrouter.svg'),
     platform: 'custom',
     base_url: 'https://openrouter.ai/api/v1',
+  },
+  {
+    name: 'OpenCode Zen (API Key)',
+    value: 'OpenCode-Zen',
+    logo: null,
+    platform: 'custom',
+    base_url: 'https://opencode.ai/zen/v1',
+  },
+  {
+    name: 'ClinePass (API Key)',
+    value: 'ClinePass-API',
+    logo: null,
+    platform: 'cline-pass',
+    base_url: 'https://api.cline.bot/api/v1',
+  },
+  { name: 'iFlow (API Key)', value: 'iFlow-API', logo: null, platform: 'custom', base_url: 'https://apis.iflow.cn/v1' },
+  {
+    name: 'Kimchi Inference (API Key)',
+    value: 'Kimchi-API',
+    logo: null,
+    platform: 'custom',
+    base_url: 'https://llm.kimchi.dev/openai/v1',
+  },
+  {
+    name: 'Z.ai Coding Plan (API Key)',
+    value: 'ZAI-Coding-Plan',
+    logo: null,
+    platform: 'custom',
+    base_url: 'https://api.z.ai/api/coding/paas/v4',
+  },
+  {
+    name: 'GLM Coding Plan CN (API Key)',
+    value: 'GLM-Coding-Plan-CN',
+    logo: null,
+    platform: 'custom',
+    base_url: 'https://open.bigmodel.cn/api/coding/paas/v4',
+  },
+  {
+    name: 'OpenCode Go (API Key)',
+    value: 'OpenCode-Go',
+    logo: null,
+    platform: 'custom',
+    base_url: 'https://opencode.ai/inference/go/openai/v1',
+  },
+  {
+    name: 'Cline (API Key)',
+    value: 'Cline-API',
+    logo: null,
+    platform: 'custom',
+    base_url: 'https://api.cline.bot/api/v1',
+  },
+  {
+    name: 'Kimi Code Global (Coding API Key)',
+    value: 'Kimi-Code-Global',
+    logo: buildLogoAssetUrl('ai-china/kimi.svg'),
+    platform: 'custom',
+    base_url: 'https://api.kimi.ai/coding/v1',
+  },
+  {
+    name: 'Kimi Code CN (Coding API Key)',
+    value: 'Kimi-Code-CN',
+    logo: buildLogoAssetUrl('ai-china/kimi.svg'),
+    platform: 'custom',
+    base_url: 'https://api.kimi.com/coding/v1',
+  },
+  {
+    name: 'Nous Portal (API Key)',
+    value: 'Nous-Portal',
+    logo: null,
+    platform: 'custom',
+    base_url: 'https://inference-api.nousresearch.com/v1',
+  },
+  {
+    name: 'Meta Model API (API Key)',
+    value: 'Meta-Model-API',
+    logo: null,
+    platform: 'custom',
+    base_url: 'https://api.meta.ai/v1',
+  },
+  {
+    name: 'Xiaomi MiMo (API Key)',
+    value: 'Xiaomi-MiMo',
+    logo: null,
+    platform: 'custom',
+    base_url: 'https://api.xiaomimimo.com/v1',
+  },
+  {
+    name: 'Kilo Gateway (API Key)',
+    value: 'Kilo-Gateway',
+    logo: null,
+    platform: 'custom',
+    base_url: 'https://ai-gateway.kilo.ai/api/v1',
   },
   {
     name: 'Dashscope',
@@ -370,7 +516,7 @@ export const isGeminiPlatform = (platform: PlatformType): boolean => {
  */
 export const isCustomOption = (value: string): boolean => {
   const platform = getPlatformByValue(value);
-  return value === 'custom' && !platform?.base_url;
+  return (value === 'custom' || value === 'Qoder-Service' || value === 'Qoder-CN-Service') && !platform?.base_url;
 };
 
 // Re-export from common for renderer convenience

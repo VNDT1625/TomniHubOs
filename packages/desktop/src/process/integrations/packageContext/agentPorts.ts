@@ -17,12 +17,16 @@ import { registerCoreWorkspaceLibrarySearchPort } from '@process/agentRuntime/ag
 import type { KnowledgeIndexPort } from './knowledgeIndex';
 import { createCoreLibrarySearchPort, type KnowledgeSearchPortOptions } from './knowledgeSearchPort';
 import type { RulesService } from './rulesService';
+import { resolveHookConversation } from '@process/integrations/hookRuntime/hookDispatcher';
 
 export const registerPackageContextPorts = (
   runtime: Readonly<{ rules: RulesService; knowledge: KnowledgeIndexPort }>,
   options: KnowledgeSearchPortOptions = {}
 ): (() => void) => {
-  registerCoreRulesContextProvider(async ({ workspace }) => (await runtime.rules.contextFor(workspace))?.text);
+  registerCoreRulesContextProvider(async ({ workspace, conversationId }) => {
+    const scopes = conversationId ? (await resolveHookConversation(conversationId))?.appliedPluginScopes ?? [] : [];
+    return (await runtime.rules.contextFor(workspace, undefined, scopes))?.text;
+  });
   registerCoreWorkspaceLibrarySearchPort(createCoreLibrarySearchPort(runtime.knowledge, options));
   return () => {
     registerCoreRulesContextProvider(undefined);

@@ -29,7 +29,8 @@ export type KeyInput = Readonly<{
   control?: boolean;
   alt?: boolean;
   shift?: boolean;
-  meta?: boolean;
+    meta?: boolean;
+  isAutoRepeat?:boolean;
 }>;
 
 export type TabEventsDeps = Readonly<{
@@ -59,7 +60,7 @@ const KEY_NAMES: ReadonlyMap<string, string> = new Map([
 
 /** The press in accelerator terms, or undefined for anything but a key going down. */
 export const pressOf = (input: KeyInput): KeyPress | undefined => {
-  if (input.type !== 'keyDown' || input.key === '') return undefined;
+  if (input.type !== 'keyDown' || input.key === '' || input.isAutoRepeat===true) return undefined;
   const key = KEY_NAMES.get(input.key) ?? (input.key.length === 1 ? input.key.toUpperCase() : input.key);
   return {
     key,
@@ -119,7 +120,7 @@ export const createTabEventsPorts = (deps: TabEventsDeps): TabEventsPorts => {
     const onLoaded = (): void => navigate('completed', tabId, currentUrl());
     const onInput = (event: { preventDefault: () => void }, input: KeyInput): void => {
       const press = pressOf(input);
-      if (press !== undefined && handled(press)) event.preventDefault();
+      if (press !== undefined && handled({...press,tabId})) event.preventDefault();
     };
     const hooks: readonly (readonly [string, Listener])[] = [
       ['did-start-navigation', onStart as unknown as Listener],

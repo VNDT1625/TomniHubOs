@@ -23,7 +23,7 @@
 
 import { z } from 'zod';
 import { emitTo } from '@process/integrations/browserExtensions/api/groups/shared/emit';
-import { toChromeTab, type PortTab } from '@process/integrations/browserExtensions/api/groups/shared/tabAccess';
+import { canSeeTab,toChromeTab, type PortTab } from '@process/integrations/browserExtensions/api/groups/shared/tabAccess';
 import type { TabsPort } from '@process/integrations/browserExtensions/api/groups/browser/tabs';
 import {
   ApiError,
@@ -145,7 +145,8 @@ export const createActionApi = (
     if (grants === undefined) return undefined;
     const base = own.get(extensionId) ?? {};
     const over = forTab === undefined ? {} : (perTab.get(extensionId)?.get(forTab) ?? {});
-    const popup = over.popup ?? base.popup ?? '';
+    const fallback=grants.defaultPopup??'';
+    const popup = over.popup ?? base.popup ?? (isRelativePath(fallback)?fallback:'');
     return {
       extensionId,
       title: over.title ?? base.title ?? grants.name,
@@ -298,7 +299,9 @@ export const createActionApi = (
     click: (extensionId, forTab) => {
       const tab: PortTab | undefined = tabs?.list().find((candidate) => candidate.id === forTab);
       // The person pressed this extension's button on this tab, which is the gesture that shares the tab with it.
-      emitTo(context, extensionId, 'action.onClicked', [tab === undefined ? { id: forTab } : toChromeTab(tab, true)]);
+            const grants=context.grants.get(extensionId);
+      if(!grants||!tab||!tab.active)return;
+      emitTo(context,extensionId,'action.onClicked',[toChromeTab(tab,canSeeTab(grants,tab)||context.hasActiveTabGrant?.(extensionId,tab)===true)]);
     },
     forgetTab,
   };

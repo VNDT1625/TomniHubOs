@@ -163,7 +163,16 @@ export type CoreCapabilityHostContext = Readonly<{
   requestPermission?: (request: CoreCapabilityPermissionRequest) => Promise<boolean>;
 }>;
 
+export type CoreReportedUsage = {totalTokens:number;inputTokens?:number;outputTokens?:number};
 export type CoreRunInput = {
+  /** Main-owned stable identity for recovery of package harness turns. */
+  harnessTurn?: { requestId: string; index: number };
+  /** Host-only, provider/CLI-reported terminal usage. Absent is unknown, never zero. */
+  onReportedUsage?: (usage:CoreReportedUsage)=>void;
+  /** Main-owned scoped Plan control, never provided by package or renderer. */
+    planControl?: (input:unknown)=>Promise<unknown>;
+  /** Main-owned current session journal; never accepts a session id from a module. */
+  sessionActions?: (input:unknown)=>Promise<{session_scoped:true;entries:Array<Record<string,unknown>>}>;
     sessionId: string;
   target: DetectedCoreTarget;
   /** Main-owned opt-in: retain one private provider session per chat conversation, never across chats. */
@@ -177,14 +186,18 @@ export type CoreRunInput = {
   /** Surface selected by the host UI; adapters may use it to resolve a capability harness. */
   surface?: string;
   mcpServers?: CoreMcpServer[];
-  toolCatalog?: CoreToolCatalogPolicy;
+    toolCatalog?: CoreToolCatalogPolicy;
+  /** Main-only exclusive tool broker. No native translation or fallback may bypass it. */
+  exclusiveToolCall?: (name: string, input: unknown, callId: string) => Promise<string>;
 
   /** Integrity-checked, per-run attachment payload; never persisted or exposed through IPC. */
-  attachments?: ResolvedAttachmentDelivery;
+    attachments?: ResolvedAttachmentDelivery;
+  /** Main-only shared per-conversation secret reference executor; never exposed to WASM. */
+  placeholderGate?: import('@process/services/agentChat/permission/placeholderToolGate').PlaceholderToolGate;
   signal: AbortSignal;
   emit: (event: CoreAdapterEvent) => void;
-  /** `forceFresh` skips stored grants and asks the person (used when a PreToolUse hook answered `ask`). */
-  requestPermission: (request: { tool: string; detail?: string; forceFresh?: boolean }) => Promise<boolean>;
+  /** Main-only: forceFresh requires a question even with an allow grant; allowByMode applies the native automatic approval policy. Neither overrides a denial. */
+  requestPermission: (request: { tool: string; detail?: string; forceFresh?: boolean; allowByMode?: boolean }) => Promise<boolean>;
   /**
    * Set only for an adapter that sees every tool request before the tool runs and can refuse it (the native
    * Tomny adapter). Other adapters leave it unused; their hooks run inside `requestPermission`.
@@ -219,7 +232,9 @@ export type CoreAdapter = {
   /** Resolve the selected model's credential-bearing destination in Main before a Hub network grant. */
   networkHostForModel?: (modelKey?: string) => Promise<string | undefined>;
   inspectContext?: (input: CoreContextInspectionInput) => Promise<CoreContextSnapshot>;
-  run: (input: CoreRunInput) => Promise<void>;
+    run: (input: CoreRunInput) => Promise<void>;
+  /** Optional best-effort idle-only reclaim; active work and startup are protected. */
+  reclaimIdleResources?: (pressure: 'constrained' | 'critical') => void;
   dispose: () => Promise<void>;
 };
 

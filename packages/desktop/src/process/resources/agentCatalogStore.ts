@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { testAgentConnection, type AgentProbeResult } from './referenceAgentProbe';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AgentMetadata, CustomAgentRequest } from '@/common/types/agent/agentMetadata';
@@ -17,7 +18,7 @@ export type AgentCatalogStore = {
   remove(id: string): Promise<boolean>;
   setEnabled(id: string, enabled: boolean): Promise<AgentMetadata>;
   importLegacy(rows: AgentMetadata[]): Promise<number>;
-  test(input: { command: string }): Promise<{ step: 'success' } | { step: 'fail_cli'; error: string }>;
+  test(input: { command: string; acp_args?: string[]; env?: Record<string, string> }): Promise<AgentProbeResult>;
 };
 const clone = <T>(value: T): T => structuredClone(value);
 const targetToAgent = (target: Awaited<ReturnType<typeof detectCoreTargets>>[number]): AgentMetadata => ({
@@ -152,12 +153,6 @@ export const createAgentCatalogStore = (filePath: string): AgentCatalogStore => 
       return imported.length;
     },
 
-    async test(input) {
-      const command = input.command.trim();
-      if (!command) return { step: 'fail_cli', error: 'Command is required.' };
-      return (await resolveExecutableOnPath([command]))
-        ? { step: 'success' }
-        : { step: 'fail_cli', error: 'Command was not found.' };
-    },
+    test: testAgentConnection,
   };
 };

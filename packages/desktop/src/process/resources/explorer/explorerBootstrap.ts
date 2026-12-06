@@ -9,6 +9,9 @@ import { ExplorerBlockStore } from './explorerBlockStore';
 import { ExplorerGrantStore } from './explorerGrantStore';
 import { createChooseRoot } from './explorerChooseRoot';
 import { moveExplorerItem, assertLocalExplorerRoot } from './nativeMove';
+import { canonicalRoot } from './pathGuard';
+
+import { revokeQuickViewMediaStreams } from '../quickViewMediaStream';
 
 import { registerDesktopLibrary } from '@process/integrations/library/libraryBootstrap';
 
@@ -44,9 +47,7 @@ export const registerDesktopExplorer = (options: DesktopExplorerOptions): Deskto
   const blockStore =
     options.blockStore ??
     new ExplorerBlockStore(path.join(app.getPath('userData'), 'tomny-core', 'runs', 'explorer-blocks.json'));
-  // Folder grants live in a durable machine-local ledger: a folder the user approved once stays
-  // approved across restarts, so opening an agent workspace never asks a second time. The port is
-  // sender-bound to the single trusted window, so one app-wide list is the right scope.
+    // Human Explorer permissions are machine-local; they never grant an AI or package tool authority.
   const grantStore = new ExplorerGrantStore(
     path.join(app.getPath('userData'), 'tomny-core', 'runs', 'explorer-grants.json')
   );
@@ -80,10 +81,12 @@ export const registerDesktopExplorer = (options: DesktopExplorerOptions): Deskto
     },
     approveMutation: async (request, canonicalPaths) => {
       await i18nReady;
-      // A folder grant covers every operation beneath it. The window must still be
-      // authoritative for the folder itself (handoffs/open/reveal keep confirming).
-      if (await grantStore.covers(canonicalPaths)) return true;
+                  const operation = request.operation;
+      if (!await grantStore.covers(canonicalPaths)) throw new ExplorerServiceError('DENIED');
       const window = nativeWindow();
+      // Normal human file management is already consented at the root.
+      // External app handoff and unlocking are separate security-sensitive actions.
+      if (!['open', 'unblock'].includes(operation)) return true;
       const operationKey: Record<string, string> = {
         'create-file': 'newFile',
         'create-directory': 'newFolder',
@@ -120,16 +123,24 @@ export const registerDesktopExplorer = (options: DesktopExplorerOptions): Deskto
     revealItem: async (absolutePath) => {
       shell.showItemInFolder(absolutePath);
     },
+        hasReadGrant: (root) => grantStore.covers([root]),
     isBlocked: (canonicalPaths) => blockStore.isBlocked(canonicalPaths),
-    blockMutation: (operation, canonicalPaths) =>
-      operation === 'block' ? blockStore.block(canonicalPaths) : blockStore.unblock(canonicalPaths),
+    intersectsBlocked: (canonicalPaths) => blockStore.intersectsBlocked(canonicalPaths),
+        blockMutation: async (operation, canonicalPaths) => {
+      if (operation === 'block') { await blockStore.block(canonicalPaths); revokeQuickViewMediaStreams(); }
+      else await blockStore.unblock(canonicalPaths);
+    },
   });
   // Centre file viewer (S12) and Library (S11): Explorer resolves files inside the roots it granted, and the viewer
   // only ever receives opaque ids. "Open in Hub" in the Explorer menu starts here.
   const hubFiles = registerDesktopLibrary({
     getWindow: options.getWindow,
     verifySender: options.verifySender,
-    resolveExplorerFile: (ownerId, sessionId, relativePath) => service.resolveForOpen(ownerId, sessionId, relativePath),
+        resolveExplorerFile: (ownerId, sessionId, relativePath) => service.resolveForOpen(ownerId, sessionId, relativePath),
+    assertFileAccess: async (filePath, source) => {
+      if (await blockStore.isBlocked([filePath])) throw new ExplorerServiceError('DENIED');
+      if (source === 'view' && !await grantStore.covers([filePath])) throw new ExplorerServiceError('DENIED');
+    },
   });
 
   return {
@@ -149,7 +160,31 @@ export const registerDesktopExplorer = (options: DesktopExplorerOptions): Deskto
             options.verifySender(event)
           );
         },
-        admitRoot: assertLocalExplorerRoot,
+                admitRoot: assertLocalExplorerRoot,
+        permissions: async () => ({ grants: await grantStore.entries(), blocked: await blockStore.entries() }),
+        
+        revokePermission: async (event, root) => {
+          const entries = await grantStore.entries();
+          if (!entries.includes(root)) throw new ExplorerServiceError('DENIED');
+          await grantStore.revoke(root);
+                    revokeQuickViewMediaStreams();
+          service.closeOwner(event.sender.id);
+        },
+        unblockPath: async (event, root) => {
+          if (!(await blockStore.entries()).includes(root)) throw new ExplorerServiceError('DENIED');
+          const window = nativeWindow();
+          await i18nReady;
+          const result = await dialog.showMessageBox(window, {
+            type: 'warning', title: i18n.t('guid.hubHome.explorer.permissionsTitle'),
+            message: i18n.t('guid.hubHome.explorer.unblock'), detail: root,
+            buttons: [i18n.t('guid.hubHome.explorer.cancel'), i18n.t('guid.hubHome.explorer.approve')],
+            defaultId: 0, cancelId: 0, noLink: true,
+          });
+          if (result.response !== 1) throw new ExplorerServiceError('CANCELLED');
+          if (window.isDestroyed() || window.webContents !== event.sender || event.senderFrame !== event.sender.mainFrame ||
+              !options.verifySender(event)) throw new ExplorerServiceError('DENIED');
+          await blockStore.unblock([root]);
+        },
         chooseRoot: createChooseRoot({
           resolveWindow: (event) => {
             const window = nativeWindow();
@@ -158,7 +193,8 @@ export const registerDesktopExplorer = (options: DesktopExplorerOptions): Deskto
           },
           ready: i18nReady,
           defaultRoot: () => getSystemDir().workDir,
-          grantStore,
+                    grantStore,
+          canonicalize: async (root) => (await canonicalRoot(root)).path,
           t: (key, options) => i18n.t(key, options) as string,
           pickFolder: async (window, defaultPath, title) => {
             const result = await dialog.showOpenDialog(window, {

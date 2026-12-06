@@ -32,11 +32,15 @@ import {
 import type { DbAgentService } from '@package-apps/ide/process/mcp/ideServer';
 import { OmniGatewayAddressInUseError } from './omniGatewayHost';
 import { createOmniGatewayRuntime } from './omniGatewayRuntime';
+import { app } from 'electron';
 import { resolveGatewayWorkspaceRoot } from '@package-apps/ide/process/workspace/gatewayWorkspaceSync';
 import { createOmniBlenderMainBridge } from './omniBlenderMain';
+import { createOmniCapabilityMainBridge } from './omniCapabilityMain';
+import { STORAGE_CLEANUP_TOOL } from '@/common/types/platform/storageCleanupTool';
 
 import { nextGatewayKeychainRetryDelay } from './omniGatewayStartupRetry';
-import { createOmniSecurityStore, type IOmniSecurityStore } from './auth/omniGatewaySecurityStore';
+import { createOmniSecurityStore, getCapabilityConsentStore, revokeAllDesktopControlConsents, revokeCapabilityClientConsents, type IOmniSecurityStore } from './auth/omniGatewaySecurityStore';
+import { SHARED_CAPABILITY_GROUPS, type SharedCapabilityGroup } from '@/common/types/platform/sharedCapabilityGroups';
 import { createOmniOAuthStore, type OmniOAuthStore } from './auth/omniGatewayOAuthStore';
 import {
   OMNI_DEFAULT_AUTH_MODE,
@@ -233,9 +237,15 @@ const emitProgress = makeProgressEmitter(broadcastProgress, () => Date.now());
 export const getOmniGatewayLatestProgress = (): OmniGatewayProgressEvent | undefined => lastProgress;
 
 const gatewayRuntime = createOmniGatewayRuntime({
-  loadSecurityState: () => security().load(),
+    loadSecurityState: () => security().load(),
+  monitorRootPath: () => app.isPackaged ? app.getPath('userData') : undefined,
   oauth,
-    buildBlenderBridge: createOmniBlenderMainBridge,
+        buildBlenderBridge: createOmniBlenderMainBridge,
+  buildCapabilityBridge: createOmniCapabilityMainBridge,
+  buildStorageBridge: () => ({
+        requestCleanup: async (scope, isActive) =>
+      (await import('../system/storageCleanupMain')).requestStorageCleanup(scope, isActive),
+  }),
   buildIdeDeps: () => ({
 
     ide: getIdeMcpService(),
@@ -360,9 +370,8 @@ export const ensureOmniGatewayStarted = async (): Promise<boolean> => {
   try {
         const cfg = await readConfig();
     cancelCredentialRetry();
-    await stopHost();
-
-    if (!cfg.enabled) {
+        if (!cfg.enabled) {
+      await stopHost();
       credentialRetryAttempt = 0;
       lastError = undefined;
       return true;
@@ -397,6 +406,12 @@ export const ensureOmniGatewayStarted = async (): Promise<boolean> => {
     console.warn('[OmniGateway] Could not start gateway:', lastError);
     return false;
   }
+};
+
+/** Live, bounded and redacted state; never trust a stale workspace snapshot in Desktop. */
+export const getOmniGatewayMonitorSnapshot = () => {
+  const live = gatewayRuntime.snapshot().live;
+  return live ? { version: 1, pid: process.pid, updatedAt: Date.now(), sessions: live.state.monitorSnapshot() } : null;
 };
 
 /** Read the gateway's live status for the Settings UI. */
@@ -468,8 +483,13 @@ export const applyOmniGatewayConfig = async (patch: Partial<OmniGatewayConfig>):
     rootPath: typeof patch.rootPath === 'string' && patch.rootPath.length > 0 ? patch.rootPath : cfg.rootPath,
     allowDangerous: typeof patch.allowDangerous === 'boolean' ? patch.allowDangerous : cfg.allowDangerous,
   };
-  await writeConfig(next);
-  await ensureOmniGatewayStarted();
+    const changed = next.enabled !== cfg.enabled || next.port !== cfg.port || next.rootPath !== cfg.rootPath || next.allowDangerous !== cfg.allowDangerous;
+  if (changed) {
+    await writeConfig(next);
+    await ensureOmniGatewayStarted();
+  } else if (cfg.enabled && !gatewayRuntime.snapshot().live) {
+    await ensureOmniGatewayStarted();
+  }
   return getOmniGatewayStatus();
 };
 
@@ -497,7 +517,10 @@ export const enableOmniGatewayWebAccess = async (): Promise<{
   cfg.enabled = true;
   cfg.externalMode = { enabled: true };
   await writeConfig(cfg);
+    const wasRunning = gatewayRuntime.snapshot().liveExternal !== undefined;
   const started = await ensureOmniGatewayStarted();
+  // Only this explicit action intentionally replaces an existing Quick URL.
+  if (started && wasRunning && gatewayRuntime.snapshot().liveExternal) await gatewayRuntime.startExternalAccess();
   const status = await getOmniGatewayStatus();
   return {
     token: started ? gatewayRuntime.snapshot().liveExternal?.bearerToken.token : undefined,
@@ -589,9 +612,12 @@ export const setOmniGatewayRemoteAccess = async (patch: {
         : normalizeStable(patch.stableWebuiBaseUrl, 'Stable WebUI Base URL'),
   };
 
+    const changed = next.mode !== current.mode || next.stableMcpBaseUrl !== current.stableMcpBaseUrl || next.stableWebuiBaseUrl !== current.stableWebuiBaseUrl;
+  if (!changed) return getOmniGatewayStatus();
   cfg.remote = next;
+  if (next.mode === 'setup') cfg.externalMode = { enabled: false };
   await writeConfig(cfg);
-  if (cfg.enabled) {
+  if (cfg.enabled && (next.mode !== current.mode || (next.mode === 'setup' && next.stableMcpBaseUrl !== current.stableMcpBaseUrl))) {
     await ensureOmniGatewayStarted();
   }
   return getOmniGatewayStatus();
@@ -622,6 +648,8 @@ export const setOmniGatewaySessionTtl = async (ttlMs: number): Promise<OmniGatew
   const MIN_TTL = 60 * 1000; // 1 min
   const MAX_TTL = 7 * 24 * 60 * 60 * 1000; // 7 days
   const clamped = Math.min(Math.max(Math.floor(ttlMs), MIN_TTL), MAX_TTL);
+    const current = await security().load();
+  if (current.sessionTtlMs === clamped) return getOmniGatewayStatus();
   await security().patch({ sessionTtlMs: clamped });
   if (gatewayRuntime.snapshot().live) await ensureOmniGatewayStarted();
   return getOmniGatewayStatus();
@@ -637,11 +665,18 @@ export const setOmniGatewayToolPermission = async (
 ): Promise<OmniGatewayStatus> => {
   const state = await security().load();
   const next: OmniToolPermissions = { ...state.toolPermissions };
-  if (allowed === null) delete next[toolName];
+    if (toolName === STORAGE_CLEANUP_TOOL.name || toolName === STORAGE_CLEANUP_TOOL.legacyExternalName) {
+    delete next[STORAGE_CLEANUP_TOOL.legacyExternalName];
+    if (allowed === null) delete next[STORAGE_CLEANUP_TOOL.name];
+    else next[STORAGE_CLEANUP_TOOL.name] = allowed;
+  } else if (allowed === null) delete next[toolName];
   else next[toolName] = allowed;
   await security().patch({ toolPermissions: next });
-  currentToolPermissions = next;
+    currentToolPermissions = next;
   gatewayRuntime.setToolPermissions(next);
+  const group = toolName.startsWith('capability:') ? toolName.slice('capability:'.length) : '';
+  if (allowed !== true && Object.hasOwn(SHARED_CAPABILITY_GROUPS, group)) getCapabilityConsentStore(group as SharedCapabilityGroup).revokeAll();
+  if (allowed !== true && group === 'desktop') revokeAllDesktopControlConsents();
   return getOmniGatewayStatus();
 };
 
@@ -650,6 +685,7 @@ export const listOmniGatewayOAuthClients = async (): Promise<OmniOAuthClientSumm
 
 /** Revoke an OAuth client and all of its tokens. Applied live. */
 export const revokeOmniGatewayOAuthClient = async (clientId: string): Promise<OmniGatewayStatus> => {
-  await oauth().revokeClient(clientId);
+    await oauth().revokeClient(clientId);
+  revokeCapabilityClientConsents(clientId);
   return getOmniGatewayStatus();
 };

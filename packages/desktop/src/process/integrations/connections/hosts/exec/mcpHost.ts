@@ -44,6 +44,7 @@ import {
 } from '@/common/packages/adapter';
 import { isSignedTrust } from '@process/connectors/toolIndex';
 import { hashPackageDirectory } from './sourceTree';
+import { registryPinOf, verifyRegistryPin, type RegistryPin, type RegistryStatus } from '@process/extensions/package-manager/repoPackaging/registryVerification';
 import {
   createSourceMcpRuntime,
   sourceMcpFiles,
@@ -78,7 +79,8 @@ export type McpHostDeps = Readonly<{
   /** Whether a program can be found on this machine. Defaults to a PATH search. */
   commandExists?: (command: string) => Promise<boolean>;
   /** Source-backed MCP: the checked entrypoint, bounded setup and Electron Node runtime. */
-  sourceRuntime?: SourceMcpRuntime;
+    sourceRuntime?: SourceMcpRuntime;
+  verifyPin?: (pin: RegistryPin) => Promise<RegistryStatus>;
 }>;
 
 /** Programs a catalog server may use without the package folder. `node` always needs the source runtime. */
@@ -470,11 +472,18 @@ export const createMcpHost = (deps: McpHostDeps = {}): AnyConnectionHost => {
     enable: async (context, connection: McpConnection) => {
       const checked = await check(context, connection);
       if (checked.ok === false) throw new Error(checked.reason);
+            const pin = registryPinOf(connection);
+      // Registry availability is checked on enable, never on passive discovery.
+      const verify = deps.verifyPin ?? (deps.registry === undefined ? verifyRegistryPin : undefined);
+      if (pin && verify && await verify(pin) === 'missing') {
+        throw new Error(`${pin.registry}: ${pin.name}@${pin.version} does not exist; choose another declared launch or rebuild the package.`);
+      }
       const transport = await transportOf(context, connection);
       const id = await upsertPackageConnectionMcp(await registryOf(), {
         packageId: context.packageId,
         packageVersion: context.packageVersion,
-        connectionId: connection.id,
+                connectionId: connection.id,
+        ...(connection.plugin && ['claude-plugin', 'codex-plugin', 'copilot', 'agent-plugins', 'gemini-extension', 'cursor-plugin', 'antigravity-plugin'].includes(connection.origin ?? '') ? { pluginScope: `${context.packageId}:${connection.plugin}` } : {}),
         title: connection.title,
         ...(connection.description === undefined ? {} : { description: connection.description }),
         transport,

@@ -13,7 +13,7 @@ import { SCOPE_ALL } from './engine/aliases';
 import { isSourceEnabled, loadConfig, saveConfig, type SuperSearchConfig } from './engine/config';
 import type { AggregatedRow } from './engine/types';
 import { recordRecentPage } from './providers/recentPages';
-import { WEB_ENGINES } from './providers/webSources';
+import { WEB_ENGINES, toNavigableUrl } from './providers/webSources';
 import SuperSearchBar from './SuperSearchBar';
 import SuperSearchPanel from './SuperSearchPanel';
 import { useSuperSearch, type SuperSearchMode } from './useSuperSearch';
@@ -54,7 +54,7 @@ const SuperSearchInner: React.FC<{ mode: SuperSearchMode }> = ({ mode }) => {
   // Ctrl/Cmd+K focuses the header field from anywhere.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      if ((event.ctrlKey || event.metaKey) && (event.key.toLowerCase() === 'k' || (mode === 'browser' && event.key.toLowerCase() === 'l'))) {
         event.preventDefault();
         inputRef.current?.focus();
         setOpen(true);
@@ -62,7 +62,7 @@ const SuperSearchInner: React.FC<{ mode: SuperSearchMode }> = ({ mode }) => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+    }, [mode]);
 
   // Pointer-down outside the header field and the centre panel dismisses it.
   useEffect(() => {
@@ -119,7 +119,13 @@ const SuperSearchInner: React.FC<{ mode: SuperSearchMode }> = ({ mode }) => {
 
   // Enter before the debounced results arrive still searches with the chosen engine.
   const searchNow = () => {
-    const text = search.text.trim();
+        const text = search.text.trim();
+    const url = toNavigableUrl(text);
+    if (url) {
+      executeAction({ kind: 'url', url }, { ...actionDeps(), onBrowserRoute: true });
+      close();
+      return;
+    }
     const engine = WEB_ENGINES.find(
       (candidate) => candidate.id === (scope === SCOPE_ALL ? config.browserEngine : scope)
     );
@@ -144,12 +150,17 @@ const SuperSearchInner: React.FC<{ mode: SuperSearchMode }> = ({ mode }) => {
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+        if (event.nativeEvent.isComposing) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (!open) setOpen(true);
       search.moveActive(event.key === 'ArrowDown' ? 1 : -1);
     } else if (event.key === 'Enter') {
       event.preventDefault();
+            if (mode === 'browser' && toNavigableUrl(search.text)) {
+        searchNow();
+        return;
+      }
       const row = search.rows[search.activeIndex];
       if (row) run(row);
       else if (mode === 'browser') searchNow();
@@ -180,16 +191,20 @@ const SuperSearchInner: React.FC<{ mode: SuperSearchMode }> = ({ mode }) => {
         engineId={scope}
         pageUrl={pageUrl}
         onEngineChange={changeEngine}
-        onCommand={(command) => emitter.emit('browser.command', command)}
+                onCommand={(command) => { close(); emitter.emit('browser.command', command); }}
         onQueryChange={(value) => {
           setOpen(true);
           search.setQuery(value);
         }}
-        onFocus={() => setOpen(true)}
+                onFocus={() => {
+          if (mode === 'browser' && !open && pageUrl) search.setQuery(pageUrl);
+          setOpen(true);
+        }}
         onKeyDown={onKeyDown}
       />
       {open && (
-        <SuperSearchPanel
+                <SuperSearchPanel
+          anchorRef={rootRef}
           mode={mode}
           listboxId={listboxId}
           optionId={optionId}

@@ -8,7 +8,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { PackageConnectionApproval, PackageConnectionView } from '@/common/types/platform/packageConnections';
 import { PackageConnectionGroup } from './PackageConnectionGroup';
-import { groupByKind, kindSummary } from './packageConnectionGroups';
+import { groupByCapabilityOwner, groupByKind, kindSummary } from './packageConnectionGroups';
 
 type Props = Readonly<{
   packageId: string;
@@ -68,16 +68,17 @@ export const PackageConnectionsSection: React.FC<Props> = ({ packageId, onSecret
     };
   }, [load, revision]);
 
-  const groups = useMemo(() => groupByKind(items), [items]);
+  const groups = useMemo(() => groupByCapabilityOwner(items), [items]);
+  const summary = useMemo(() => kindSummary(groupByKind(items)), [items]);
   const codeItems = useMemo(() => items.filter((item) => item.runsCode), [items]);
   const enabledCount = items.filter((item) => item.enabled).length;
   // A kind opens by itself the first time it appears, when something is off and says why. After that it stays as the
   // person left it, so a group does not close under them when its last problem is solved.
   useEffect(() => {
     setOpenChoice((choices) => {
-      const missing = groups.filter((group) => !(group.kind in choices));
+      const missing = groups.filter((group) => !((group.id ?? group.kind) in choices));
       if (missing.length === 0) return choices;
-      return { ...choices, ...Object.fromEntries(missing.map((group) => [group.kind, group.needsAttention])) };
+      return { ...choices, ...Object.fromEntries(missing.map((group) => [group.id ?? group.kind, group.needsAttention])) };
     });
   }, [groups]);
 
@@ -232,7 +233,7 @@ export const PackageConnectionsSection: React.FC<Props> = ({ packageId, onSecret
               />
               <div className='hub-package-connections-master-text'>
                 <strong>{t(K + 'masterSwitch')}</strong>
-                <p data-testid='package-summary'>{kindSummary(groups)}</p>
+                <p data-testid='package-summary'>{summary}</p>
                 <small>{t(K + 'counts', { on: enabledCount, off: items.length - enabledCount })}</small>
               </div>
             </div>
@@ -250,14 +251,14 @@ export const PackageConnectionsSection: React.FC<Props> = ({ packageId, onSecret
           </div>
           {groups.map((group) => (
             <PackageConnectionGroup
-              key={group.kind}
+              key={group.id ?? group.kind}
               packageId={packageId}
               group={group}
-              open={openChoice[group.kind] ?? group.needsAttention}
+              open={openChoice[group.id ?? group.kind] ?? group.needsAttention}
               onToggle={() =>
                 setOpenChoice((choices) => ({
                   ...choices,
-                  [group.kind]: !(choices[group.kind] ?? group.needsAttention),
+                  [group.id ?? group.kind]: !(choices[group.id ?? group.kind] ?? group.needsAttention),
                 }))
               }
               actions={{

@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { HubRail } from '@/renderer/pages/guid/HubHome/HubRail';
 
 const history = vi.hoisted(() => ({ invoke: vi.fn() }));
+const planMocks = vi.hoisted(() => ({ getPlan: { invoke: vi.fn() }, listProjectPlans: { invoke: vi.fn() }, sendMessage: { invoke: vi.fn() }, decidePlan: { invoke: vi.fn() }, answerPlanningQuestion: { invoke: vi.fn() }, listChanged: { on: vi.fn(() => () => {}) } }));
 const terminalMocks = vi.hoisted(() => ({
   sessions: [] as Array<{ id: string; title: string; status: 'running' | 'exited'; cwd: string }>,
   activeId: null as string | null,
@@ -12,7 +13,7 @@ const terminalMocks = vi.hoisted(() => ({
   select: vi.fn(),
 }));
 vi.mock('@/common', () => ({
-  ipcBridge: { database: { getConversationMessages: history } },
+  ipcBridge: { database: { getConversationMessages: history }, conversation: planMocks },
 }));
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -65,6 +66,11 @@ beforeEach(() => {
   terminalMocks.create.mockClear();
   terminalMocks.select.mockClear();
   terminalMocks.write.mockClear();
+    planMocks.getPlan.invoke.mockReset().mockResolvedValue(null);
+  planMocks.listProjectPlans.invoke.mockReset().mockResolvedValue([]);
+  planMocks.sendMessage.invoke.mockReset().mockResolvedValue({});
+    planMocks.decidePlan.invoke.mockReset().mockResolvedValue({});
+  planMocks.answerPlanningQuestion.invoke.mockReset().mockResolvedValue({});
   history.invoke.mockReset();
   history.invoke.mockResolvedValue({ items: [], total: 0, has_more: false });
 });
@@ -77,6 +83,137 @@ const event = (content: string, file_name: string) =>
   );
 
 describe('Hub Home Preview tabs', () => {
+      it('shows persisted questions, lets a human answer, and keeps waiting task Run disabled', async () => {
+    const plan = {version:1,revision:1,goal:'Design project',status:'awaiting_verification',updatedAt:1,successCriteria:['Done'],
+      steps:[{id:'1',title:'Choose format',status:'waiting_user',question:{id:'q1',question:'PDF or HTML?',reason:'Format affects design',options:['PDF','HTML'],askedAt:1}},
+        {id:'2',title:'Independent work',status:'pending'}]};
+    planMocks.getPlan.invoke.mockResolvedValue(plan);
+    window.localStorage.setItem('tomni.hub.railTabs.v1', JSON.stringify({openTabs:['files','plan'],active:'plan'}));
+    render(<HubRail agentName='Designer' conversationId='a' onFocusDirectory={() => {}} />);
+    await screen.findByTestId('plan-question-1');
+    expect(screen.getByTestId('run-plan-task-1')).toBeDisabled();
+    expect(screen.getByTestId('run-plan-task-2')).not.toBeDisabled();
+    fireEvent.click(screen.getByRole('button',{name:'PDF'}));
+    fireEvent.click(screen.getByRole('button',{name:'guid.hubHome.work.planSubmitAnswer'}));
+    await waitFor(()=>expect(planMocks.answerPlanningQuestion.invoke).toHaveBeenCalledWith({conversation_id:'a',task_id:'1',question_id:'q1',answer:'PDF'}));
+    expect(planMocks.sendMessage.invoke).not.toHaveBeenCalled();
+  });
+    it('asks about independent tasks only when running all and dispatches the explicit parallel command',async()=>{
+    const steps=['backend','frontend','docs'].map((title,i)=>({id:String(i+1),title,status:'pending',dependsOn:[],criteria:['Reviewed'],execution:{resources:[{key:'workspace:'+title,access:'write'}],capabilities:['writing'],deliverables:[title],effort:'medium'}}));
+    planMocks.getPlan.invoke.mockResolvedValue({version:1,revision:1,goal:'Build project',status:'approved',updatedAt:1,successCriteria:['Done'],steps});
+    window.localStorage.setItem('tomni.hub.railTabs.v1',JSON.stringify({openTabs:['files','plan'],active:'plan'}));
+    render(<HubRail agentName='Coder' conversationId='a' onFocusDirectory={()=>{}}/>);
+        const runAll=await screen.findByTestId('resume-plan');
+    expect(screen.queryByTestId('plan-run-mode-choice')).toBeNull();
+    expect(screen.queryByTestId('plan-scheduler')).toBeNull();
+    fireEvent.click(screen.getByTestId('run-plan-task-1'));
+    await waitFor(()=>expect(planMocks.sendMessage.invoke).toHaveBeenCalledWith({conversation_id:'a',input:'/plan-run 1'}));
+    await waitFor(()=>expect(runAll).not.toBeDisabled());
+    planMocks.sendMessage.invoke.mockClear();
+    fireEvent.click(runAll);
+    const choice=await screen.findByTestId('plan-run-mode-choice');
+    expect(choice).toHaveTextContent('guid.hubHome.work.planRunModeQuestion');
+    expect(choice).toHaveTextContent('1. backend');
+    expect(screen.getByTestId('plan-run-multi')).not.toBeDisabled();
+    expect(planMocks.sendMessage.invoke).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('plan-run-cancel'));
+    expect(screen.queryByTestId('plan-run-mode-choice')).toBeNull();
+    expect(planMocks.sendMessage.invoke).not.toHaveBeenCalled();
+    fireEvent.click(runAll);
+    fireEvent.click(screen.getByTestId('plan-run-single'));
+    await waitFor(()=>expect(planMocks.sendMessage.invoke).toHaveBeenCalledWith({conversation_id:'a',input:'/plan-run'}));
+    await waitFor(()=>expect(runAll).not.toBeDisabled());
+    planMocks.sendMessage.invoke.mockClear();
+    fireEvent.click(runAll);
+    fireEvent.click(screen.getByTestId('plan-run-multi'));
+    await waitFor(()=>expect(planMocks.sendMessage.invoke).toHaveBeenCalledWith({conversation_id:'a',input:'/plan-run --multi'}));
+  });
+  it('renders hierarchical Plan rows, collapses descendants and runs a parent or deep leaf', async () => {
+    planMocks.getPlan.invoke.mockResolvedValue({ version: 1, revision: 1, goal: 'Build tree', status: 'approved', successCriteria: ['Works'], updatedAt: 1,
+      steps: [{id:'1',title:'Backend',status:'pending'}, {id:'1.1',title:'Auth',status:'pending'},
+        {id:'1.1.1',title:'Login',status:'completed'}, {id:'1.1.2',title:'Token',status:'pending'}, {id:'2',title:'Frontend',status:'pending'}] });
+    window.localStorage.setItem('tomni.hub.railTabs.v1', JSON.stringify({openTabs:['files','plan'],active:'plan'}));
+    render(<HubRail agentName='Coder' conversationId='a' onFocusDirectory={() => {}} />);
+    await screen.findByTestId('run-plan-task-1.1.2');
+    expect(screen.getByTestId('agent-plan-panel')).toHaveTextContent('1/3');
+    const collapse = screen.getByRole('button', {name:'guid.hubHome.work.planCollapse: Auth'});
+    fireEvent.click(collapse);
+    expect(screen.queryByTestId('run-plan-task-1.1.2')).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name:'guid.hubHome.work.planExpand: Auth'}));
+    fireEvent.click(screen.getByTestId('run-plan-task-1.1'));
+    await waitFor(() => expect(planMocks.sendMessage.invoke).toHaveBeenCalledWith({conversation_id:'a',input:'/plan-run 1.1'}));
+    await waitFor(() => expect(screen.getByTestId('run-plan-task-1.1.2')).not.toBeDisabled());
+    fireEvent.click(screen.getByTestId('run-plan-task-1.1.2'));
+    await waitFor(() => expect(planMocks.sendMessage.invoke).toHaveBeenCalledWith({conversation_id:'a',input:'/plan-run 1.1.2'}));
+  });
+
+  it('dispatches distinct whole-plan and task commands and disables blocked tasks', async () => {
+    const plan = { version: 1, revision: 1, goal: 'Build feature', status: 'approved', successCriteria: ['Works'], updatedAt: 1,
+      steps: [{ id: '1', title: 'Foundation', status: 'pending', dependsOn: [] }, { id: '2', title: 'Dependent feature', status: 'pending', dependsOn: ['1'] }] };
+    planMocks.getPlan.invoke.mockResolvedValue(plan);
+    window.localStorage.setItem('tomni.hub.railTabs.v1', JSON.stringify({ openTabs: ['files', 'plan'], active: 'plan' }));
+    render(<HubRail agentName='Coder' conversationId='a' onFocusDirectory={() => {}} />);
+    const task = await screen.findByTestId('run-plan-task-1');
+    expect(screen.getByTestId('run-plan-task-2')).toBeDisabled();
+    fireEvent.click(task);
+    await waitFor(() => expect(planMocks.sendMessage.invoke).toHaveBeenCalledWith({ conversation_id: 'a', input: '/plan-run 1' }));
+    await waitFor(() => expect(screen.getByTestId('resume-plan')).not.toBeDisabled());
+    fireEvent.click(screen.getByTestId('resume-plan'));
+    await waitFor(() => expect(planMocks.sendMessage.invoke).toHaveBeenCalledWith({ conversation_id: 'a', input: '/plan-run' }));
+  });
+
+  it('shows the latest structured plan for the selected agent and restores the Tasks tab', async () => {
+    window.localStorage.setItem('tomni.hub.railTabs.v1', JSON.stringify({ openTabs: ['files', 'tasks'], active: 'tasks' }));
+    history.invoke.mockResolvedValue({ items: [
+      { id: 'older', type: 'plan', created_at: 1, content: { session_id: 'a', entries: [{ content: 'Obsolete plan', status: 'pending' }] } },
+      { id: 'newer', type: 'plan', created_at: 2, content: { session_id: 'a', entries: [
+        { content: 'Inspect source', status: 'completed' }, { content: 'Run tests', status: 'in_progress' }, { content: 'Review', status: 'pending' }
+      ] } }
+    ], has_more: false });
+    render(<HubRail agentName='Coder' conversationId='a' onFocusDirectory={() => {}} />);
+    const panel = await screen.findByTestId('hub-session-tasks');
+    await waitFor(() => expect(panel).toHaveTextContent('Inspect source'));
+    expect(panel).toHaveTextContent('1/3');
+    expect(panel).toHaveTextContent('Run tests');
+    expect(panel).not.toHaveTextContent('Obsolete plan');
+  });
+
+    it('shows a successful MTUI receipt without inventing a diff or undo action', async () => {
+    window.localStorage.setItem('tomni.hub.railTabs.v1', JSON.stringify({ openTabs: ['files', 'diff'], active: 'diff' }));
+    history.invoke.mockResolvedValue({ items: [
+      { id: 'write', type: 'tool_call', created_at: 1, content: { call_id: 'write', name: 'tomny_write', status: 'completed', output: 'Wrote src/new.ts (120 bytes) via MTUI.' } },
+      { id: 'failed', type: 'tool_call', created_at: 2, content: { call_id: 'failed', name: 'tomny_edit', status: 'error', output: 'Edited bad.ts (1 match replaced) via MTUI.' } },
+    ], has_more: false });
+    render(<HubRail agentName='Coder' conversationId='a' onFocusDirectory={() => {}} />);
+    const panel = await screen.findByTestId('hub-session-changes');
+    await waitFor(() => expect(panel).toHaveTextContent('src/new.ts'));
+    expect(panel).toHaveTextContent('guid.hubHome.work.noDiff');
+    expect(panel).not.toHaveTextContent('bad.ts');
+    expect(panel.querySelector('pre')).toBeNull();
+  });
+
+  it('shows only completed change evidence and does not carry it into another session', async () => {
+    window.localStorage.setItem('tomni.hub.railTabs.v1', JSON.stringify({ openTabs: ['files', 'diff'], active: 'diff' }));
+    const change = (id: string, status: string, path: string) => ({
+      id, type: 'acp_tool_call', created_at: 1, content: { session_id: 'a', update: {
+        tool_call_id: id, status, kind: 'edit', title: 'Edit', content: [{ type: 'diff', path, old_text: 'old', new_text: 'new' }]
+      } }
+    });
+    history.invoke.mockImplementation(async ({ conversation_id }) => ({ items: conversation_id === 'a' ? [
+      change('ok', 'completed', 'src/a.ts'), change('failed', 'failed', 'bad.ts'), change('pending', 'in_progress', 'pending.ts'),
+      change('private', 'completed', '.env')
+    ] : [], has_more: false }));
+    const { rerender } = render(<HubRail agentName='Coder' conversationId='a' onFocusDirectory={() => {}} />);
+    const panel = await screen.findByTestId('hub-session-changes');
+    await waitFor(() => expect(panel).toHaveTextContent('src/a.ts'));
+    expect(panel).not.toHaveTextContent('bad.ts');
+    expect(panel).not.toHaveTextContent('pending.ts');
+    expect(panel.querySelectorAll('pre')).toHaveLength(2);
+    rerender(<HubRail agentName='Other' conversationId='b' onFocusDirectory={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId('hub-session-changes')).toHaveTextContent('guid.hubHome.work.noChanges'));
+    expect(screen.queryByText('src/a.ts')).toBeNull();
+  });
+
   it('opens System Monitor in the existing rail, without replacing the agent workspace', () => {
     window.localStorage.setItem(
       'tomni.hub.railTabs.v1',

@@ -5,6 +5,9 @@
  */
 
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 
 import { MemoryDurableEventStore } from '@process/services/agentChat/durability';
@@ -98,6 +101,26 @@ describe('Rust sidecar Main-process lifecycle', () => {
     expect(client.start).toHaveBeenCalledOnce();
   });
 
+    it('does not spawn or fall back from an obsolete account generation', async () => {
+    let finishResolve: ((value: { command: string; source: 'bundled' }) => void) | undefined;
+    const client = fakeClient();
+    const createClient = vi.fn(() => client as unknown as RustSidecarClient);
+    const resolveExecutable = vi.fn<typeof resolveRustSidecarExecutable>();
+    resolveExecutable.mockImplementationOnce(() => new Promise((resolve) => { finishResolve = resolve; }));
+    resolveExecutable.mockResolvedValue({ command: 'runtime', source: 'bundled' });
+    const lifecycle = new RustSidecarLifecycle({ clientVersion: '1.0.0', env: {} }, { resolveExecutable, createClient });
+    const fallback = vi.fn(async () => 'fallback');
+    const oldRequest = lifecycle.requestWithFallback('health.check', {}, fallback);
+    const rejected = expect(oldRequest).rejects.toBeInstanceOf(SidecarUnavailableError);
+    await lifecycle.stop();
+    await expect(lifecycle.start()).resolves.toBe(true);
+    finishResolve?.({ command: 'obsolete', source: 'bundled' });
+    await rejected;
+    expect(createClient).toHaveBeenCalledOnce();
+    expect(fallback).not.toHaveBeenCalled();
+    await lifecycle.stop();
+  });
+
   it('uses the required explicit fallback when no runtime is installed', async () => {
     const lifecycle = new RustSidecarLifecycle(
       { clientVersion: '1.0.0', env: {}, fallbackMode: 'typescript' },
@@ -144,6 +167,45 @@ describe('Rust sidecar Main-process lifecycle', () => {
 });
 
 describe('safe Rust acceleration', () => {
+  it('hashes files incrementally when Rust is unavailable', async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), 'tomny-hash-'));
+    try {
+      const file = path.join(folder, 'payload.bin');
+      const bytes = Buffer.alloc(1024 * 1024 + 17, 42);
+      await writeFile(file, bytes);
+      const lifecycle = new RustSidecarLifecycle(
+        { clientVersion: '1.0.0', env: {}, fallbackMode: 'typescript' },
+        { resolveExecutable: vi.fn(async () => null) }
+      );
+      await expect(new RustRuntimeAccelerator(lifecycle).sha256File(file)).resolves.toBe(
+        createHash('sha256').update(bytes).digest('hex')
+      );
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('bounds a stalled optional mirror while retaining all primary events', async () => {
+    const primary = new MemoryDurableEventStore();
+    const finish: Array<() => void> = [];
+    const request = vi.fn(() => new Promise<void>((resolve) => { finish.push(resolve); }));
+    const lifecycle = { request } as unknown as RustSidecarLifecycle;
+    const store = new RustMirroredDurableEventStore(primary, lifecycle);
+    await store.initialize();
+    for (let i = 0; i < 80; i += 1) {
+            // oxlint-disable-next-line no-await-in-loop -- Simulate ordered durable event production.
+      await store.append({ sessionId: 'session', kind: 'run.started', visibility: 'private', payload: { index: i } });
+    }
+    expect(request).toHaveBeenCalledTimes(64);
+    expect(await store.query()).toHaveLength(80);
+    for (const resolve of finish) resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await store.append({ sessionId: 'session', kind: 'run.started', visibility: 'private', payload: { index: 80 } });
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(65));
+    finish.at(-1)?.();
+  });
+
   it('hashes through Rust and retains an explicit TypeScript implementation', async () => {
     const lifecycle = {
       requestWithFallback: vi.fn(async () => ({

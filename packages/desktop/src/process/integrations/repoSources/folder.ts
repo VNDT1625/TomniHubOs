@@ -26,6 +26,7 @@
 
 /* oxlint-disable no-await-in-loop -- files are scanned and written one at a time to bound open handles */
 
+import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -315,7 +316,10 @@ export const extractZipSafely = async (
 export type ExtensionBuildRequest = Readonly<{
   source: string;
   /** The staged folder is outside any workspace by design; the caller is Main, not the renderer. */
-  allowLocalOutsideWorkspace: true;
+    allowLocalOutsideWorkspace: true;
+  packageId?: string;
+  version?: string;
+  name?: string;
   signal?: AbortSignal;
   onProgress?: (event: RepoPackagingProgress) => void;
 }>;
@@ -345,6 +349,26 @@ export type ExtensionInstallResult = Readonly<{
   install: LocalInstallOutcome;
 }>;
 
+/** Chrome's four numeric components map monotonically into three SemVer components.
+ * The original Chrome version remains in manifest.json and the connection.
+ */
+export function chromePackageVersion(version:string):string {
+  const parts=version.split('.');
+  if(parts.length>4||parts.some(part=>! /^(0|[1-9][0-9]{0,4})$/u.test(part)||Number(part)>65535))throw new ExtensionSourceError('EXTENSION_INVALID','Invalid Chrome extension version.');
+  const [major=0,minor=0,patch=0,build=0]=parts.map(Number);
+  if(!major&&!minor&&!patch&&!build)throw new ExtensionSourceError('EXTENSION_INVALID','Invalid Chrome extension version.');
+  return `${major}.${minor}.${patch*65536+build}`;
+}
+export const chromePackageId=(extensionId:string):string=>{
+  if(!/^[a-p]{32}$/u.test(extensionId))throw new ExtensionSourceError('CRX_INVALID','Invalid verified Chrome extension ID.');
+  return 'com.community.chrome.'+extensionId;
+};
+const localSourcePackageId=(kind:'folder'|'zip',source:string):string=>{
+  const resolved=path.resolve(source);
+  const normalized=process.platform==='win32'?resolved.toLowerCase():resolved;
+  return 'com.community.chrome-local.'+createHash('sha256').update(kind+'\0'+normalized).digest('hex').slice(0,32);
+};
+type ExtensionBuildIdentity=Readonly<{packageId:string;version:string;name:string}>;
 /** Makes a private staging directory; the caller removes it. */
 export const createStagingDirectory = (deps: Pick<ExtensionInstallDeps, 'temporaryRoot'>): Promise<string> =>
   mkdtemp(path.join(deps.temporaryRoot ?? tmpdir(), 'tomny-ext-'));
@@ -360,12 +384,14 @@ export const buildAndInstallExtension = async (
   deps: ExtensionInstallDeps,
   folder: string,
   options: ExtensionInstallOptions,
-  expectedPublicKey?: string
+    expectedPublicKey?: string,
+  identity?: ExtensionBuildIdentity
 ): Promise<LocalInstallOutcome> => {
   throwIfCancelled(options.signal);
   const result = await deps.build({
     source: folder,
-    allowLocalOutsideWorkspace: true,
+        allowLocalOutsideWorkspace: true,
+    ...identity,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
   });
@@ -408,7 +434,7 @@ export const installExtensionFromFolder = async (
   options: ExtensionInstallOptions = {}
 ): Promise<ExtensionInstallResult> => {
   const info = await inspectExtensionFolder(folder, { limits: deps.limits, signal: options.signal });
-  const install = await buildAndInstallExtension(deps, path.resolve(folder), options);
+  const install = await buildAndInstallExtension(deps, path.resolve(folder), options,undefined,{packageId:localSourcePackageId('folder',folder),version:chromePackageVersion(info.manifest.version),name:info.manifest.name.slice(0,120)});
   return { from: 'folder', extensionName: info.manifest.name, extensionVersion: info.manifest.version, install };
 };
 
@@ -423,7 +449,7 @@ export const installExtensionFromZip = async (
     const folder = path.join(staging, 'extension');
     await extractZipSafely(zipPath, folder, { limits: deps.limits, signal: options.signal });
     const info = await inspectExtensionFolder(folder, { limits: deps.limits, signal: options.signal });
-    const install = await buildAndInstallExtension(deps, folder, options);
+    const install = await buildAndInstallExtension(deps, folder, options,undefined,{packageId:localSourcePackageId('zip',zipPath),version:chromePackageVersion(info.manifest.version),name:info.manifest.name.slice(0,120)});
     return { from: 'zip', extensionName: info.manifest.name, extensionVersion: info.manifest.version, install };
   } finally {
     await removeQuietly(staging);

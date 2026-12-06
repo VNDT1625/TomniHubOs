@@ -177,7 +177,23 @@ export const createPipelineDefinitionStore = (
       fs.writeFileSync(temp, JSON.stringify(next), { encoding: 'utf8', mode: 0o600 });
       fs.renameSync(temp, filePath);
     } catch (error) {
-      console.warn('[ChatPipeline] Could not save pipeline definitions:', error);
+            console.warn('[ChatPipeline] Could not save pipeline definitions:', error);
+      throw new Error('CHAT_PIPELINE_PERSISTENCE_FAILED');
+    }
+  };
+
+  // Keep memory and disk consistent: a rejected write must not silently change the live chain.
+  const mutate = (change: () => void): void => {
+    const previous = [...conversations.entries()];
+    const previousDefault = savedDefault;
+    try {
+      change();
+      persist();
+    } catch (error) {
+      conversations.clear();
+      for (const [id, definition] of previous) conversations.set(id, definition);
+      savedDefault = previousDefault;
+      throw error;
     }
   };
 
@@ -199,25 +215,27 @@ export const createPipelineDefinitionStore = (
   }
 
   return {
-    resolve: (conversationId) => (conversationId ? conversations.get(conversationId) : undefined) ?? savedDefault,
+        resolve: (conversationId) => {
+      const definition = (conversationId ? conversations.get(conversationId) : undefined) ?? savedDefault;
+      return definition ? structuredClone(definition) : undefined;
+    },
     save: (conversationId, submitted) => {
-      const definition = complete(submitted);
-      if (conversationId) {
-        conversations.delete(conversationId);
-        conversations.set(conversationId, definition);
-        while (conversations.size > maxConversations) conversations.delete(conversations.keys().next().value as string);
-      } else {
-        savedDefault = definition;
-      }
-      persist();
+      const definition = complete(structuredClone(submitted));
+      mutate(() => {
+        if (conversationId) {
+          conversations.delete(conversationId);
+          conversations.set(conversationId, definition);
+          while (conversations.size > maxConversations) conversations.delete(conversations.keys().next().value as string);
+        } else {
+          savedDefault = definition;
+        }
+      });
     },
     resetDefault: () => {
-      if (!savedDefault) return;
-      savedDefault = undefined;
-      persist();
+      if (savedDefault) mutate(() => { savedDefault = undefined; });
     },
     forget: (conversationId) => {
-      if (conversations.delete(conversationId)) persist();
+      if (conversations.has(conversationId)) mutate(() => { conversations.delete(conversationId); });
     },
   };
 };

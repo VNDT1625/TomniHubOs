@@ -312,7 +312,7 @@ export const readPublicRealtimeSource = async (
   if (request.source === 'news') {
     const feeds = request.newsSources ?? DEFAULT_REALTIME_NEWS_SOURCES;
     if (!feeds.length) return [];
-    const results = await Promise.allSettled(feeds.map(async (feed) => readTrackedWebsite(feed, fetchRemote)));
+    const results = await Promise.allSettled(feeds.map(async (feed) => (await readTrackedWebsite(feed, fetchRemote)).map(entry => ({ ...entry, sourceId: feed.id }))));
     const entries = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
     if (entries.length === 0 && results.every((result) => result.status === 'rejected')) throw new Error('OFFLINE');
     const unique = new Map<string, RealtimeEntry>();

@@ -62,6 +62,36 @@ afterEach(async () => {
 });
 
 describe('workflow_run MCP tool', () => {
+    it('denies interactive-only tools even when the parent authorization grants every child', async () => {
+    const guard = coordinator();
+    const invoke = vi.fn(async () => ({ ok: true }));
+    const authorize = vi.fn(async () => true);
+    const server = createWorkflowMcpServer({
+      coordinator: guard,
+      owner: { processKind: 'main', serviceId: 'workflow-interactive-test' },
+      signal: new AbortController().signal,
+      authorize,
+      invoke,
+      describe: async () => ({ inputSchema: {} }),
+    });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'workflow-interactive-test', version: '1.0.0' });
+    await Promise.all([server.connect(st), client.connect(ct)]);
+    try {
+      const descriptor = await client.callTool({ name: 'workflow_adapter_get', arguments: { tool: 'storage_cleanup' } });
+      expect(descriptor.isError).toBe(true);
+      const response = await client.callTool({ name: 'workflow_run', arguments: {
+        steps: [
+          { id: 'cleanup', tool: 'storage_cleanup', input: { scope: 'managed-cache' } },
+          { id: 'legacy', tool: 'system_manager', input: { operation: 'storage_uninstall_app' } },
+        ],
+      } });
+      expect(report(response)).toContain('INTERACTIVE_APPROVAL_REQUIRED');
+      expect(invoke).not.toHaveBeenCalled();
+      expect(guard.requestLease).not.toHaveBeenCalled();
+    } finally { await client.close(); await server.close(); }
+  });
+
   it('is discoverable and completes parallel steps + conditional dependency in one MCP call', async () => {
     const guard = coordinator();
     const called: string[] = [];
@@ -339,6 +369,28 @@ describe('workflow_run MCP tool', () => {
     });
     expect(foreign.isError).toBe(true);
     expect(report(foreign)).toContain('WORKFLOW_RESULT_REFERENCE_UNAVAILABLE');
+        const batch = await client.callTool({
+      name: 'workflow_result_get', arguments: { resultRefs: [ref, ref], limit: 400 },
+    });
+    expect(batch.isError).not.toBe(true);
+    const { results } = JSON.parse(report(batch)) as { results: Array<{ resultRef: string; text: string; nextOffset: number }> };
+    expect(results).toHaveLength(2);
+    expect(results.every((item) => item.resultRef === ref && item.nextOffset === 200)).toBe(true);
+    expect(results.reduce((size, item) => size + item.text.length, 0)).toBe(400);
+    const foreignBatch = await client.callTool({
+      name: 'workflow_result_get', arguments: { resultRefs: [ref, '00000000-0000-4000-8000-000000000000'] },
+    });
+    expect(foreignBatch.isError).toBe(true);
+    expect(report(foreignBatch)).toContain('WORKFLOW_RESULT_REFERENCE_UNAVAILABLE');
+        const adaptive = await client.callTool({
+      name: 'workflow_result_get', arguments: { requests: [{ resultRef: ref, offset: 100 }], limit: 400 },
+    });
+    expect(adaptive.isError).not.toBe(true);
+    expect(JSON.parse(report(adaptive))).toMatchObject({ pendingCount: 0, results: [{ resultRef: ref, offset: 100, nextOffset: 500 }] });
+    const ambiguous = await client.callTool({
+      name: 'workflow_result_get', arguments: { resultRef: ref, resultRefs: [ref] },
+    });
+    expect(ambiguous.isError).toBe(true);
     expect(gate.active.size).toBe(0);
   });
 

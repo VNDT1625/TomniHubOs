@@ -149,9 +149,12 @@ describe('Social embedded Chromium view boundary', () => {
     controller.removePartition(account('b').partitionKey);
     expect(created[1].close).toHaveBeenCalledOnce();
     expect(() => controller.reloadAccount('b')).toThrow('SOCIAL_WEB_NOT_ACTIVE');
-    await expect(controller.show({ ...first, platform: 'reddit' }, 'feed', rectangle)).rejects.toThrow(
-      'SOCIAL_WEB_PLATFORM_UNAVAILABLE'
-    );
+        const reddit = { ...first, platform: 'reddit' as const, partitionKey: 'persist:social_reddit_a' };
+    await controller.show(reddit, 'feed', rectangle);
+    expect(created.at(-1)?.loadURL).toHaveBeenCalledWith('https://www.reddit.com/');
+    expect(socialWebNavigationAllowed('https://chat.reddit.com/', 'reddit')).toBe(true);
+    expect(socialWebNavigationAllowed('https://www.facebook.com/', 'reddit')).toBe(false);
+    await expect(controller.show(reddit, 'reels', rectangle)).rejects.toThrow('SOCIAL_WEB_SECTION_INVALID');
     await expect(controller.show(first, 'exploit' as never, rectangle)).rejects.toThrow('SOCIAL_WEB_SECTION_INVALID');
   });
 

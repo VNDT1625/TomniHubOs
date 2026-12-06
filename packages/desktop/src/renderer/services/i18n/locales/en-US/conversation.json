@@ -1,4 +1,5 @@
 {
+    "executionTarget": {"label":"Execution environment","localHint":"Personal computer · No Cloud Compute cost","workspaceHint":"Cloud Workspace · Credit quote before allocating compute","unavailable":"Cloud Workspace is not ready. Your draft is preserved; no local execution or compute charge."},
   "cliCommands": {
         "clearComplete": "Conversation history and CLI session cleared",
     "clearDescription": "Clear this conversation and restart its CLI session"
@@ -672,7 +673,8 @@
   "skills": {
     "loaded": "Loaded Skills"
   },
-  "attachMenu": {
+    "attachMenu": {
+    "capabilities": "Capabilities",
 
     "hookLabel": "Hook",
     "hookCount": "{{count}} hook",
@@ -695,6 +697,10 @@
     "connectors": "Connectors",
     "connectorsEmpty": "No connectors yet",
     "manageConnectors": "Manage connectors",
+    "internalMcpTools": "MCP tools",
+    "manageMcpTools": "Manage MCP tools",
+    "selectedForChat": "Selected for chat",
+    "notSelectedForChat": "Not selected for chat",
     "managePlugins": "Manage plugins",
     "pluginNoItems": "This plugin has no skills, hooks or connectors",
     "pluginSwitch": "Turn plugin on or off",

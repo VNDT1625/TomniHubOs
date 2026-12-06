@@ -5,7 +5,9 @@
  */
 
 import type { FileViewerContent, FileViewerDocument } from '@/common/integrations/library/libraryContracts';
-import { canOpenExternally, classifyExtension, extensionOf } from './fileKinds';
+import { canOpenExternally, classifyExtension, extensionOf, MEDIA_MIME } from './fileKinds';
+import { OFFICE_INPUT_LIMIT, readOfficeText, type OfficePreviewFormat } from '../../resources/quickViewOfficeText';
+import { grantQuickViewMediaStream } from '../../resources/quickViewMediaStream';
 import { openRegularFile, readPrefix, toFileError } from './safeFile';
 
 /** Byte caps of one read. Text is cut (and flagged); images and PDFs over their cap are not sent at all. */
@@ -49,6 +51,27 @@ export const readViewerDocument = async (
       content,
     });
 
+        if (classification.kind === 'office') {
+      if (size > OFFICE_INPUT_LIMIT) return describe({ kind: 'too-large', limitBytes: OFFICE_INPUT_LIMIT });
+            const bytes = await readPrefix(file.handle, Math.min(size + 1, OFFICE_INPUT_LIMIT + 1));
+      if (bytes.length !== size) return describe({ kind: 'unsupported' });
+      if (bytes.length > OFFICE_INPUT_LIMIT) return describe({ kind: 'too-large', limitBytes: OFFICE_INPUT_LIMIT });
+      const format = extension.slice(1) as OfficePreviewFormat;
+      const preview = await readOfficeText(bytes, format);
+      return describe(preview ? { kind: 'office', format, ...preview } : { kind: 'unsupported' });
+    }
+    if (classification.kind === 'media') {
+      const mime = MEDIA_MIME[extension];
+      const head = await readPrefix(file.handle, 16);
+      const starts = (magic: string): boolean => head.subarray(0, magic.length).toString('ascii') === magic;
+      const valid = mime === 'video/mp4' || mime === 'audio/mp4' ? head.subarray(4, 8).toString('ascii') === 'ftyp' :
+        mime === 'video/webm' ? head.subarray(0, 4).toString('hex') === '1a45dfa3' :
+        mime === 'audio/wav' ? starts('RIFF') && head.subarray(8, 12).toString('ascii') === 'WAVE' :
+        mime === 'audio/mpeg' ? starts('ID3') || (head.length >= 2 && head[0] === 0xff && (head[1] & 0xe0) === 0xe0) :
+        mime === 'audio/flac' ? starts('fLaC') : starts('OggS');
+      if (!valid) return describe({ kind: 'unsupported' });
+      return describe({ kind: 'media', media: mime.startsWith('audio/') ? 'audio' : 'video', mime, streamUrl: grantQuickViewMediaStream(file.path, mime, file.info) });
+    }
     if (classification.kind === 'image' || classification.kind === 'pdf') {
       const limit = classification.kind === 'image' ? limits.imageBytes : limits.pdfBytes;
       if (size > limit) return describe({ kind: 'too-large', limitBytes: limit });

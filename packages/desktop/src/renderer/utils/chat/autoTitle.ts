@@ -26,6 +26,17 @@ export const buildAutoTitleFromContent = (content: string): string | null => {
  * Pick the very first user prompt from conversation history.
  * Falls back to the current send-box content when history has no user prompt yet.
  */
+/** Local metadata fallback: never sends conversation content to a model. */
+export const buildContextualTitle = (content: string): string | null => {
+  const title = buildAutoTitleFromContent(content);
+  if (!title) return null;
+  const cleaned = title
+    .replace(/^(?:please\s+|can you\s+|could you\s+|hãy\s+|giúp tôi\s+|tôi muốn\s+|cho tôi biết\s+|tại sao\s+|vì sao\s+|why (?:does|is|are)\s+)/iu, '')
+    .replace(/[?!.]+$/u, '').trim();
+  if (!cleaned) return title;
+  return cleaned.charAt(0).toLocaleUpperCase() + cleaned.slice(1);
+};
+
 export const deriveAutoTitleFromMessages = (messages: TMessage[], fallbackContent?: string): string | null => {
   for (const message of messages) {
     if (message.type !== 'text' || message.position !== 'right') {

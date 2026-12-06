@@ -74,11 +74,20 @@ export type PackageConnectionView = {
   title: string;
   description?: string;
   /** Extension format (chrome-mv3, chrome-mv2, userscript); only on extension connections. */
-  format?: string;
+    format?: string;
+  /** Execution target, not the header visibility scope. */
+  targetHost?: string;
+  hostApiVersion?: number;
+    needsBuild?: boolean;
+  /** Known missing Chrome API namespaces; a static capability check, not functional certification. */
+  unsupportedApis?: string[];
+
   /** How a `launcher` runs: an installed app the person opens, or an application Main starts from source or Docker. */
   launch?: 'installed' | 'source' | 'compose';
   /** Plugin folder the connection came from, for grouping. */
-  plugin?: string;
+    plugin?: string;
+  /** True only when declared by a recognized plugin, not just a working directory. */
+  pluginOwned?: boolean;
   /** Alternatives share a group: turning one on turns the others off. */
   group?: string;
   /** True when turning it on runs code (the person sees a native confirmation first). */

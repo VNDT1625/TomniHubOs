@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { createInternalCoreModelLeases } from '../../../packages/desktop/src/process/tomnigateway/internalCoreModelLease';
+import { formatGatewayModelId } from '../../../packages/desktop/src/common/models/gatewayModelId';
 import {
   appProviderEnvironment,
   appProviderModels,
@@ -6,6 +8,40 @@ import {
 } from '../../../packages/desktop/src/process/experimentalCore/adapters/tomnyCoreAdapter';
 
 describe('Tomny app provider catalog', () => {
+  it('routes an OAuth model via a scoped local lease without exporting the upstream credential', async () => {
+    const provider = {
+      id: 'chatgpt-oauth:fixture',
+      platform: 'chatgpt-oauth',
+      name: 'OpenAI',
+      base_url: 'https://api.openai.com/v1/responses',
+      api_key: '',
+      auth_type: 'oauth' as const,
+      models: ['fixture-model'],
+      enabled: true,
+    };
+    const source = { list: async () => [provider], get: async () => provider };
+    const selection = appProviderModels([provider])[0].key;
+    const registry = createInternalCoreModelLeases(() => 'actor');
+    const lease = registry.issue(provider.id, 'fixture-model', 'http://127.0.0.1:32123/v1');
+    await expect(appProviderEnvironment(selection, source, {})).rejects.toThrow('TOMNY_OAUTH_CORE_ROUTE_UNAVAILABLE');
+    const env = await appProviderEnvironment(selection, source, {}, lease);
+    expect(env.MODEL).toBe(formatGatewayModelId(provider.id, 'fixture-model'));
+    expect(env.BASE_URL).toBe('http://127.0.0.1:32123/v1');
+    expect(env.API_KEY).toBe(lease.credential);
+    await expect(registry.resolveCredential(lease.credential)).resolves.toMatchObject({ allowedModels: [env.MODEL] });
+    lease.release();
+    await expect(registry.resolveCredential(lease.credential)).resolves.toBeUndefined();
+  });
+  it('revokes a core model lease after an account switch and rejects remote URLs', async () => {
+    let actor = 'a';
+    const registry = createInternalCoreModelLeases(() => actor);
+    expect(() => registry.issue('oauth:a', 'model', 'https://example.test/v1')).toThrow();
+    const lease = registry.issue('oauth:a', 'model', 'http://127.0.0.1:32123/v1');
+    actor = 'b';
+    await expect(registry.resolveCredential(lease.credential)).resolves.toBeUndefined();
+    actor = 'a';
+    await expect(registry.getConsumer(lease.consumerId)).resolves.toBeUndefined();
+  });
   it('uses enabled models from app settings and does not expose secrets as CLI arguments', () => {
     const models = appProviderModels([
       {

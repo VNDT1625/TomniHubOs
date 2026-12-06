@@ -15,7 +15,8 @@ export type PackageMcpLaunchDeps = Readonly<{
       registry: Pick<McpRegistry, 'list' | 'recordDiscoveredTools'>;
   portFor: (packageId: string) => PackageMcpSecretPort;
   /** Optional test seam. In production an enabled, attached package is probed on its first run. */
-  probeToolGuide?: (entry: IMcpServer, transport: IMcpServerTransport) => Promise<IMcpTool[] | undefined>;
+    probeToolGuide?: (entry: IMcpServer, transport: IMcpServerTransport) => Promise<IMcpTool[] | undefined>;
+  oauthTokenFor?: (url: string) => Promise<string | undefined>;
 }>;
 
 /** Main's own wiring, loaded on first use so that importing this module pulls in neither Electron nor the vault. */
@@ -24,7 +25,7 @@ const mainDeps = async (): Promise<PackageMcpLaunchDeps> => {
     import('./mcpRegistryBridge'),
     import('@process/resources/packageSecrets/packageSecretPort'),
   ]);
-  return { registry: getMcpRegistry(), portFor: (packageId) => getPackageSecretPort(packageId) };
+    return { registry: getMcpRegistry(), portFor: (packageId) => getPackageSecretPort(packageId), oauthTokenFor: async url => (await import('@process/resources/nativePlatform/oauthDriver')).readNativeMcpAccessToken(url) };
 };
 
 const valuesOf = (transport: IMcpServerTransport): Record<string, string> =>
@@ -33,16 +34,23 @@ const valuesOf = (transport: IMcpServerTransport): Record<string, string> =>
 /** The values that resolution filled in; used only to scrub them out of a later error message. */
 const filledValues = (before: IMcpServerTransport, after: IMcpServerTransport): string[] => {
   const original = valuesOf(before);
-  return Object.entries(valuesOf(after)).flatMap(([key, value]) => (original[key] === value || !value ? [] : [value]));
+  return Object.entries(valuesOf(after)).flatMap(([key, value]) => (original[key] === value || !value ? [] : /^Bearer /iu.test(value) ? [value, value.slice(7)] : [value]));
 };
 
 /** Replaces every filled-in secret value in `text`, so a remote that echoes a header cannot carry it onward. */
 export const redactResolvedSecrets = (text: string, secrets: readonly string[]): string =>
-  [...secrets]
+  [...secrets].filter(Boolean)
     .toSorted((left, right) => right.length - left.length)
     .reduce((acc, secret) => acc.split(secret).join('[redacted]'), text);
 
 export type ResolvedCatalogTransport = Readonly<{ transport: IMcpServerTransport; secrets: string[] }>;
+const withOAuth = async (transport: IMcpServerTransport, tokenFor?: PackageMcpLaunchDeps['oauthTokenFor']): Promise<IMcpServerTransport> => {
+  if (!tokenFor || transport.type === 'stdio' || Object.keys(transport.headers ?? {}).some(key => key.toLowerCase() === 'authorization')) return transport;
+  const url = new URL(transport.url);
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash) return transport;
+  const token = await tokenFor(transport.url);
+  return token && !/[\r\n]/u.test(token) ? {...transport, headers:{...transport.headers,Authorization:'Bearer '+token}} : transport;
+};
 
 /**
  * For a catalog server about to be probed or connected: the transport with secret placeholders filled in, plus the
@@ -52,8 +60,10 @@ export const resolveCatalogTransport = async (
   server: Readonly<{ name: string; transport: IMcpServerTransport }>,
   deps?: PackageMcpLaunchDeps
 ): Promise<ResolvedCatalogTransport> => {
-  const { registry, portFor } = deps ?? (await mainDeps());
-  const transport = await resolvePackageMcpTransport(registry, server, portFor);
+    const { registry, portFor, oauthTokenFor } = deps ?? (await mainDeps());
+  const resolved = await resolvePackageMcpTransport(registry, server, portFor);
+  const entry = oauthTokenFor ? (await registry.list()).find(item => item.name.trim().toLowerCase() === server.name.trim().toLowerCase()) : undefined;
+  const transport = entry && !isPackageOwnedMcpServer(entry) && sameShape(shapeOfCatalog(entry.transport), shapeOfCatalog(server.transport)) ? await withOAuth(resolved, oauthTokenFor) : resolved;
   return { transport, secrets: filledValues(server.transport, transport) };
 };
 
@@ -140,21 +150,30 @@ const withValues = (
  */
 export const resolveCoreMcpServers = async (
   servers: readonly CoreMcpServer[],
-  deps?: PackageMcpLaunchDeps
+    deps?: PackageMcpLaunchDeps,
+  readAppliedScopes: () => Promise<readonly string[]> = async () => []
 ): Promise<CoreMcpServer[]> => {
   if (servers.length === 0) return [];
-      const { registry, portFor, probeToolGuide } = deps ?? (await mainDeps());
+      const { registry, portFor, probeToolGuide, oauthTokenFor } = deps ?? (await mainDeps());
   const catalog = await registry.list();
   const result: CoreMcpServer[] = [];
   for (const server of servers) {
     const wanted = server.name.trim().toLowerCase();
-        const entry = catalog.find((item) => item.name.trim().toLowerCase() === wanted);
+        const matchesByName = catalog.filter((item) => item.name.trim().toLowerCase() === wanted);
+    const entry = server.registryId
+      ? matchesByName.find(item => item.id === server.registryId)
+      : matchesByName.length === 1 ? matchesByName[0] : undefined;
+    if (server.registryId && !entry) continue;
+    // Native launch and secret lookup use the qualified server name; never allow ambiguous ownership.
+    if (matchesByName.length > 1) throw new Error('Ambiguous registered MCP server name.');
     // A conversation may still hold a package snapshot after its registry entry was deleted.
     if (server.registryId && /^(?:package:|pkgconn:)/u.test(server.registryId) && entry?.id !== server.registryId) continue;
-    const isPackage = entry !== undefined && isPackageOwnedMcpServer(entry);
+        const isPackage = entry !== undefined && isPackageOwnedMcpServer(entry);
+    if (entry?.extension?.pluginScope && !(await readAppliedScopes()).includes(entry.extension.pluginScope)) continue;
     // A previously attached snapshot may outlive a package being disabled or uninstalled.
-    if (isPackage && !entry.enabled) continue;
+        if (entry && !entry.enabled && (isPackage || server.registryId === entry.id)) continue;
     const matches = entry && sameShape(shapeOfCore(server), shapeOfCatalog(entry.transport));
+        if(wanted.startsWith('connector-') && (!entry||!entry.enabled||!matches||entry.last_test_status!=='connected'))continue;
     if (isPackage && !matches) throw new Error(`The connection of "${entry.name}" differs from the catalog.`);
 
     // Only an attached, enabled package may start a discovery probe. The normal MCP
@@ -162,10 +181,10 @@ export const resolveCoreMcpServers = async (
     const resolved = entry?.id.startsWith('pkgconn:') && matches
       // oxlint-disable-next-line no-await-in-loop -- secret transport is resolved per attached server
       ? await resolvePackageMcpTransport(registry, { name: entry.name, transport: entry.transport }, portFor)
-      : undefined;
+            : entry && !isPackage && entry.enabled && matches && oauthTokenFor ? await withOAuth(entry.transport, oauthTokenFor) : undefined;
 
     let knownTools = matches && entry?.enabled ? entry.tools : undefined;
-    if (isPackage && !server.toolGuide && !knownTools?.length && matches) {
+    if (isPackage && !knownTools?.length && matches) {
       try {
         // oxlint-disable-next-line no-await-in-loop -- a package is probed once, then cached in the registry
         const discovered = await (probeToolGuide ?? (deps ? undefined : probeAttachedPackageGuide))?.(
@@ -183,8 +202,22 @@ export const resolveCoreMcpServers = async (
       }
     }
 
+        // The registry owns the package guide; conversation snapshots may have stale hints.
+    if (isPackage) {
+      // oxlint-disable-next-line no-await-in-loop -- Recheck after async discovery/secret resolution.
+      const latest = (await registry.list()).find(item => item.id === entry.id);
+      if (!latest?.enabled || latest.name.trim().toLowerCase() !== wanted ||
+          !sameShape(shapeOfCatalog(latest.transport), shapeOfCatalog(entry.transport))) continue;
+            if (latest.extension?.pluginScope !== entry.extension?.pluginScope || (latest.extension?.pluginScope && !(await readAppliedScopes()).includes(latest.extension.pluginScope))) continue;
+      knownTools = latest.tools;
+    }
+        if(wanted.startsWith('connector-')){
+      const latest=(await registry.list()).find(item=>item.id===entry?.id);
+      if(!latest?.enabled||latest.last_test_status!=='connected'||latest.name.trim().toLowerCase()!==wanted||!sameShape(shapeOfCatalog(latest.transport),shapeOfCore(server)))continue;
+      knownTools=latest.tools;
+    }
     const guided: CoreMcpServer =
-      !server.toolGuide && knownTools?.length
+      (isPackage || wanted.startsWith('connector-') || !server.toolGuide) && knownTools?.length
         ? {
             ...server,
             toolGuide: knownTools.map(({ name, description }) => ({
@@ -192,12 +225,12 @@ export const resolveCoreMcpServers = async (
               ...(description !== undefined ? { description } : {}),
             })),
           }
-        : server;
+                : isPackage || wanted.startsWith('connector-') ? { ...server, toolGuide: undefined } : server;
     result.push(
       resolved?.type === 'stdio' && server.transport === 'stdio'
-        ? { ...guided, cwd: resolved.cwd, env: withValues(server.env, resolved.env) }
+        ? { ...server, toolGuide: guided.toolGuide, cwd: resolved.cwd, env: withValues(server.env, resolved.env) }
         : resolved && resolved.type !== 'stdio' && server.transport !== 'stdio'
-          ? { ...guided, headers: withValues(server.headers, resolved.headers) }
+          ? { ...server, toolGuide: guided.toolGuide, headers: Object.entries(resolved.headers ?? {}).map(([name,value]) => ({name,value})) }
           : guided
     );
   }

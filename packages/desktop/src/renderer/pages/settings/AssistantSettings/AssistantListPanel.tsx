@@ -115,7 +115,7 @@ const AssistantListPanel: React.FC<AssistantListPanelProps> = ({
         key={assistant.id}
         ref={cardRefSetter(assistant.id)}
         data-testid={`assistant-card-${assistant.id}`}
-        className={`group border border-solid rounded-16px px-16px py-14px flex items-center justify-between cursor-pointer transition-all duration-180 hover:border-[var(--color-primary-light-4)] hover:bg-bg-1 ${highlightedId === assistant.id ? 'border-primary-5 bg-primary-1' : 'border-[var(--color-neutral-3)] bg-fill-0'}`}
+        className={`settings-assistant-row group ${highlightedId === assistant.id ? 'settings-assistant-row--highlight' : ''}`}
         onClick={() => {
           setActiveAssistantId(assistant.id);
           onEdit(assistant);
@@ -133,19 +133,17 @@ const AssistantListPanel: React.FC<AssistantListPanelProps> = ({
             </div>
           </div>
         </div>
-        <div
-          className='flex items-center gap-10px text-t-secondary ml-12px flex-shrink-0'
-          onClick={(e) => e.stopPropagation()}
-        >
-          <span
-            className='invisible group-hover:visible text-12px text-primary cursor-pointer hover:underline transition-all'
+        <div className='flex items-center gap-8px text-t-secondary flex-wrap' onClick={(e) => e.stopPropagation()}>
+          <button
+            type='button'
+            className='settings-assistant-duplicate'
             data-testid={`btn-duplicate-${assistant.id}`}
             onClick={() => {
               onDuplicate(assistant);
             }}
           >
             {t('settings.duplicateAssistant', { defaultValue: 'Duplicate' })}
-          </span>
+          </button>
           <Switch
             size='small'
             data-testid={`switch-enabled-${assistant.id}`}
@@ -270,7 +268,12 @@ const AssistantListPanel: React.FC<AssistantListPanelProps> = ({
         </div>
 
         {filteredAssistants.length > 0 ? (
-          <div className='space-y-16px'>
+          <div
+            className='space-y-16px settings-list-scroll'
+            role='region'
+            tabIndex={0}
+            aria-label={t('settings.assistants', { defaultValue: 'Assistants' })}
+          >
             {renderSection(t('settings.assistantSectionEnabled', { defaultValue: 'Enabled' }), enabledAssistants)}
             {renderSection(t('settings.assistantSectionDisabled', { defaultValue: 'Disabled' }), disabledAssistants)}
           </div>

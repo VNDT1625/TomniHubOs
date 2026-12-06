@@ -112,7 +112,7 @@ describe('the command menu', () => {
   it('lists every mode, and only commands that do something', () => {
     const keys = BUILTIN_SLASH_ITEMS.map((item) => item.key);
     for (const mode of SLASH_MODES) expect(keys).toContain(mode.name);
-    expect(keys).toEqual(expect.arrayContaining(['repotopackage', 'guide', 'goal']));
+    expect(keys).toEqual(expect.arrayContaining(['repotopackage', 'build-plugin', 'guide', 'goal']));
     // These were listed once but nothing handled them.
     for (const dead of ['diff', 'compact', 'status', 'browser']) expect(keys).not.toContain(dead);
     expect(new Set(keys).size).toBe(keys.length);

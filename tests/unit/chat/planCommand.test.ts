@@ -11,6 +11,11 @@ describe('approval-gated /plan contract', () => {
     expect(parsePlanSlash('/planet test')).toBeNull();
     expect(isPlanRun('/plan-run')).toBe(true);
     expect(isPlanRun('/plan-run extra')).toBe(false);
+    expect(isPlanRun('/plan-run 2')).toBe(true);
+    expect(isPlanRun('/plan-run --multi')).toBe(true);
+    expect(isPlanRun('/plan-run --multi 2')).toBe(false);
+    expect(isPlanRun('/plan-run 0')).toBe(false);
+    expect(isPlanRun('/plan-run 2 extra')).toBe(false);
   });
   it('normalizes model plan JSON and keeps it waiting for approval', () => {
     const pending = parseProposedPlan(

@@ -88,6 +88,22 @@ describe('mcp-published: detector', () => {
     ]);
   });
 
+    it('reads a static Hatch dynamic version without importing Python', () => {
+    const project = '[project]\nname = "doc-mcp"\ndynamic = ["version"]\ndependencies = ["mcp>=1"]\n[tool.hatch.version]\npath = "src/doc_mcp/__about__.py"\n[project.scripts]\ndoc-mcp = "doc_mcp:main"\n';
+    const base = 'packages/doc-mcp/';
+    const versionFile = base + 'src/doc_mcp/__about__.py';
+    const result = run({ [base + 'pyproject.toml']: project, [versionFile]: '__version__ = "0.0.1a9"\n' });
+    expect(result.connections).toEqual([expect.objectContaining({ command: 'uvx', args: ['--prerelease', 'allow', 'doc-mcp==0.0.1a9'] })]);
+    expect(run({ [base + 'pyproject.toml']: project, [versionFile]: '__version__ = get_version()' }).connections).toEqual([]);
+    expect(run({ [base + 'pyproject.toml']: project.replace('src/doc_mcp/', '../'), '__about__.py': '__version__ = "1.2.3"' }).connections).toEqual([]);
+  });
+
+  it('does not detect MCP from examples embedded in a skill or documentation', () => {
+    const snippets = { 'skills/mcp-builder/SKILL.md': '@modelcontextprotocol/sdk', 'skills/demo/examples/server.ts': 'new Server("example")', 'docs/sample.ts': '@modelcontextprotocol/sdk' };
+    expect(findMcpServerSignals({ files: Object.keys(snippets), dependencies: new Set(), snippets }).isMcpServer).toBe(false);
+    expect(findMcpServerSignals({ files: ['src/server.ts'], dependencies: new Set(), snippets: { 'src/server.ts': 'new Server("real")' } }).isMcpServer).toBe(true);
+  });
+
   it('ignores a command line tool that does not speak MCP', () => {
     const result = run({ 'package.json': server({ dependencies: {} }) });
     expect(result).toEqual({ connections: [], openItems: [], reasons: [], claimed: [] });
@@ -98,6 +114,16 @@ describe('mcp-published: detector', () => {
     expect(result.connections).toEqual([]);
     expect(result.openItems).toEqual([expect.objectContaining({ kind: 'unrecognized', path: 'source/package.json' })]);
     expect(result.claimed).toEqual(['package.json']);
+  });
+
+    it('recognizes a private server with a real Node bin and refuses unsafe or missing paths', () => {
+    const fixture = { 'package.json': server({ private: true, bin: 'src/server.js' }), 'src/server.js': 'process.stdin.resume();' };
+    expect(run(fixture).connections).toEqual([expect.objectContaining({
+      kind: 'mcp', command: 'node', args: ['src/server.js'], cwd: 'source', setup: [['npm', 'install']],
+    })]);
+    expect(run({ ...fixture, 'package.json': server({ private: true, bin: '../server.js' }) }).connections).toEqual([]);
+    expect(run({ 'package.json': fixture['package.json'] }).connections).toEqual([]);
+    expect(run({ ...fixture, 'package.json': server({ private: true, bin: 'src/server.js', dependencies: { '@modelcontextprotocol/sdk': 'workspace:*' } }) }).connections).toEqual([]);
   });
 
   it('finds workspace packages up to three folders deep, in a stable order', () => {

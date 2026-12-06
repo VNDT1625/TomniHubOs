@@ -61,7 +61,9 @@ export type HookSettingsRow = {
   /** Opaque id; the only handle the renderer sends back. */
   id: string;
   source: HookSettingsSource;
-  pluginId?: string;
+    pluginId?: string;
+    pluginPath?: string;
+  pluginOwned?: boolean;
   event: string;
   matcher?: string;
   form: 'exec' | 'shell';

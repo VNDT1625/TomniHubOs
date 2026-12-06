@@ -47,6 +47,13 @@ describe('legacy optional-package routes', () => {
     }
   });
 
+    it('redirects retired Monitor links to the existing remote connection settings', () => {
+    for (const path of ['/monitor', '/settings/monitor']) {
+      expect(routerSource).toContain(`<Route path='${path}' element={<Navigate to='/settings/webui?tab=mcp' replace />} />`);
+    }
+    expect(routerSource).not.toContain('/store/package/com.tomni.monitor');
+  });
+
   it('renders Company in the Hub shell centre instead of a standalone page', () => {
     expect(routerSource).toContain("<Route path='/company' element={withRouteFallback(CompanyRoute)} />");
   });

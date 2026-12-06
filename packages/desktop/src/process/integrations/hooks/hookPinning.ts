@@ -64,11 +64,12 @@ const INTERPRETERS: ReadonlySet<string> = new Set<string>(HOOK_INTERPRETER_NAMES
 const sha256Hex = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 /** Stable id: SHA-256 of source, scope (package id or workspace id), event, matcher, command and args. */
-export const computeHookId = (source: HookSource, scope: string | undefined, handler: HookHandler): string =>
+export const computeHookId = (source: HookSource, scope: string | undefined, handler: HookHandler, ownerPath?: string): string =>
   sha256Hex(
     canonicalJson({
       source,
-      scope: scope ?? null,
+            scope: scope ?? null,
+      ...(ownerPath ? { ownerPath } : {}),
       event: handler.event,
       matcher: handler.matcher ?? '',
       command: handler.command,

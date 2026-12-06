@@ -61,10 +61,11 @@ const SuperSearchBar: React.FC<SuperSearchBarProps> = ({
   return (
     <div
       className='app-titlebar__omni-search-btn super-search-bar'
-      data-mode={mode}
+            data-mode={mode}
+      data-expanded={expanded}
       data-spotlight-id='search'
       onMouseDown={(event) => {
-        if (event.target !== inputRef.current && !(event.target instanceof HTMLSelectElement)) {
+        if (event.target !== inputRef.current && !(event.target instanceof Element && event.target.closest('button, select'))) {
           event.preventDefault();
           inputRef.current?.focus();
         }
@@ -129,9 +130,9 @@ const SuperSearchBar: React.FC<SuperSearchBarProps> = ({
         value={query || (isBrowser && !expanded ? (pageUrl ?? '') : '')}
         placeholder={placeholder}
         onChange={(event) => onQueryChange(event.target.value)}
-        onFocus={(event) => {
-          event.currentTarget.select();
+                onFocus={(event) => {
           onFocus();
+          event.currentTarget.select();
         }}
         onKeyDown={onKeyDown}
       />

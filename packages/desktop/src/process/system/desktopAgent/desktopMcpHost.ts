@@ -7,10 +7,24 @@ import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import { windowsDesktopNative, type DesktopNative } from './desktopNative';
 import { createDesktopAudit } from './desktopAudit';
 import { createDesktopFiles, type DesktopFiles } from './desktopFiles';
-import { createDesktopController } from './desktopController';
-import { createDesktopOverlay } from './desktopOverlay';
+import { createDesktopController, type DesktopMode, type DesktopScope } from './desktopController';
+import { getDesktopControlConsentStore } from '../../omni-gateway/auth/omniGatewaySecurityStore';
+import { registerDesktopMonitorSession, type DesktopMonitorBinding } from './desktopMonitorMain';
+import { createDesktopOverlay, type DesktopOverlayIdentity } from './desktopOverlay';
 import { createDesktopControlMcpServer, type LaunchApp } from './desktopControlServer';
+import { appApprovalPending, appControlSchema, runTomnyAppControl } from './tomnyAppControl';
+import { z } from 'zod';
 
+import { registerSystemManagerAgentTool } from '../systemManagerAgent';
+import { registerStorageCleanupTool } from '../storageCleanupTool';
+import { requestStorageCleanup } from '../storageCleanupMain';
+import { requestDiskAnalysis, requestAppMeasurement, requestAppUninstall, requestEmptyRecycleBin } from '../storageNativeActions';
+import { getSystemInfoService } from '../systemInfoService';
+import { getSharedWindowsTelemetry } from '../windowsTelemetryProbe';
+import { requestWindowsProcessControl } from '../systemInfoBridge';
+import { getStorageCenterSummary, getStorageCleanupEstimate, requestStorageAnalysis, openStorageNativePage } from '../storageCenterBridge';
+
+export type DesktopControlAccess = { clientId?: string; active: () => boolean; appAllowed?: () => boolean; requestFullDesktopConsent?: () => Promise<'once' | 'always' | 'deny'> };
 type DesktopHost = {
   url: string;
   headers: { name: string; value: string }[];
@@ -23,7 +37,7 @@ const secureEqual = (a: string, b: string): boolean => {
   return left.length === right.length && timingSafeEqual(left, right);
 };
 
-const launchApprovedApp: LaunchApp = async (name) => {
+export const launchApprovedApp = async (name: Parameters<LaunchApp>[0], launchAccess?: () => boolean): Promise<{ name: string; processId?: number }> => {
   if (process.platform !== 'win32') throw new Error('DESKTOP_WINDOWS_ONLY');
   const executable = {
     notepad: 'notepad.exe',
@@ -31,6 +45,8 @@ const launchApprovedApp: LaunchApp = async (name) => {
     paint: 'mspaint.exe',
     explorer: 'explorer.exe',
   } as const;
+    const assertAccess = (): void => { if (launchAccess && !launchAccess()) throw new Error('DESKTOP_APP_LAUNCH_DENIED'); };
+  assertAccess();
   let path: string;
   if (name === 'choose') {
     const selected = await dialog.showOpenDialog({
@@ -44,29 +60,28 @@ const launchApprovedApp: LaunchApp = async (name) => {
   } else {
     path = executable[name];
   }
-  const decision = await dialog.showMessageBox({
-    type: 'warning',
-    title: 'Open application with Tomny?',
-    message: 'Allow the agent to open this application?',
-    detail: path,
-    buttons: ['Open', 'Cancel'],
-    defaultId: 1,
-    cancelId: 1,
-    noLink: true,
-  });
-  if (decision.response !== 0) throw new Error('DESKTOP_APP_LAUNCH_DENIED');
-  await new Promise<void>((resolve, reject) => {
+    // A live gateway grant covers this launch. For a custom EXE the native picker is the explicit selection.
+  if (!launchAccess && name !== 'choose') {
+    const decision = await dialog.showMessageBox({
+      type: 'warning', title: 'Open application with Tomny?',
+      message: 'Allow the agent to open this application?', detail: path,
+      buttons: ['Open', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+    });
+    if (decision.response !== 0) throw new Error('DESKTOP_APP_LAUNCH_DENIED');
+  }
+  assertAccess();
+    const processId = await new Promise<number | undefined>((resolve, reject) => {
     const child = spawn(path, [], { detached: true, stdio: 'ignore', windowsHide: false, shell: false });
     child.once('spawn', () => {
       child.unref();
-      resolve();
+      resolve(child.pid);
     });
     child.once('error', reject);
   });
-  return name;
+  return { name, processId };
 };
 
-const createHost = async (sessionId: string, workspace?: string): Promise<DesktopHost> => {
+const createHost = async (sessionId: string, workspace?: string, identity?: DesktopOverlayIdentity, monitorBinding?: DesktopMonitorBinding, launchAccess?: () => boolean, systemReadAccess?: () => boolean | undefined, controlAccess?: () => DesktopControlAccess | undefined): Promise<DesktopHost> => {
   if (process.platform !== 'win32') throw new Error('DESKTOP_WINDOWS_ONLY');
   const authorization = 'Bearer ' + randomUUID();
   const sessions = new Map<string, SSEServerTransport>();
@@ -75,6 +90,8 @@ const createHost = async (sessionId: string, workspace?: string): Promise<Deskto
     const windowId = 'windowId' in request ? request.windowId : undefined;
     await audit(request.operation, 'requested', windowId);
     try {
+            if (controlAccess && !controlAccess()?.active()) throw new Error('DESKTOP_SESSION_NOT_AUTHORIZED');
+            if(appApprovalPending()&&!['windows','foreground'].includes(request.operation))throw new Error('DESKTOP_LOCAL_APPROVAL_PENDING');
       const result = await windowsDesktopNative(request);
       await audit(request.operation, 'completed', windowId);
       return result;
@@ -84,15 +101,72 @@ const createHost = async (sessionId: string, workspace?: string): Promise<Deskto
     }
   };
   let controller: ReturnType<typeof createDesktopController>;
-  const baseUi = createDesktopOverlay(() => controller.stop());
+    let stopSubscription: (() => void) | undefined;
+  let rememberedControl: { clientId: string; scope: DesktopScope; mode: DesktopMode } | undefined;
+  let onceControl: { scope: DesktopScope; mode: DesktopMode; window: string; expires: number } | undefined;
+  const clearRemembered = () => { stopSubscription?.(); stopSubscription = undefined; rememberedControl = undefined; onceControl = undefined; };
+    let emergencyStopped = false;
+  const emergencyStop = () => {
+    emergencyStopped = true;
+    const saved = rememberedControl;
+    controller.stop(); clearRemembered();
+    if (saved) getDesktopControlConsentStore(saved.scope,saved.mode).revoke(saved.clientId);
+  };
+  const baseUi = createDesktopOverlay(emergencyStop, identity);
+  let monitor: ReturnType<typeof registerDesktopMonitorSession>;
   controller = createDesktopController(auditedNative, {
-    ...baseUi,
-    approve: async (window) => {
-      const permitted = await baseUi.approve(window);
+        ...baseUi,
+    activity: label => { baseUi.activity?.(label); monitor?.update(label); },
+    setPurpose: purpose => { baseUi.setPurpose?.(purpose); monitor?.update(undefined, purpose); },
+    move: (x, y, label) => { monitor?.update(label); monitor?.updatePoint(x,y); return baseUi.move(x,y,label); },
+    backgroundPoint: (x,y) => monitor?.updatePoint(x,y),
+        externalAuthorization: !!controlAccess,
+    approve: async (window, mode = 'direct', scope = 'window', transferCount = 0) => {
+      if (!controlAccess) {
+        const permitted = await baseUi.approve(window, mode, scope, transferCount);
+        await audit('session_authorization', permitted ? 'granted' : 'denied', window.id);
+        return permitted;
+      }
+      const access = controlAccess();
+      if (!access?.active() || emergencyStopped) return false;
+      const clientId = access.clientId;
+      const store = clientId ? getDesktopControlConsentStore(scope, mode) : undefined;
+      const generation = clientId && store ? store.generation(clientId) : undefined;
+      const revision = store?.revision();
+      const valid = () => access.active() && controlAccess()?.clientId === clientId && (!store || (store.revision() === revision && store.generation(clientId!) === generation));
+      const exact = window.id + ':' + window.processId + ':' + window.title;
+      const current = controller.status();
+      const sameOnce = !!onceControl && onceControl.scope === scope && onceControl.mode === mode && onceControl.expires > Date.now() && current.active && (scope === 'full_desktop' || onceControl.window === exact);
+            // Explicit app permission is the authority, not a second persistent scope grant.
+      // General Desktop permission never implies full Desktop permission.
+      const appGranted = scope === 'window' && !transferCount && !!clientId && access.appAllowed?.() === true;
+      // External callers never trigger a second control-permission popup.
+      // A transfer requires the current owner to release its window first.
+      let permitted: boolean | 'always' = appGranted || (!transferCount && clientId && store?.has(clientId)) ? 'always' : !transferCount && sameOnce ? true : false;
+      if (scope === 'full_desktop' && !transferCount && !permitted) {
+        if (!access.requestFullDesktopConsent) throw new Error('DESKTOP_CHAT_APPROVAL_UNAVAILABLE');
+        const decision = await access.requestFullDesktopConsent();
+        permitted = decision === 'always' && clientId ? 'always' : decision === 'once';
+      }
+      if (!valid() || emergencyStopped || (appGranted && access.appAllowed?.() !== true)) permitted = false;
+      if (permitted) {
+        if (permitted === 'always' && clientId && store) {
+          if (!appGranted && !store.has(clientId)) store.grant(clientId);
+          clearRemembered();
+          rememberedControl = {clientId, scope, mode};
+          stopSubscription = store.subscribe(clientId, () => { controller.stop(); clearRemembered(); });
+        } else if (!sameOnce || transferCount) {
+          clearRemembered();
+          onceControl = {scope, mode, window:exact, expires:Date.now()+5*60_000};
+          // No-auth clients never obtain a persistent grant.
+          if (!clientId) permitted = true;
+        }
+      }
       await audit('session_authorization', permitted ? 'granted' : 'denied', window.id);
-      return permitted;
+      return valid() && !emergencyStopped && (!appGranted || access.appAllowed?.() === true) ? permitted : false;
     },
   });
+    if (monitorBinding) monitor = registerDesktopMonitorSession(monitorBinding, sessionId, identity?.agentName ?? 'Tomny Agent', { status: controller.status, stop: controller.stop, token: controller.monitorToken });
   const fileAuthority = createDesktopFiles(
     {
       select: async () => {
@@ -145,7 +219,7 @@ const createHost = async (sessionId: string, workspace?: string): Promise<Deskto
   const auditedLaunch: LaunchApp = async (name) => {
     await audit('launch_' + name, 'requested');
     try {
-      const result = await launchApprovedApp(name);
+      const result = await launchApprovedApp(name, launchAccess);
       await audit('launch_' + name, 'completed');
       return result;
     } catch (error) {
@@ -172,7 +246,104 @@ const createHost = async (sessionId: string, workspace?: string): Promise<Deskto
         controller.stop();
         files.revokeAll();
       };
-      await createDesktopControlMcpServer(controller, auditedLaunch, files).connect(transport);
+            const mcp = createDesktopControlMcpServer(controller, auditedLaunch, files);
+      if (controlAccess) mcp.tool('tomny_app_control',
+        'Control Tomny itself. status/auth_status/settings_get are read-only; settings_permission_request opens a local persistent permission prompt without changing settings; settings_set/hide_to_tray/show need app-settings consent; quit and direct_start need one-time consent. guide_start supports close_to_tray, sign_out, sign_in; guide is user-visible and never reads credentials. No arbitrary config or script access.',
+        { action:z.enum(['status','auth_status','settings_permission_request','settings_get','settings_set','hide_to_tray','show','quit','guide_start','guide_status','guide_cancel','direct_start']),key:z.enum(['closeToTray','autoPreviewOfficeFiles']).optional(),value:z.boolean().optional(),flow:z.enum(['close_to_tray','sign_out','sign_in']).optional(),purpose:z.string().max(80).optional() },
+        async (args,extra)=>{
+          const parsed=appControlSchema.safeParse(args);
+          if(!parsed.success)return {isError:true,content:[{type:'text' as const,text:'APP_CONTROL_INVALID_INPUT'}]};
+          try{
+            const access=controlAccess();
+            const live=()=>!extra.signal.aborted&&sessions.has(transport.sessionId)&&access?.active()===true;
+            const result=await runTomnyAppControl(parsed.data,access?{clientId:access.clientId,active:live,signal:extra.signal,appAllowed:access.appAllowed}:undefined,sessionId,async purpose=>{
+              const w=(await import('@process/bridge/applicationBridge')).getApplicationMainWindow();
+              if(!w||w.isDestroyed())throw new Error('APP_CONTROL_WINDOW_UNAVAILABLE');
+              const id=w.getNativeWindowHandle().readBigUInt64LE(0).toString();
+              return controller.start(id,purpose,'direct',{scope:'window',onConflict:'fail',signal:extra.signal});
+            });
+            await audit('app_control_'+parsed.data.action,'completed');
+            return {content:[{type:'text' as const,text:JSON.stringify(result)}]};
+          }catch(error){
+            await audit('app_control_'+parsed.data.action,'failed').catch(()=>undefined);
+            const message=error instanceof Error?error.message:'';
+            return {isError:true,content:[{type:'text' as const,text:/^(APP_CONTROL|DESKTOP)_[A-Z0-9_]+$/.test(message)?message:'APP_CONTROL_FAILED'}]};
+          }
+        });
+
+      let readApprovedUntil = 0;
+      const approveRead = async () => {
+        if (!sessions.has(transport.sessionId)) return false;
+        // A scoped, live gateway grant covers ordinary read-only system calls.
+        // No grant means this is a different operation or a local host; keep its existing consent.
+        const delegated = systemReadAccess?.();
+        if (delegated !== undefined) {
+          await audit('system_read', delegated ? 'granted' : 'denied');
+          return delegated && sessions.has(transport.sessionId) && systemReadAccess?.() === true;
+        }
+        if (Date.now() < readApprovedUntil) return true;
+        const vi = app.getLocale().startsWith('vi');
+        const { response } = await dialog.showMessageBox({
+          type: 'question',
+          title: vi ? 'Cho phép Agent đọc thông tin máy?' : 'Allow agent to read machine information?',
+          message: vi ? 'Cho phép cuộc trò chuyện đọc thông số máy, tiến trình và danh sách ứng dụng trong 5 phút?' : 'Allow this conversation to read machine metrics, processes and installed apps for 5 minutes?',
+          detail: vi ? 'Thông tin có thể được gửi tới mô hình AI đang sử dụng. Không cấp quyền thay đổi hệ thống.' : 'Information may be sent to the selected AI model. This does not authorize system changes.',
+          buttons: [vi ? 'Cho phép' : 'Allow', vi ? 'Từ chối' : 'Deny'], defaultId: 1, cancelId: 1, noLink: true,
+        });
+        const allowed = response === 0 && sessions.has(transport.sessionId);
+        await audit('system_read', allowed ? 'granted' : 'denied');
+        if (allowed) readApprovedUntil = Date.now() + 5 * 60 * 1000;
+        return allowed;
+      };
+            const storageSessionActive = () => sessions.has(transport.sessionId);
+      registerStorageCleanupTool(mcp, {
+        external: false, execute: requestStorageCleanup, isAuthorized: storageSessionActive, approve: approveRead,
+      });
+      registerSystemManagerAgentTool(mcp, {
+        approveRead,
+        getSnapshot: () => getSystemInfoService().getSnapshot(),
+        getTelemetry: getSharedWindowsTelemetry,
+        getStorage: getStorageCenterSummary,
+                        getCleanupEstimate: getStorageCleanupEstimate,
+        diskAnalysis: mount => requestDiskAnalysis(mount,true,()=>sessions.has(transport.sessionId)),
+        measureApp: id => requestAppMeasurement(id,()=>sessions.has(transport.sessionId)),
+        uninstallApp: id => requestAppUninstall(id,()=>sessions.has(transport.sessionId)),
+        emptyRecycleBin: mount => requestEmptyRecycleBin(mount,()=>sessions.has(transport.sessionId)),
+                cleanTemp: () => requestStorageCleanup('old-temp', storageSessionActive),
+                cleanProjectBuilds: () => requestStorageCleanup('project-builds', storageSessionActive), 
+        analyzeStorage: async () => {
+          await audit('storage_analysis', 'requested');
+          const report = await requestStorageAnalysis(true);
+          if (!sessions.has(transport.sessionId)) return null;
+          await audit('storage_analysis', report ? 'completed' : 'denied');
+          return report;
+        },
+        cleanManagedStorage: async () => {
+          await audit('storage_cleanup', 'requested');
+          if (!sessions.has(transport.sessionId)) return { state: 'cancelled' };
+          const result = await requestStorageCleanup('managed-cache', storageSessionActive) as { state: string };
+          await audit('storage_cleanup', result.state === 'completed' ? 'completed' : 'denied');
+          return result;
+        },
+        openStoragePage: async page => {
+          if (!sessions.has(transport.sessionId)) return false;
+          const result = await dialog.showMessageBox({
+            type: 'question', title: 'Open Windows Settings?', message: 'Allow Agent to open the Windows ' + page + ' settings page?',
+            buttons: ['Open', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+          });
+          if (result.response !== 0 || !sessions.has(transport.sessionId)) return false;
+          await audit('storage_settings_' + page, 'granted');
+          return openStorageNativePage(page);
+        },
+        controlProcess: async (request) => {
+          if (!sessions.has(transport.sessionId)) return { ok: false, code: 'cancelled', affected: 0 };
+          await audit('system_process_' + request.action, 'requested');
+          const result = await requestWindowsProcessControl(request);
+          await audit('system_process_' + request.action, result.ok ? 'completed' : 'failed');
+          return result;
+        },
+      });
+      await mcp.connect(transport);
       return;
     }
     if (req.method === 'POST' && url.pathname === '/message') {
@@ -204,7 +375,9 @@ const createHost = async (sessionId: string, workspace?: string): Promise<Deskto
     url: 'http://127.0.0.1:' + port + '/sse',
     headers: [{ name: 'Authorization', value: authorization }],
     close: async () => {
-      controller.dispose();
+                  controller.dispose();
+      clearRemembered();
+      monitor?.remove();
       files.revokeAll();
       await Promise.all([...sessions.values()].map((transport) => transport.close()));
       sessions.clear();
@@ -214,11 +387,11 @@ const createHost = async (sessionId: string, workspace?: string): Promise<Deskto
   };
 };
 
-export const startDesktopControlMcpHost = (sessionId: string, workspace?: string): Promise<DesktopHost> => {
+export const startDesktopControlMcpHost = (sessionId: string, workspace?: string, identity?: DesktopOverlayIdentity, monitorBinding?: DesktopMonitorBinding, launchAccess?: () => boolean, systemReadAccess?: () => boolean | undefined, controlAccess?: () => DesktopControlAccess | undefined): Promise<DesktopHost> => {
   if (!/^[A-Za-z0-9._:@-]{1,200}$/u.test(sessionId)) throw new Error('DESKTOP_SESSION_ID_INVALID');
   let host = running.get(sessionId);
   if (!host) {
-    host = createHost(sessionId, workspace).catch((error: unknown) => {
+    host = createHost(sessionId, workspace, identity, monitorBinding, launchAccess, systemReadAccess, controlAccess).catch((error: unknown) => {
       running.delete(sessionId);
       throw error;
     });

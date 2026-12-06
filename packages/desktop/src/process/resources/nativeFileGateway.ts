@@ -232,7 +232,7 @@ export class NativeFileGateway {
     if (!details.isFile()) {
       return { kind: 'metadata', name: path.basename(target), size: details.size, reason: 'unsupported' };
     }
-        if (offset !== 0 && !QUICK_VIEW_TEXT_EXTENSIONS.has(extension) && extension !== '.docx' && extension !== '.pptx') throw new Error('Invalid attachment quick-view offset.');
+        if (offset !== 0 && !QUICK_VIEW_TEXT_EXTENSIONS.has(extension) && extension !== '.docx' && extension !== '.pptx' && extension !== '.xlsx') throw new Error('Invalid attachment quick-view offset.');
         if (QUICK_VIEW_IMAGE_EXTENSIONS.has(extension)) {
       return createQuickViewImage(target, details.size);
     }
@@ -260,6 +260,7 @@ export class NativeFileGateway {
       }
       return { kind: 'document', format: extension.slice(1) as 'docx' | 'pptx', base64: bytes.toString('base64') };
     }
+        if (extension === '.xlsx') return previewLargeOfficePage(target, 'xlsx', details.size, details.mtimeMs, offset);
     const videoMime = QUICK_VIEW_VIDEO_MIME[extension];
         if (videoMime) {
       // Inspect only the signature; video bytes are served by bounded native

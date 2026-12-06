@@ -49,7 +49,7 @@ describe('registry', () => {
   it('exposes the requested CLI/IDE targets', () => {
     const ids = CONNECTOR_TARGETS.map((t) => t.id);
     expect(ids).toEqual(
-      expect.arrayContaining(['kiro', 'antigravity', 'claude-code', 'codex', 'cursor', 'cline', 'openclaw'])
+      expect.arrayContaining(['kiro', 'antigravity', 'claude-code', 'codex', 'cursor', 'cline', 'openclaw', 'zed'])
     );
   });
 

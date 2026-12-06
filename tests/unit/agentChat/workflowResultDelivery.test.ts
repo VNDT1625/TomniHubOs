@@ -48,6 +48,47 @@ describe('workflow Smart Result Delivery', () => {
     expect(JSON.parse(chunks.join(''))).toEqual({ fullText: content });
   });
 
+    it('uses the shared budget to deliver complete small and medium outputs alongside large refs', () => {
+    const outputs = ['Q'.repeat(50_000), 'M'.repeat(3_000), { ready: true }];
+    for (const mode of ['smart', 'full'] as const) {
+      const store = createWorkflowResultStore();
+      const response = deliverWorkflowResult(run(outputs), store, { mode, maxChars: 8_000 });
+      const steps = response.steps as Array<{ output?: unknown; resultRef: string }>;
+      expect(JSON.stringify(response).length).toBeLessThanOrEqual(8_000);
+      expect(steps[0]?.output).toBeUndefined();
+      expect(steps[1]?.output).toEqual(outputs[1]);
+      expect(steps[2]?.output).toEqual(outputs[2]);
+      expect(store.get(steps[0]!.resultRef).text).toContain('QQQQ');
+    }
+  });
+
+    it('packs adaptive chunks using their actual sizes and validates unreturned refs', () => {
+    const store = createWorkflowResultStore();
+    const a = store.put('A', 'a'.repeat(100)).ref;
+    const b = store.put('B', 'b'.repeat(20000)).ref;
+    const c = store.put('C', 'c'.repeat(100)).ref;
+    const first = store.getAdaptive([{ resultRef: a }, { resultRef: b }, { resultRef: c }], 16000);
+    expect(first.results.map((chunk) => chunk.text.length)).toEqual([102, 15898]);
+    expect(first.pendingCount).toBe(1);
+    const second = store.getAdaptive([{ resultRef: b, offset: first.results[1]!.nextOffset! }, { resultRef: c }]);
+    expect(second.pendingCount).toBe(0);
+    expect(JSON.parse(first.results[1]!.text + second.results[0]!.text)).toBe('b'.repeat(20000));
+    expect(JSON.parse(second.results[1]!.text)).toBe('c'.repeat(100));
+    expect(() => store.getAdaptive([{ resultRef: b }, { resultRef: 'foreign' }], 1)).toThrow('WORKFLOW_RESULT_REFERENCE_UNAVAILABLE');
+    expect(() => store.getAdaptive([{ resultRef: a, offset: 999 }])).toThrow('WORKFLOW_RESULT_OFFSET_INVALID');
+    expect(() => store.getAdaptive([{ resultRef: a }, { resultRef: a }])).toThrow('WORKFLOW_RESULT_BATCH_INVALID');
+  });
+
+  it('omits duplicate previews on explicit full-retrieval intent', () => {
+    const store = createWorkflowResultStore();
+    const response = deliverWorkflowResult(run(['X'.repeat(50000), 'small']), store, { maxChars: 8000, preview: false });
+    const steps = response.steps as Array<{ output?: unknown; resultRef: string; outputPreview?: string }>;
+    expect(steps[0]?.outputPreview).toBeUndefined();
+    expect(steps[0]?.output).toBeUndefined();
+    expect(store.get(steps[0]!.resultRef).text).toContain('XXXX');
+    expect(steps[1]?.output).toBe('small');
+  });
+
   it('selects only explicit output paths and reports omitted/missing selectors', () => {
     const store = createWorkflowResultStore();
     const result = deliverWorkflowResult(

@@ -1064,7 +1064,8 @@ export const parseRemotePackageCatalog = (
     const parsed = downloadableEntry(entry, publisherKeyAdmission);
     if (ids.has(parsed.manifest.id)) throw new Error(`Duplicate Store package: ${parsed.manifest.id}`);
     ids.add(parsed.manifest.id);
-    bindVerifiedRemoteStoreArtifact(parsed);
+        // An expired catalog can be inspected by the publisher or cache recovery, but never grants download authority.
+    if (expiresMs > now.getTime()) bindVerifiedRemoteStoreArtifact(parsed);
     return parsed;
   });
   return {

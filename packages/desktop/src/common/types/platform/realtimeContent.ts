@@ -36,7 +36,9 @@ export type RealtimeEntry = Readonly<{
   url?: string;
   language?: string;
   publishedAt?: string;
-    sourceLabel?: string;
+        sourceLabel?: string;
+  /** Stable identity of the tracked website that supplied this entry. */
+  sourceId?: string;
   /** Related independent publisher headlines; relevance is not fact verification. */
   sources?: readonly Readonly<{ label: string; url: string; title: string }>[];
   /** Verified provider readings, never synthetic series. */

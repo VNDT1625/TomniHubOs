@@ -117,7 +117,7 @@ export class ToolSchemaStage implements IChatStage {
     // What was chosen is passed on as exact names, so the model loads them in one step. Every tool the surface
     // allows stays findable: a wrong or empty choice costs a step, never the tool. The system prompt's tool guide
     // lists every allowed tool anyway, so nothing is added when nothing was chosen.
-    const guide = selected.size > 0 ? renderToolNameGuide([...selected]) : '';
+    const guide = selection.applied && selected.size > 0 ? renderToolNameGuide([...selected]) : '';
     const hint = guide
       ? `Tools this request likely needs (load them with one ToolSearch, names separated by spaces; use only those in your tool guide):\n${guide}`
       : '';

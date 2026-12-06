@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { sharedToolRequiresInteractiveApproval } from '@/common/types/platform/sharedToolCatalog';
 
 import { protectedMcpTextContent } from '@process/agentRuntime/agentMesh/security';
 import { executeToolWorkflow, createWorkflowCoordinatorAdmission, type WorkflowToolStep } from '../workflowEngine';
@@ -21,6 +22,15 @@ export const BUILTIN_WORKFLOW_NAME = 'tomny-workflow';
 const MAX_WORKFLOW_MS = 180_000;
 const MAX_STEP_MS = 60_000;
 const MAX_INPUT_BYTES = 16_384;
+
+// Keep the existing single-reference contract and add a bounded batch form.
+export const workflowResultGetSchema = {
+  resultRef: z.string().uuid().optional(),
+    resultRefs: z.array(z.string().uuid()).min(1).max(8).optional(),
+  requests: z.array(z.object({ resultRef: z.string().uuid(), offset: z.number().int().nonnegative().optional() }).strict()).min(1).max(8).optional(),
+  offset: z.number().int().nonnegative().optional(),
+  limit: z.number().int().min(1).max(16_000).optional(),
+};
 
 const name = z
   .string()
@@ -74,6 +84,7 @@ export const workflowStepSchema = z
             path: z.array(z.string().min(1).max(128)).max(12).optional(),
             select: z.literal('singleFile').optional(),
             decode: z.enum(['mcpText', 'mcpJson']).optional(),
+            valueType:z.literal('sceneModelIds').optional(),
           })
           .strict()
       )
@@ -252,6 +263,7 @@ export const createWorkflowMcpServer = (deps: WorkflowMcpServerDeps): McpServer 
     async ({ tool }) => {
       try {
         if (deps.signal.aborted) throw new Error('WORKFLOW_RUN_NOT_ACTIVE');
+                if (sharedToolRequiresInteractiveApproval(tool)) throw new Error('WORKFLOW_CHILD_PERMISSION_DENIED: INTERACTIVE_APPROVAL_REQUIRED');
         if (!deps.describe) throw new Error('WORKFLOW_ADAPTER_UNAVAILABLE');
         return { content: protectedMcpTextContent(JSON.stringify(await deps.describe(tool))) };
       } catch (error) {
@@ -261,16 +273,27 @@ export const createWorkflowMcpServer = (deps: WorkflowMcpServerDeps): McpServer 
   );
   server.tool(
     'workflow_result_get',
-    'Retrieve a bounded JSON chunk of an earlier workflow step by opaque resultRef from this run. Only use for additional details omitted by smart delivery.',
-    {
-      resultRef: z.string().uuid(),
-      offset: z.number().int().nonnegative().default(0),
-      limit: z.number().int().min(1).max(16_000).default(4_000),
-    },
-    async ({ resultRef, offset, limit }) => {
+        'Retrieve one resultRef, legacy resultRefs (even split), or preferably requests:[{resultRef,offset}] (up to 8 unique refs, adaptive shared budget). Adaptive returns a processed prefix, nextOffset per chunk and pendingCount; continue partial chunks and unreturned requests. Limit is total payload characters, max 16000. Use only for omitted details in this session.',
+    workflowResultGetSchema,
+        async ({ resultRef, resultRefs, requests, offset, limit }) => {
       try {
         if (deps.signal.aborted) throw new Error('WORKFLOW_RUN_NOT_ACTIVE');
-        return { content: protectedMcpTextContent(JSON.stringify(resultStore.get(resultRef, offset, limit))) };
+                if ([resultRef, resultRefs, requests].filter((value) => value !== undefined).length !== 1) throw new Error('WORKFLOW_RESULT_REFERENCE_REQUIRED_EXCLUSIVE');
+        if (requests) {
+          if (offset !== undefined) throw new Error('WORKFLOW_RESULT_OFFSET_INVALID');
+          return { content: protectedMcpTextContent(JSON.stringify(resultStore.getAdaptive(requests.map((request) => {
+            if (typeof request.resultRef !== 'string') throw new Error('WORKFLOW_RESULT_REFERENCE_REQUIRED_EXCLUSIVE');
+            return { resultRef: request.resultRef, offset: request.offset };
+          }), limit))) };
+        }
+        if (resultRefs) {
+          const budget = limit ?? 16_000;
+          if (budget < resultRefs.length) throw new Error('WORKFLOW_RESULT_LIMIT_INVALID');
+          const perRef = Math.floor(budget / resultRefs.length);
+          const results = resultRefs.map((ref) => ({ resultRef: ref, ...resultStore.get(ref, offset ?? 0, perRef) }));
+          return { content: protectedMcpTextContent(JSON.stringify({ results })) };
+        }
+        return { content: protectedMcpTextContent(JSON.stringify(resultStore.get(resultRef!, offset, limit))) };
       } catch (error) {
         return { content: protectedMcpTextContent(errorText(error)), isError: true };
       }
@@ -291,7 +314,8 @@ export const createWorkflowMcpServer = (deps: WorkflowMcpServerDeps): McpServer 
       delivery: z
         .object({
           mode: z.enum(['smart', 'full', 'selected', 'errorsOnly']).default('smart'),
-          maxChars: z.number().int().min(8_000).max(64_000).optional(),
+                    maxChars: z.number().int().min(8_000).max(64_000).optional(),
+          preview: z.boolean().optional().describe('Set false when retrieving all omitted outputs to avoid duplicate previews.'),
           select: z
             .array(
               z
@@ -370,6 +394,7 @@ export const createWorkflowMcpServer = (deps: WorkflowMcpServerDeps): McpServer 
                 confidence: null,
                 needsAgent: true,
                 reason: 'model_unavailable',
+                readiness,
               };
             if (signal.aborted) throw new Error('WORKFLOW_CANCELLED');
             return runWorkflowLayaDecision(step.decision!, prior, signal, deps.layaPredictor);
@@ -382,6 +407,9 @@ export const createWorkflowMcpServer = (deps: WorkflowMcpServerDeps): McpServer 
           admit: async (step, signal) => {
             if (signal.aborted) throw new Error('WORKFLOW_CANCELLED');
             // A pending user approval never occupies a machine resource lease.
+                        if (step.type !== 'decision' && sharedToolRequiresInteractiveApproval(step.tool, { ...step.input })) {
+              throw new Error('WORKFLOW_CHILD_PERMISSION_DENIED: INTERACTIVE_APPROVAL_REQUIRED');
+            }
             if (step.type !== 'decision' && !(await deps.authorize(step.tool, { ...step.input }))) {
               const why = deps.explainDenial?.(step.tool, { ...step.input });
               throw new Error(why ? `WORKFLOW_CHILD_PERMISSION_DENIED: ${why}` : 'WORKFLOW_CHILD_PERMISSION_DENIED');
@@ -406,6 +434,9 @@ export const createWorkflowMcpServer = (deps: WorkflowMcpServerDeps): McpServer 
               phase: 'running',
               input: { ...step.input },
             });
+                        if (sharedToolRequiresInteractiveApproval(step.tool, { ...step.input })) {
+              throw new Error('WORKFLOW_CHILD_PERMISSION_DENIED: INTERACTIVE_APPROVAL_REQUIRED');
+            }
             // Each child tool still verifies its own input, workspace and permissions.
             const child = new AbortController();
             const parentAbort = (): void => child.abort();
@@ -526,7 +557,8 @@ export const createWorkflowMcpServer = (deps: WorkflowMcpServerDeps): McpServer 
         );
         const response = deliverWorkflowResult(result, resultStore, {
           mode: delivery?.mode,
-          maxChars: delivery?.maxChars,
+                    maxChars: delivery?.maxChars,
+          preview: delivery?.preview,
           select: selection,
         });
         return {

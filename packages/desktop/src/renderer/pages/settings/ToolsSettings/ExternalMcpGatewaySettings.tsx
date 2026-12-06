@@ -13,7 +13,7 @@
  * mcp.json snippet for Claude Desktop / Cursor.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -43,6 +43,10 @@ import {
 } from '@/common/adapter/ipcBridge';
 import type { IMcpServer } from '@/common/config/storage';
 import { OMNI_IDE_BASE_ALLOWLIST, OMNI_IDE_DANGEROUS_TOOLS } from '@process/omni-gateway/omniIdeAllowlist';
+import { STORAGE_CLEANUP_TOOL, storageCleanupExternalAllowed } from '@/common/types/platform/storageCleanupTool';
+import { SHARED_TOOL_DEFINITIONS } from '@/common/types/platform/sharedToolCatalog';
+import { SHARED_CAPABILITY_GROUPS, CAPABILITY_GATEWAY_ACTIONS } from '@/common/types/platform/sharedCapabilityGroups';
+import { PACKAGE_TOOL_CATALOG, PACKAGE_TOOL_CALL, packageCatalogPermission, packageExecutionPermission, isPackageCatalogEntry } from '@/common/types/platform/packageToolExposure';
 import {
   joinRemotePath,
   resolveRemoteEndpoints,
@@ -111,10 +115,120 @@ const buildMcpJsonSnippet = (url: string | undefined, hasToken: boolean): string
   );
 };
 
+/** Collapsible settings group; keep children mounted so draft inputs survive toggling. */
+const ConnectSection: React.FC<React.PropsWithChildren<{
+  title: string;
+  description: string;
+      sectionRef?: React.Ref<HTMLDetailsElement>;
+}>> = ({ title, description, sectionRef, children }) => {
+  return (
+        <details
+            ref={sectionRef}
+      className='border border-border-2 rd-10px bg-1 min-w-0'
+    >
+      <summary className='cursor-pointer px-12px py-10px text-13px text-t-primary font-500 select-none'>
+        {title}
+        <span className='block text-12px text-t-secondary font-400 mt-2px ml-14px'>{description}</span>
+      </summary>
+      <div className='border-t border-border-2 p-12px space-y-12px min-w-0'>{children}</div>
+    </details>
+  );
+};
+
+/** Non-editable system output. Never render it as an input or textbox. */
+const SystemValue: React.FC<{
+  label: string;
+  value?: string | null;
+  empty?: string;
+  actions?: React.ReactNode;
+  kind?: 'generated' | 'picker';
+}> = ({ label, value, empty = '—', actions, kind = 'generated' }) => {
+  const { t } = useTranslation();
+  return (
+    <div role='group' aria-label={label} className='space-y-4px min-w-0' data-testid='agent-connect-display'>
+      <div className='flex flex-wrap items-center justify-between gap-4px'>
+        <span className='text-12px text-t-primary'>{label}</span>
+        <span className='text-11px text-t-secondary'>
+          {kind === 'picker'
+            ? t('externalMcp.fields.selected', { defaultValue: 'Choose folder' })
+            : t('externalMcp.fields.generated', { defaultValue: 'System generated · Read only' })}
+        </span>
+      </div>
+      <div className='bg-3 rd-8px p-10px flex flex-wrap items-center gap-8px min-w-0'>
+        <span data-testid='agent-connect-value' className={`flex-1 min-w-0 text-12px break-all select-text ${value ? 'text-t-primary font-mono' : 'text-t-secondary'}`}>
+          {value || empty}
+        </span>
+        {actions ? <div className='flex flex-wrap items-center gap-4px shrink-0'>{actions}</div> : null}
+      </div>
+    </div>
+  );
+};
+
+/** A credential is not inserted into the DOM until the user explicitly reveals it. */
+const SecretValue: React.FC<{
+  label: string;
+  value?: string;
+  empty: string;
+  disabled?: boolean;
+  onCopy: () => void;
+}> = ({ label, value, empty, disabled, onCopy }) => {
+  const { t } = useTranslation();
+    const [revealedValue, setRevealedValue] = useState<string>();
+  const visible = !!value && revealedValue === value;
+  useEffect(() => { setRevealedValue(undefined); }, [value]);
+  return <SystemValue
+    label={label}
+    value={value ? (visible ? value : '••••••••••••••••') : undefined}
+    empty={empty}
+    actions={<>
+      <Button size='mini' disabled={!value || disabled} onClick={() => setRevealedValue(visible ? undefined : value)}>
+        {visible ? t('externalMcp.token.hide') : t('externalMcp.token.reveal')}
+      </Button>
+      <Button size='mini' icon={<Copy size='14' />} disabled={!value || disabled} onClick={onCopy}>
+        {t('externalMcp.token.copy')}
+      </Button>
+    </>}
+  />;
+};
+
+/** Only the selected remote mode may supply a public endpoint. */
+const buildRemoteMcpSnippet = (url: string, mode: OmniAuthMode): string => JSON.stringify({
+  mcpServers: {
+    'tomny-omni-ide': {
+      transport: 'http',
+      url,
+      ...(mode === 'bearer' || mode === 'mixed'
+        ? { headers: { Authorization: 'Bearer <PASTE_TOKEN>' } }
+        : {}),
+    },
+  },
+}, null, 2);
+
+const revealConnectSection = (section: HTMLDetailsElement | null) => {
+  if (!section) return;
+  section.open = true;
+  section.querySelector('summary')?.focus();
+};
+
 const ExternalMcpGatewaySettings: React.FC = () => {
   const { t } = useTranslation();
   const [status, setStatus] = useState<OmniGatewayStatusDto>(DEFAULT_STATUS);
-  const [busy, setBusy] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [monitorBusy, setMonitorBusy] = useState(false);
+  const connectionRef = useRef<HTMLDetailsElement>(null);
+  const localRef = useRef<HTMLDetailsElement>(null);
+  const securityRef = useRef<HTMLDetailsElement>(null);
+  const advancedRef = useRef<HTMLDetailsElement>(null);
+  const handleOpenMonitor = async () => {
+    setMonitorBusy(true);
+    try {
+      await omniGateway.openMonitor.invoke();
+    } catch (error) {
+      Message.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setMonitorBusy(false);
+    }
+  };
   const [revealedToken, setRevealedToken] = useState<string | undefined>(undefined);
   const [webToken, setWebToken] = useState<string | undefined>(undefined);
   const [debugAccess, setDebugAccess] = useState<DebugAccess | undefined>(undefined);
@@ -283,9 +397,10 @@ const ExternalMcpGatewaySettings: React.FC = () => {
     // ceiling, but if the IPC round-trip itself never resolves (e.g. a stale
     // dev Main process running old code), we must NOT spin forever. After 90 s
     // we surface a clear, actionable failure instead of an endless spinner.
-    const watchdog = new Promise<never>((_, reject) =>
-      window.setTimeout(() => reject(new Error(t('externalMcp.web.timeout'))), 90000)
-    );
+        let watchdogTimer: number | undefined;
+    const watchdog = new Promise<never>((_, reject) => {
+      watchdogTimer = window.setTimeout(() => reject(new Error(t('externalMcp.web.timeout'))), 420000);
+    });
     try {
       const result = await Promise.race([omniGateway.enableWebAccess.invoke(), watchdog]);
       window.clearInterval(ticker);
@@ -305,7 +420,9 @@ const ExternalMcpGatewaySettings: React.FC = () => {
       const message = error instanceof Error ? error.message : String(error);
       setProgress({ phase: 'failed', at: Date.now(), error: message });
       Message.error(message);
-    } finally {
+        } finally {
+      window.clearInterval(ticker);
+      window.clearTimeout(watchdogTimer);
       setBusy(false);
     }
   }, [t]);
@@ -476,16 +593,30 @@ const ExternalMcpGatewaySettings: React.FC = () => {
   const webInflight = progress !== undefined && INFLIGHT_PHASES.has(progress.phase);
   const webBusy = busy || webInflight;
 
-  const remoteMode: RemoteAccessMode = status.remote?.mode ?? 'quick';
+      const remoteMode: RemoteAccessMode = status.remote?.mode ?? 'quick';
+  const authMode = status.auth?.mode ?? 'bearer';
+  const remoteMcpUrl = remoteMode === 'setup'
+    ? resolveRemoteEndpoints({ mode: 'setup', stableBaseUrl: status.remote?.stableMcpBaseUrl }).mcpEndpoint ?? undefined
+    : status.externalMode?.running ? status.externalMode.mcpUrl : undefined;
+  const quickRunning = remoteMode === 'quick' && !!status.externalMode?.running;
+  const needsRemoteBearer = authMode === 'bearer' || authMode === 'mixed';
+  const overviewItems = [
+        { label: t('externalMcp.remote.mode.label'), value: remoteMode === 'setup' ? t('externalMcp.product.custom', { defaultValue: 'Custom Domain' }) : t('externalMcp.remote.mode.quick'), section: connectionRef },
+    { label: t('externalMcp.auth.modeLabel'), value: t(`externalMcp.auth.mode.${authMode}`), section: securityRef },
+    { label: t('externalMcp.port'), value: String(status.port), section: localRef },
+  ];
 
   return (
-    <div className='px-[12px] md:px-[32px] py-[24px] bg-2 rd-12px md:rd-16px border border-border-2 space-y-16px'>
-      <div className='flex items-center justify-between'>
-        <div className='flex items-center gap-8px'>
-          <span className='text-14px text-t-primary'>{t('externalMcp.title')}</span>
+    <div className='p-12px md:p-16px bg-2 rd-12px md:rd-16px border border-border-2 space-y-10px'>
+            <div className='flex flex-wrap items-center justify-between gap-8px'>
+        <div className='flex flex-wrap items-center gap-8px'>
+          <span className='text-16px font-600 text-t-primary'>{t('externalMcp.title')}</span>
           <Tag color={statusColor} size='small'>
-            {statusLabel}
+                        {statusLabel}
           </Tag>
+          <Button size='small' loading={monitorBusy} onClick={() => void handleOpenMonitor()}>
+            {t('externalMcp.openMonitor', { defaultValue: 'Open Monitor' })}
+          </Button>
         </div>
         <Switch
           checked={status.enabled}
@@ -496,303 +627,348 @@ const ExternalMcpGatewaySettings: React.FC = () => {
         />
       </div>
 
-      <div className='text-12px text-t-secondary'>{t('externalMcp.description')}</div>
+            <div className='text-12px text-t-secondary'>{t('externalMcp.description')}</div>
 
-      <Alert type='info' showIcon content={t('externalMcp.internalHint')} />
+      <div className='grid grid-cols-3 gap-8px' data-testid='agent-connect-overview'>
+        {overviewItems.map(({ label, value, section }) => (
+          <button
+            key={label}
+            type='button'
+            className='text-left bg-1 border border-border-2 rd-8px p-10px min-w-0 cursor-pointer hover:border-[rgb(var(--primary-6))]'
+            onClick={() => revealConnectSection(section.current)}
+          >
+            <div className='text-12px text-t-secondary break-words'>{label}</div>
+            <div className='text-14px font-600 text-t-primary mt-4px break-words'>{value}</div>
+          </button>
+        ))}
+      </div>
+
+      <div className='bg-1 border border-border-2 rd-10px p-12px space-y-10px' data-testid='agent-connect-actions'>
+        <div className='flex flex-wrap items-center justify-between gap-8px'>
+          <span className='text-14px font-500 text-t-primary'>{t('externalMcp.dashboard.title', { defaultValue: 'Connect an agent' })}</span>
+          <Button size='mini' onClick={() => revealConnectSection(connectionRef.current)}>
+            {t('externalMcp.dashboard.configure', { defaultValue: 'Connection settings' })}
+          </Button>
+        </div>
+                <SystemValue
+          label={t('externalMcp.dashboard.remoteUrl', { defaultValue: 'Remote MCP URL' })}
+          value={remoteMcpUrl}
+          empty={t('externalMcp.dashboard.noUrl', { defaultValue: 'No remote URL yet' })}
+          actions={<Button size='mini' icon={<Copy size='14' />}
+            aria-label={t('externalMcp.dashboard.copyUrl', { defaultValue: 'Copy remote URL' })}
+            disabled={!remoteMcpUrl} onClick={() => void copyValue(remoteMcpUrl)}>
+            {t('externalMcp.token.copy')}
+          </Button>}
+        />
+        {remoteMode === 'setup' ? <div className='text-11px text-t-secondary'>
+          {t('externalMcp.dashboard.configuredUrl', { defaultValue: 'Saved public URL (reachability not verified)' })}
+        </div> : null}
+                {remoteMode === 'quick' ? (
+          <>
+          <Alert type='warning' showIcon content={t('externalMcp.remote.quick.warning')} />
+          <div className='flex flex-wrap items-center gap-8px'>
+            <Tag color={quickRunning ? 'green' : 'gray'} size='small'>
+              {quickRunning ? t('externalMcp.web.active') : t('externalMcp.web.inactive')}
+            </Tag>
+            <Button size='small' type={quickRunning ? 'secondary' : 'primary'}
+              icon={quickRunning ? <Refresh size='14' /> : <LinkCloud size='14' />}
+              loading={webBusy} disabled={!status.running}
+              onClick={() => void handleEnableWebAccess()}>
+              {quickRunning ? t('externalMcp.web.rotate') : t('externalMcp.web.start')}
+            </Button>
+            {quickRunning ? <Button size='small' status='danger' disabled={webBusy}
+              icon={<Unlink size='14' />} onClick={() => void handleDisableWebAccess()}>
+              {t('externalMcp.web.stop')}
+            </Button> : null}
+                    </div>
+          </>
+        ) : null}
+        {progress && progress.phase !== 'idle' ? <ProgressStrip progress={progress} t={t} /> : null}
+        <div className='flex flex-wrap gap-8px'>
+          
+          {quickRunning && needsRemoteBearer ? (
+            <Tooltip content={!webToken ? t('externalMcp.web.rotateToReveal') : t('externalMcp.web.sessionToken')}>
+              <span><Button size='small' icon={<Copy size='14' />} disabled={!webToken || busy}
+                onClick={() => void copyValue(webToken)}>
+                {t('externalMcp.dashboard.copyWebToken', { defaultValue: 'Copy web session token' })}
+              </Button></span>
+            </Tooltip>
+          ) : null}
+                              {!remoteMcpUrl && needsRemoteBearer ? <Button size='small' icon={<Copy size='14' />} disabled={!status.ideSseUrl}
+            onClick={() => void handleCopySnippet()}>
+            {t('externalMcp.dashboard.copyLocalJson', { defaultValue: 'Copy local MCP JSON' })}
+          </Button> : null}
+          <Button size='small' icon={<Copy size='14' />} disabled={!remoteMcpUrl}
+            onClick={() => remoteMcpUrl && void copyValue(buildRemoteMcpSnippet(remoteMcpUrl, authMode))}>
+            {t('externalMcp.dashboard.copyRemoteJson', { defaultValue: 'Copy remote MCP JSON' })}
+          </Button>
+          {(authMode === 'oauth' || authMode === 'mixed') && status.auth?.oauthMetadataUrl ? (
+            <Button size='small' icon={<Copy size='14' />} onClick={() => void copyValue(status.auth?.oauthMetadataUrl)}>
+              {t('externalMcp.auth.oauth.copyMetadata')}
+            </Button>
+          ) : null}
+          <Button size='small' disabled={!quickRunning} onClick={() => revealConnectSection(advancedRef.current)}>
+            {t('externalMcp.dashboard.debug', { defaultValue: 'Debug access' })}
+          </Button>
+        </div>
+        {authMode === 'none' ? <Alert type='warning' showIcon content={t('externalMcp.auth.modeHint.none')} /> : null}
+      </div>
+
+
 
       {status.lastError ? (
         <div className='text-12px text-red-6 border border-red-3 rd-6px px-12px py-8px'>{status.lastError}</div>
       ) : null}
 
-      {/* Workspace folder */}
-      <div className='space-y-4px'>
-        <div className='text-12px text-t-primary flex items-center gap-4px'>
-          {t('externalMcp.rootPath.label')}
-          <Tooltip content={t('externalMcp.rootPath.hint')}>
-            <Help theme='outline' size='12' />
-          </Tooltip>
-        </div>
-        <div className='flex items-center gap-8px'>
-          <Input
-            readOnly
-            value={status.rootPath ?? ''}
-            placeholder={t('externalMcp.rootPath.empty')}
-            className='flex-1'
-          />
-          <Button icon={<FolderOpen size='14' />} onClick={handlePickFolder} disabled={busy}>
-            {t('externalMcp.rootPath.pick')}
-          </Button>
-        </div>
-      </div>
-
-      {/* Port */}
-      <div className='space-y-4px'>
-        <div className='text-12px text-t-primary flex items-center gap-4px'>
-          {t('externalMcp.port')}
-          <Tooltip content={t('externalMcp.portHint')}>
-            <Help theme='outline' size='12' />
-          </Tooltip>
-        </div>
-        <div className='flex items-center gap-8px'>
-          <InputNumber
-            value={portDraft}
-            min={1024}
-            max={65535}
-            onChange={(value) => {
-              if (typeof value === 'number') setPortDraft(value);
-            }}
-            disabled={busy}
-          />
-          <Button
-            type='primary'
-            disabled={busy || portDraft === status.port || portDraft < 1024 || portDraft > 65535}
-            onClick={() => {
-              void handleCommitPort();
-            }}
-          >
-            {t('externalMcp.remote.setup.save')}
-          </Button>
-        </div>
-      </div>
-
-      {/* Bearer token */}
-      <div className='space-y-4px'>
-        <div className='text-12px text-t-primary'>{t('externalMcp.token.label')}</div>
-        <div className='flex items-center gap-8px'>
-          <Input.Password
-            value={revealedToken ?? (status.hasToken ? '••••••••••••••••••••••••••••••••' : '')}
-            visibilityToggle={false}
-            readOnly
-            className='flex-1'
-            placeholder={t('externalMcp.token.missing')}
-          />
-          <Button onClick={handleRevealToken} disabled={!status.hasToken || busy}>
-            {revealedToken === undefined ? t('externalMcp.token.reveal') : t('externalMcp.token.hide')}
-          </Button>
-          <Button icon={<Copy size='14' />} onClick={handleCopyToken} disabled={!status.hasToken || busy}>
-            {t('externalMcp.token.copy')}
-          </Button>
-          <Button icon={<Refresh size='14' />} onClick={handleRotateToken} disabled={busy} status='warning'>
-            {t('externalMcp.token.regenerate')}
-          </Button>
-        </div>
-      </div>
-
-      {/* Dangerous tools */}
-      <div className='flex items-start justify-between gap-8px'>
-        <div className='space-y-4px'>
-          <div className='text-12px text-t-primary'>{t('externalMcp.dangerous.label')}</div>
-          <div className='text-12px text-t-secondary'>{t('externalMcp.dangerous.hint')}</div>
-        </div>
-        <Switch
-          checked={status.allowDangerous}
-          disabled={busy}
-          onChange={(checked) => {
-            void handleToggleDangerous(Boolean(checked));
-          }}
-        />
-      </div>
-
-      {/* Multi-mode authentication */}
-      <AuthSection
-        status={status}
-        busy={busy}
-        t={t}
-        onSetAuthMode={handleSetAuthMode}
-        onCommitTtl={handleCommitTtl}
-        onSetToolPermission={handleSetToolPermission}
-        onRevokeOAuthClient={handleRevokeOAuthClient}
-        onCopyValue={copyValue}
-      />
-
-      {/* mcp.json snippet */}
-      <div className='space-y-4px'>
-        <div className='flex items-center justify-between'>
-          <div className='text-12px text-t-primary'>{t('externalMcp.mcpJson.title')}</div>
-          <Button icon={<Copy size='14' />} size='mini' onClick={handleCopySnippet}>
-            {t('externalMcp.mcpJson.copy')}
-          </Button>
-        </div>
-        <div className='text-12px text-t-secondary'>{t('externalMcp.mcpJson.hint')}</div>
-        <pre className='text-12px bg-1 rd-6px px-12px py-8px overflow-x-auto m-0'>
-          <code>{mcpJsonSnippet}</code>
-        </pre>
-      </div>
-
-      <div className='border-t border-border-2 pt-16px space-y-12px'>
-        {/* Remote Access mode selector — Quick (temporary tunnel) vs Setup
-            (user-provided stable public URL). Provider-agnostic. */}
-        <div className='space-y-8px'>
-          <div className='flex items-center gap-8px'>
-            <span className='text-14px text-t-primary'>{t('externalMcp.remote.mode.label')}</span>
-          </div>
-          <Radio.Group
-            type='button'
-            value={remoteMode}
-            disabled={busy}
-            onChange={(value) => {
-              void handleSetRemoteMode(value as RemoteAccessMode);
-            }}
-          >
-            <Radio value='quick'>{t('externalMcp.remote.mode.quick')}</Radio>
-            <Radio value='setup'>{t('externalMcp.remote.mode.setup')}</Radio>
-          </Radio.Group>
-          <div className='text-12px text-t-secondary'>
-            {remoteMode === 'quick' ? t('externalMcp.remote.mode.quickHint') : t('externalMcp.remote.mode.setupHint')}
-          </div>
-        </div>
-
-        {remoteMode === 'setup' ? (
-          <RemoteSetupPanel status={status} busy={busy} t={t} onSave={handleSaveStableUrls} onCopyValue={copyValue} />
-        ) : (
-          <>
-            <div className='flex items-start justify-between gap-12px'>
-              <div className='space-y-4px'>
-                <div className='flex items-center gap-8px'>
-                  <span className='text-14px text-t-primary'>{t('externalMcp.web.title')}</span>
-                  <Tag color={status.externalMode?.running ? 'green' : 'gray'} size='small'>
-                    {status.externalMode?.running ? t('externalMcp.web.active') : t('externalMcp.web.inactive')}
-                  </Tag>
-                </div>
-                <div className='text-12px text-t-secondary'>{t('externalMcp.web.description')}</div>
-              </div>
-              <div className='flex items-center gap-8px'>
-                {status.externalMode?.running ? (
-                  <>
-                    <Button
-                      icon={<Refresh size='14' />}
-                      loading={webBusy}
-                      onClick={() => {
-                        void handleEnableWebAccess();
-                      }}
-                    >
-                      {t('externalMcp.web.rotate')}
-                    </Button>
-                    <Button
-                      icon={<Unlink size='14' />}
-                      status='danger'
-                      disabled={webBusy}
-                      onClick={() => {
-                        void handleDisableWebAccess();
-                      }}
-                    >
-                      {t('externalMcp.web.stop')}
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    type='primary'
-                    icon={<LinkCloud size='14' />}
-                    loading={webBusy}
-                    disabled={!status.running}
-                    onClick={() => {
-                      void handleEnableWebAccess();
-                    }}
-                  >
-                    {t('externalMcp.web.start')}
-                  </Button>
-                )}
-              </div>
+            <ConnectSection
+        title={t('externalMcp.sections.connection', { defaultValue: 'Connection' })}
+        description={t('externalMcp.sections.connectionHint', { defaultValue: 'Quick / Setup · Remote URL' })}
+                sectionRef={connectionRef}
+      >
+        <div className='space-y-12px'>
+          {/* Remote Access mode selector — Quick (temporary tunnel) vs Setup
+              (user-provided stable public URL). Provider-agnostic. */}
+          <div className='space-y-8px'>
+            <div className='flex items-center gap-8px'>
+              <span className='text-14px text-t-primary'>{t('externalMcp.remote.mode.label')}</span>
             </div>
+            <Radio.Group
+              type='button'
+              value={remoteMode}
+              disabled={busy}
+              onChange={(value) => {
+                void handleSetRemoteMode(value as RemoteAccessMode);
+              }}
+            >
+              <Radio value='quick'>{t('externalMcp.remote.mode.quick')}</Radio>
+              <Radio value='setup'>{t('externalMcp.product.custom', { defaultValue: 'Custom Domain' })}</Radio>
+            </Radio.Group>
+            <div className='text-12px text-t-secondary'>
+              {remoteMode === 'quick' ? t('externalMcp.remote.mode.quickHint') : t('externalMcp.remote.mode.setupHint')}
+            </div>
+          </div>
 
-            <Alert type='warning' showIcon content={t('externalMcp.web.securityHint')} />
+                    <div className='bg-1 border border-border-2 rd-8px p-10px space-y-4px'>
+            <div className='flex flex-wrap items-center justify-between gap-8px'>
+              <span className='text-13px font-500 text-t-primary'>Tomny Cloud</span>
+              <Tag color='gray' size='small'>{t('externalMcp.product.unavailable', { defaultValue: 'Not available yet' })}</Tag>
+            </div>
+            <div className='text-12px text-t-secondary'>{t('externalMcp.product.cloudHint', { defaultValue: 'A stable URL managed by Tomny Hub Cloud. Available when the cloud service is deployed and your device is enrolled.' })}</div>
+          </div>
+          {remoteMode === 'setup' ? (
+                        <RemoteSetupPanel status={status} busy={busy} t={t} onSave={handleSaveStableUrls} onCopyValue={copyValue} />
+          ) : (
+            <>
+                            <div className='text-12px text-t-secondary'>{t('externalMcp.web.description')}</div>
+              <Alert type='warning' showIcon content={t('externalMcp.web.securityHint')} />
 
-            <Alert type='warning' showIcon content={t('externalMcp.remote.quick.warning')} />
-
-            {progress && progress.phase !== 'idle' ? <ProgressStrip progress={progress} t={t} /> : null}
-
-            {status.externalMode?.running ? (
-              <div className='space-y-12px'>
-                <div className='space-y-4px'>
-                  <div className='text-12px text-t-primary'>{t('externalMcp.web.mcpUrl')}</div>
-                  <Input
-                    readOnly
-                    value={status.externalMode.mcpUrl ?? ''}
-                    addAfter={
-                      <Button
-                        type='text'
-                        icon={<Copy size='14' />}
-                        onClick={() => {
-                          void copyValue(status.externalMode?.mcpUrl);
-                        }}
-                      />
-                    }
+              {status.externalMode?.running ? (
+                <div className='space-y-12px'>
+                                    <SystemValue
+                    label={t('externalMcp.web.mcpUrl')}
+                    value={status.externalMode.mcpUrl}
+                    actions={<Button size='mini' icon={<Copy size='14' />} disabled={!status.externalMode.mcpUrl}
+                      onClick={() => void copyValue(status.externalMode?.mcpUrl)}>{t('externalMcp.token.copy')}</Button>}
                   />
-                </div>
-                <div className='space-y-4px'>
-                  <div className='text-12px text-t-primary'>{t('externalMcp.web.sessionToken')}</div>
-                  <Input.Password
-                    readOnly
-                    visibilityToggle
-                    value={webToken ?? t('externalMcp.web.rotateToReveal')}
-                    addAfter={
-                      <Button
-                        type='text'
-                        icon={<Copy size='14' />}
-                        disabled={!webToken}
-                        onClick={() => {
-                          void copyValue(webToken);
-                        }}
-                      />
-                    }
-                  />
-                  <div className='text-12px text-t-secondary'>{t('externalMcp.web.tokenLifetime')}</div>
-                </div>
-
-                <div className='bg-1 rd-8px border border-border-2 p-12px space-y-8px'>
-                  <div className='flex items-start justify-between gap-12px'>
-                    <div>
-                      <div className='text-12px text-t-primary'>{t('externalMcp.web.debugTitle')}</div>
-                      <div className='text-12px text-t-secondary mt-4px'>{t('externalMcp.web.debugHint')}</div>
-                    </div>
-                    <div className='flex items-center gap-8px'>
-                      <Button
-                        size='small'
+                                    {needsRemoteBearer ? (
+                    <div className='space-y-4px'>
+                      <SecretValue
+                        label={t('externalMcp.web.sessionToken')}
+                        value={webToken}
+                        empty={t('externalMcp.web.rotateToReveal')}
                         disabled={busy}
-                        onClick={() => {
-                          void handleCreateDebugAccess();
-                        }}
-                      >
-                        {t('externalMcp.web.createDebug')}
-                      </Button>
-                      {status.externalMode.debugTokenCount > 0 ? (
-                        <Button
-                          size='small'
-                          status='danger'
-                          disabled={busy}
-                          onClick={() => {
-                            void handleRevokeDebugAccess();
-                          }}
-                        >
-                          {t('externalMcp.web.revokeDebug')}
-                        </Button>
-                      ) : null}
-                    </div>
-                  </div>
-                  {debugAccess ? (
-                    <div className='space-y-8px'>
-                      <Input
-                        readOnly
-                        value={debugAccess.bootstrapUrl}
-                        addAfter={
-                          <Button
-                            type='text'
-                            icon={<Copy size='14' />}
-                            onClick={() => {
-                              void copyValue(debugAccess.bootstrapUrl);
-                            }}
-                          />
-                        }
+                        onCopy={() => void copyValue(webToken)}
                       />
-                      <div className='text-12px text-t-secondary'>{t('externalMcp.web.debugLimits')}</div>
+                      <div className='text-12px text-t-secondary'>{t('externalMcp.web.tokenLifetime')}</div>
                     </div>
                   ) : null}
+
+
                 </div>
+              ) : null}
+            </>
+          )}
+        </div>
+      </ConnectSection>
+
+      <ConnectSection
+        title={t('externalMcp.sections.local', { defaultValue: 'Local settings' })}
+                description={t('externalMcp.sections.localHint', { defaultValue: 'Workspace · Port · Bearer token' })}
+        sectionRef={localRef}
+      >
+        <Alert type='info' showIcon content={t('externalMcp.internalHint')} />
+        {/* Workspace folder */}
+                <SystemValue
+          label={t('externalMcp.rootPath.label')}
+          value={status.rootPath}
+          empty={t('externalMcp.rootPath.empty')}
+          kind='picker'
+          actions={<Button size='small' icon={<FolderOpen size='14' />} onClick={handlePickFolder} disabled={busy}>
+            {t('externalMcp.rootPath.pick')}
+          </Button>}
+        />
+        <div className='text-11px text-t-secondary'>{t('externalMcp.rootPath.hint')}</div>
+
+        {/* Port */}
+        <div className='space-y-4px'>
+          <div className='text-12px text-t-primary flex items-center gap-4px'>
+            {t('externalMcp.port')}
+            <span className='text-11px text-t-secondary'>{t('externalMcp.fields.editable', { defaultValue: 'Editable' })}</span>
+            <Tooltip content={t('externalMcp.portHint')}>
+              <Help theme='outline' size='12' />
+            </Tooltip>
+          </div>
+          <div className='flex items-center gap-8px'>
+            <InputNumber
+                            value={portDraft}
+              aria-label={t('externalMcp.port')}
+              min={1024}
+              max={65535}
+              onChange={(value) => {
+                if (typeof value === 'number') setPortDraft(value);
+              }}
+              disabled={busy}
+            />
+            <Button
+              type='primary'
+              disabled={busy || portDraft === status.port || portDraft < 1024 || portDraft > 65535}
+              onClick={() => {
+                void handleCommitPort();
+              }}
+            >
+              {t('externalMcp.remote.setup.save')}
+            </Button>
+          </div>
+        </div>
+
+                        {status.ideMcpUrl ? (
+          <SystemValue
+            label={t('externalMcp.dashboard.localUrl', { defaultValue: 'Local MCP URL' })}
+            value={status.ideMcpUrl}
+            actions={<Button size='mini' icon={<Copy size='14' />}
+              aria-label={t('externalMcp.dashboard.copyLocalUrl', { defaultValue: 'Copy local URL' })}
+              onClick={() => void copyValue(status.ideMcpUrl)}>{t('externalMcp.token.copy')}</Button>}
+          />
+        ) : null}
+
+        {/* Bearer token */}
+                <SystemValue
+          label={t('externalMcp.token.label')}
+          value={revealedToken ?? (status.hasToken ? '••••••••••••••••' : undefined)}
+          empty={t('externalMcp.token.missing')}
+          actions={<>
+            <Button size='mini' onClick={handleRevealToken} disabled={!status.hasToken || busy}>
+              {revealedToken === undefined ? t('externalMcp.token.reveal') : t('externalMcp.token.hide')}
+            </Button>
+            <Button size='mini' icon={<Copy size='14' />} onClick={handleCopyToken} disabled={!status.hasToken || busy}>
+              {t('externalMcp.token.copy')}
+            </Button>
+            <Button size='mini' icon={<Refresh size='14' />} onClick={handleRotateToken} disabled={busy} status='warning'>
+              {t('externalMcp.token.regenerate')}
+            </Button>
+          </>}
+        />
+      </ConnectSection>
+
+            <ConnectSection
+        title={t('externalMcp.sections.security', { defaultValue: 'Security & permissions' })}
+                        description={t('externalMcp.sections.securityHint', { defaultValue: 'Authentication · Session TTL · OAuth' })}
+        sectionRef={securityRef}
+      >
+
+
+        {/* Multi-mode authentication */}
+        <AuthSection
+          status={status}
+          busy={busy}
+          t={t}
+          onSetAuthMode={handleSetAuthMode}
+          onCommitTtl={handleCommitTtl}
+                    onRevokeOAuthClient={handleRevokeOAuthClient}
+          onCopyValue={copyValue}
+        />
+      </ConnectSection>
+
+            <ConnectSection
+        title={t('externalMcp.auth.tools.title')}
+        description={t('externalMcp.dashboard.toolsHint', { defaultValue: 'Tool access · Allow / deny · Advanced permissions' })}
+      >
+        {/* Dangerous tools */}
+        <div className='flex items-start justify-between gap-8px'>
+          <div className='space-y-4px'>
+            <div className='text-12px text-t-primary'>{t('externalMcp.dangerous.label')}</div>
+            <div className='text-12px text-t-secondary'>{t('externalMcp.dangerous.hint')}</div>
+          </div>
+          <Switch
+            checked={status.allowDangerous}
+            disabled={busy}
+            onChange={(checked) => {
+              void handleToggleDangerous(Boolean(checked));
+            }}
+          />
+        </div>
+        <ToolPermissionsSection status={status} busy={busy} t={t} onSetToolPermission={handleSetToolPermission} />
+      </ConnectSection>
+
+      <ConnectSection
+        title={t('externalMcp.sections.advanced', { defaultValue: 'Advanced' })}
+                description={t('externalMcp.sections.advancedHint', { defaultValue: 'MCP JSON · Debug access' })}
+        sectionRef={advancedRef}
+      >
+        {/* mcp.json snippet */}
+        <div className='space-y-4px'>
+          <div className='flex items-center justify-between'>
+            <div className='text-12px text-t-primary'>{t('externalMcp.mcpJson.title')}</div>
+            <Button icon={<Copy size='14' />} size='mini' onClick={handleCopySnippet}>
+              {t('externalMcp.mcpJson.copy')}
+            </Button>
+          </div>
+          <div className='text-12px text-t-secondary'>{t('externalMcp.mcpJson.hint')}</div>
+          <pre className='text-12px bg-3 rd-6px px-12px py-8px overflow-x-auto m-0 select-text'>
+            <code>{mcpJsonSnippet}</code>
+          </pre>
+        </div>
+        {remoteMode === 'quick' && status.externalMode?.running ? (
+          <div className='bg-1 rd-8px border border-border-2 p-12px space-y-8px'>
+            <div className='flex items-start justify-between gap-12px'>
+              <div>
+                <div className='text-12px text-t-primary'>{t('externalMcp.web.debugTitle')}</div>
+                <div className='text-12px text-t-secondary mt-4px'>{t('externalMcp.web.debugHint')}</div>
+              </div>
+              <div className='flex items-center gap-8px'>
+                <Button
+                  size='small'
+                  disabled={busy}
+                  onClick={() => {
+                    void handleCreateDebugAccess();
+                  }}
+                >
+                  {t('externalMcp.web.createDebug')}
+                </Button>
+                {status.externalMode.debugTokenCount > 0 ? (
+                  <Button
+                    size='small'
+                    status='danger'
+                    disabled={busy}
+                    onClick={() => {
+                      void handleRevokeDebugAccess();
+                    }}
+                  >
+                    {t('externalMcp.web.revokeDebug')}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+                        {debugAccess ? (
+              <div className='space-y-8px'>
+                <SecretValue label={t('externalMcp.web.debugTitle')} value={debugAccess.bootstrapUrl}
+                  empty='—' disabled={busy} onCopy={() => void copyValue(debugAccess.bootstrapUrl)} />
+                <div className='text-12px text-t-secondary'>{t('externalMcp.web.debugLimits')}</div>
               </div>
             ) : null}
-          </>
-        )}
-      </div>
+          </div>
+        ) : null}
+      </ConnectSection>
     </div>
   );
 };
@@ -922,21 +1098,9 @@ const RemoteSetupPanel: React.FC<{
     );
 
   const mcpConfigSnippet = useMemo(() => {
-    const url = endpoints.mcpEndpoint ?? joinRemotePath(savedMcp ?? 'https://your-domain.example', '/ide/mcp');
-    return JSON.stringify(
-      {
-        mcpServers: {
-          'tomny-omni-ide': {
-            transport: 'http',
-            url,
-            headers: { Authorization: 'Bearer <PASTE_TOKEN>' },
-          },
-        },
-      },
-      null,
-      2
-    );
-  }, [endpoints.mcpEndpoint, savedMcp]);
+        const url = endpoints.mcpEndpoint ?? joinRemotePath(savedMcp ?? 'https://your-domain.example', '/ide/mcp');
+    return buildRemoteMcpSnippet(url, status.auth?.mode ?? 'bearer');
+  }, [endpoints.mcpEndpoint, savedMcp, status.auth?.mode]);
 
   return (
     <div className='space-y-12px'>
@@ -944,9 +1108,10 @@ const RemoteSetupPanel: React.FC<{
 
       {/* Stable MCP base URL */}
       <div className='space-y-4px'>
-        <div className='text-12px text-t-primary'>{t('externalMcp.remote.setup.mcpBaseUrl')}</div>
+        <div className='flex items-center justify-between gap-4px text-12px text-t-primary'>{t('externalMcp.remote.setup.mcpBaseUrl')}<span className='text-11px text-t-secondary'>{t('externalMcp.fields.editable', { defaultValue: 'Editable' })}</span></div>
         <Input
-          value={mcpDraft}
+                    value={mcpDraft}
+          aria-label={t('externalMcp.remote.setup.mcpBaseUrl')}
           placeholder={t('externalMcp.remote.setup.mcpBaseUrlPlaceholder')}
           disabled={busy}
           onChange={(value) => {
@@ -960,9 +1125,10 @@ const RemoteSetupPanel: React.FC<{
 
       {/* Stable WebUI base URL */}
       <div className='space-y-4px'>
-        <div className='text-12px text-t-primary'>{t('externalMcp.remote.setup.webuiBaseUrl')}</div>
+        <div className='flex items-center justify-between gap-4px text-12px text-t-primary'>{t('externalMcp.remote.setup.webuiBaseUrl')}<span className='text-11px text-t-secondary'>{t('externalMcp.fields.editable', { defaultValue: 'Editable' })}</span></div>
         <Input
-          value={webuiDraft}
+                    value={webuiDraft}
+          aria-label={t('externalMcp.remote.setup.webuiBaseUrl')}
           placeholder={t('externalMcp.remote.setup.webuiBaseUrlPlaceholder')}
           disabled={busy}
           onChange={(value) => {
@@ -996,9 +1162,9 @@ const RemoteSetupPanel: React.FC<{
       ) : null}
 
       {/* Reverse-proxy hints — provider-agnostic. */}
-      <div className='bg-1 rd-8px border border-border-2 p-12px space-y-4px'>
+            <div className='bg-1 rd-8px border border-border-2 p-12px space-y-4px'>
         <div className='text-12px text-t-secondary'>
-          {t('externalMcp.remote.setup.localTargetHint', { target: LOCAL_MCP_TARGET })}
+          {t('externalMcp.remote.setup.localTargetHint', { target: status.port ? `http://127.0.0.1:${status.port}` : LOCAL_MCP_TARGET })}
         </div>
         <div className='text-12px text-t-secondary'>
           {t('externalMcp.remote.setup.localWebuiTargetHint', { target: LOCAL_WEBUI_TARGET })}
@@ -1008,45 +1174,23 @@ const RemoteSetupPanel: React.FC<{
       {/* Generated endpoints (only when a valid MCP URL is saved). */}
       {endpoints.mcpEndpoint ? (
         <div className='space-y-12px'>
-          <div className='space-y-4px'>
-            <div className='text-12px text-t-primary'>{t('externalMcp.remote.setup.generatedMcp')}</div>
-            <Input
-              readOnly
-              value={endpoints.mcpEndpoint}
-              addAfter={
-                <Button
-                  type='text'
-                  icon={<Copy size='14' />}
-                  onClick={() => {
-                    void onCopyValue(endpoints.mcpEndpoint ?? undefined);
-                  }}
-                />
-              }
-            />
-          </div>
+                    <SystemValue label={t('externalMcp.remote.setup.generatedMcp')} value={endpoints.mcpEndpoint}
+            actions={<Button size='mini' icon={<Copy size='14' />} onClick={() => void onCopyValue(endpoints.mcpEndpoint ?? undefined)}>
+              {t('externalMcp.token.copy')}
+            </Button>}
+          />
 
           {savedWebui ? (
-            <div className='space-y-4px'>
-              <div className='text-12px text-t-primary'>{t('externalMcp.remote.setup.generatedWebui')}</div>
-              <Input
-                readOnly
-                value={savedWebui}
-                addAfter={
-                  <Button
-                    type='text'
-                    icon={<Copy size='14' />}
-                    onClick={() => {
-                      void onCopyValue(savedWebui);
-                    }}
-                  />
-                }
-              />
-            </div>
+                        <SystemValue label={t('externalMcp.remote.setup.generatedWebui')} value={savedWebui}
+              actions={<Button size='mini' icon={<Copy size='14' />} onClick={() => void onCopyValue(savedWebui)}>
+                {t('externalMcp.token.copy')}
+              </Button>}
+            />
           ) : null}
 
-          <div className='space-y-4px'>
-            <div className='flex items-center justify-between'>
-              <div className='text-12px text-t-primary'>{t('externalMcp.remote.setup.connectorConfig')}</div>
+                    <details className='space-y-4px'>
+            <summary className='cursor-pointer text-12px text-t-primary'>{t('externalMcp.remote.setup.connectorConfig')}</summary>
+            <div className='flex items-center justify-end'>
               <Button
                 icon={<Copy size='14' />}
                 size='mini'
@@ -1057,10 +1201,10 @@ const RemoteSetupPanel: React.FC<{
                 {t('externalMcp.mcpJson.copy')}
               </Button>
             </div>
-            <pre className='text-12px bg-1 rd-6px px-12px py-8px overflow-x-auto m-0'>
-              <code>{mcpConfigSnippet}</code>
+            <pre className='text-12px bg-3 rd-6px px-12px py-8px overflow-x-auto m-0 select-text'>
+                            <code>{mcpConfigSnippet}</code>
             </pre>
-          </div>
+          </details>
         </div>
       ) : (
         <Alert type='warning' showIcon content={t('externalMcp.remote.setup.configurationNeeded')} />
@@ -1073,16 +1217,21 @@ const RemoteSetupPanel: React.FC<{
 const AUTH_MODE_OPTIONS: readonly OmniAuthMode[] = ['bearer', 'oauth', 'mixed', 'none'];
 
 /** A row in the per-tool permission table. */
-type ToolPermRow = { name: string; description: string; dangerous: boolean };
+type ToolPermRow = { name: string; description: string; dangerous: boolean; displayName?: string };
 
 const ALL_TOOL_ROWS: ToolPermRow[] = [
+    { name: PACKAGE_TOOL_CATALOG, description: 'Discover explicitly published package Tool metadata only.', dangerous: false },
+  { name: PACKAGE_TOOL_CALL, description: 'Run approved signed local read-only package tools.', dangerous: true },
+  ...Object.entries(SHARED_CAPABILITY_GROUPS).map(([id, group]) => ({ name: 'capability:' + id, description: group.description, dangerous: true })),
+  ...CAPABILITY_GATEWAY_ACTIONS.map(name => ({ name, description: 'Authenticated shared capability gateway; native approval remains required.', dangerous: name === 'omni_capability_call' })),
+    ...SHARED_TOOL_DEFINITIONS.filter(tool => tool.access.externalMcp !== 'unavailable').map(tool => ({ name: tool.name, description: tool.description, dangerous: tool.risk !== 'read' })),
   ...OMNI_IDE_BASE_ALLOWLIST.map((tool) => ({ name: tool.name, description: tool.description, dangerous: false })),
   ...OMNI_IDE_DANGEROUS_TOOLS.map((tool) => ({ name: tool.name, description: tool.description, dangerous: true })),
 ];
 
 /**
  * Multi-mode authentication block: auth-mode selector, idle session TTL,
- * per-tool permission table, and the registered OAuth client list with revoke.
+  * and the registered OAuth client list with revoke.
  * Rendered inside the main panel; all writes flow through the parent handlers.
  */
 const AuthSection: React.FC<{
@@ -1091,10 +1240,9 @@ const AuthSection: React.FC<{
   t: (key: string, opts?: Record<string, unknown>) => string;
   onSetAuthMode: (mode: OmniAuthMode) => void | Promise<void>;
   onCommitTtl: (hours: number) => void | Promise<void>;
-  onSetToolPermission: (toolName: string, allowed: boolean | null) => void | Promise<void>;
-  onRevokeOAuthClient: (clientId: string) => void;
+    onRevokeOAuthClient: (clientId: string) => void;
   onCopyValue: (value: string | undefined) => void | Promise<void>;
-}> = ({ status, busy, t, onSetAuthMode, onCommitTtl, onSetToolPermission, onRevokeOAuthClient, onCopyValue }) => {
+}> = ({ status, busy, t, onSetAuthMode, onCommitTtl, onRevokeOAuthClient, onCopyValue }) => {
   const auth = status.auth;
   const mode = auth?.mode ?? 'bearer';
   const ttlHours = auth ? Math.round((auth.sessionTtlMs / (60 * 60 * 1000)) * 10) / 10 : 6;
@@ -1102,22 +1250,15 @@ const AuthSection: React.FC<{
 
   useEffect(() => {
     setTtlDraft(ttlHours);
-  }, [ttlHours]);
+    }, [ttlHours]);
 
-  const perms = auth?.toolPermissions ?? {};
-  const oauthClients = auth?.oauthClients ?? [];
+    const oauthClients = auth?.oauthClients ?? [];
   const showOAuth = mode === 'oauth' || mode === 'mixed';
 
-  /** Resolve the effective state of a tool: 'allow' | 'deny' | 'default'. */
-  const effState = (row: ToolPermRow): 'allow' | 'deny' | 'default' => {
-    const explicit = perms[row.name];
-    if (explicit === true) return 'allow';
-    if (explicit === false) return 'deny';
-    return 'default';
-  };
+
 
   return (
-    <div className='border-t border-border-2 pt-16px space-y-16px'>
+    <div className='border-t border-border-2 pt-12px space-y-12px'>
       <div className='flex items-center gap-8px'>
         <span className='text-14px text-t-primary'>{t('externalMcp.auth.title')}</span>
         <Tag color='arcoblue' size='small'>
@@ -1150,13 +1291,15 @@ const AuthSection: React.FC<{
       <div className='space-y-4px'>
         <div className='text-12px text-t-primary flex items-center gap-4px'>
           {t('externalMcp.auth.ttlLabel')}
+          <span className='text-11px text-t-secondary'>{t('externalMcp.fields.editable', { defaultValue: 'Editable' })}</span>
           <Tooltip content={t('externalMcp.auth.ttlHint')}>
             <Help theme='outline' size='12' />
           </Tooltip>
         </div>
         <div className='flex items-center gap-8px'>
           <InputNumber
-            value={ttlDraft}
+                        value={ttlDraft}
+            aria-label={t('externalMcp.auth.ttlLabel')}
             min={0.1}
             max={168}
             step={0.5}
@@ -1224,16 +1367,73 @@ const AuthSection: React.FC<{
         </div>
       ) : null}
 
-      {/* Per-tool permissions */}
+          </div>
+  );
+};
+
+const ToolPermissionsSection: React.FC<{
+  status: OmniGatewayStatusDto;
+  busy: boolean;
+  t: (key: string, opts?: Record<string, unknown>) => string;
+  onSetToolPermission: (toolName: string, allowed: boolean | null) => void | Promise<void>;
+}> = ({ status, busy, t, onSetToolPermission }) => {
+  const perms = status.auth?.toolPermissions ?? {};
+    const [query, setQuery] = useState('');
+  const [packageRows, setPackageRows] = useState<ToolPermRow[]>([]);
+  const [catalogRevision, setCatalogRevision] = useState(0);
+  useEffect(() => {
+    let disposed = false;
+    void mcpService.listServers.invoke().then(entries => {
+      if (!disposed) setPackageRows(entries.filter(isPackageCatalogEntry).flatMap(entry => [{
+        name: packageCatalogPermission(entry.id),
+        displayName: entry.name + ' — Catalog only',
+        description: 'Publish Tool names/descriptions; does not grant execution.',
+        dangerous: false,
+      }, ...(entry.id.startsWith('pkgconn:') && entry.extension?.version && entry.transport.type === 'stdio' ? [{
+        name: packageExecutionPermission(entry),
+        displayName: entry.name + ' — Read execution (' + entry.extension.version + ')',
+        description: 'Allow signed read tools only, with confirmation each time.',
+        dangerous: true,
+      }] : [])]));
+    }).catch(() => { if (!disposed) setPackageRows([]); });
+    return () => { disposed = true; };
+  }, [catalogRevision]);
+  const rows = useMemo(() => {
+    const search = query.trim().toLowerCase();
+    const all = [...ALL_TOOL_ROWS, ...packageRows];
+    return search ? all.filter(row => (row.name + ' ' + (row.displayName ?? '') + ' ' + row.description).toLowerCase().includes(search)) : all;
+  }, [query, packageRows]);
+  /** Resolve the effective state of a tool: 'allow' | 'deny' | 'default'. */
+  const effState = (row: ToolPermRow): 'allow' | 'deny' | 'default' => {
+        if (row.name === STORAGE_CLEANUP_TOOL.name) {
+      if (storageCleanupExternalAllowed(name => perms[name])) return 'allow';
+      if (perms['capability:desktop'] === false || perms[row.name] === false || perms[STORAGE_CLEANUP_TOOL.legacyExternalName] === false) return 'deny';
+      return 'default';
+    }
+    const explicit = perms[row.name];
+    if (explicit === true) return 'allow';
+    if (explicit === false) return 'deny';
+    return 'default';
+  };
+  return (
+    <div className='space-y-8px'>
+      <Input
+        allowClear
+        value={query}
+        onChange={setQuery}
+        aria-label={t('externalMcp.dashboard.searchTools', { defaultValue: 'Search tools' })}
+        placeholder={t('externalMcp.dashboard.searchTools', { defaultValue: 'Search tools' })}
+      />
+            <Button size='mini' onClick={() => setCatalogRevision(value => value + 1)}>{t('common.refresh', { defaultValue: 'Refresh package catalog' })}</Button>
       <div className='space-y-8px'>
-        <div className='text-12px text-t-primary'>{t('externalMcp.auth.tools.title')}</div>
         <div className='text-12px text-t-secondary'>{t('externalMcp.auth.tools.hint')}</div>
         <Table
           size='small'
           borderCell
-          pagination={false}
+          pagination={{ pageSize: 8, showTotal: true, size: 'small' }}
           rowKey='name'
-          data={ALL_TOOL_ROWS}
+          key={query}
+          data={rows}
           columns={[
             {
               key: 'tool',
@@ -1241,7 +1441,7 @@ const AuthSection: React.FC<{
               dataIndex: 'name',
               render: (_: unknown, row: ToolPermRow) => (
                 <div className='flex items-center gap-6px'>
-                  <code className='text-12px'>{row.name}</code>
+                  <code className='text-12px' title={row.name}>{row.displayName ?? row.name}</code>
                   {row.dangerous ? (
                     <Tag color='red' size='small'>
                       {t('externalMcp.auth.tools.dangerous')}

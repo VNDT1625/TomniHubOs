@@ -150,6 +150,7 @@ export type SecretResolveRequest = {
   caller?: SecretCaller;
 };
 export type CoreContextComposeInput = {
+  conversationId?: string;
   agentId: string;
   personalId: string;
   surface: string;

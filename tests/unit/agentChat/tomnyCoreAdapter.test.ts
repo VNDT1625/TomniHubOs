@@ -15,7 +15,9 @@ import {
 } from '../../../packages/desktop/src/process/agentRuntime/retryPolicy';
 
 import {
-  appProviderEnvironment,
+    appProviderEnvironment,
+    appProviderCliBaseUrl,
+  eventError,
   appProviderNetworkHost,
   isTomnyControlPlaneTool,
   normalizeTomnyStreamEvent,
@@ -42,6 +44,24 @@ import {
 } from '../../../packages/desktop/src/process/experimentalCore/adapters/tomnyCoreAdapter';
 
 describe('Tomny JSON stream adapter', () => {
+  it('preserves actionable direct CLI provider failures without relaying raw upstream bodies',()=>{
+    expect(eventError({type:'error',error:{message:'unexpected status 401: private response body'}} as any)).toContain('PROVIDER_EXECUTION_AUTH_FAILED');
+    expect(eventError({type:'error',error:{message:'unexpected status 401: private response body'}} as any)).not.toContain('private response body');
+    expect(eventError({type:'error',error:{message:'upstream unavailable',status:429}} as any)).toContain('HTTP 429');
+    expect(eventError({type:'error',error:'unexpected status 404 Not Found: No active credentials for provider: openai'} as any)).toContain('No active credentials for provider');
+    expect(eventError({type:'error',error:{code:'PROVIDER_EXECUTION_NOT_FOUND',message:'private response body'}} as any)).toContain('PROVIDER_EXECUTION_NOT_FOUND');
+  });
+  it('normalizes 9Router-compatible URL forms for the direct API-key CLI',async()=>{
+    for(const base_url of ['http://localhost:20128','localhost:20128/v1','http://localhost:20128/v1/','http://localhost:20128/v1/chat/completions']){
+      const provider={id:'router',platform:'custom',base_url,api_key:'fixture-key',models:['router/model'],is_full_url:base_url.endsWith('/chat/completions')};
+      const source={get:vi.fn(async()=>provider),list:vi.fn(async()=>[provider])};
+      const env=await appProviderEnvironment('app-provider:router:router%2Fmodel',source as any,{});
+      expect(env).toMatchObject({BASE_URL:'http://localhost:20128/v1',OPENAI_BASE_URL:'http://localhost:20128/v1',MODEL:'router/model'});
+    }
+    expect(appProviderCliBaseUrl({platform:'custom',base_url:'https://router.example/proxy/v2'} as any)).toBe('https://router.example/proxy/v2');
+    expect(()=>appProviderCliBaseUrl({platform:'custom',base_url:'http://router.example/v1'} as any)).toThrow('APP_PROVIDER_BASE_URL_NOT_ALLOWED');
+    expect(()=>appProviderCliBaseUrl({platform:'custom',base_url:'https://router.example/v1?key=secret'} as any)).toThrow('APP_PROVIDER_BASE_URL_INVALID');
+  });
   it('resolves network host and safe environment for valid app-provider models', async () => {
     const source = {
       list: vi.fn(),
@@ -130,7 +150,7 @@ describe('Tomny JSON stream adapter', () => {
     expect(prompt).toContain('identical script as post-fix');
     expect(prompt).toContain('Use ide_quick_test only for hard/runtime-only');
     expect(prompt).toContain('follow up only for explicit gaps');
-    expect(prompt).toContain('then call them');
+        expect(prompt).toContain('Reuse loaded tools directly');
     expect(prompt).toContain('ToolMap');
     expect(prompt).toContain('Save is sole historical conversation context');
     expect(prompt).toContain('action journal');
@@ -162,12 +182,20 @@ describe('Tomny JSON stream adapter', () => {
     expect(chat).toContain('Chat display supports');
   });
 
+    it('uses one Guide Map for selected connectors and exposes every allowed exact tool name without loading schemas',()=>{
+    const prompt=tomnySurfaceSystemPrompt('chat','C:/workspace',{mode:'surface',patterns:['mcp__connector-gmail__*']},[{name:'connector-gmail',registryId:'gmail',url:'https://gmailmcp.googleapis.com/mcp/v1',toolGuide:['search_threads','get_thread','get_message','list_labels','list_drafts','send_message'].map(name=>({name}))}]);
+    expect(prompt).not.toContain('Connector Guide');
+    expect(prompt.match(/Tool guide \(exact names\):/g)).toHaveLength(1);
+    for(const name of ['search_threads','get_thread','get_message','list_labels','list_drafts','send_message'])expect(prompt).toContain('mcp__connector-gmail__'+name);
+    expect(prompt).toContain('deferred schemas');
+  });
   it('lists the exact tools the surface allows and tells the model to load them with one search', () => {
     const patterns = ['tomny_read', 'tomny_glob', 'tomny_search'];
     const prompt = tomnySurfaceSystemPrompt('chat', 'C:/workspace', { mode: 'surface', patterns });
         expect(prompt).toContain('ONE ToolSearch');
-    expect(prompt).toContain('no artificial count limit');
-        expect(prompt).toContain('space-separated');
+        expect(prompt).toContain('exact missing names');
+    expect(prompt).toContain('space-separated');
+    expect(prompt).toContain('Do not reload an already available schema');
         expect(prompt).toContain('Preloaded tools');
         expect(prompt).not.toContain('workflow_run');
     expect(prompt).toContain('call directly, no ToolSearch');
@@ -201,6 +229,15 @@ describe('Tomny JSON stream adapter', () => {
     );
   });
 
+    it('uses the existing Guide Map and a single batch scene workflow rather than repeated discovery',()=>{
+    const patterns=['workflow_run','search_3d_models','load_3d_model','get_3d_model_info'];
+    const prompt=tomnySurfaceSystemPrompt('chat','C:/workspace',{mode:'surface',patterns});
+    expect(prompt).toContain('Never call tools_search or tools_guide for names already listed');
+    expect(prompt).toContain('Do not reload an already available schema');
+    expect(prompt).toContain('valueType:"sceneModelIds"');
+    expect(prompt).toContain('Do not repeat the search');
+    expect(tomnySurfaceSystemPrompt('chat','C:/workspace',{mode:'surface',patterns:['tomny_read']})).not.toContain('Scene3D:');
+  });
   it('never exposes typed credentials in permission details', () => {
     const detail = sanitizeTomnyToolDetail('browser_type', {
       selector: '#password',
@@ -876,6 +913,24 @@ model = "qwen3:30b"
     expect(first.dispose).toHaveBeenCalledOnce();
   });
 
+    it('reclaims old idle sessions under pressure without touching active or recently used sessions', async () => {
+    let now = 0;
+    const pool = new BoundedSessionPool({ now: () => now });
+    const idle = { isBusy: () => false, dispose: vi.fn() };
+    const busy = { isBusy: () => true, dispose: vi.fn() };
+    const recent = { isBusy: () => false, dispose: vi.fn() };
+    await pool.getOrCreate('idle', async () => idle);
+    await pool.getOrCreate('busy', async () => busy);
+    now = 30_000;
+    await pool.getOrCreate('recent', async () => recent);
+    expect(pool.trimIdle(0, 15_000)).toBe(1);
+    expect(idle.dispose).toHaveBeenCalledOnce();
+    expect(busy.dispose).not.toHaveBeenCalled();
+    expect(recent.dispose).not.toHaveBeenCalled();
+    expect(pool.size).toBe(2);
+    await pool.disposeAll();
+  });
+
   it('automatically hibernates an idle Core process without requiring another request', async () => {
     vi.useFakeTimers();
     try {
@@ -890,6 +945,41 @@ model = "qwen3:30b"
     } finally {
       vi.useRealTimers();
     }
+  });
+
+    it('rejects an invalidated pending startup and disposes it exactly once', async () => {
+    const pool = new BoundedSessionPool();
+    const obsolete = { isBusy: () => false, dispose: vi.fn() };
+    const replacement = { isBusy: () => false, dispose: vi.fn() };
+    let finish!: (session: typeof obsolete) => void;
+    const pending = pool.getOrCreate('same', () => new Promise((resolve) => { finish = resolve; }));
+    const rejected = expect(pending).rejects.toThrow('startup was invalidated');
+    await Promise.resolve();
+    expect(pool.invalidate('same')).toBe(true);
+    const next = pool.getOrCreate('same', async () => replacement);
+    expect(pool.invalidate('same', obsolete)).toBe(false);
+    finish(obsolete);
+    await rejected;
+    await expect(next).resolves.toBe(replacement);
+    expect(obsolete.dispose).toHaveBeenCalledOnce();
+    expect(replacement.dispose).not.toHaveBeenCalled();
+    await pool.disposeAll();
+    expect(replacement.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('disposes a pending startup only once during pool shutdown', async () => {
+    const pool = new BoundedSessionPool();
+    const session = { isBusy: () => false, dispose: vi.fn() };
+    let finish!: (value: typeof session) => void;
+    const pending = pool.getOrCreate('pending', () => new Promise((resolve) => { finish = resolve; }));
+    const rejected = expect(pending).rejects.toThrow('startup was invalidated');
+    await Promise.resolve();
+    const shutdown = pool.disposeAll();
+    finish(session);
+    await rejected;
+    await shutdown;
+    expect(session.dispose).toHaveBeenCalledOnce();
+    expect(pool.size).toBe(0);
   });
 
   it('does not let a stale process generation invalidate its replacement', async () => {

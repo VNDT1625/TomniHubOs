@@ -74,8 +74,7 @@ import {
 } from './lifecycleResource';
 
 import {
-  appendBudgetAdjustment,
-  loadResourceState,
+    loadResourceState,
   saveResourceState,
   type ResourceStateStoreOptions,
 } from './resourceState';
@@ -392,7 +391,10 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
   private readonly pendingTimers = new Map<string, TimerHandle>();
   private readonly leaseTimers = new Map<string, TimerHandle>();
   private readonly ownersBeingRevoked = new Set<string>();
-  private lastSampleAt = 0;
+    private lastSampleAt = 0;
+  private persistWork?: Promise<void>;
+  private persistPending = false;
+  private policyRevision = 0;
 
   private state: ResourceState;
   private readonly pending: PendingRequest[] = [];
@@ -427,7 +429,8 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
         MAX_LIFECYCLE_RESOURCES,
         normalizeFiniteIntegerOption(options.maxLifecycleResources, DEFAULT_MAX_LIFECYCLE_RESOURCES, 1)
       ),
-      maxWarmResources: normalizeFiniteIntegerOption(options.maxWarmResources, 3, 0),
+            maxWarmResources: normalizeFiniteIntegerOption(options.maxWarmResources, 3, 0),
+      warmIdleTimeoutMs: this.idleTimeoutMs,
       now: this.now,
       generateRequestId: this.generateId,
       scheduleDeadline: (handler, ms) => this.scheduler.setTimeout(handler, ms),
@@ -576,6 +579,7 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
         this.syncQueuedState();
         this.emit();
       });
+                  this.reclaimIdleCapacity();
       return this.observeLeasePromise(queued);
     } catch (error) {
       return this.observeLeasePromise(Promise.reject(error));
@@ -646,6 +650,7 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
     this.assertNotDisposed();
     const nextMode = this.validateMode(mode);
     if (this.state.mode === nextMode) return;
+        this.policyRevision += 1;
     this.state.mode = nextMode;
     this.emit();
     void this.persist();
@@ -653,7 +658,8 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
 
   setBudget(budget: Partial<ResourceBudget>): void {
     this.assertNotDisposed();
-    this.state.budget = this.validateBudget(budget);
+        this.state.budget = this.validateBudget(budget);
+    this.policyRevision += 1;
     this.state.preset = 'custom';
     this.refreshPublishedEffectiveLimits();
     this.emit();
@@ -664,7 +670,8 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
   applyPreset(preset: ApplicablePreset): void {
     this.assertNotDisposed();
     const nextPreset = this.validatePreset(preset);
-    this.state.budget = this.validateBudget(presetBudget(nextPreset, this.state.machine));
+        this.state.budget = this.validateBudget(presetBudget(nextPreset, this.state.machine));
+    this.policyRevision += 1;
     this.state.preset = nextPreset;
     this.refreshPublishedEffectiveLimits();
     this.emit();
@@ -737,8 +744,22 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
     return this.lifecycle.activate(id, options);
   }
 
-  deactivateLifecycleResource(id: string): Promise<void> {
-    return this.lifecycle.deactivate(id);
+      async deactivateLifecycleResource(id: string): Promise<void> {
+    await this.lifecycle.deactivate(id);
+    this.reclaimIdleCapacity();
+  }
+
+  private reclaimIdleCapacity(): void {
+            if (this.disposed || !this.initialized || this.pending.length === 0) return;
+    void this.lifecycle.reclaimWarmResources((entry) =>
+      this.pending.some(
+        (request) =>
+          request.estCostMB <= this.state.budget.maxTotalMemoryMB &&
+          this.getEffectiveLimit(request.kind).effective > 0 &&
+          !this.canGrant(request.kind, request.estCostMB) &&
+          (request.kind === entry.taskKind || this.activeMemoryMB() + request.estCostMB > this.state.budget.maxTotalMemoryMB)
+      )
+    ).catch(() => console.warn('[Resource] Warm resource reclaim failed.'));
   }
 
   suspendLifecycleResource(id: string): Promise<void> {
@@ -919,7 +940,10 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
         failed.push({ request, error: error instanceof Error ? error : new Error('Lease grant failed.') });
       }
     }
-    if (granted.length === 0 && failed.length === 0) return;
+            if (granted.length === 0 && failed.length === 0) {
+      this.reclaimIdleCapacity();
+      return;
+    }
     const settledRequests = new Set([
       ...granted.map((entry) => entry.request),
       ...failed.map((entry) => entry.request),
@@ -936,7 +960,8 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
     this.syncQueuedState();
     this.emit();
     for (const { request, lease } of granted) request.resolve(lease);
-    for (const { request, error } of failed) request.reject(error);
+            for (const { request, error } of failed) request.reject(error);
+    this.reclaimIdleCapacity();
   }
 
   /** Mirror the internal pending list into the serializable `state.queued`. */
@@ -985,16 +1010,18 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
 
   /**
    * One Tier B tick: sample pressure, ask the policy whether to adjust, and
-   * apply any adjustment. Self-balancing only runs in `suggest` mode
-   * (criterion 5.2); overlapping ticks are skipped while one is in flight.
+      * apply any adjustment. Pressure safety remains active in both modes;
+   * only automatic budget changes require `suggest`. Overlapping ticks are skipped.
    */
   private async runBalanceTick(): Promise<void> {
-    if (this.disposed || this.balancing || this.state.mode !== 'suggest') return;
+        if (this.disposed || this.balancing) return;
     this.balancing = true;
     try {
+            const revision = this.policyRevision;
       const sample = await this.sampler();
       if (this.disposed) return;
       const normalizedSample = this.updatePressure(sample);
+            if (this.state.mode !== 'suggest' || revision !== this.policyRevision) return;
       const decision = evaluateAdjustment({
         current: this.state.budget,
         sample: normalizedSample,
@@ -1286,29 +1313,15 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
   /** Apply and persist an automatic budget adjustment, then re-drain the queue. */
   private async applyAdjustment(adjustment: BudgetAdjustment): Promise<void> {
     if (this.disposed) return;
-    try {
-      const retainedAdjustments = this.state.lastAdjustments.slice(-(MAX_BUDGET_ADJUSTMENT_HISTORY - 1));
-      const stateForAdjustment =
-        retainedAdjustments.length === this.state.lastAdjustments.length
-          ? this.state
-          : { ...this.state, lastAdjustments: retainedAdjustments };
-      const nextState = await appendBudgetAdjustment(stateForAdjustment, adjustment, this.store);
-      if (this.disposed) return;
-      this.state = nextState;
-    } catch (error) {
-      // Persistence failed; still apply the adjustment in memory so balancing
-      // continues to function even if disk is unavailable.
-      if (this.disposed) return;
-      console.warn('[Resource] Failed to persist budget adjustment:', error);
-      this.state = {
-        ...this.state,
-        budget: adjustment.to,
-        lastAdjustments: [...this.state.lastAdjustments, adjustment].slice(-MAX_BUDGET_ADJUSTMENT_HISTORY),
-      };
-    }
-    if (this.disposed) return;
+        // Commit only the policy fields synchronously. Never restore a snapshot
+    // captured before an asynchronous write: leases may have changed meanwhile.
+    this.state.budget = adjustment.to;
+    this.state.lastAdjustments = [...this.state.lastAdjustments, adjustment].slice(-MAX_BUDGET_ADJUSTMENT_HISTORY);
+    this.refreshPublishedEffectiveLimits();
+    this.syncQueuedState();
     this.emit();
     this.drainQueue();
+    await this.persist();
   }
 
   // -------------------------------------------------------------------------
@@ -1352,12 +1365,28 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
   // -------------------------------------------------------------------------
 
   /** Persist the current state, swallowing (logging) any write error. */
-  private async persist(): Promise<void> {
-    try {
-      await saveResourceState(this.state, this.store);
-    } catch (error) {
-      console.warn('[Resource] Failed to persist resource state:', error);
-    }
+    private persist(): Promise<void> {
+    this.persistPending = true;
+    if (this.persistWork) return this.persistWork;
+    const work = Promise.resolve().then(async () => {
+      // Serialize writes and coalesce concurrent changes to the latest state.
+      // A slow disk must neither block admission nor reorder preference writes.
+      while (this.persistPending) {
+        this.persistPending = false;
+        try {
+          // oxlint-disable-next-line no-await-in-loop -- Writes must commit in order.
+          await saveResourceState(cloneState(this.state), this.store);
+        } catch {
+          console.warn('[Resource] Failed to persist resource state.');
+        }
+      }
+    });
+    this.persistWork = work;
+    void work.then(() => {
+      if (this.persistWork === work) this.persistWork = undefined;
+      if (this.persistPending) void this.persist();
+    });
+    return work;
   }
 
   /** Notify the listener cohort present at dispatch with isolated snapshots. */

@@ -18,12 +18,12 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('@/renderer/pages/social/SocialHubHeader', () => ({
-  SocialHubHeader: ({ accounts }: { accounts: SocialAccount[] }) => (
-    <div data-testid='social-header-account-count'>{accounts.length}</div>
+  SocialHubHeader: ({ accounts, onTabChange }: { accounts: SocialAccount[]; onTabChange: (tab: string) => void }) => (
+    <div><div data-testid='social-header-account-count'>{accounts.length}</div><button onClick={() => onTabChange('messages')}>Messages tab</button><button onClick={() => onTabChange('reels')}>Reels tab</button></div>
   ),
 }));
 vi.mock('@/renderer/pages/social/web/SocialWebView', () => ({
-  default: () => <div>Facebook Web ready</div>,
+    default: ({ initialSection }: { initialSection?: string }) => <div>Facebook Web ready{initialSection && <span data-testid='web-section'>{initialSection}</span>}</div>,
 }));
 vi.mock('@/renderer/pages/social/feed/UnifiedFeedView', () => ({
   default: () => <div>Feed ready</div>,
@@ -64,6 +64,22 @@ describe('Social Hub account bootstrap state', () => {
     expect(await screen.findByText('Facebook Web ready')).toBeDefined();
     expect(screen.getByTestId('social-header-account-count')).toHaveTextContent('1');
     expect(screen.queryByText('Feed ready')).toBeNull();
+  });
+
+    it('routes web-only accounts to the supported section instead of a fake synced inbox', async () => {
+    api.listAccounts.mockResolvedValue([{
+      id: 'x-web', accountId: 'x-web', platform: 'x', username: '', displayName: 'X profile', partitionKey: 'persist:x',
+      avatarUrl: '', status: 'expired', connectedAt: 1, lastSyncedAt: 0,
+      permissions: { canSyncFeed: false, canSyncReels: false, canReadMessages: false, canSendMessages: false },
+    }]);
+    render(<SocialHubPage />);
+    await screen.findByText('Facebook Web ready');
+    fireEvent.click(screen.getByText('Messages tab'));
+    expect(await screen.findByTestId('web-section')).toHaveTextContent('messages');
+    expect(screen.queryByText('Messages ready')).toBeNull();
+    fireEvent.click(screen.getByText('Reels tab'));
+    expect(await screen.findByText('guid.hubHome.socialWeb.sectionUnavailable')).toBeTruthy();
+    expect(screen.queryByText('Reels ready')).toBeNull();
   });
 
   it('shows a retryable failure rather than claiming there are zero accounts', async () => {

@@ -186,6 +186,29 @@ describe('hook host: turning on and off', { timeout: 60_000 }, () => {
     expect(summary.merged.permissionDecision).toBeUndefined();
   });
 
+    it('isolates identical hooks of two plugins and requires the owning scope to be applied', async () => {
+    const second = 'source/plugins/second';
+    const world = await makeWorld([
+      hookConnection('first', { origin: 'claude-plugin' }),
+      hookConnection('second', { plugin: second, origin: 'claude-plugin' }),
+    ]);
+    await mkdir(path.join(world.packageDirectory, second, 'scripts'), { recursive: true });
+    await writeFile(path.join(world.packageDirectory, second, 'scripts', 'format.js'), script(world.marker));
+    await world.registry.syncPackage(PACKAGE_ID);
+    const firstState = await world.turnOn('hook:first');
+    const secondState = await world.turnOn('hook:second');
+    expect(firstState.installed).not.toEqual(secondState.installed);
+    expect(await world.hooks.listHooks()).toHaveLength(2);
+    expect((await world.hooks.run('PostToolUse', toolPayload)).perHook).toHaveLength(0);
+    const firstRun = await world.hooks.run('PostToolUse', toolPayload, { appliedPluginScopes: [`${PACKAGE_ID}:${PLUGIN}`] });
+    expect(firstRun.perHook.map(h => h.hookId)).toEqual(firstState.installed);
+    const secondRun = await world.hooks.run('PostToolUse', toolPayload, { appliedPluginScopes: [`${PACKAGE_ID}:${second}`] });
+    expect(secondRun.perHook.map(h => h.hookId)).toEqual(secondState.installed);
+    await world.registry.disable(PACKAGE_ID, 'hook:first');
+    expect((await world.hooks.run('PostToolUse', toolPayload, { appliedPluginScopes: [`${PACKAGE_ID}:${PLUGIN}`] })).perHook).toHaveLength(0);
+    expect((await world.hooks.run('PostToolUse', toolPayload, { appliedPluginScopes: [`${PACKAGE_ID}:${second}`] })).perHook).toHaveLength(1);
+  });
+
   it('disable unregisters the hook, keeps its approval, and a second disable is not an error', async () => {
     const world = await makeWorld([hookConnection('format-on-edit')]);
     await world.turnOn(KEY);
@@ -207,7 +230,8 @@ describe('hook host: turning on and off', { timeout: 60_000 }, () => {
           form: 'exec',
           unsupported: false,
         },
-        pluginRoot: path.join(world.packageDirectory, PLUGIN),
+                pluginRoot: path.join(world.packageDirectory, PLUGIN),
+        pluginPath: PLUGIN,
       },
     ]);
     expect(again?.approved).toBe(true);
@@ -228,7 +252,8 @@ describe('hook host: turning on and off', { timeout: 60_000 }, () => {
           form: 'exec',
           unsupported: false,
         },
-        pluginRoot: path.join(world.packageDirectory, PLUGIN),
+                pluginRoot: path.join(world.packageDirectory, PLUGIN),
+        pluginPath: PLUGIN,
       },
     ]);
     expect(again?.approved).toBe(false);
@@ -355,8 +380,8 @@ describe('hook host: content change and restart', { timeout: 60_000 }, () => {
       args: [],
       timeoutSec: 20,
       form: 'exec',
-      unsupported: false,
-    });
+            unsupported: false,
+    }, PLUGIN);
     expect(state.installed).toEqual([expected]);
   });
 });

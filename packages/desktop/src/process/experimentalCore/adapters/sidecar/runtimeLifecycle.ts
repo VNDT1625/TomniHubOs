@@ -41,7 +41,8 @@ export type RustSidecarLifecycleDeps = {
 export class RustSidecarLifecycle {
   private client: RustSidecarClient | null = null;
   private initializePromise: Promise<RustSidecarClient | null> | null = null;
-  private stopped = false;
+    private stopped = false;
+  private generation = 0;
   private readonly fallbackMode: RustSidecarFallbackMode;
   private readonly resolveExecutable: typeof resolveRustSidecarExecutable;
   private readonly createClient: (config: RustSidecarClientConfig) => RustSidecarClient;
@@ -63,7 +64,9 @@ export class RustSidecarLifecycle {
   }
 
   async request<T>(method: string, params?: unknown, options: SidecarRequestOptions = {}): Promise<T> {
+        const generation = this.generation;
     const client = await this.getOrStartClient();
+    this.assertCurrentGeneration(generation);
     if (!client) throw new SidecarUnavailableError('Bundled Rust sidecar is unavailable.');
     return client.request<T>(method, params, options);
   }
@@ -75,11 +78,12 @@ export class RustSidecarLifecycle {
     fallback: (cause: Error) => Promise<T>,
     options: SidecarRequestOptions = {}
   ): Promise<SidecarFallbackResult<T>> {
+        const generation = this.generation;
     try {
       return { source: 'rust', value: await this.request<T>(method, params, options) };
     } catch (error) {
       const cause = error instanceof Error ? error : new Error(String(error));
-      if (this.fallbackMode === 'disabled' || !isSidecarFallbackEligible(cause)) throw cause;
+      if (this.stopped || generation !== this.generation || this.fallbackMode === 'disabled' || !isSidecarFallbackEligible(cause)) throw cause;
       return { source: 'typescript', value: await fallback(cause), cause };
     }
   }
@@ -121,7 +125,8 @@ export class RustSidecarLifecycle {
     // This is a reversible suspension for the Main-owned singleton. The app
     // disposal path also clears the singleton, while an account re-login calls
     // start() to create a fresh client when needed.
-    this.stopped = true;
+        this.stopped = true;
+    this.generation += 1;
     const client = this.client;
     this.client = null;
     this.initializePromise = null;
@@ -132,18 +137,26 @@ export class RustSidecarLifecycle {
     if (this.stopped) throw new SidecarUnavailableError('Rust sidecar lifecycle is stopped.');
     if (this.client?.getStatus().state === 'ready') return this.client;
     if (this.initializePromise) return this.initializePromise;
-    this.initializePromise = this.resolveAndStart();
+        const initializing = this.resolveAndStart(this.generation);
+    this.initializePromise = initializing;
     try {
-      return await this.initializePromise;
+      return await initializing;
     } finally {
-      this.initializePromise = null;
+      if (this.initializePromise === initializing) this.initializePromise = null;
     }
   }
 
-  private async resolveAndStart(): Promise<RustSidecarClient | null> {
+  private assertCurrentGeneration(generation: number): void {
+    if (this.stopped || this.generation !== generation) {
+      throw new SidecarUnavailableError('Rust sidecar lifecycle was stopped during initialization.');
+    }
+  }
+
+  private async resolveAndStart(generation: number): Promise<RustSidecarClient | null> {
     if (!isRustSidecarEnabled(this.options.env)) return null;
     if (!this.client) {
       const resolved = await this.resolveExecutable(this.options);
+      this.assertCurrentGeneration(generation);
       if (!resolved) return null;
       this.client = this.createClient({
         command: resolved.command,
@@ -153,8 +166,13 @@ export class RustSidecarLifecycle {
         restartPolicy: 'on-demand',
       });
     }
-    await this.client.start();
-    return this.client;
+        const client = this.client;
+    await client.start();
+    if (this.stopped || this.generation !== generation) {
+      await client.stop();
+      this.assertCurrentGeneration(generation);
+    }
+    return client;
   }
 }
 

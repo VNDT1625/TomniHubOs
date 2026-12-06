@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { GripVertical, ArrowUp, ArrowDown } from 'lucide-react';
+import { useSourceReorder } from './useSourceReorder';
 import { useTranslation } from 'react-i18next';
 import type { RealtimeDiscoverResult } from '@/common/types/platform/realtimeContent';
-import { saveFollowedNewsSources, type FollowedNewsSource } from './services/newsSourceSettings';
+import { saveFollowedNewsSources, moveFollowedNewsSource, type FollowedNewsSource } from './services/newsSourceSettings';
 
 type Props = {
   sources: readonly FollowedNewsSource[];
@@ -9,7 +11,10 @@ type Props = {
 };
 
 export const RealtimeSourceManager: React.FC<Props> = ({ sources, onChange }) => {
-  const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
+  const vi = i18n?.language?.startsWith('vi') ?? false;
+  const latest = useRef(sources);
+  latest.current = sources;
   const [expanded, setExpanded] = useState(false);
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
@@ -18,6 +23,8 @@ export const RealtimeSourceManager: React.FC<Props> = ({ sources, onChange }) =>
     saveFollowedNewsSources(next);
     onChange(next);
   };
+    const move = (fromId:string,toId:string) => update(moveFollowedNewsSource(latest.current,fromId,toId));
+  const reorder = useSourceReorder(move);
   const add = async (): Promise<void> => {
     const value = url.trim();
     if (!value || busy) return;
@@ -32,13 +39,14 @@ export const RealtimeSourceManager: React.FC<Props> = ({ sources, onChange }) =>
         setError('code' in result ? result.code : 'UNAVAILABLE');
         return;
       }
-      const existing = sources.find(
+            const current = latest.current;
+      const existing = current.find(
         (item) => item.source.id === result.source.id || item.source.url === result.source.url
       );
       if (existing) {
-        update(sources.map((item) => (item === existing ? { ...item, enabled: true } : item)));
-      } else if (sources.length < 16) {
-        update([...sources, { source: result.source, enabled: true, preset: false }]);
+        update(current.map((item) => (item === existing ? { ...item, enabled: true } : item)));
+      } else if (current.length < 16) {
+        update([...current, { source: result.source, enabled: true, preset: false }]);
       } else {
         setError('LIMIT_REACHED');
         return;
@@ -66,9 +74,11 @@ export const RealtimeSourceManager: React.FC<Props> = ({ sources, onChange }) =>
       </div>
       {expanded && (
         <div className='realtime-source-manager-content'>
-          <div className='realtime-source-options'>
-            {sources.map((entry) => (
-              <div className='realtime-source-option' key={entry.source.id}>
+                    <p className='realtime-metadata realtime-sort-hint'>{vi?'Kéo tay nắm để đổi thứ tự nguồn; dùng nút lên/xuống nếu không kéo thả.':'Drag the handle to arrange sources, or use the up/down buttons.'}</p>
+          <div className='realtime-source-options realtime-sortable-sources'>
+            {sources.map((entry,index) => (
+              <div className='realtime-source-option' key={entry.source.id} data-source-id={entry.source.id} {...reorder.dropZone(entry.source.id)}>
+                <span className='realtime-drag-handle' {...reorder.handle(entry.source.id)} title={vi?'Kéo để sắp xếp':'Drag to reorder'} aria-hidden='true'><GripVertical size={18}/></span>
                 <label className='realtime-source-check'>
                   <input
                     type='checkbox'
@@ -93,6 +103,10 @@ export const RealtimeSourceManager: React.FC<Props> = ({ sources, onChange }) =>
                     </small>
                   </span>
                 </label>
+                                <div className='realtime-source-order-actions'>
+                  <button type='button' disabled={index===0} aria-label={t('news.hub.custom.up')+' '+entry.source.title} onClick={()=>move(entry.source.id,sources[index-1]!.source.id)}><ArrowUp size={14}/></button>
+                  <button type='button' disabled={index===sources.length-1} aria-label={t('news.hub.custom.down')+' '+entry.source.title} onClick={()=>move(entry.source.id,sources[index+1]!.source.id)}><ArrowDown size={14}/></button>
+                </div>
                 {!entry.preset && (
                   <button
                     type='button'

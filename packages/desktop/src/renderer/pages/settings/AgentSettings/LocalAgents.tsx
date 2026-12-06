@@ -119,7 +119,7 @@ const LocalAgents: React.FC = () => {
   );
 
   return (
-    <div className='flex flex-col gap-8px py-16px'>
+    <div className='flex flex-col gap-12px py-8px'>
       <div className='px-16px text-12px text-t-secondary'>
         <span>{t('settings.agentManagement.localAgentsDescription')} </span>
         <Button
@@ -164,7 +164,7 @@ const LocalAgents: React.FC = () => {
 
       {/* Detected Agents section */}
       <div className='px-16px mt-8px'>
-        <Typography.Text className='text-12px font-medium text-t-secondary mb-4px block'>
+        <Typography.Text className='settings-agent-section-heading mb-4px block'>
           {t('settings.agentManagement.detected')}
         </Typography.Text>
       </div>
@@ -174,7 +174,12 @@ const LocalAgents: React.FC = () => {
         </div>
       ) : (
         <>
-          <div className='grid grid-cols-2 gap-10px px-16px md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'>
+          <div
+            className='settings-agent-grid settings-list-scroll'
+            role='region'
+            tabIndex={0}
+            aria-label={t('settings.agentManagement.detected')}
+          >
             {tomnyagenticAgent && (
               <AgentCard
                 type='detected'
@@ -202,7 +207,7 @@ const LocalAgents: React.FC = () => {
       {/* Custom Agents section */}
       {(editorVisible || (customAgents && customAgents.length > 0)) && (
         <div className='px-16px mt-16px'>
-          <Typography.Text className='text-12px font-medium text-t-secondary mb-4px block'>
+          <Typography.Text className='settings-agent-section-heading mb-4px block'>
             {t('settings.agentManagement.customAgents', { defaultValue: 'Custom Agents' })}
           </Typography.Text>
         </div>
@@ -247,7 +252,12 @@ const LocalAgents: React.FC = () => {
         )}
       </TomnyModal>
 
-      <div className='flex flex-col gap-4px px-0'>
+      <div
+        className='flex flex-col gap-4px px-0 settings-list-scroll'
+        role='region'
+        tabIndex={customAgents?.length ? 0 : undefined}
+        aria-label={t('settings.agentManagement.customAgents', { defaultValue: 'Custom Agents' })}
+      >
         {customAgents?.map((agent) => (
           <AgentCard
             key={agent.id}

@@ -22,7 +22,7 @@ const SectionCard: React.FC<{
   children: React.ReactNode;
   className?: string;
 }> = ({ icon, title, subtitle, extra, children, className }) => (
-  <section className={`bg-2 rd-16px px-[12px] md:px-[24px] py-20px ${className ?? ''}`}>
+  <section className={`settings-panel ${className ?? ''}`}>
     <header className='flex items-start justify-between gap-16px mb-16px'>
       <div className='flex items-start gap-12px min-w-0'>
         <span className='shrink-0 size-32px rd-10px flex-center bg-fill-2 text-t-secondary'>{icon}</span>

@@ -71,6 +71,14 @@ describe('Store filters and source import T2.7', () => {
     expect(openDetails).toHaveBeenCalledWith('user.demo.package');
   });
 
+    it('keeps the successful import receipt when refreshing the list fails', async () => {
+    render(<StoreControls filter='all' onFilter={vi.fn()} onImported={vi.fn().mockRejectedValue(new Error('offline'))} onKeyRevoked={vi.fn()} onOpenDetails={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'guid.hubHome.storeImport.chooseFolder' }));
+    expect(await screen.findByTestId('store-import-success')).toBeInTheDocument();
+    expect(await screen.findByText('guid.hubHome.storeImport.refreshAfterImportFailed')).toBeInTheDocument();
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+  });
+
   it('uses native folder picker without transmitting a local path', async () => {
     render(<StoreControls filter='all' onFilter={vi.fn()} onImported={vi.fn()} onOpenDetails={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'guid.hubHome.storeImport.chooseFolder' }));

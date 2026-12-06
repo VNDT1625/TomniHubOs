@@ -269,6 +269,18 @@ describe('ChatPipelineModal', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
+    it('keeps the editor open when Main rejects a configuration', async () => {
+    ipc.update.mockResolvedValue(false);
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    renderModal({ onClose });
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    await user.click(screen.getByText('conversation.pipeline.actions.save'));
+    await waitFor(() => expect(Message.error).toHaveBeenCalledWith('conversation.pipeline.messages.saveFailed'));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(Message.success).not.toHaveBeenCalled();
+  });
+
   it('saves the security mode and the tool-schema switch as stage config', async () => {
     const user = userEvent.setup();
     renderModal();

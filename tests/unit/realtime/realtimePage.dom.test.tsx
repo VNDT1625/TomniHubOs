@@ -89,8 +89,37 @@ const setup = (url = '/realtime', includeRail = false) =>
     </MemoryRouter>
   );
 
+describe('Realtime editorial presentation', () => {
+  const articles = [
+    {id:'a',title:'New TypeScript release',excerpt:'Language update',category:'TechCrunch',body:[],sources:[],isDemo:false},
+    {id:'b',title:'World markets today',excerpt:'Market overview',category:'BBC World',body:[],sources:[],isDemo:false},
+    {id:'c',title:'Developer workflow',excerpt:'Tooling improvements',category:'TechCrunch',body:[],sources:[],isDemo:false},
+  ];
+  it('filters stories by publisher and search without mutating the source inventory', () => {
+    const open = vi.fn();
+    render(<RealtimeNewsFeed articles={articles} status='ready' onSelectArticle={open} />);
+    expect(screen.getByText('New TypeScript release')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'BBC World'}));
+    expect(screen.queryByText('New TypeScript release')).toBeNull();
+    expect(screen.getByRole('button',{name:'BBC World'}).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button',{name:'World markets today'}));
+    expect(open).toHaveBeenCalledWith(articles[1]);
+    fireEvent.click(screen.getByRole('button',{name:'news.category.all'}));
+    fireEvent.change(screen.getByRole('searchbox'),{target:{value:'tooling'}});
+    expect(screen.getByText('Developer workflow')).toBeTruthy();
+    expect(screen.queryByText('World markets today')).toBeNull();
+    expect(articles).toHaveLength(3);
+  });
+  it('does not claim synchronization when sources are disabled or loading fails',()=>{
+    const {rerender}=render(<RealtimeNewsFeed articles={[]} status='ready' noSourcesEnabled onSelectArticle={vi.fn()}/>);
+    expect(screen.getByTestId('realtime-page').querySelector('.realtime-sync-state')?.getAttribute('data-state')).toBe('idle');
+    rerender(<RealtimeNewsFeed articles={[]} status='error' error='OFFLINE' onSelectArticle={vi.fn()}/>);
+    expect(screen.getByTestId('realtime-page').querySelector('.realtime-sync-state')?.getAttribute('data-state')).toBe('error');
+  });
+});
+
 describe('Realtime live page transitions', () => {
-  it('sends only active publisher sources after the user toggles a default RSS channel', async () => {
+      it('sends only active publisher sources after the user toggles a default RSS channel', async () => {
     setup('/realtime');
     await waitFor(() =>
       expect(
@@ -114,6 +143,37 @@ describe('Realtime live page transitions', () => {
       ).toBe(true)
     );
   });
+
+  it('displays an admitted website as a draggable section and reorders without fetching again',async()=>{
+    const custom={id:'website:example.org:latest',title:'Example Journal',url:'https://example.org/feed',mode:'feed' as const};
+    const read=vi.mocked(window.electronAPI!.realtimeContent!.read);
+    read.mockImplementation(async request=>request.source==='news'&&request.newsSources?.some(s=>s.id===custom.id)?{
+      ok:true,source:'news',updatedAt:'2026-10-15T02:00:00Z',items:[
+        {id:'custom-article',title:'Example Journal story',description:'Verified crawl result',sourceLabel:custom.title,sourceId:custom.id,url:'https://example.org/story'},
+      ],
+    }:sample(request));
+    Object.assign(window.electronAPI!.realtimeContent!,{discoverWebsite:vi.fn(async()=>({ok:true,source:custom}))});
+    setup();
+    fireEvent.click(screen.getByRole('button',{name:/news.hub.custom.manageSources/}));
+    fireEvent.change(screen.getByLabelText('news.hub.custom.addWebsite'),{target:{value:'https://example.org'}});
+    fireEvent.click(screen.getByRole('button',{name:'news.hub.custom.inspectAndAdd'}));
+    const board=await screen.findByTestId('realtime-source-board');
+    await waitFor(()=>expect(board.textContent).toContain('Example Journal story'));
+    const currentCalls=read.mock.calls.length;
+    const from=board.querySelector('[data-source-id="website:example.org:latest"]')!;
+    const target=board.querySelector('[data-source-id="hacker-news"]')!;
+    const dataTransfer={effectAllowed:'',dropEffect:'',setData:vi.fn()};
+    fireEvent.dragStart(from.querySelector('.realtime-drag-handle')!,{dataTransfer});
+    fireEvent.dragOver(target,{dataTransfer});
+    fireEvent.drop(target,{dataTransfer});
+    expect(board.querySelector('[data-source-id]')?.getAttribute('data-source-id')).toBe(custom.id);
+    expect(read.mock.calls.length).toBe(currentCalls);
+    expect(JSON.parse(window.localStorage.getItem('tomni.realtime.followedNewsSources.v1')!)[0].source.id).toBe(custom.id);
+    expect(window.localStorage.getItem('tomni.realtime.newsLayout.v1')).toBe('sources');
+    fireEvent.click(screen.getByRole('button',{name:'Example Journal story'}));
+    expect(screen.getByRole('heading',{name:'Example Journal story'})).toBeTruthy();
+  });
+
 
   it('renders Main-supplied RSS content, opens the reader and hands source context to Hub', async () => {
     setup();

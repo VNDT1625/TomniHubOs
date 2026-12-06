@@ -25,7 +25,12 @@ const requirePetPackage = (): PetRuntimeOperations => {
 
 export const activatePetPackageRuntime = async (next: PetRuntimeOperations): Promise<void> => {
   operations = next;
-  if ((await ProcessConfig.get('pet.enabled')) !== true) return;
+    const preset = await ProcessConfig.get('pet.size');
+  if (operations !== next) return;
+  if (preset === 200 || preset === 280 || preset === 360) next.resize(preset);
+  next.setDnd((await ProcessConfig.get('pet.dnd')) === true);
+  next.setConfirmEnabled((await ProcessConfig.get('pet.confirmEnabled')) !== false);
+  if (operations !== next || (await ProcessConfig.get('pet.enabled')) !== true || operations !== next) return;
   if (!next.isSupported()) {
     console.warn('[PetPackage] Desktop pet is not supported in headless mode');
     return;

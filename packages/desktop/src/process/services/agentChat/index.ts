@@ -52,6 +52,12 @@ export type FlatChat = (model: string, messages: ChatMessageInput[], signal?: Ab
 export type { AgentChat, ChatContent, ChatMessageInput } from './types';
 
 /** Creates a Hub-owned provider chat target from an injected Main-only broker. */
+/** Harnesses must not silently substitute a different provider/model. */
+export const createExactProviderChat = (): AgentChat => async ({ model, messages, signal }) => {
+  if (!sharedProviderExecutionBroker) throw new Error('PROVIDER_EXECUTION_BROKER_REQUIRED');
+  return (await sharedProviderExecutionBroker.execute({ model, messages, signal, requireExactModel: true })).content;
+};
+
 export const createProviderChat =
   (broker?: ProviderExecutionBroker): AgentChat =>
   async ({ model, messages, signal }) => {

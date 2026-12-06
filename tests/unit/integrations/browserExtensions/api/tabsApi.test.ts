@@ -26,6 +26,29 @@ const setup = () => {
 
 const idsOf = (result: unknown) => ((result as { value: { id: number }[] }).value ?? []).map((tab) => tab.id);
 
+describe('captureVisibleTab optional window overload',()=>{
+  it('accepts ColorZilla null window with explicit PNG options while retaining permission checks',async()=>{
+    const tabs=fakeTabs([makeTab(1,'https://a.example.com/',{active:true})]);
+    const calls:unknown[][]=[];
+    const shim=shimWith({[ID_A]:manifestOf({host_permissions:['<all_urls>']}),[ID_B]:manifestOf({permissions:['tabs'],host_permissions:[]})},{ports:{tabs:{...tabs.port,captureVisible:async(...args)=>{calls.push(args);return 'data:image/png;base64,QUJD';}}}});
+    shim.port.setSiteAccess(ID_A,{mode:'all-sites',sites:[],sessionSites:[]});
+    expect(await call(shim,workerOf(ID_B),'tabs.captureVisibleTab',null,{format:'png',quality:100})).toMatchObject({code:'PERMISSION_DENIED'});
+    expect(await call(shim,workerOf(ID_A),'tabs.captureVisibleTab',null,{format:'png',quality:100})).toEqual({ok:true,value:'data:image/png;base64,QUJD'});
+    expect(calls).toEqual([[1,'https://a.example.com/',{format:'png',quality:100}]]);
+  });
+});
+describe('chrome.tabs.reload',()=>{
+  it('reloads an allowed tab, honors bypassCache and never reloads a hidden tab',async()=>{
+    const tabs=fakeTabs([makeTab(1,'https://a.example.com/',{active:true}),makeTab(2,'https://private.test/')]);
+    const calls:unknown[][]=[];
+    const shim=shimWith({[ID_A]:manifestOf({host_permissions:['https://*.example.com/*'],permissions:[]})},{ports:{tabs:{...tabs.port,reload:(...args)=>{calls.push(args);}}}});
+    expect(await call(shim,workerOf(ID_A),'tabs.reload',{bypassCache:true})).toEqual({ok:true,value:null});
+    expect(await call(shim,workerOf(ID_A),'tabs.reload',1)).toEqual({ok:true,value:null});
+    expect(await call(shim,workerOf(ID_A),'tabs.reload',2)).toMatchObject({code:'REJECTED'});
+    expect(await call(shim,workerOf(ID_A),'tabs.reload',{bypassCache:true,url:'https://private.test/'})).toMatchObject({code:'INVALID_ARGUMENTS'});
+    expect(calls).toEqual([[1,'https://a.example.com/',true],[1,'https://a.example.com/',false]]);
+  });
+});
 describe('chrome.tabs identity and visibility', () => {
   it('shows each extension only the tabs its own host permissions cover, from the sender origin', async () => {
     const { shim } = setup();
@@ -101,6 +124,28 @@ describe('chrome.tabs identity and visibility', () => {
   });
 });
 
+describe('visible tab capture',()=>{
+  it('requires approved all-sites access, refuses tabs-only and activeTab-only, and throttles requests',async()=>{
+    const tabs=fakeTabs([makeTab(1,'https://a.example.com/',{active:true})]);
+    const captureVisible=async()=> 'data:image/png;base64,QUJD';
+    const shim=shimWith({[ID_A]:manifestOf({host_permissions:['<all_urls>']}),[ID_B]:manifestOf({permissions:['tabs','activeTab'],host_permissions:[]})},{ports:{tabs:{...tabs.port,captureVisible}}});
+    expect(await call(shim,workerOf(ID_A),'tabs.captureVisibleTab',{format:'png'})).toMatchObject({code:'PERMISSION_DENIED'});
+    expect(await call(shim,workerOf(ID_B),'tabs.captureVisibleTab')).toMatchObject({code:'PERMISSION_DENIED'});
+    shim.port.setSiteAccess(ID_A,{mode:'all-sites',sites:[],sessionSites:[]});
+    expect(await call(shim,workerOf(ID_A),'tabs.captureVisibleTab',1,{format:'png'})).toEqual({ok:true,value:'data:image/png;base64,QUJD'});
+    expect(await call(shim,workerOf(ID_A),'tabs.captureVisibleTab')).toMatchObject({code:'BUSY'});
+  });
+  it('discards a result if permission is revoked during capture',async()=>{
+    const tabs=fakeTabs([makeTab(1,'https://a.example.com/',{active:true})]);
+    let release:(image:string)=>void=()=>undefined;
+    const shim=shimWith({[ID_A]:manifestOf({host_permissions:['<all_urls>']})},{ports:{tabs:{...tabs.port,captureVisible:()=>new Promise<string>(resolve=>{release=resolve;})}}});
+    shim.port.setSiteAccess(ID_A,{mode:'all-sites',sites:[],sessionSites:[]});
+    const pending=call(shim,workerOf(ID_A),'tabs.captureVisibleTab');
+    shim.port.setSiteAccess(ID_A,{mode:'on-click',sites:[],sessionSites:[]});
+    release('data:image/png;base64,QUJD');
+    expect(await pending).toMatchObject({code:'REJECTED'});
+  });
+});
 describe('chrome.tabs query', () => {
   it('filters by active, url pattern, title and window', async () => {
     const { shim } = setup();

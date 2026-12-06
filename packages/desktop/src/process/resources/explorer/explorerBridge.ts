@@ -5,7 +5,9 @@ import {
   EXPLORER_CHANNELS,
   type ExplorerActionRequest,
   type ExplorerActionOutcome,
-  type ExplorerListing,
+    type ExplorerListing,
+  
+  type ExplorerPermissions,
   type ExplorerResult,
   type ExplorerSession,
 } from '@/common/types/platform/explorer';
@@ -57,7 +59,11 @@ export type ExplorerBridgeOptions = {
   verifySender: (event: IpcMainInvokeEvent) => boolean;
   /** Only Main can grant a directory, after a native picker or native consent. */
   chooseRoot: (event: IpcMainInvokeEvent, request: { path?: string; pick?: boolean }) => Promise<string | null>;
-  admitRoot?: (root: string) => Promise<void>;
+    admitRoot?: (root: string) => Promise<void>;
+  permissions?: () => Promise<ExplorerPermissions>;
+  
+  revokePermission?: (event: IpcMainInvokeEvent, root: string) => Promise<void>;
+  unblockPath?: (event: IpcMainInvokeEvent, root: string) => Promise<void>;
 };
 
 /** Dedicated channels retain Electron sender identity; generic providers cannot invoke this port. */
@@ -171,6 +177,27 @@ export const registerExplorerBridge = (options: ExplorerBridgeOptions): (() => v
             return options.service.quickView(event.sender.id, parsed.data.sessionId, parsed.data.relativePath, parsed.data.offset, parsed.data.search, parsed.data.copyAll);
     })
   );
+    const rootSchema = z.object({ root: boundedPath.refine(value => value.length > 0) }).strict();
+  
+  options.ipcMain.handle(EXPLORER_CHANNELS.permissions, (event) =>
+    execute(event, async () => {
+      if (!options.permissions) throw new ExplorerServiceError('UNAVAILABLE');
+      return options.permissions();
+    }));
+  
+  for (const [channel, handler] of [
+    [EXPLORER_CHANNELS.revokePermission, options.revokePermission],
+    [EXPLORER_CHANNELS.unblockPath, options.unblockPath],
+  ] as const) {
+        options.ipcMain.handle(channel, (event, raw: unknown) =>
+      execute(event, async (): Promise<null> => {
+        const parsed = rootSchema.safeParse(raw);
+        if (!parsed.success) throw new ExplorerServiceError('INVALID_REQUEST');
+        if (!handler) throw new ExplorerServiceError('UNAVAILABLE');
+        await handler(event, parsed.data.root);
+        return null;
+      }));
+  }
   return () => {
     for (const [ownerId, record] of owners) {
       options.service.closeOwner(ownerId);

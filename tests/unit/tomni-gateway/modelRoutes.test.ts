@@ -59,6 +59,50 @@ afterEach(async () => {
 });
 
 describe('Tomny model gateway route', () => {
+  it('keeps safe provider error codes in both buffered and streaming failures without exposing arbitrary error text', async()=>{
+    const server=await harness({authorize:async()=>({consumerId:'consumer-1'}),supportsTextStreaming:true,chatCompletions:async({onTextDelta})=>{await onTextDelta?.('partial');throw new Error('PROVIDER_EXECUTION_RATE_LIMITED');}});
+    const buffered=await post(server,validBody);
+    expect(buffered.status).toBe(502);
+    expect((await buffered.json()).error).toMatchObject({code:'PROVIDER_EXECUTION_RATE_LIMITED',message:expect.stringContaining('429')});
+    const streamed=await post(server,{...validBody,stream:true});
+    const body=await streamed.text();expect(body).toContain('PROVIDER_EXECUTION_RATE_LIMITED');expect(body).not.toContain('[DONE]');
+    const unsafe=await harness({authorize:async()=>({consumerId:'consumer-1'}),chatCompletions:async()=>{throw new Error('private-key-and-upstream-body');}});
+    const response=await post(unsafe,validBody);const content=await response.text();expect(content).toContain('MODEL_EXECUTION_FAILED');expect(content).not.toContain('private-key-and-upstream-body');
+  });
+    it('streams provider-visible reasoning separately, without inventing reasoning for other models', async () => {
+    const server = await harness({
+      authorize: async () => ({ consumerId: 'consumer-1' }),
+      supportsTextStreaming: true,
+      chatCompletions: async ({ model, onTextDelta, onThinkingDelta }) => {
+        if (model === 'with-thinking') await onThinkingDelta?.('visible reasoning');
+        await onTextDelta?.('answer');
+        return { model, content: 'answer' };
+      },
+    });
+    const withThinking = await post(server, { ...validBody, model: 'with-thinking', stream: true });
+    const withText = await withThinking.text();
+    expect(withText).toContain('"reasoning_content":"visible reasoning"');
+    expect(withText).toContain('"content":"answer"');
+    expect(withText).toContain('[DONE]');
+    const withoutThinking = await post(server, { ...validBody, stream: true });
+    expect(await withoutThinking.text()).not.toContain('reasoning_content');
+  });
+  it('lists only the authenticated consumer model IDs', async () => {
+    const listModels = vi.fn(async () => ['allowed-model']);
+    const server = await harness({
+      authorize: async ({ credential }) => credential === CONSUMER_CREDENTIAL ? { consumerId: 'consumer-1' } : undefined,
+      listModels,
+      chatCompletions: vi.fn(),
+    });
+    const url = server.url + '/v1/models';
+    expect((await fetch(url, { headers: { origin: ORIGIN } })).status).toBe(401);
+    expect((await fetch(url, { headers: { origin: ORIGIN, authorization: 'Bearer invalid' } })).status).toBe(401);
+    expect(listModels).not.toHaveBeenCalled();
+    const response = await fetch(url, { headers: { origin: ORIGIN, authorization: 'Bearer ' + CONSUMER_CREDENTIAL } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ object: 'list', data: [{ id: 'allowed-model', object: 'model', owned_by: 'tomny' }] });
+    expect(listModels).toHaveBeenCalledWith({ consumerId: 'consumer-1' });
+  });
   it('requires a separate consumer credential before reading model input', async () => {
     const authorize = vi.fn(async () => ({ consumerId: 'consumer-1' }));
     const server = await harness({
@@ -93,6 +137,28 @@ describe('Tomny model gateway route', () => {
     expect(oversized.status).toBe(400);
   });
 
+    it('relays upstream text deltas for Chat Completions and Responses', async () => {
+    const server = await harness({
+      authorize: async () => ({ consumerId: 'consumer-1' }),
+      supportsTextStreaming: true,
+      chatCompletions: async ({ model, onTextDelta }) => {
+        await onTextDelta?.('hello');
+        await onTextDelta?.(' world');
+        return { model, content: 'hello world', usage: { prompt_tokens: 2, completion_tokens: 2 } };
+      },
+    });
+    const chat = await post(server, { ...validBody, stream: true });
+    expect(chat.headers.get('content-type')).toContain('text/event-stream');
+    const chatBody = await chat.text();
+    expect(chatBody).toContain('"content":"hello"');
+    expect(chatBody).toContain('"content":" world"');
+    expect(chatBody).toContain('data: [DONE]');
+    const response = await fetch(server.url + '/v1/responses', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json', authorization: 'Bearer ' + CONSUMER_CREDENTIAL }, body: JSON.stringify({ model: 'gpt-test', input: 'hello', stream: true }) });
+    const body = await response.text();
+    expect(body).toContain('"type":"response.output_text.delta"');
+    expect(body).toContain('"type":"response.completed"');
+    expect(body).toContain('"text":"hello world"');
+  });
   it('rejects streaming until the broker has a streaming contract', async () => {
     const server = await harness({
       authorize: async () => ({ consumerId: 'consumer-1' }),

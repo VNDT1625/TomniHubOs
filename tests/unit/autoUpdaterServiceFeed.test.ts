@@ -53,17 +53,18 @@ describe('autoUpdaterService update feed override', () => {
   afterEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
-    vi.restoreAllMocks();
+        vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     if (originalFeedUrl === undefined) delete process.env.TOMNY_UPDATE_FEED_URL;
     else process.env.TOMNY_UPDATE_FEED_URL = originalFeedUrl;
   });
 
   it('accepts the pinned HTTPS vendor feed in a packaged build', async () => {
-    const { autoUpdater } = await importService('https://github.com/VNDT1625/OmniAgent/releases/download/latest');
+    const { autoUpdater } = await importService('https://github.com/VNDT1625/Tomny/releases/download/latest');
 
     expect(autoUpdater.setFeedURL).toHaveBeenCalledWith({
       provider: 'generic',
-      url: 'https://github.com/VNDT1625/OmniAgent/releases/download/latest/',
+      url: 'https://github.com/VNDT1625/Tomny/releases/download/latest/',
     });
   });
 
@@ -82,6 +83,16 @@ describe('autoUpdaterService update feed override', () => {
     expect(log.error).toHaveBeenCalledWith('Invalid TOMNY_UPDATE_FEED_URL:', expect.any(Error));
   });
 
+    it('uses the official Cloud stable feed only when baked into the build', async () => {
+    vi.stubGlobal('__TOMNY_CLOUD_UPDATE_ORIGIN__', 'https://cloud.example.com');
+    const { autoUpdater } = await importService(undefined);
+    expect(autoUpdater.setFeedURL).toHaveBeenCalledWith({provider:'generic',url:'https://cloud.example.com/updates/stable/'});
+  });
+  it('rejects unrelated paths on the baked Cloud origin', async () => {
+    vi.stubGlobal('__TOMNY_CLOUD_UPDATE_ORIGIN__', 'https://cloud.example.com');
+    const { autoUpdater } = await importService('https://cloud.example.com/untrusted');
+    expect(autoUpdater.setFeedURL).not.toHaveBeenCalled();
+  });
   it('keeps an explicit unpackaged development feed override', async () => {
     const { autoUpdater } = await importService('http://127.0.0.1:5077/releases', false);
 

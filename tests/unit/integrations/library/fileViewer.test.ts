@@ -1,6 +1,8 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import JSZip from 'jszip';
+import { setQuickViewMediaOrigin, serveQuickViewMediaRequest } from '@process/resources/quickViewMediaStream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FILE_VIEWER_CHANNELS } from '@/common/integrations/library/libraryContracts';
 import { readViewerDocument, type FileViewerLimits } from '@process/integrations/fileViewer/fileReader';
@@ -115,6 +117,59 @@ describe('file viewer content kinds', () => {
     expect(pdf.content).toMatchObject({ kind: 'pdf', mime: 'application/pdf' });
     expect(pdf.canOpenExternal).toBe(true);
     expect((await read('c.ts')).canOpenExternal).toBe(false);
+  });
+
+    it('reads Office content without a Document Studio installation', async () => {
+    const dir = await temp();
+    const fixtures = [
+      ['docx', { 'word/document.xml': '<w:document><w:p><w:r><w:t>Xin chào &amp; Tomny</w:t></w:r></w:p></w:document>' }, 'Xin chào & Tomny'],
+      ['xlsx', { 'xl/workbook.xml': '<workbook/>', 'xl/sharedStrings.xml': '<sst><si><t>Doanh thu</t></si></sst>', 'xl/worksheets/sheet1.xml': '<worksheet><row><c r="A1" t="s"><v>0</v></c><c r="B1"><f>1+1</f><v>2</v></c><c r="C1"/><c r="D1" t="inlineStr"><is><t>OK</t></is></c></row></worksheet>' }, 'A1: Doanh thu\tB1: 2\tC1: \tD1: OK'],
+      ['pptx', { 'ppt/presentation.xml': '<presentation/>', 'ppt/slides/slide1.xml': '<p:sld><a:p><a:r><a:t>Tomny slide</a:t></a:r></a:p></p:sld>' }, 'Tomny slide'],
+    ] as const;
+    for (const [format, entries, expected] of fixtures) {
+      const zip = new JSZip();
+      zip.file('[Content_Types].xml', '<Types/>');
+      for (const [name, xml] of Object.entries(entries)) zip.file(name, xml);
+      const bytes = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+      const filename = path.join(dir, 'sample.' + format);
+      await writeFile(filename, bytes);
+      const result = await readViewerDocument(filename);
+      expect(result.content).toMatchObject({ kind: 'office', format, sections: [{ title: '1', text: expected }] });
+      expect(await readFile(filename)).toEqual(bytes);
+    }
+  });
+
+  it('rejects invalid Office archives, oversized XML, and XML entity declarations', async () => {
+    const dir = await temp();
+    const filename = path.join(dir, 'unsafe.docx');
+    await writeFile(filename, 'not an archive');
+    expect((await readViewerDocument(filename)).content).toEqual({ kind: 'unsupported' });
+    for (const xml of ['<!DOCTYPE x [<!ENTITY e SYSTEM "file:///secret">]><w:p><w:t>&e;</w:t></w:p>', '<w:p><w:t>' + 'x'.repeat(4 * 1024 * 1024) + '</w:t></w:p>']) {
+      const zip = new JSZip();
+      zip.file('[Content_Types].xml', '<Types/>');
+      zip.file('word/document.xml', xml);
+      await writeFile(filename, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+      expect((await readViewerDocument(filename)).content).toEqual({ kind: 'unsupported' });
+    }
+  });
+
+  it('issues only local bounded media capabilities and rejects fake media', async () => {
+    const dir = await temp();
+    setQuickViewMediaOrigin('http://127.0.0.1:34567');
+    try {
+      const file = path.join(dir, 'audio.wav');
+      const bytes = Buffer.concat([Buffer.from('RIFF0000WAVE'), Buffer.alloc(100)]);
+      await writeFile(file, bytes);
+      const result = await readViewerDocument(file);
+      expect(result.content).toMatchObject({ kind: 'media', media: 'audio', mime: 'audio/wav' });
+      if (result.content.kind !== 'media') throw new Error('Missing media capability');
+      expect(result.content.streamUrl).not.toContain(dir);
+      const response = await serveQuickViewMediaRequest(new Request(result.content.streamUrl, { headers: { Range: 'bytes=0-11' } }));
+      expect(response.status).toBe(206);
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes.subarray(0, 12));
+      await writeFile(path.join(dir, 'fake.mp4'), 'not video');
+      expect((await readViewerDocument(path.join(dir, 'fake.mp4'))).content).toEqual({ kind: 'unsupported' });
+    } finally { setQuickViewMediaOrigin(undefined); }
   });
 
   it('shows HTML as source, rejects fake PDFs and binary data, and sniffs unknown extensions', async () => {

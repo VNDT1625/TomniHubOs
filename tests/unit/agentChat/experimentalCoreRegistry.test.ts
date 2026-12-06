@@ -34,6 +34,10 @@ describe('direct core adapter registry', () => {
         'antigravity',
         'cursor',
         'hermes',
+        'qoder',
+        'qoder-cn',
+        'trae',
+        'devin-cli',
         'openclaw',
         'opencode',
       ])

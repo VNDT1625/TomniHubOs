@@ -325,7 +325,7 @@ describe('package artifact downloader security', () => {
         destination,
         verificationFor(manifest, trustedKeys)
       )
-    ).rejects.toThrow(/verified signed Store catalog authority/i);
+    ).rejects.toMatchObject({ failure: { phase: 'install', code: 'PACKAGE_CATALOG_AUTHORITY_REQUIRED' } });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

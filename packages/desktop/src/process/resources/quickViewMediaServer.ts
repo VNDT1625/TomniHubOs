@@ -34,7 +34,7 @@ export const startQuickViewMediaServer = (): Promise<string> => {
           response.end();
           return;
         }
-        const body = Readable.fromWeb(fetched.body as unknown as ReadableStream<Uint8Array>);
+        const body = Readable.fromWeb(fetched.body as unknown as Parameters<typeof Readable.fromWeb>[0]);
         body.on('error', () => response.destroy());
                 response.on('close', () => body.destroy());
         body.pipe(response);

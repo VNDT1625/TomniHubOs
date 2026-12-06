@@ -53,13 +53,15 @@ interface EventTypes {
     },
   ];
   // 填充输入框事件 / Fill sendbox input event
+    'sendbox.appendReviewedDraft': [string, string, () => void];
   'sendbox.fill': [string]; // prompt text to fill
   'sendbox.reply': [ReplyQuote]; // reply/quote a message
   'sendbox.reply.clear': void; // clear reply quote
   // Coach mark: dim the screen except one catalogued control and explain it (never acts without the user).
   'ui.spotlight': [{ targetId: string; note?: string }];
   // /schedule left a draft for the new-task form while the Schedule page is already open.
-  'cron.schedule-draft': void;
+    'cron.schedule-draft': void;
+  'plugin.builder.open': [{prompt: string}];
   'staroffice.install.request': [{ conversation_id: string; text: string; detectedUrl?: string | null }];
   'staroffice.install.finished': [{ conversation_id: string }];
   // Super: toggle the in-chat live-browser frames panel for a conversation.

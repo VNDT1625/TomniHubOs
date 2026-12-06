@@ -5,6 +5,7 @@
  */
 
 import semver from 'semver';
+import { extensionDiscoveryTag } from '@/common/integrations/extensions/compatibility';
 import {
   findMcpServerSignals,
   mcpConnectionFromRecipe,
@@ -904,8 +905,13 @@ export const classifyRepository = (input: RepoClassificationInput): RepoClassifi
     ...(base.openItems ?? []).filter((item) => present.has(item)),
     ...detection.openItems.filter((item) => !own.has(item)),
   ];
+    // Tags are discovery metadata only; the signed adapter retains the original extension format and execution contract.
+  const tags = [...new Set([...base.manifest.tags, ...detection.connections.flatMap(connection => connection.kind === 'extension'
+    ? ['extension', extensionDiscoveryTag(connection)].filter((tag): tag is string => Boolean(tag))
+    : [connection.kind])])].slice(0,50);
   return {
     ...base,
+    manifest:{...base.manifest,tags},
     reasons,
     ...(detection.connections.length > 0 || base.connections !== undefined
       ? { connections: detection.connections }

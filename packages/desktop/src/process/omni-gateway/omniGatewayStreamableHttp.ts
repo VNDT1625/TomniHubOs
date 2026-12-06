@@ -33,7 +33,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 const MCP_SESSION_HEADER = 'mcp-session-id';
 
 /** A registered live Streamable HTTP session. */
-type ActiveSession = {
+type ActiveSession<TContext> = {
+  context: TContext;
   transport: StreamableHTTPServerTransport;
   mcp: McpServer;
 };
@@ -41,7 +42,8 @@ type ActiveSession = {
 /** Inputs to {@link createStreamableHttpRouter}. */
 export type StreamableHttpRouterInput<TContext> = {
   /** Build a fresh per-session McpServer (the gateway profile factory). */
-  buildMcpServer: (context: TContext) => McpServer;
+    buildMcpServer: (context: TContext) => McpServer;
+  sameContext?: (original: TContext, current: TContext) => boolean;
 };
 
 /** A small router that handles {POST,GET,DELETE} for a single MCP endpoint. */
@@ -89,7 +91,8 @@ const isInitializeRequest = (body: unknown): boolean => {
 export const createStreamableHttpRouter = <TContext>(
   input: StreamableHttpRouterInput<TContext>
 ): StreamableHttpRouter<TContext> => {
-  const sessions = new Map<string, ActiveSession>();
+  const sessions = new Map<string, ActiveSession<TContext>>();
+  const sameContext = input.sameContext ?? Object.is;
 
   const sendJson = (res: ServerResponse, status: number, payload: unknown): void => {
     if (res.headersSent) return;
@@ -118,6 +121,10 @@ export const createStreamableHttpRouter = <TContext>(
         sendJson(res, 404, { error: 'Unknown sessionId.' });
         return;
       }
+            if (!sameContext(session.context, context)) {
+        sendJson(res, 403, { error: 'MCP session authorization changed. Initialize a new session.' });
+        return;
+      }
       await session.transport.handleRequest(req, res);
       return;
     }
@@ -137,6 +144,10 @@ export const createStreamableHttpRouter = <TContext>(
       const session = sessions.get(sessionId);
       if (!session) {
         sendJson(res, 404, { error: 'Unknown sessionId — call initialize again.' });
+        return;
+      }
+            if (!sameContext(session.context, context)) {
+        sendJson(res, 403, { error: 'MCP session authorization changed. Initialize a new session.' });
         return;
       }
       await session.transport.handleRequest(req, res, body);
@@ -167,7 +178,7 @@ export const createStreamableHttpRouter = <TContext>(
     await transport.handleRequest(req, res, body);
 
     const newSessionId = transport.sessionId;
-    if (newSessionId) sessions.set(newSessionId, { transport, mcp });
+    if (newSessionId) sessions.set(newSessionId, { transport, mcp, context });
   };
 
   const closeAll = async (): Promise<void> => {

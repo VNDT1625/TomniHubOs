@@ -5,7 +5,8 @@ export type NewsArticle = Readonly<{
   title: string;
   excerpt: string;
   body: string[];
-  category: string;
+    category: string;
+  sourceId?: string;
   sources: NewsSourceCitation[];
   imageUrl?: string;
   publishedAt?: string;

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, ChevronRight, Plus, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Plus, X, Package } from 'lucide-react';
 import type { RealtimeCity } from '@/common/types/platform/realtimeContent';
 import { packageClient } from '@/renderer/pages/hub/packageClient';
 import { useRealtimeSource } from '../services/realtimeClient';
@@ -26,10 +26,10 @@ const PackageRealtimeCard: React.FC<{
   const data = useRealtimeSource(definition.source, definition.source === 'weather' ? city : undefined);
   const path = `/realtime?view=${definition.source}`;
   return (
-    <section className='realtime-rail-card' data-testid={`package-realtime-widget-${definition.key}`}>
+    <section className='realtime-rail-card' data-source={definition.source} data-status={data.status} data-testid={`package-realtime-widget-${definition.key}`}>
       <div className='realtime-rail-card-header'>
         <button type='button' className='realtime-rail-open' onClick={() => navigate(path)}>
-          {definition.title} <ChevronRight size={14} />
+                    <span className='realtime-widget-glyph'><Package size={16} aria-hidden='true'/></span><span className='realtime-widget-label'>{definition.title}</span><ChevronRight size={14} aria-hidden='true'/>
         </button>
         <button
           type='button'

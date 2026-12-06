@@ -5,6 +5,7 @@
  */
 
 import semver from 'semver';
+import type { HarnessToolsetContribution, HarnessExecutionContribution, HarnessStageContribution, HarnessMechanismContribution } from '@/common/types/harnessPackage';
 import {
   parsePackageManifest,
   PackageDependencyResolutionError,
@@ -384,8 +385,18 @@ export class PackageContributionRegistry {
     const commands = new Map<string, RegisteredPackageContribution<PackageCommandContribution>>();
     const settings = new Map<string, RegisteredPackageContribution<PackageSettingContribution>>();
     const mcpServers = new Map<string, RegisteredPackageContribution<PackageMcpServerContribution>>();
-    for (const { manifest } of active.values()) {
+        const harnessToolsets = new Map<string, RegisteredPackageContribution<HarnessToolsetContribution>>();
+    const harnessExecutions = new Map<string, RegisteredPackageContribution<HarnessExecutionContribution>>();
+        const harnessStages = new Map<string, RegisteredPackageContribution<HarnessStageContribution>>();
+    const harnessMechanisms = new Map<string, RegisteredPackageContribution<HarnessMechanismContribution>>();
+    for (const { manifest, record } of active.values()) {
       const contributions = manifest.contributions;
+      if (record.trust !== 'unsigned-revoked' && manifest.type === 'agent-capsule') {
+        for (const item of contributions?.harnessToolsets ?? []) registerUnique(harnessToolsets, item, manifest, 'Harness toolset');
+        for (const item of contributions?.harnessExecutions ?? []) registerUnique(harnessExecutions, item, manifest, 'Harness execution');
+                for (const item of contributions?.harnessStages ?? []) registerUnique(harnessStages, item, manifest, 'Harness stage');
+        for (const item of contributions?.harnessMechanisms ?? []) registerUnique(harnessMechanisms, item, manifest, 'Harness mechanism');
+      }
       for (const contribution of contributions?.apps ?? []) registerUnique(apps, contribution, manifest, 'App');
       for (const contribution of fallbackSandboxedAppContributions(manifest)) {
         registerUnique(apps, contribution, manifest, 'App');
@@ -424,7 +435,11 @@ export class PackageContributionRegistry {
       subtabs: [...subtabs.values()].toSorted(compareContributions),
       commands: [...commands.values()].toSorted(compareContributions),
       settings: [...settings.values()].toSorted(compareContributions),
-      mcpServers: [...mcpServers.values()].toSorted(compareContributions),
+            mcpServers: [...mcpServers.values()].toSorted(compareContributions),
+      ...(harnessToolsets.size ? { harnessToolsets: [...harnessToolsets.values()].toSorted(compareContributions) } : {}),
+      ...(harnessExecutions.size ? { harnessExecutions: [...harnessExecutions.values()].toSorted(compareContributions) } : {}),
+            ...(harnessStages.size ? { harnessStages: [...harnessStages.values()].toSorted(compareContributions) } : {}),
+      ...(harnessMechanisms.size ? { harnessMechanisms: [...harnessMechanisms.values()].toSorted(compareContributions) } : {}),
     };
   }
 }

@@ -41,6 +41,7 @@ export type CoreWorkspaceMutationPort = Readonly<{
 
 export type CoreWorkspaceServerDeps = Readonly<{
   workspace: string;
+  conversationId?: () => string | undefined;
   /** MTUI runner; defaults to the bundled MTUI binary. */
   mtui?: CoreMtuiRunner;
   /** Guarded mutation port; defaults to the one the host registered, if any. */
@@ -75,7 +76,8 @@ export const registerCoreWorkspaceMutationPort = (port: CoreWorkspaceMutationPor
 export type CorePackageCliPort = Readonly<{
   run: (
     input: Readonly<{
-      workspace: string;
+            workspace: string;
+      conversationId?: string;
       packageId?: string;
       connectionId?: string;
       args: readonly string[];
@@ -532,7 +534,8 @@ export const createCoreWorkspaceServer = (deps: CoreWorkspaceServerDeps): McpSer
           const root = await workspaceRoot();
           return renderOutcome(
             await port.run({
-              workspace: root,
+                            workspace: root,
+              conversationId: deps.conversationId?.(),
               ...(packageId === undefined ? {} : { packageId }),
               ...(connectionId === undefined ? {} : { connectionId }),
               args: args ?? [],

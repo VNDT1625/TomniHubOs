@@ -6,7 +6,7 @@ export const agentChannels = {
   getAvailableAgents: bridge.buildProvider<AgentMetadata[], void>('tomni-agent.list'),
   refreshCustomAgents: bridge.buildProvider<void, void>('tomni-agent.refresh'),
   testCustomAgent: bridge.buildProvider<
-    { step: 'success' } | { step: 'fail_cli'; error: string } | { step: 'fail_acp'; error: string },
+    { step: 'success' } | { step: 'cli_only'; detail: string } | { step: 'fail_cli' | 'fail_acp'; error: string },
     Pick<CustomAgentRequest, 'command'> & { acp_args?: string[]; env?: Record<string, string> }
   >('tomni-agent.test'),
   createCustomAgent: bridge.buildProvider<AgentMetadata, CustomAgentRequest>('tomni-agent.create'),

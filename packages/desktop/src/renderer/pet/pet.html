@@ -1,32 +1,71 @@
 <!doctype html>
-<html>
-  <head>
-    <meta charset="UTF-8" />
-    <style>
-      * {
-        margin: 0;
-        padding: 0;
-      }
-      html,
-      body {
-        width: 100%;
-        height: 100%;
-        overflow: hidden;
-        background: transparent;
-      }
-      body {
-        position: relative;
-      }
-      #pet {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        height: 100%;
-      }
-    </style>
-  </head>
-  <body>
-    <object id="pet" type="image/svg+xml" data="../pet-states/idle.svg"></object>
-    <script type="module" src="./petRenderer.ts"></script>
-  </body>
-</html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Tomny Fishing Retreat</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#132b32;color:#e9f4ee;font:13px system-ui,sans-serif}body{overflow:hidden}button{font:inherit;color:inherit;border:1px solid #ffffff20;border-radius:9px;background:#ffffff0c;cursor:pointer;padding:8px 10px}button:hover:not(:disabled){background:#ffffff1e}button:disabled{opacity:.42;cursor:default}button:focus-visible{outline:2px solid #b6e2cb;outline-offset:2px}#app{height:100%;display:flex;flex-direction:column;min-height:0}header{display:flex;align-items:center;gap:6px;padding:7px 10px;background:#12252d;-webkit-app-region:drag}header strong{flex:1;font-size:12px;letter-spacing:.04em}header button{-webkit-app-region:no-drag;padding:4px 8px;min-width:30px}.notice{display:flex;align-items:center;gap:5px;margin:7px 10px 0;padding:7px;border:1px solid #f6c77960;background:#e6bd5a15;border-radius:10px;font-size:11px}.notice[hidden]{display:none}.notice span{flex:1}.notice button{padding:4px 7px}.stats{display:flex;gap:12px;align-items:center;padding:8px 12px;color:#b5d0ce;font-size:11px}.stats b{color:#f8dc9c}.stats .spacer{flex:1}.scene{position:relative;margin:0 10px;border-radius:13px;overflow:hidden;min-height:104px;flex:1;background:linear-gradient(#bad8da,#e3e4bf);isolation:isolate}.scene svg{display:block;width:100%;height:100%;position:absolute;inset:0}.scene #float{transform-origin:center;transform-box:fill-box}.scene.waiting #float{animation:bob 2s steps(30,end) infinite}.scene.bite #float{animation:bite .4s steps(6,end) infinite}.low-motion .scene #float{animation:none}.scene.bite{outline:1px solid #f6c779}.actions{display:flex;gap:6px;margin:0 10px 8px}.actions .action{margin:0;flex:1}.actions #auto{flex:1;font-size:11px}.tabs{flex-wrap:wrap}.tabs button{flex:1 0 27%}.fishcell span{display:block;font-size:20px}.panel>button{margin:3px 4px 3px 0;font-size:11px}.panel p{font-size:12px;line-height:1.5;color:#b9cece}.scene:not(.waiting):not(.bite) #line,.scene:not(.waiting):not(.bite) #float{opacity:0}.scene #castfish{opacity:0;transition:opacity .2s}.scene.caught #castfish{opacity:1}.scene .label{position:absolute;left:10px;top:10px;color:#213c43;font-size:11px;background:#ffffffb0;padding:5px 9px;border-radius:7px;font-weight:600}.result{padding:8px 10px 4px;min-height:37px;display:flex;align-items:center;justify-content:space-between;gap:8px}.result span{font-size:11px;color:#c3ded6;line-height:1.3}.result strong{font-size:11px;color:#f3d68d}.meter{height:4px;margin:0 10px 7px;background:#ffffff12;border-radius:3px;overflow:hidden}.meter i{display:block;height:100%;background:#e4c779;width:0}.action{margin:0 10px 8px;background:#aadcc5;color:#163b35;border:0;font-weight:750;min-height:35px}.action:hover:not(:disabled){background:#c7ead8}.action.bite{background:#ffd47d;color:#49351a}.tabs{display:flex;gap:4px;margin:0 10px;border-top:1px solid #ffffff13;padding:5px 0}.tabs button{flex:1;font-size:11px;padding:6px}.tabs button[aria-selected=true]{background:#b9e4d220;color:#c5ebd8;border-color:#b9e4d260}.panel{overflow-y:auto;padding:4px 10px 8px;min-height:0;max-height:43%;scrollbar-width:thin}.panel:empty{display:none}.row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px;border-bottom:1px solid #ffffff10}.row strong{font-size:12px}.row small{display:block;color:#9cb7b9;font-size:10px;margin-top:3px}.row button{font-size:11px;white-space:nowrap;padding:6px 8px}.fishgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}.fishcell{border:1px solid #ffffff14;border-radius:7px;min-width:0;padding:6px 3px;text-align:center;font-size:10px}.fishcell svg{display:block;width:28px;height:20px;margin:0 auto 4px}.fishcell small{display:block;color:#9cb7b9}.fishcell.locked{opacity:.42}.fishcell.rare{border-color:#cab2f264}.status{font-size:10px;color:#9cb7b9;padding:2px 10px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#storage-error{color:#f4c58b}.panel h3{margin:3px 0 8px;font-size:11px;color:#bdd4ce}@keyframes bob{50%{transform:translateY(2px)}}@keyframes bite{50%{transform:translateY(9px)}}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+<header><strong>FISHING RETREAT</strong><button id="pin" type="button" aria-label="Always on top" aria-pressed="false">Pin</button><button id="minimize" aria-label="Minimize" type="button">−</button></header>
+<div class="notice" id="notice" role="status" hidden><span id="notice-text"></span><button id="open-notice">Open</button><button id="dismiss-notice" aria-label="Dismiss">×</button></div>
+<div class="stats"><span id="rod-name"></span><span class="spacer"></span><span><b id="coins">0</b> <span id="coins-label">coins</span></span><span id="streak"></span></div>
+<div id="scene" class="scene">
+<svg viewBox="0 0 340 156" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs>
+<linearGradient id="sky-shade" x2="0" y2="1"><stop stop-color="#ffffff" stop-opacity=".02"/><stop offset="1" stop-color="#fff5db" stop-opacity=".45"/></linearGradient>
+<linearGradient id="water-shade" x2="0" y2="1"><stop stop-color="#f6f6e4" stop-opacity=".14"/><stop offset="1" stop-color="#153e50" stop-opacity=".24"/></linearGradient>
+</defs>
+<rect id="sky" width="340" height="156" fill="#accbd7"/>
+<rect width="340" height="95" fill="url(#sky-shade)"/>
+<g data-biome="0"><circle cx="269" cy="29" r="19" fill="#fff5d0"/><path d="M0 87L49 35 87 68 119 28 177 77 223 51 275 80 340 40V100H0Z" fill="#648b89" opacity=".44"/><path d="M0 93L46 67 97 86 135 58 197 89 244 65 297 87 340 72V105H0Z" fill="#557b76" opacity=".65"/><path d="M170 33h22q-2-9-10-8-5-8-11 1-9-2-10 7Z" fill="#f7f8ea" opacity=".8"/></g>
+<g data-biome="1" visibility="hidden"><circle cx="275" cy="25" r="18" fill="#fff3b5"/><path d="M0 96Q34 71 89 88T190 98Q230 65 340 91V102H0Z" fill="#649a90"/><path d="M305 88q4-28-4-48" stroke="#876c54" stroke-width="5" fill="none"/><path d="M301 44q-25-17-42 2 21-4 42 3-5-25-25-25 20 10 25 25 17-21 35-9-24 0-35 9" fill="#477f69"/><path d="M145 50q5-5 10 0 5-5 10 0" stroke="#739797" fill="none"/></g>
+<g data-biome="2" visibility="hidden"><circle cx="262" cy="28" r="17" fill="#f9f9ed"/><path d="M0 96L50 30 90 70 140 16 206 87 260 40 340 96Z" fill="#93afc4"/><path d="M30 57l20-27 23 29-16-5-8 6-8-10zM110 49l30-33 32 34-19-8-13 11-10-12zM241 62l19-22 26 31-18-5-8 5z" fill="#f5f6f7"/><path d="M0 95l27-27 30 27 28-18 28 18h227v9H0Z" fill="#dbe8ec"/></g>
+<g data-biome="3" visibility="hidden"><circle cx="267" cy="29" r="17" fill="#eee6cf"/><path d="M0 92Q60 68 116 91T225 84 340 94V105H0Z" fill="#353c66"/><path d="M20 15h2m39 21h2m42-21h2m42 32h2m40-25h2m25 26h2m95-38h2m5 61h2" stroke="#fff1c9" stroke-width="2" stroke-linecap="round"/><path d="M5 38Q90 8 190 37T335 13" fill="none" stroke="#a1ded6" stroke-width="9" opacity=".2"/></g>
+<g data-biome="4" visibility="hidden"><path d="M265 8a23 23 0 1 0 19 38 21 21 0 0 1-19-38" fill="#fff0c7"/><path d="M0 92Q45 64 105 87T220 85 340 92V105H0Z" fill="#685e88"/><g fill="#f5e3ee" opacity=".35"><ellipse cx="56" cy="67" rx="58" ry="5"/><ellipse cx="206" cy="77" rx="90" ry="4"/></g><path d="M120 17l2 5 5 2-5 2-2 5-2-5-5-2 5-2zM215 40l1 3 3 1-3 1-1 3-1-3-3-1 3-1z" fill="#fce5b6"/></g>
+<g data-biome="5" visibility="hidden"><circle cx="264" cy="38" r="27" fill="#ffe0a7"/><path d="M0 95L22 59 31 27 45 26 57 65 84 83 109 53 120 38 135 43 151 80 181 93 245 76 279 89 340 77V105H0Z" fill="#7b8277" opacity=".7"/><path d="M18 56l11-29 16-1 9 34M111 55l9-17 15 5 7 25" fill="none" stroke="#f5d3ae" stroke-width="3"/><path d="M192 26q9-10 18 0 9-10 18 0" fill="none" stroke="#9a7067" stroke-width="1.3"/></g>
+<rect id="water" y="95" width="340" height="61" fill="#548b9e"/><rect y="95" width="340" height="61" fill="url(#water-shade)"/>
+<g fill="none" stroke="#eff8dd" stroke-linecap="round" opacity=".37"><path d="M12 111h42m69 8h35m62-13h49m-173 31h28m140 1h48m-136 10h18"/><path d="M174 99h12m66 22h11m-129-17h20"/></g>
+<ellipse cx="85" cy="135" rx="80" ry="18" fill="#467278" opacity=".5"/>
+<path d="M6 126Q8 111 44 105Q82 96 121 109L160 124 147 143Q82 159 18 142Z" fill="#d8bc83"/>
+<path id="island-grass" d="M6 123Q8 108 44 102Q82 93 121 106L157 121Q131 137 82 139Q32 139 6 123Z" fill="#719b76"/>
+<g data-biome="0"><path d="M27 111v-19" stroke="#856b4b" stroke-width="4"/><circle cx="27" cy="88" r="12" fill="#4c7961"/><circle cx="21" cy="83" r="7" fill="#78a17a"/><path d="M13 127l2-7 2 7m20 0 2-6 2 6" stroke="#dddf91" fill="none"/></g>
+<g data-biome="1" visibility="hidden"><path d="M27 111q6-12 0-27" stroke="#9f7c53" stroke-width="4" fill="none"/><path d="M27 85Q5 74 7 92q8-9 20-7Q20 65 6 73q15 2 21 12 8-19 22-11-14 0-22 11 19-4 24 9-12-7-24-9" fill="#4b8a68"/><path d="M12 132l-3-8 7 4 2-7 4 12" stroke="#ef9b89" stroke-width="3" fill="none"/></g>
+<g data-biome="2" visibility="hidden"><path d="M27 112V76" stroke="#776d65" stroke-width="4"/><path d="M27 73L13 94h8l-13 13h38L33 94h8Z" fill="#56827c"/><path d="M27 73L13 94l12-5 4 3 12 2ZM15 101l12-5 14 5 5 6H8Z" fill="#f3f6f6"/><ellipse cx="114" cy="125" rx="8" ry="3" fill="#edf6f7"/></g>
+<g data-biome="3" visibility="hidden"><path d="M27 112l-8-20 8-16 10 16-6 20Z" fill="#afc6ef"/><path d="M27 76v36l-8-20Z" fill="#7698be"/><path d="M16 119l-4-12 4-5 6 9-3 8Z" fill="#dec5f6"/></g>
+<g data-biome="4" visibility="hidden"><path d="M27 112V88m0 6-10-6m10 11 11-11" stroke="#a1859c" stroke-width="4" fill="none"/><g fill="#e5b5d2"><circle cx="17" cy="85" r="8"/><circle cx="28" cy="80" r="12"/><circle cx="38" cy="89" r="9"/></g><path d="M13 126l5-6 5 7" stroke="#f4d0e6" fill="none"/></g>
+<g data-biome="5" visibility="hidden"><path d="M27 112V91" stroke="#936e49" stroke-width="4"/><path d="M27 75l-16 20h32Z" fill="#b75c4d"/><path d="M27 83L7 101h40Z" fill="#db7955"/><path d="M27 87l-8 8h16Z" fill="#efc781"/></g>
+<g id="decor-tree" visibility="hidden"><path d="M44 111v-24" stroke="#795c49" stroke-width="3"/><circle cx="44" cy="84" r="11"/></g>
+<g id="decor-lamp" visibility="hidden"><path d="M120 124V98" stroke="#7c6952" stroke-width="3"/><rect x="115" y="96" width="10" height="10" rx="2"/></g>
+<g id="decor-banner" visibility="hidden"><path d="M11 124V93" stroke="#795c49" stroke-width="2"/><path d="M11 94h19l-6 6 6 6H11Z"/></g>
+<ellipse cx="72" cy="119" rx="19" ry="5" fill="#526e57" opacity=".4"/>
+<g id="decor-chair" visibility="hidden"><path d="M55 116h22v5H55Z"/><path d="M55 121v7m22-7v7M55 116V103" stroke="#795c49" stroke-width="3"/></g>
+<!-- Sitting pet: small original two-dimensional illustration. -->
+<path d="M63 112Q52 114 55 104Q45 106 47 114Q50 124 64 120" fill="#bd956d"/>
+<ellipse cx="73" cy="110" rx="14" ry="14" fill="#efd5aa"/>
+<ellipse cx="80" cy="117" rx="7" ry="4" fill="#d2ae86"/>
+<ellipse cx="78" cy="91" rx="15" ry="13" fill="#f3dcbb"/>
+<path d="M66 85L65 72 77 79M80 79L89 72 91 87" fill="#e5bd92" stroke="#c89f7a" stroke-linejoin="round"/>
+<path d="M68 79L68 75 73 80M85 80L89 76 89 84" fill="#d69594"/>
+<ellipse cx="85" cy="94" rx="2" ry="2.7" fill="#3a484b"/><path d="M92 98q-4 4-7 0" stroke="#8c6655" stroke-width="1.1" fill="none"/>
+<ellipse cx="84" cy="108" rx="7" ry="4" fill="#e1c29c" transform="rotate(-22 84 108)"/>
+<g id="decor-hat" visibility="hidden"><path d="M63 80Q77 72 91 80L96 83H59Z"/><rect x="69" y="69" width="17" height="10" rx="4"/></g>
+<g id="decor-scarf" visibility="hidden"><path d="M66 101q10 4 20-1v4q-12 5-20 1zM66 105l-6 12 5 2 6-13Z"/></g>
+<path d="M42 115h55l-8 12H50Z" fill="#9c7656"/><path d="M52 127v17m33-17v17" stroke="#5e5749" stroke-width="4"/>
+<g stroke="#795639" stroke-linecap="round" fill="none"><path d="M87 108 Q113 65 155 52" stroke-width="3"/><path d="M155 52L204 112" id="line" stroke="#edf4d7" stroke-width="1"/></g>
+<g id="float"><ellipse cx="204" cy="116" rx="8" ry="2" fill="#d4e8d9" opacity=".5"/><path d="M201 108h6l-1 9h-4Z" fill="#ed8558"/><path d="M201 108h6v3h-6Z" fill="#fff4d9"/></g>
+<g id="castfish" transform="translate(200 77)"><path d="M-17 0Q0-14 15 0Q0 14-17 0L-26 8V-8Z" id="catch-shape" fill="#e4c779"/><circle cx="8" cy="-2" r="1.8" fill="#20333b"/></g>
+<g stroke="#b3d4b1" stroke-width="1.5"><path d="M12 151l-2-15m2 10 5-8m12 18-3-15m3 9 6-8m66 14 3-12"/></g>
+</svg>
+<span id="island-name" class="label"></span>
+</div>
+<div class="result"><span id="message" aria-live="polite"></span><strong id="best"></strong></div><div class="meter" aria-hidden="true"><i id="meter"></i></div>
+<div class="actions"><button class="action" id="cast" type="button">Fish manually</button><button id="auto" type="button">Pause auto</button></div>
+<nav class="tabs" aria-label="Fishing menu"><button id="tab-fish" aria-selected="true">Fish</button><button id="tab-rods" aria-selected="false">Rods</button><button id="tab-islands" aria-selected="false">Islands</button><button id="tab-book" aria-selected="false">Book</button><button id="tab-decor" aria-selected="false">Decor</button><button id="tab-rank" aria-selected="false">Rank</button></nav>
+<div id="panel" class="panel"></div>
+<div class="status" id="status"></div>
+</div><script type="module" src="./petRenderer.ts"></script>
+</body></html>

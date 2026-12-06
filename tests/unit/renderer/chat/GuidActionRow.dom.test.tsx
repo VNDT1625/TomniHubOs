@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import GuidActionRow from '@/renderer/pages/guid/components/GuidActionRow';
+import ExecutionTargetSwitch from '@/renderer/components/chat/ExecutionTargetSwitch';
 
 vi.mock('@/renderer/hooks/context/LayoutContext', () => ({
   useLayoutContext: () => ({ isMobile: false }),
@@ -21,12 +22,15 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-const renderActionRow = (agentSwitcherItems: React.ComponentProps<typeof GuidActionRow>['agentSwitcherItems']) => {
+const renderActionRow = (agentSwitcherItems: React.ComponentProps<typeof GuidActionRow>['agentSwitcherItems'], executionTargetNode?:React.ReactNode, variant:'hub'|'default'='hub', harnessSelectorNode?:React.ReactNode, workspacePickerInFooter=false) => {
   const onAgentSwitch = vi.fn();
   render(
     <ConfigProvider>
       <GuidActionRow
-        variant='hub'
+                variant={variant}
+                executionTargetNode={executionTargetNode}
+                harnessSelectorNode={harnessSelectorNode}
+        workspacePickerInFooter={workspacePickerInFooter}
         files={[]}
         onFilesUploaded={vi.fn()}
         modelSelectorNode={null}
@@ -59,6 +63,32 @@ const renderActionRow = (agentSwitcherItems: React.ComponentProps<typeof GuidAct
 afterEach(cleanup);
 
 describe('GuidActionRow CLI agent selector', () => {
+  it.each(['hub','default'] as const)('shows Local / Cloud directly in %s composer',variant=>{
+    const change=vi.fn();
+    renderActionRow([{key:'tomnyagentic',label:'Tomny',isCurrent:true}],<ExecutionTargetSwitch value='local' onChange={change}/>,variant);
+    expect(screen.getByTestId('chat-execution-local')).toHaveAttribute('aria-pressed','true');
+    expect(screen.getByTestId('chat-execution-workspace')).toBeVisible();
+    expect(screen.getByTestId('chat-execution-workspace')).toHaveTextContent('Cloud');
+    fireEvent.click(screen.getByTestId('chat-execution-workspace'));
+    expect(change).toHaveBeenCalledWith('workspace');
+  });
+    it('keeps the Harness selector inside the combined agent menu, not on the toolbar', async()=>{
+    const change=vi.fn();
+    renderActionRow([{key:'tomnyagentic',label:'Tomny',isCurrent:true}],undefined,'hub',
+      <button onClick={change} data-testid='test-harness-control'>Choose Harness</button>);
+    expect(screen.queryByTestId('test-harness-control')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'guid.agentSwitcherLabel'}));
+    const section=await screen.findByTestId('guid-agent-harness-section');
+    const control=section.querySelector<HTMLButtonElement>('[data-testid=test-harness-control]')!;
+    expect(control).toBeVisible();
+    fireEvent.click(control);
+    expect(change).toHaveBeenCalledOnce();
+  });
+    it('removes the duplicate folder button only when the footer owns the picker', ()=>{
+    renderActionRow([{key:'tomnyagentic',label:'Tomny',isCurrent:true}],undefined,'hub',undefined,true);
+    expect(screen.queryByRole('button',{name:'guid.workspace.specifyWorkspace'})).toBeNull();
+    expect(screen.getByRole('button',{name:'guid.agentSwitcherLabel'})).toBeVisible();
+  });
   it('switches the active CLI agent from the Hub composer', async () => {
     const onAgentSwitch = renderActionRow([
       { key: 'tomnyagentic', label: 'Tomny', isCurrent: true },

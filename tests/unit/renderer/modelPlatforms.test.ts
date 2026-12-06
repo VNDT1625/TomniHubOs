@@ -8,7 +8,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   detectNewApiProtocol,
   getPlatformByValue,
-  getSuggestedModelsForPlatform,
+    getSuggestedModelsForPlatform,
+  resolvePlatformForEndpoint,
+
 } from '@/renderer/utils/model/modelPlatforms';
 
 vi.mock('@/renderer/utils/platform', () => ({
@@ -16,6 +18,12 @@ vi.mock('@/renderer/utils/platform', () => ({
 }));
 
 describe('modelPlatforms', () => {
+  it('routes the screenshot-style local /v1 proxy through OpenAI instead of native Gemini', () => {
+    expect(resolvePlatformForEndpoint('gemini', 'http://localhost:20128/v1')).toBe('custom');
+    expect(resolvePlatformForEndpoint('gemini', 'https://generativelanguage.googleapis.com')).toBe('gemini');
+    expect(resolvePlatformForEndpoint('gemini', 'https://generativelanguage.googleapis.com/v1')).toBe('gemini');
+    expect(resolvePlatformForEndpoint('new-api', 'http://localhost:20128/v1')).toBe('new-api');
+  });
   it('does not expose the managed gateway as a manually configured direct provider', () => {
     expect(getPlatformByValue('9router')).toBeUndefined();
   });

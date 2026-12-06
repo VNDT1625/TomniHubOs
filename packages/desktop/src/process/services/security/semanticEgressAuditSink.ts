@@ -27,6 +27,33 @@ const persistedRecord = (record: SemanticEgressAuditRecord): SemanticEgressAudit
   recordedAt: record.recordedAt,
 });
 
+export type ProviderDiscoveryReceipt = Readonly<{
+  runId: string;
+  taskId: string;
+  outcome: 'started' | 'succeeded' | 'failed';
+  recordedAt: string;
+}>;
+
+/** Durable discovery receipt; no URL, model output or credential is persisted. */
+export const createProviderDiscoveryReceiptSink = (filePath: string) => {
+  let tail = Promise.resolve();
+  return (record: ProviderDiscoveryReceipt): Promise<void> => {
+    const operation = tail.then(async () => {
+      await mkdir(path.dirname(filePath), { recursive: true });
+      const handle = await open(filePath, 'a', 0o600);
+      try {
+        const { runId, taskId, outcome, recordedAt } = record;
+        await handle.writeFile(`${JSON.stringify({ runId, taskId, outcome, recordedAt })}\n`, 'utf8');
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    });
+    tail = operation.catch((): void => undefined);
+    return operation;
+  };
+};
+
 /** Writes only hashed, bounded egress evidence; payloads and secrets never reach disk. */
 export const createFileSemanticEgressAuditSink = (filePath: string): SemanticEgressAuditSink => {
   let tail = Promise.resolve();

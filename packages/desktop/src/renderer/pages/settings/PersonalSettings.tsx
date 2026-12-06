@@ -252,10 +252,10 @@ const SectionCard: React.FC<{
   action?: React.ReactNode;
   children: React.ReactNode;
 }> = ({ title, description, action, children }) => (
-  <section className='rd-14px border border-solid border-border-2 bg-bg-2 p-18px md:p-22px'>
-    <div className='mb-16px flex items-start justify-between gap-16px'>
+  <section className='settings-panel'>
+    <div className='settings-section-header'>
       <div className='min-w-0'>
-        <h2 className='m-0 text-16px font-600 text-t-primary'>{title}</h2>
+        <h2 className='settings-panel__heading'>{title}</h2>
         {description ? <p className='m-0 mt-5px text-13px leading-20px text-t-secondary'>{description}</p> : null}
       </div>
       {action}
@@ -317,7 +317,12 @@ const FactListEditor: React.FC<{
         </div>
       ) : null}
 
-      <div className='flex flex-col gap-10px'>
+      <div
+        className='flex flex-col gap-10px settings-list-scroll'
+        role='region'
+        aria-label={title}
+        tabIndex={values.length ? 0 : undefined}
+      >
         {values.length === 0 ? (
           <Button
             type='dashed'
@@ -825,9 +830,9 @@ const PersonalSettings: React.FC = () => {
   return (
     <SettingsPageWrapper contentClassName='max-w-1100px'>
       {messageContext}
-      <div className='mb-22px flex flex-wrap items-start justify-between gap-14px'>
+      <div className='settings-action-strip'>
         <div>
-          <h1 className='m-0 text-24px font-650 text-t-primary'>{t('settings.personalProfile.title')}</h1>
+          <h2 className='settings-panel__heading'>{t('settings.personalProfile.title')}</h2>
           <p className='m-0 mt-6px max-w-720px text-14px leading-22px text-t-secondary'>
             {t('settings.personalProfile.description')}
           </p>
@@ -910,104 +915,111 @@ const PersonalSettings: React.FC = () => {
                           count: proposedLearningCount,
                         })}
                       </div>
-                      {learningRecords.map((record) => {
-                        const canConfirm = record.status === 'proposed';
-                        const canReject = record.status === 'proposed' || record.status === 'needs_reason';
-                        const canForget = record.status === 'applied' || record.status === 'corrected';
-                        const actionPending = learningActionId === record.id;
-                        return (
-                          <article
-                            key={record.id}
-                            className='rd-12px border border-solid border-border-2 bg-fill-1 p-12px'
-                          >
-                            <div className='flex flex-wrap items-start justify-between gap-8px'>
-                              <div className='min-w-0'>
-                                <div className='text-13px font-600 text-t-primary'>{record.fact.key}</div>
-                                <p className='m-0 mt-3px whitespace-pre-wrap text-12px leading-18px text-t-secondary'>
-                                  {record.fact.value}
-                                </p>
+                      <div
+                        className='settings-list-scroll flex flex-col gap-10px'
+                        role='region'
+                        tabIndex={0}
+                        aria-label={t('settings.personalProfile.learning.review.title')}
+                      >
+                        {learningRecords.map((record) => {
+                          const canConfirm = record.status === 'proposed';
+                          const canReject = record.status === 'proposed' || record.status === 'needs_reason';
+                          const canForget = record.status === 'applied' || record.status === 'corrected';
+                          const actionPending = learningActionId === record.id;
+                          return (
+                            <article
+                              key={record.id}
+                              className='rd-12px border border-solid border-border-2 bg-fill-1 p-12px'
+                            >
+                              <div className='flex flex-wrap items-start justify-between gap-8px'>
+                                <div className='min-w-0'>
+                                  <div className='text-13px font-600 text-t-primary'>{record.fact.key}</div>
+                                  <p className='m-0 mt-3px whitespace-pre-wrap text-12px leading-18px text-t-secondary'>
+                                    {record.fact.value}
+                                  </p>
+                                </div>
+                                <Tag bordered>
+                                  {t(`settings.personalProfile.learning.review.status.${record.status}`)}
+                                </Tag>
                               </div>
-                              <Tag bordered>
-                                {t(`settings.personalProfile.learning.review.status.${record.status}`)}
-                              </Tag>
-                            </div>
-                            <p className='m-0 mt-8px text-12px leading-18px text-t-secondary'>{record.explanation}</p>
-                            <p className='m-0 mt-4px text-11px leading-17px text-t-tertiary'>
-                              {record.causal.proposal}
-                            </p>
-                            <div className='mt-10px flex flex-wrap gap-6px'>
-                              {canConfirm ? (
+                              <p className='m-0 mt-8px text-12px leading-18px text-t-secondary'>{record.explanation}</p>
+                              <p className='m-0 mt-4px text-11px leading-17px text-t-tertiary'>
+                                {record.causal.proposal}
+                              </p>
+                              <div className='mt-10px flex flex-wrap gap-6px'>
+                                {canConfirm ? (
+                                  <Button
+                                    size='small'
+                                    type='primary'
+                                    loading={actionPending}
+                                    onClick={() =>
+                                      void runLearningAction(
+                                        record.id,
+                                        () => ipcBridge.personal.confirmLearning.invoke({ recordId: record.id }),
+                                        'settings.personalProfile.learning.review.confirmed'
+                                      )
+                                    }
+                                  >
+                                    {t('settings.personalProfile.learning.review.confirm')}
+                                  </Button>
+                                ) : null}
+                                {canReject ? (
+                                  <Button
+                                    size='small'
+                                    loading={actionPending}
+                                    onClick={() =>
+                                      void runLearningAction(
+                                        record.id,
+                                        () => ipcBridge.personal.rejectLearning.invoke({ recordId: record.id }),
+                                        'settings.personalProfile.learning.review.rejected'
+                                      )
+                                    }
+                                  >
+                                    {t('settings.personalProfile.learning.review.reject')}
+                                  </Button>
+                                ) : null}
                                 <Button
                                   size='small'
-                                  type='primary'
-                                  loading={actionPending}
-                                  onClick={() =>
-                                    void runLearningAction(
+                                  disabled={actionPending}
+                                  onClick={() => openLearningCorrection(record)}
+                                >
+                                  {t('settings.personalProfile.learning.review.correct')}
+                                </Button>
+                                {canForget ? (
+                                  <Button
+                                    size='small'
+                                    loading={actionPending}
+                                    onClick={() =>
+                                      void runLearningAction(
+                                        record.id,
+                                        () => ipcBridge.personal.forgetLearning.invoke({ recordId: record.id }),
+                                        'settings.personalProfile.learning.review.forgotten'
+                                      )
+                                    }
+                                  >
+                                    {t('settings.personalProfile.learning.review.forget')}
+                                  </Button>
+                                ) : null}
+                                <Popconfirm
+                                  title={t('settings.personalProfile.learning.review.deleteTitle')}
+                                  content={t('settings.personalProfile.learning.review.deleteDescription')}
+                                  onOk={() =>
+                                    runLearningAction(
                                       record.id,
-                                      () => ipcBridge.personal.confirmLearning.invoke({ recordId: record.id }),
-                                      'settings.personalProfile.learning.review.confirmed'
+                                      () => ipcBridge.personal.deleteLearning.invoke({ recordId: record.id }),
+                                      'settings.personalProfile.learning.review.deleted'
                                     )
                                   }
                                 >
-                                  {t('settings.personalProfile.learning.review.confirm')}
-                                </Button>
-                              ) : null}
-                              {canReject ? (
-                                <Button
-                                  size='small'
-                                  loading={actionPending}
-                                  onClick={() =>
-                                    void runLearningAction(
-                                      record.id,
-                                      () => ipcBridge.personal.rejectLearning.invoke({ recordId: record.id }),
-                                      'settings.personalProfile.learning.review.rejected'
-                                    )
-                                  }
-                                >
-                                  {t('settings.personalProfile.learning.review.reject')}
-                                </Button>
-                              ) : null}
-                              <Button
-                                size='small'
-                                disabled={actionPending}
-                                onClick={() => openLearningCorrection(record)}
-                              >
-                                {t('settings.personalProfile.learning.review.correct')}
-                              </Button>
-                              {canForget ? (
-                                <Button
-                                  size='small'
-                                  loading={actionPending}
-                                  onClick={() =>
-                                    void runLearningAction(
-                                      record.id,
-                                      () => ipcBridge.personal.forgetLearning.invoke({ recordId: record.id }),
-                                      'settings.personalProfile.learning.review.forgotten'
-                                    )
-                                  }
-                                >
-                                  {t('settings.personalProfile.learning.review.forget')}
-                                </Button>
-                              ) : null}
-                              <Popconfirm
-                                title={t('settings.personalProfile.learning.review.deleteTitle')}
-                                content={t('settings.personalProfile.learning.review.deleteDescription')}
-                                onOk={() =>
-                                  runLearningAction(
-                                    record.id,
-                                    () => ipcBridge.personal.deleteLearning.invoke({ recordId: record.id }),
-                                    'settings.personalProfile.learning.review.deleted'
-                                  )
-                                }
-                              >
-                                <Button size='small' status='danger' loading={actionPending}>
-                                  {t('settings.personalProfile.learning.review.delete')}
-                                </Button>
-                              </Popconfirm>
-                            </div>
-                          </article>
-                        );
-                      })}
+                                  <Button size='small' status='danger' loading={actionPending}>
+                                    {t('settings.personalProfile.learning.review.delete')}
+                                  </Button>
+                                </Popconfirm>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                 </SectionCard>
@@ -1051,7 +1063,7 @@ const PersonalSettings: React.FC = () => {
                     </Tag>
                   }
                 >
-                  <div className='grid grid-cols-1 gap-8px sm:grid-cols-2 lg:grid-cols-4'>
+                  <div className='settings-category-grid'>
                     {PROFILE_CATEGORY_KEYS.map((category) => {
                       const definition = PROFILE_CATEGORY_DEFINITIONS[category];
                       const selected = category === activeCategory;
@@ -1099,7 +1111,7 @@ const PersonalSettings: React.FC = () => {
                   title={t('settings.personalProfile.communication.title')}
                   description={t('settings.personalProfile.communication.description')}
                 >
-                  <div className='grid grid-cols-1 gap-12px md:grid-cols-3'>
+                  <div className='settings-metrics-grid'>
                     <label className='flex flex-col gap-6px text-13px text-t-secondary'>
                       {t('settings.personalProfile.communication.languageLabel')}
                       <Input
@@ -1247,9 +1259,14 @@ const PersonalSettings: React.FC = () => {
                   </div>
                 </div>
               ) : (
-                <div className='grid grid-cols-1 gap-12px lg:grid-cols-2'>
+                <div
+                  className='settings-detail-grid settings-list-scroll'
+                  role='region'
+                  tabIndex={0}
+                  aria-label={t('settings.personalProfile.tabs.secrets')}
+                >
                   {secrets.map((secret) => (
-                    <article key={secret.handle} className='rd-14px border border-solid border-border-2 bg-bg-2 p-18px'>
+                    <article key={secret.handle} className='settings-panel'>
                       <div className='flex items-start justify-between gap-12px'>
                         <div className='flex min-w-0 gap-10px'>
                           <span className='flex size-34px shrink-0 items-center justify-center rd-10px bg-fill-2 text-t-primary'>

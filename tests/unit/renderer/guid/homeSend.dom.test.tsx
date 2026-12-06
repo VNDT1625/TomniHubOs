@@ -148,6 +148,16 @@ afterEach(() => {
 });
 
 describe('Home native send without leaving the live grid', () => {
+  it('opens the Plugin Builder without sending or clearing attachments',async()=>{
+    const view=setup('tomny');
+    act(()=>view.result.current.setInput('/build-plugin Tạo plugin React'));
+    dispatch(view);
+    expect(calls.emit).toHaveBeenCalledWith('plugin.builder.open',{prompt:'Tạo plugin React'});
+    expect(calls.create).not.toHaveBeenCalled();
+    expect(calls.send).not.toHaveBeenCalled();
+    expect(view.result.current.input).toBe('');
+    expect(view.result.current.files).toEqual(['report.pdf']);
+  });
   it.each(cases)(
     'creates and natively starts $backend, without navigation or initial-message storage',
     async ({ backend, type }) => {

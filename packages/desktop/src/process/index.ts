@@ -18,7 +18,7 @@ if (app.isPackaged) {
 }
 import initStorage from './utils/initStorage';
 import './utils/initBridge';
-import { whenAccountBackgroundLifecycleReady } from './bridge';
+import { whenAccountBackgroundLifecycleReady,whenAccountSessionRestored } from './bridge';
 import { runNativeMcpBootstrap } from './resources/mcpRegistry/nativeMcpBootstrap';
 import './services/i18n'; // Initialize i18n for main process
 import { startMainThreadWatchdog, watchdogReportPath } from './services/diagnostics/mainThreadWatchdog';
@@ -35,6 +35,8 @@ export const initializeProcess = async () => {
   await initStorage();
   mark('initStorage');
 
+    await whenAccountSessionRestored();
+  mark('accountSessionRestored');
   await whenAccountBackgroundLifecycleReady();
   mark('accountBackgroundLifecycle');
 

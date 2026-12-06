@@ -21,8 +21,13 @@ import ImageGallery from './ImageGallery';
 import MotionExplainer from './MotionExplainer';
 import MotionScene from './MotionScene';
 import Scene3D from './scene3d/Scene3D';
-import SceneStage3D from './scene3d/SceneStage3D';
+import SceneEditor from './scene3d/SceneEditor';
 import PracticeBlock from './PracticeBlock';
+import InteractiveBlock from './InteractiveBlock';
+import { PackageChatWidget } from './PackageChatWidget';
+import { FormBlock } from './FormBlock';
+import { SystemSnapshotBlock } from './SystemSnapshotBlock';
+import ChartBlock from '../ChartBlock';
 import KnowledgeExperience from './KnowledgeExperience';
 import { FloorPlan, ProjectileMicrosim, VisualDiagram } from './VisualExplanation';
 import {
@@ -521,11 +526,28 @@ const RichUiPartView: React.FC<{ block: RichUiPart }> = ({ block }) => {
     case 'motion-scene':
       return <MotionScene scene={block} />;
     case 'scene3d':
-      return 'engine' in block ? <SceneStage3D spec={block.spec} /> : <Scene3D scene={block} />;
+      return 'engine' in block ? <SceneEditor spec={block.spec} /> : <Scene3D scene={block} />;
     case 'diagram':
       return <VisualDiagram diagram={block} />;
     case 'floor-plan':
       return <FloorPlan plan={block} />;
+            case 'text':
+      return <FeatureCopy content={block.text} />;
+                case 'chart':
+      return <ChartBlock source={JSON.stringify(block.spec)}/>;
+        case 'system-snapshot':
+      return <SystemSnapshotBlock/>;
+    case 'form':
+      return <FormBlock key={JSON.stringify(block.spec)} spec={block.spec}/>;
+    case 'package-widget':
+      return <PackageChatWidget widgetKey={block.key} data={block.data} fallbackText={block.fallbackText}/>;
+    case 'layout':
+      return <section className='tomni-rich-ui-layout' data-direction={block.direction} aria-label={block.title}>
+        {block.title && <strong>{block.title}</strong>}
+        <div className='tomni-rich-ui-layout-content'>{block.children.map((child,index)=><div key={index} className='tomni-rich-ui-layout-cell'><RichUiPartView block={child}/></div>)}</div>
+      </section>;
+    case 'interactive':
+      return <InteractiveBlock key={JSON.stringify(block.spec)} spec={block.spec} />;
     case 'microsim':
       return <ProjectileMicrosim simulation={block} />;
     case 'knowledge':

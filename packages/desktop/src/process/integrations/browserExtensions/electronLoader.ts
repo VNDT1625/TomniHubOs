@@ -14,6 +14,7 @@
  */
 
 import path from 'node:path';
+
 import {
   createExtensionHostManager,
   type ExtensionHostManager,
@@ -34,14 +35,11 @@ const profileSession = async () =>
   (await import('@process/integrations/browserExtensions/profile')).getBrowserProfileSession();
 
 export const createElectronExtensionLoader = (): ExtensionLoaderPort => {
+      // Preserve lazy Electron imports for package and registry callers.
+  const loader=async()=> (await import('@process/browser/engine/electron')).resolveBrowserEngine().createExtensionLoader();
   return {
-    load: async (directory) => {
-      const loaded = await (await profileSession()).extensions.loadExtension(directory, { allowFileAccess: false });
-      return { id: loaded.id, name: loaded.name, version: loaded.version };
-    },
-    unload: async (extensionId) => {
-      (await profileSession()).extensions.removeExtension(extensionId);
-    },
+    load:async directory=>(await loader()).load(directory),
+    unload:async id=>(await loader()).unload(id),
   };
 };
 
@@ -52,7 +50,7 @@ export const createElectronExtensionLoader = (): ExtensionLoaderPort => {
 export const createDefaultExtensionHostManager = async (
   onLoadError: (packageId: string, connectionId: string, reason: string) => void | Promise<void>
 ): Promise<ExtensionHostManager> => {
-  const { app } = await import('electron');
+    const { app,BrowserWindow } = await import('electron');
   const workingRoot = path.join(app.getPath('userData'), EXTENSIONS_DIRECTORY);
   const store = createExtensionStore(path.join(app.getPath('userData'), EXTENSIONS_STATE_FILE));
   await store.initialize();
@@ -66,7 +64,9 @@ export const createDefaultExtensionHostManager = async (
   const built = await createDefaultShimPorts((message, error) =>
     console.error(`[BrowserExtensions] ${message}`, error)
   );
-  const shim = await installDefaultElectronShim(built === undefined ? {} : { ports: built.ports });
+    const {getApplicationMainWindow}=await import('@process/bridge/applicationBridge');
+  let onShortcut:(id:string)=>boolean=()=>false;
+  const shim=await installDefaultElectronShim({...(built===undefined?{}:{ports:built.ports}),invokeActionShortcut:id=>onShortcut(id)});
   if (shim === undefined) built?.dispose();
   const manager = createExtensionHostManager({
     loader: createElectronExtensionLoader(),
@@ -76,11 +76,41 @@ export const createDefaultExtensionHostManager = async (
     siteAccessOf: (extensionId, declared) => userState.configOf(extensionId, declared),
     ...(shim === undefined ? {} : { shim: shim.port }),
   });
+    let popup:import('electron').BrowserWindow|undefined;
+  const closePopup=()=>{if(popup&&!popup.isDestroyed())popup.destroy();popup=undefined;};
+    const invokeAction:NonNullable<ExtensionHostManager['invokeAction']>=async(id,parent)=>{
+      if(!shim||!manager.loadedIds().includes(id)||parent.isDestroyed()||!parent.isFocused())return false;
+      closePopup();
+      const action=shim.invokeUserAction(id);
+      if(!action)return false;
+      if(!action.popup)return true;
+      const target=new URL(action.popup);
+      if(target.protocol!=='chrome-extension:'||target.hostname!==id||target.username||target.password||target.port)return false;
+      const win=new BrowserWindow({parent,show:false,width:460,height:580,resizable:true,title:manager.loadedRecords().find(row=>row.extensionId===id)?.name??'Extension',webPreferences:{session:await profileSession(),contextIsolation:true,nodeIntegration:false,sandbox:true,webviewTag:false}});
+      popup=win;
+      const allowed=(url:string)=>{try{const u=new URL(url);return u.protocol==='chrome-extension:'&&u.hostname===id;}catch{return false;}};
+      win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+      win.webContents.on('will-navigate',(event,url)=>{if(!allowed(url))event.preventDefault();});
+      win.webContents.on('will-redirect',(event,url)=>{if(!allowed(url))event.preventDefault();});
+      win.webContents.on('will-attach-webview',event=>event.preventDefault());
+      win.once('closed',()=>{if(popup===win)popup=undefined;});
+      try{await win.loadURL(target.href);if(win.isDestroyed()||!manager.loadedIds().includes(id)){if(!win.isDestroyed())win.destroy();return false;}win.show();return true;}
+      catch{if(!win.isDestroyed())win.destroy();return false;}
+        };
+  onShortcut=id=>{const window=getApplicationMainWindow();if(!window||window.isDestroyed()||!window.isFocused()||!manager.loadedIds().includes(id))return false;void invokeAction(id,window).catch(error=>console.error('[BrowserExtensions] Shortcut failed',error));return true;};
   return {
     ...manager,
+    invokeAction,
+    enable:async input=>{closePopup();return manager.enable(input);},
+    disable:async(packageId,connectionId)=>{closePopup();await manager.disable(packageId,connectionId);},
+    setSiteAccess:async(id,config)=>{closePopup();await manager.setSiteAccess(id,config);},
+    reconcile:async keep=>{closePopup();await manager.reconcile(keep);},
     dispose: async () => {
+            onShortcut=()=>false;
+      closePopup();
       await manager.dispose();
-      shim?.dispose();
+            shim?.dispose();
+      built?.dispose();
     },
   };
 };

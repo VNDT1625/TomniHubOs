@@ -28,6 +28,17 @@ export const setTrayMainWindow = (win: BrowserWindow): void => {
   mainWindowRef = win;
 };
 
+/** Open the actual conversation from an agent notice, never approve a request here. */
+export const focusTrayConversation = (id: string): boolean => {
+  if (!mainWindowRef || mainWindowRef.isDestroyed()) return false;
+  if (process.platform === 'darwin' && app.dock) void app.dock.show();
+  if (mainWindowRef.isMinimized()) mainWindowRef.restore();
+  mainWindowRef.show();
+  mainWindowRef.focus();
+  mainWindowRef.webContents.send('tray:navigate-to-conversation', { conversation_id: id });
+  return true;
+};
+
 /** Never hide the only main window unless a working tray can restore it. */
 export const getCloseToTrayEnabled = (): boolean => closeToTrayEnabled && tray !== null;
 
@@ -161,8 +172,7 @@ const buildTrayContextMenu = (): Electron.Menu => {
         click: async () => {
           try {
             const petManager = await import('../pet/petManager');
-            // Toggle: if pet windows exist, hide; otherwise show/create
-            petManager.showPetWindow();
+            petManager.togglePetWindow();
           } catch {
             /* pet not available */
           }

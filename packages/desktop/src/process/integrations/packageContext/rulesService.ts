@@ -22,6 +22,7 @@
 
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { permitsPluginMember, pluginScopeOf } from '@/common/integrations/pluginScope';
 import type { ConnectionRegistry } from '@process/integrations/connections/core/registry';
 import { inspectOutboundText } from '@process/services/security/outboundTextInspection';
 import type {
@@ -89,7 +90,7 @@ export type RulesService = Readonly<{
   /** The rules attached to a workspace (on or off). */
   attachedTo: (workspace: string) => Promise<readonly RulesRef[]>;
   /** What the context composer adds for a workspace; `undefined` when nothing is attached and on, or all of it is empty. */
-  contextFor: (workspace: string, signal?: AbortSignal) => Promise<RulesContext | undefined>;
+  contextFor: (workspace: string, signal?: AbortSignal, scopes?: readonly string[]) => Promise<RulesContext | undefined>;
   /** Forgets attachments of packages or connections that no longer exist. */
   prune: () => Promise<void>;
 }>;
@@ -190,7 +191,7 @@ export const createRulesService = (options: RulesServiceOptions): RulesService =
       throw new RulesError('NOT_ENABLED');
     }
     const found = (await enabledRules()).some(
-      (item) => item.packageId === ref.packageId && item.key === `rules:${ref.connectionId}`
+      (item) => item.packageId === ref.packageId && item.key === `rules:${ref.connectionId}` && permitsPluginMember(item.packageId, item.connection)
     );
     if (!found) throw new RulesError('NOT_ENABLED', 'The rules are not turned on.');
   };
@@ -219,7 +220,7 @@ export const createRulesService = (options: RulesServiceOptions): RulesService =
       const entries: RulesLibraryEntry[] = [];
       for (const item of await enabledRules()) {
         const connection = item.connection;
-        if (connection.kind !== 'rules') continue;
+        if (connection.kind !== 'rules' || !permitsPluginMember(item.packageId, connection)) continue;
         const ref = { packageId: item.packageId, connectionId: connection.id };
         entries.push({
           ...ref,
@@ -267,24 +268,29 @@ export const createRulesService = (options: RulesServiceOptions): RulesService =
         .filter((item) => item.workspaceKey === key)
         .map((item) => ({ packageId: item.packageId, connectionId: item.connectionId }));
     },
-    contextFor: async (workspace, signal) => {
+    contextFor: async (workspace, signal, scopes = []) => {
       await ready;
       const key = workspaceKeyOf(workspace);
       if (key === undefined) return undefined;
       const attached = attachments
         .filter((item) => item.workspaceKey === key)
         .toSorted((a, b) => a.attachedAt - b.attachedAt);
-      if (attached.length === 0) return undefined;
-      const enabled = await enabledRules();
+            const enabled = await enabledRules();
+      const internal = enabled.filter(item => {
+        const owner = pluginScopeOf(item.packageId, item.connection);
+        return owner !== undefined && scopes.includes(owner);
+      }).map(item => ({ packageId: item.packageId, connectionId: item.key.slice('rules:'.length) }));
+      const requested = [...attached, ...internal.filter(ref => !attached.some(item => sameRef(item, ref)))];
+      if (!requested.length) return undefined;
 
       const blocks: { ref: RulesRef; text: string }[] = [];
-      for (const attachment of attached) {
+      for (const attachment of requested) {
         if (signal?.aborted === true) return undefined;
         const item = enabled.find(
           (candidate) =>
             candidate.packageId === attachment.packageId && candidate.key === `rules:${attachment.connectionId}`
         );
-        if (item === undefined || item.connection.kind !== 'rules') continue;
+        if (item === undefined || item.connection.kind !== 'rules' || !permitsPluginMember(item.packageId, item.connection, scopes)) continue;
         // oxlint-disable-next-line no-await-in-loop -- a few files, one after another
         const text = await readRules(item);
         if (text === undefined) continue;

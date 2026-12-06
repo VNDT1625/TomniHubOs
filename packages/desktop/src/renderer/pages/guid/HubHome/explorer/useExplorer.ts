@@ -13,7 +13,7 @@ type Clipboard = { sessionId: string; paths: string[]; cut: boolean };
 type Conflict = { request: Omit<ExplorerActionRequest, 'sessionId'>; suggestedName: string };
 export type ExplorerSort = 'name' | 'date' | 'size' | 'type';
 
-export const useExplorer = (workspaceName?: string) => {
+export const useExplorer = (workspaceName?: string, context = 'default') => {
   const workspacePath = workspaceName?.trim() || undefined;
   const [location, setLocation] = useState<Location | null>(null);
   const [loading, setLoading] = useState(true);
@@ -34,7 +34,7 @@ export const useExplorer = (workspaceName?: string) => {
   const mounted = useRef(true);
   const actionActive = useRef(false);
   const anchor = useRef<string | null>(null);
-  const requestedWorkspace = useRef<{ name?: string } | null>(null);
+  const requestedWorkspace = useRef<{ name?: string; context: string } | null>(null);
 
   useEffect(() => {
     mounted.current = true;
@@ -124,10 +124,23 @@ export const useExplorer = (workspaceName?: string) => {
   );
 
   useEffect(() => {
-    if (busy || (requestedWorkspace.current?.name === workspacePath && requestedWorkspace.current !== null)) return;
-    requestedWorkspace.current = { name: workspacePath };
+        if (busy || (requestedWorkspace.current?.name === workspacePath && requestedWorkspace.current?.context === context)) return;
+    requestedWorkspace.current = { name: workspacePath, context };
+    // A different owner of the side panel must never display the previous agent's folder,
+    // selections or back history, even if the new root happens to be the same path.
+    const previous = locationRef.current;
+    requestId.current++;
+    locationRef.current = null;
+    sessionInvalid.current = true;
+    setLocation(null);
+    setSelection([]);
+    setClipboard(null);
+    setHistory({ paths: [], index: -1 });
+    setSearch('');
+    anchor.current = null;
+    if (previous) void window.electronAPI?.explorer?.close({ sessionId: previous.session.id }).catch((): undefined => undefined);
     void load(workspacePath);
-  }, [busy, load, workspacePath]);
+  }, [busy, context, load, workspacePath]);
 
   /** Lists a child directory without changing the active Explorer location or its history. */
   const listDirectory = useCallback(async (relativePath: string): Promise<ExplorerListing | null> => {
@@ -149,13 +162,9 @@ export const useExplorer = (workspaceName?: string) => {
     }
   }, []);
 
-  const entries = useMemo(() => {
-    const term = search.toLocaleLowerCase();
-    const filtered =
-      location?.listing.entries.filter(
-        (entry) => (showHidden || !entry.name.startsWith('.')) && entry.name.toLocaleLowerCase().includes(term)
-      ) ?? [];
-    return filtered.toSorted((a, b) => {
+    const sortedEntries = useMemo(() => {
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    return (location?.listing.entries ?? []).toSorted((a, b) => {
       if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
       const comparison =
         sort === 'date'
@@ -164,10 +173,14 @@ export const useExplorer = (workspaceName?: string) => {
             ? a.size - b.size
             : sort === 'type'
               ? explorerFileType(a.name).localeCompare(explorerFileType(b.name))
-              : a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+              : collator.compare(a.name, b.name);
       return (comparison || a.name.localeCompare(b.name)) * (descending ? -1 : 1);
     });
-  }, [location, search, showHidden, sort, descending]);
+    }, [location, sort, descending]);
+  const entries = useMemo(() => {
+    const term = search.toLocaleLowerCase();
+    return sortedEntries.filter(entry => (showHidden || !entry.name.startsWith('.')) && entry.name.toLocaleLowerCase().includes(term));
+  }, [sortedEntries, showHidden, search]);
 
   useEffect(() => {
     const visible = new Set(entries.map((entry) => entry.relativePath));
@@ -189,6 +202,22 @@ export const useExplorer = (workspaceName?: string) => {
     }
   };
 
+    const permissionsChanged = (revoked: boolean) => {
+    const current = locationRef.current;
+    const currentPath = current ? explorerAbsolutePath(current.session.root, current.listing.relativePath) : workspacePath;
+    requestId.current++;
+    locationRef.current = null;
+    sessionInvalid.current = true;
+    setLocation(null);
+    setSelection([]);
+    setClipboard(null);
+    setConflict(null);
+    setHistory({ paths: [], index: -1 });
+    setLoading(false);
+    setError(revoked ? 'DENIED' : null);
+    if (current) void window.electronAPI?.explorer?.close({ sessionId: current.session.id }).catch((): undefined => undefined);
+    if (!revoked) void load(currentPath);
+  };
   const refresh = () => {
     const current = locationRef.current;
     void load(current ? explorerAbsolutePath(current.session.root, current.listing.relativePath) : workspaceName, {
@@ -304,7 +333,8 @@ export const useExplorer = (workspaceName?: string) => {
     setSelection,
     load,
     listDirectory,
-    refresh,
+        refresh,
+    permissionsChanged,
     action,
     conflict,
     confirmConflict,

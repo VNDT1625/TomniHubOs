@@ -5,6 +5,7 @@
  */
 
 import { ipcBridge } from '@/common';
+import type { HarnessSelection } from '@/common/types/harness';
 import type { WorkspaceReferenceRequest } from '@/common/chat/workspaceReference';
 import {
   serializeAttachmentReferences,
@@ -16,7 +17,8 @@ import { toSessionMcpServer } from '@/renderer/hooks/mcp/catalog';
 import { emitter } from '@/renderer/utils/emitter';
 import { buildDisplayMessage } from '@/renderer/utils/file/messageFiles';
 import { withResponseLanguageDirective } from '@/renderer/services/i18n/responseLanguage';
-import { expandMediaCommand } from '@/common/chat/mediaGeneration';
+import { expandMediaCommand, detectMediaGenerationKind } from '@/common/chat/mediaGeneration';
+import { readChatIntelligencePreference } from '@/renderer/utils/chat/chatIntelligence';
 import { updateWorkspaceTime } from '@/renderer/utils/workspace/workspaceHistory';
 import {
   BROWSER_CONTROL_MCP_NAME,
@@ -26,6 +28,7 @@ import {
 import { Message } from '@arco-design/web-react';
 import { runGuideCommand } from '@/renderer/components/Spotlight/spotlightBus';
 import { runScheduleCommand } from '@/renderer/pages/cron/scheduleDraft';
+import { runBuildPluginCommand } from '@/renderer/pages/settings/ToolsSettings/pluginBuilderCommand';
 import { handlePersonalMemoryCommand } from '@/renderer/services/personalMemoryCommand';
 import { useCallback, useRef } from 'react';
 import { type TFunction } from 'i18next';
@@ -49,7 +52,9 @@ export type GuidSendDeps = {
   // Agent state
   selectedAgent: string;
   selectedAgentKey: string;
-  selectedAgentInfo: AvailableAgent | undefined;
+    selectedAgentInfo: AvailableAgent | undefined;
+  harnessChoice?: string;
+  harnessSelection?: HarnessSelection;
   is_presetAgent: boolean;
   selectedMode: string;
   selectedAcpModel: string | null;
@@ -71,7 +76,8 @@ export type GuidSendDeps = {
     agentInfo: { agent_type: string; backend?: string; custom_agent_id?: string } | undefined
   ) => string[] | undefined;
   guidDisabledBuiltinSkills: string[] | undefined;
-  guidEnabledSkills: string[] | undefined;
+    guidEnabledSkills: string[] | undefined;
+  appliedPluginScopes?: string[];
   availableMcpServers: IMcpServer[];
   selectedMcpServerIds: string[] | undefined;
   /** Default tool ids of the applied assistant; stored on the new conversation and checked by Main. */
@@ -123,7 +129,9 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     loading,
     selectedAgent,
     selectedAgentKey,
-    selectedAgentInfo,
+        selectedAgentInfo,
+    harnessChoice,
+    harnessSelection,
     is_presetAgent,
     selectedMode,
     selectedAcpModel,
@@ -135,7 +143,8 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     resolveEnabledSkills,
     resolveDisabledBuiltinSkills,
     guidDisabledBuiltinSkills,
-    guidEnabledSkills,
+        guidEnabledSkills,
+    appliedPluginScopes,
     availableMcpServers,
     selectedMcpServerIds,
     assistantDefaultToolIds,
@@ -154,7 +163,8 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
   const displayInput = serializeAttachmentReferences(input, attachmentReferences, 'display');
   const modelInput = serializeAttachmentReferences(expandMediaCommand(input) ?? input, attachmentReferences, 'model');
 
-  const handleSend = useCallback(async () => {
+    const handleSend = useCallback(async () => {
+    if (runBuildPluginCommand(input)) { setInput(''); return; }
     // /guide points at a control instead of starting a conversation.
     const guide = runGuideCommand(input);
     if (guide.handled) {
@@ -186,7 +196,8 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
         const result = await ipcBridge.conversation.sendMessage.invoke({
           conversation_id: existing.id,
           loading_id: userMessageId,
-          input: displayMessage,
+                    input: displayMessage,
+          ...(!input.trimStart().startsWith('/') && !detectMediaGenerationKind(input) && readChatIntelligencePreference('followUps') ? { chat_intelligence: { followUps: true } } : {}),
           model_input: withResponseLanguageDirective(
             buildDisplayMessage(modelInput, files, existing.extra.workspace || dir || ''),
             existing.id
@@ -237,10 +248,10 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
         : (selectedMcpServerIds ?? [])
     );
     const selectedUserMcpServerIds = availableMcpServers
-      .filter((server) => selectedMcpServerIdSet.has(server.id) && server.builtin !== true)
+      .filter((server) => selectedMcpServerIdSet.has(server.id) && server.builtin !== true && !server.extension?.pluginScope)
       .map((server) => server.id);
     const selectedAllSessionMcpServers = availableMcpServers
-      .filter((server) => selectedMcpServerIdSet.has(server.id))
+      .filter((server) => selectedMcpServerIdSet.has(server.id) && !server.extension?.pluginScope)
       .map((server) => toSessionMcpServer(server));
     const selectedSessionMcpServers = availableMcpServers
       .filter((server) => selectedMcpServerIdSet.has(server.id) && server.builtin === true)
@@ -279,7 +290,8 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
       // The same governed native seam starts the run; no mounted chat page or optional package is required.
       const result = await ipcBridge.conversation.sendMessage.invoke({
         conversation_id: conversation.id,
-        input: displayMessage,
+                input: displayMessage,
+        ...(!input.trimStart().startsWith('/') && !detectMediaGenerationKind(input) ? { chat_intelligence: { ...(readChatIntelligencePreference('autoTitle') ? { titleIfNamed: conversation.name } : {}), followUps: readChatIntelligencePreference('followUps') } } : {}),
         model_input: withResponseLanguageDirective(
           buildDisplayMessage(modelInput, files, conversation.extra.workspace ?? finalWorkspace),
           conversation.id
@@ -384,10 +396,12 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     if (isTomnyAgentBackend(selectedAgent) || (is_preset && isTomnyAgentBackend(finalEffectiveAgentType))) {
       // Allow conversation creation without model - the chat pipeline will handle model selection or prompt for connection
       try {
+                if (harnessChoice && harnessChoice !== 'default' && harnessChoice !== 'auto' && !harnessSelection) throw new Error('HARNESS_NOT_FOUND');
         const tomnyMemId = crypto.randomUUID();
         const tomnyBaseRules = withSuperRules(is_preset ? preset_rules : undefined);
         const conversation = await ipcBridge.conversation.create.invoke({
-          type: 'tomnyagentic',
+                    type: 'tomnyagentic',
+          ...(harnessChoice === 'auto' ? { harnessAuto: true } : {}),
           name: input,
           model: current_model,
           extra: {
@@ -405,9 +419,10 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
             selected_session_mcp_servers: selectedAllSessionMcpServers,
             preset_assistant_id,
             session_mode: selectedMode,
-            ide_memory_id: tomnyMemId,
-            capabilityMode,
-
+                        ide_memory_id: tomnyMemId,
+            ...(harnessSelection ? { tomny_harness: harnessSelection } : {}),
+                        capabilityMode,
+            applied_plugin_scopes: appliedPluginScopes ?? [],
           },
         });
 
@@ -487,7 +502,8 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
           selected_mcp_server_ids: selectedUserMcpServerIds,
           selected_session_mcp_servers: selectedSessionMcpServers,
           ide_memory_id: acpMemId,
-          capabilityMode,
+                    capabilityMode,
+          applied_plugin_scopes: appliedPluginScopes ?? [],
 
           // Non-preset agents still forward user-selected custom skills via the
           // shared backend slot. For preset assistants this is already wired
@@ -522,7 +538,9 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     dir,
     selectedAgent,
     selectedAgentKey,
-    selectedAgentInfo,
+        selectedAgentInfo,
+    harnessChoice,
+    harnessSelection,
     is_presetAgent,
     selectedMode,
     selectedAcpModel,
@@ -535,7 +553,8 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
     resolveDisabledBuiltinSkills,
     guidDisabledBuiltinSkills,
     availableMcpServers,
-    selectedMcpServerIds,
+        selectedMcpServerIds,
+    appliedPluginScopes,
     assistantDefaultToolIds,
     capabilityMode,
     navigate,
@@ -548,7 +567,8 @@ export const useGuidSend = (deps: GuidSendDeps): GuidSendResult => {
   const hasDraft = input.trim().length > 0 || files.length > 0 || workspaceReferences.length > 0;
 
   const sendMessageHandler = useCallback(() => {
-    if (!hasDraft || loading || sendingRef.current) return;
+        if (!hasDraft || loading || sendingRef.current) return;
+    if (runBuildPluginCommand(input)) { setInput(''); return; }
     sendingRef.current = true;
     setLoading(true);
     handleSend()

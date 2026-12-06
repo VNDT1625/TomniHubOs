@@ -8,7 +8,7 @@ import type { ICssTheme } from '@/common/config/storage.ts';
 import { ipcBridge } from '@/common';
 import { useThemeContext } from '@renderer/hooks/context/ThemeContext.tsx';
 import { iconColors } from '@renderer/styles/colors';
-import { Button, Input } from '@arco-design/web-react';
+import { Button, Input, Modal } from '@arco-design/web-react';
 import TomnyModal from '@renderer/components/base/TomnyModal.tsx';
 import { Plus, Delete } from '@icon-park/react';
 import CodeMirror from '@uiw/react-codemirror';
@@ -38,7 +38,8 @@ interface CssThemeModalProps {
   visible: boolean;
   theme: ICssTheme | null;
   onClose: () => void;
-  onSave: (theme: Omit<ICssTheme, 'id' | 'created_at' | 'updated_at' | 'is_preset'>) => void;
+  onSave: (theme: Pick<ICssTheme, 'name' | 'css' | 'cover'>, saveAsNew?: boolean) => void;
+  onRestoreRevision?: (revisionId: string) => Promise<void>;
   onDelete?: () => void;
 }
 
@@ -46,7 +47,14 @@ interface CssThemeModalProps {
  * CSS 主题编辑弹窗 / CSS Theme Edit Modal
  * 用于添加或编辑 CSS 皮肤主题 / For adding or editing CSS skin themes
  */
-const CssThemeModal: React.FC<CssThemeModalProps> = ({ visible, theme, onClose, onSave, onDelete }) => {
+const CssThemeModal: React.FC<CssThemeModalProps> = ({
+  visible,
+  theme,
+  onClose,
+  onSave,
+  onDelete,
+  onRestoreRevision,
+}) => {
   const { t } = useTranslation();
   const { theme: colorTheme } = useThemeContext();
   const [name, setName] = useState('');
@@ -97,16 +105,22 @@ const CssThemeModal: React.FC<CssThemeModalProps> = ({ visible, theme, onClose, 
   /**
    * 处理保存 / Handle save
    */
-  const handleSave = useCallback(() => {
-    if (!name.trim()) {
-      return;
-    }
-    onSave({
-      name: name.trim(),
-      cover: cover || undefined,
-      css,
-    });
-  }, [name, cover, css, onSave]);
+  const handleSave = useCallback(
+    (saveAsNew = false) => {
+      if (!name.trim()) {
+        return;
+      }
+      onSave(
+        {
+          name: name.trim(),
+          cover: cover || undefined,
+          css,
+        },
+        saveAsNew
+      );
+    },
+    [name, cover, css, onSave]
+  );
 
   const isEditing = !!theme;
 
@@ -171,6 +185,47 @@ const CssThemeModal: React.FC<CssThemeModalProps> = ({ visible, theme, onClose, 
           />
         </div>
 
+        {!!theme?.revisions?.length && (
+          <details>
+            <summary className='cursor-pointer'>
+              {t('settings.cssTheme.history', { defaultValue: 'Version history' })} ({theme.revisions.length})
+            </summary>
+            <div className='flex flex-col gap-8px mt-8px' style={{ maxHeight: 180, overflowY: 'auto' }}>
+              {theme.revisions.map((revision) => (
+                <div key={revision.id} className='flex items-center gap-8px justify-between'>
+                  <div className='min-w-0'>
+                    <div className='truncate'>{revision.name}</div>
+                    <div className='text-12px text-t-secondary'>{new Date(revision.savedAt).toLocaleString()}</div>
+                  </div>
+                  <Button
+                    size='small'
+                    onClick={() => {
+                      setName(revision.name);
+                      setCss(revision.css);
+                      setCover(revision.cover || '');
+                    }}
+                  >
+                    {t('settings.cssTheme.loadRevision', { defaultValue: 'Load into editor' })}
+                  </Button>
+                  <Button
+                    size='small'
+                    onClick={() =>
+                      Modal.confirm({
+                        title: t('settings.cssTheme.restoreRevision', { defaultValue: 'Restore this version?' }),
+                        content: t('settings.cssTheme.restoreHelp', {
+                          defaultValue: 'The current version will be saved in history.',
+                        }),
+                        onOk: () => onRestoreRevision?.(revision.id),
+                      })
+                    }
+                  >
+                    {t('settings.cssTheme.restore', { defaultValue: 'Restore' })}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
         {/* 底部操作按钮 / Footer action buttons */}
         <div className='flex justify-between items-center pt-16px border-t border-border-2'>
           <div>
@@ -182,7 +237,12 @@ const CssThemeModal: React.FC<CssThemeModalProps> = ({ visible, theme, onClose, 
           </div>
           <div className='flex gap-10px'>
             <Button onClick={onClose}>{t('common.cancel')}</Button>
-            <Button type='primary' onClick={handleSave} disabled={!name.trim()}>
+            {theme && !theme.is_preset && (
+              <Button disabled={!name.trim()} onClick={() => handleSave(true)}>
+                {t('settings.cssTheme.saveAsNew', { defaultValue: 'Save as new' })}
+              </Button>
+            )}
+            <Button type='primary' onClick={() => handleSave()} disabled={!name.trim()}>
               {t('common.save')}
             </Button>
           </div>

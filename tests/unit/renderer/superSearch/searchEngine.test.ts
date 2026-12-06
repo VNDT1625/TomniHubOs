@@ -87,6 +87,17 @@ describe('runSearch', () => {
     expect(last(events, 'fast')).toMatchObject({ status: 'ok' });
   });
 
+    it('publishes partial hits immediately and preserves them on remote timeout', async () => {
+    const {events,onState}=collect();
+    const running=runSearch([provider('youtube', async ({onPartial})=>{
+      onPartial?.([hit('youtube',1)]);
+      return new Promise<SearchHit[]>(()=>{});
+    })],'supercar',{signal:new AbortController().signal,onState,timeoutMs:20});
+    expect(last(events,'youtube')).toMatchObject({status:'ok',hits:[hit('youtube',1)]});
+    await running;
+    expect(last(events,'youtube')).toMatchObject({status:'ok',hits:[hit('youtube',1)]});
+  });
+
   it('aborts providers and stays silent once the caller aborts (stale request)', async () => {
     const { events, onState } = collect();
     const controller = new AbortController();

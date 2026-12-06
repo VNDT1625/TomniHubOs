@@ -24,6 +24,12 @@ interface PetConfirmAPI {
 }
 
 interface Window {
+  petGame?: {
+    command: (action: 'pin' | 'minimize' | 'hide' | 'ready' | 'open-notice' | 'dismiss-notice') => void;
+        online?: (operation: string, input: Record<string,unknown>) => Promise<unknown>;
+    onState: (cb: (data: unknown) => void) => void;
+  };
+
   petAPI: PetAPI;
   petHitAPI: PetHitAPI;
   petConfirmAPI: PetConfirmAPI;

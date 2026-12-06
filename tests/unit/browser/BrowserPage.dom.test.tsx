@@ -163,7 +163,9 @@ describe('BrowserPage — perception layers + agent mode (Requirement 1, criteri
     // The page has no heading of its own; the address bar is the top of the page.
     await waitFor(() => expect(bridgeMocks.listTabs).toHaveBeenCalled());
     expect(screen.queryByRole('heading', { name: 'browser.title' })).not.toBeInTheDocument();
-    // The agent controls row is collapsed by default — reveal it.
+        // Tabs remain visible even when the agent controls are collapsed.
+    expect(await screen.findByLabelText('browser.tab.new')).toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'browser.agent.label' })).not.toBeInTheDocument();
     await expandControls();
     // Tab strip (new-tab control).
     expect(screen.getByLabelText('browser.tab.new')).toBeInTheDocument();
@@ -178,6 +180,7 @@ describe('BrowserPage — perception layers + agent mode (Requirement 1, criteri
     const user = userEvent.setup();
     renderPage();
 
+        await expandControls();
     expect(await screen.findByText('browser.openLinksInApp.description')).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'browser.defaultBrowser.action' }));
     await waitFor(() => expect(bridgeMocks.setAsDefaultBrowser).toHaveBeenCalledTimes(1));

@@ -3,16 +3,8 @@ import type { Assistant } from '@/common/types/agent/assistantTypes';
 import { Message } from '@arco-design/web-react';
 
 import { AllApplication, Cycle, FolderOpen, People } from '@icon-park/react';
-import { ExternalLink } from 'lucide-react';
-import {
-  UconBot,
-  uconBotRoleFromActivity,
-  uconBotStateFromActivity,
-  uconBotTaskGlyphFromActivity,
-} from '@/renderer/components/agents/UconBot';
-import { archetypeForIdentity, resolveUconAppearance } from '@/renderer/components/agents/uconBotConfig';
-import { appearanceForCliSkin, resolveUconCliSkin } from '@/renderer/components/agents/uconCliSkins';
-import { useUconToolGlyph } from '@/renderer/components/agents/useUconToolGlyph';
+import { Bot, Clock, Maximize2, LayoutGrid, Users } from 'lucide-react';
+import { getAgentLogo } from '@/renderer/utils/model/agentLogo';
 import { HubToolOverview } from './inspector/HubToolOverview';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -212,7 +204,7 @@ const WelcomeState: React.FC<
 type TileProps = {
   item: HubActivityItem;
   live: boolean;
-  follow: boolean;
+
   pending: boolean;
   visibleSteps: number;
   density: 'solo' | 'standard' | 'compact';
@@ -222,10 +214,40 @@ type TileProps = {
   onDragEnd: () => void;
 };
 
+/** Static identity: no Canvas, animation clock, external media or extra activity polling. */
+const HubAgentIdentity: React.FC<{
+  item: HubActivityItem;
+  size: 'mini' | 'small' | 'large';
+  subagent?: boolean;
+}> = ({ item, size, subagent = false }) => {
+  const name = item.agentName?.trim().toLowerCase();
+  const backend = name === 'claude code' ? 'claude' : name;
+  const logo = !subagent && item.kind === 'agent' ? getAgentLogo(backend) : null;
+  const [failedLogo, setFailedLogo] = useState<string | null>(null);
+  const Icon = subagent
+    ? Bot
+    : item.kind === 'team'
+      ? Users
+      : item.kind === 'schedule'
+        ? Clock
+        : item.kind === 'app'
+          ? LayoutGrid
+          : Bot;
+  return (
+    <span className={`hub-agent-identity hub-agent-identity--${size}`} aria-hidden='true'>
+      {logo && logo !== failedLogo ? (
+        <img src={logo} alt='' draggable={false} onError={() => setFailedLogo(logo)} />
+      ) : (
+        <Icon size='60%' strokeWidth={1.7} />
+      )}
+    </span>
+  );
+};
+
 const TileContent: React.FC<TileProps> = ({
   item,
   live,
-  follow,
+
   pending,
   visibleSteps,
   density,
@@ -235,7 +257,7 @@ const TileContent: React.FC<TileProps> = ({
   onDragEnd,
 }) => {
   const { t } = useTranslation();
-  const toolGlyph = useUconToolGlyph(item, live);
+
   const [selectedMemberId, setSelectedMemberId] = useState('');
   const highlightedMember =
     item.steps.find((step) => step.id === selectedMemberId) ??
@@ -246,43 +268,41 @@ const TileContent: React.FC<TileProps> = ({
   const done = item.steps.filter((step) => step.state === 'done').length;
   const total = item.steps.length;
   const showProgress = live && density !== 'compact' && item.status === 'running' && total > 0;
-  const badge = !live ? '⏸' : follow ? `▶ ${t('guid.hubHome.live.follow')}` : '';
+  const fullSessionLabel = t('guid.hubHome.live.fullSession', { defaultValue: 'Open full session' });
   const workspace = workspaceLabel(item.workspace);
-  const parentAppearance = useMemo(() => {
-    const cliSkin = resolveUconCliSkin(item.agentName);
-    return cliSkin ? appearanceForCliSkin(cliSkin) : resolveUconAppearance(archetypeForIdentity(item.id));
-  }, [item.id, item.agentName]);
+
   return (
     <>
       <header className='hub-tile-head' draggable onDragStart={onDragStart} onDragEnd={onDragEnd}>
-        <UconBot
-          state={uconBotStateFromActivity(item)}
-          role={uconBotRoleFromActivity(item)}
-          identity={item.id}
-          cliAgentId={item.agentName}
-          taskGlyph={toolGlyph ?? uconBotTaskGlyphFromActivity(item)}
-          size={density === 'solo' ? 'large' : density === 'compact' ? 'mini' : 'small'}
-          label={item.title + ' — ' + t('guid.hubHome.live.status.' + item.status)}
-        />
+        <HubAgentIdentity item={item} size={density === 'solo' ? 'large' : density === 'compact' ? 'mini' : 'small'} />
         <span className={`hub-dot ${DOT_CLASS[item.status]}`} />
         <span className='hub-t-summary'>
-          <span className='hub-t-name'>{item.title}</span>
-          {item.task && <span className='hub-t-task'>{item.task}</span>}
+          <span className='hub-t-name' title={item.title}>
+            {item.title}
+          </span>
         </span>
-        <span className='hub-t-badge'>{badge}</span>
+        {!live && (
+          <span
+            className='hub-t-badge'
+            title={t('guid.hubHome.live.pingOff')}
+            aria-label={t('guid.hubHome.live.pingOff')}
+          >
+            ⏸
+          </span>
+        )}
         {item.route && (
           <button
             type='button'
             className='hub-tile-open-session'
-            title={t('guid.hubHome.live.open')}
-            aria-label={t('guid.hubHome.live.open')}
+            title={fullSessionLabel}
+            aria-label={fullSessionLabel}
             data-testid='hub-tile-open-session'
             onClick={(event) => {
               event.stopPropagation();
               onOpen(item);
             }}
           >
-            <ExternalLink size={14} strokeWidth={1.75} aria-hidden='true' />
+            <Maximize2 size={16} strokeWidth={1.9} aria-hidden='true' />
           </button>
         )}
       </header>
@@ -336,24 +356,7 @@ const TileContent: React.FC<TileProps> = ({
                     </option>
                   ))}
                 </select>
-                {highlightedMember && (
-                  <UconBot
-                    state={
-                      highlightedMember.state === 'error'
-                        ? 'error'
-                        : highlightedMember.state === 'running'
-                          ? 'working'
-                          : 'success'
-                    }
-                    role='team'
-                    size='mini'
-                    isSubagent
-                    parentAppearance={parentAppearance}
-                    cliAgentId={item.agentName}
-                    identity={item.id + ':' + highlightedMember.id}
-                    label={highlightedMember.label}
-                  />
-                )}
+                {highlightedMember && <HubAgentIdentity item={item} size='mini' subagent />}
                 {highlightedMember && (
                   <span
                     className={`hub-log-line hub-log-line--${highlightedMember.state}`}
@@ -472,7 +475,7 @@ export const HubAgents: React.FC<HubAgentsProps> = ({
     });
   }, [activity.ready, items]);
 
-  // Unfollow only reduces attention/pings. Closing a tile is always an explicit user action.
+  // Closing a tile is always an explicit user action.
 
   const layout = useMemo(
     () =>
@@ -534,12 +537,11 @@ export const HubAgents: React.FC<HubAgentsProps> = ({
     [pingAdvice, pingedCount, prefs.unpinged, t]
   );
 
-  const runMenu = (action: 'follow' | 'ping' | 'open' | 'stop' | 'dismiss') => {
+  const runMenu = (action: 'ping' | 'open' | 'stop' | 'dismiss') => {
     const item = menuItem;
     setMenu(null);
     if (!item) return;
-    if (action === 'follow') setPrefs((current) => ({ ...current, unfollowed: toggle(current.unfollowed, item.id) }));
-    else if (action === 'ping') togglePing(item.id);
+    if (action === 'ping') togglePing(item.id);
     else if (action === 'open') onOpenItem(item);
     else if (action === 'stop') {
       void performAction(item.id, () => stop(item.id)).then((stopped) => {
@@ -743,7 +745,6 @@ export const HubAgents: React.FC<HubAgentsProps> = ({
               <TileContent
                 item={item}
                 live={live}
-                follow={!prefs.unfollowed.includes(item.id)}
                 pending={pendingIds.includes(item.id)}
                 visibleSteps={density === 'solo' ? 6 : VISIBLE_STEPS_BY_SIZE[layout.tileSize]}
                 density={density}
@@ -769,17 +770,13 @@ export const HubAgents: React.FC<HubAgentsProps> = ({
           style={{ left: menu.x, top: menu.y }}
           onClick={(event) => event.stopPropagation()}
         >
-          <button type='button' role='menuitem' className='hub-ctx-item' onClick={() => runMenu('follow')}>
-            ▸ {t('guid.hubHome.live.follow')}
-            <span className='hub-ck'>{prefs.unfollowed.includes(menuItem.id) ? '[ ]' : '[✓]'}</span>
-          </button>
           <button type='button' role='menuitem' className='hub-ctx-item' onClick={() => runMenu('ping')}>
             ▸ {t('guid.hubHome.live.ping')}
             <span className='hub-ck'>{prefs.unpinged.includes(menuItem.id) ? '[ ]' : '[✓]'}</span>
           </button>
           <div className='hub-ctx-sep' />
           <button type='button' role='menuitem' className='hub-ctx-item' onClick={() => runMenu('open')}>
-            {t('guid.hubHome.live.open')}
+            {t('guid.hubHome.live.fullSession', { defaultValue: 'Open full session' })}
           </button>
           {menuItem.canStop && !FINISHED.has(menuItem.status) && (
             <button

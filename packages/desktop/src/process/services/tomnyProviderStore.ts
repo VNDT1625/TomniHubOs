@@ -58,6 +58,7 @@ export type IProviderStore = {
 /** Returns provider metadata that is safe to expose to the untrusted renderer. */
 export const toRendererProviderMetadata = (provider: IProvider): IProvider => ({
   ...provider,
+  api_key_count:provider.api_key.split(/[,\n]/u).filter(key=>key.trim().length>0).length,
   api_key: '',
   bedrock_config: provider.bedrock_config
     ? {
@@ -346,6 +347,15 @@ export const createProviderStore = (options: ProviderStoreOptions = {}): IProvid
           suppliedBedrockSecret !== undefined ||
           input.bedrock_config?.auth_method !== undefined ||
           endpointChanged;
+        if (
+          secretsChanged ||
+          provider.platform !== current.platform ||
+          provider.auth_type !== current.auth_type ||
+          Boolean(provider.is_full_url) !== Boolean(current.is_full_url) ||
+          JSON.stringify(provider.model_protocols) !== JSON.stringify(current.model_protocols)
+        ) {
+          provider.model_health = {};
+        }
         const nextStored: StoredProvider = secretsChanged
           ? encode(provider, nextVersion)
           : {

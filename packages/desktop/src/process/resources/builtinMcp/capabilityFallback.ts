@@ -85,10 +85,7 @@ const mapSequence = (ordered: readonly CapabilityCandidate[]): MapRow[] => {
     if (candidate.members === undefined) continue;
     for (const skill of skillsByPackage.get(candidate.name) ?? []) rows.push({ candidate: skill, indent: '  ' });
   }
-  for (const [group, skills] of skillsByPackage) {
-    if (packageIds.has(group)) continue;
-    for (const skill of skills) rows.push({ candidate: skill, indent: '' });
-  }
+  
   return rows;
 };
 
@@ -229,7 +226,7 @@ export const packageCandidates = (skills: readonly PackageSkillEntry[]): Capabil
       enabled: members.some((member) => member.enabled),
       approved: true,
       runsCode: false,
-      members: members.map((member) => member.name),
+      members: members.filter((member) => member.enabled).map((member) => member.name),
     };
   });
 };
@@ -239,8 +236,7 @@ export type CapabilityFallback = Readonly<{
 }>;
 
 /**
- * How long one conversation's candidate pool is reused by the plugin tool. A map followed by a connect in the same
- * burst loads the pool once instead of once per call; enabled state can be up to this old.
+  * Metadata map cache TTL. Connecting always re-reads the candidate pool to observe current authorization.
  */
 export const CAPABILITY_POOL_TTL_MS = 8_000;
 const MAX_CACHED_POOLS = 50;
@@ -257,9 +253,9 @@ export const createCapabilityFallback = (
   const ttlMs = options.ttlMs ?? CAPABILITY_POOL_TTL_MS;
   const now = options.now ?? Date.now;
   const pools = new Map<string, Readonly<{ loadedAt: number; pending: Promise<readonly CapabilityCandidate[]> }>>();
-  const poolFor = (conversationId: string): Promise<readonly CapabilityCandidate[]> => {
+  const poolFor = (conversationId: string, fresh = false): Promise<readonly CapabilityCandidate[]> => {
     const cached = pools.get(conversationId);
-    if (cached && now() - cached.loadedAt < ttlMs) return cached.pending;
+    if (!fresh && cached && now() - cached.loadedAt < ttlMs) return cached.pending;
     const pending = loadCandidates(conversationId);
     pools.delete(conversationId);
     pools.set(conversationId, { loadedAt: now(), pending });
@@ -278,7 +274,7 @@ export const createCapabilityFallback = (
       if (!conversationId) {
         return { text: 'This session has no conversation, so plugin lookup is unavailable.', isError: true };
       }
-      return runPluginTool(input, await poolFor(conversationId), conversationId);
+      return runPluginTool(input, await poolFor(conversationId, input.action === 'connect'), conversationId);
     },
   };
 };

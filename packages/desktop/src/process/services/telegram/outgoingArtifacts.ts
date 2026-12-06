@@ -55,7 +55,7 @@ export const readTelegramArtifact = async (workspace: string, input: string, max
     actualParts.some((part) => part.startsWith('.'))
   )
     return undefined;
-  const info = await stat(resolved).catch(() => undefined);
+  const info = await stat(resolved).catch((): undefined => undefined);
   if (!info?.isFile() || info.size === 0 || info.size > maxBytes) return undefined;
     // Keep large outputs on disk; never allocate a 50 MB–2 GB payload into the main process.
   const bytes = info.size <= 64 * 1024 ? new Uint8Array(await readFile(resolved)) : undefined;

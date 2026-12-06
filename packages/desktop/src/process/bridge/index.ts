@@ -33,14 +33,30 @@ import {
 } from '@process/services/security/providerExecution/providerExecutionBroker';
 import { createProviderDestinationAuthority } from '@process/services/security/providerExecution/providerDestinationAuthority';
 import { registerProviderOAuthBridge } from '@process/services/security/providerExecution/providerOAuthBridge';
+import {
+  claudeLinkedBase,
+  createClaudeLinkedDesktop,
+} from '@process/services/security/providerExecution/claudeLinkedDesktop';
+import { registerClaudeLinkedBridge } from '@process/services/security/providerExecution/claudeLinkedBridge';
 import type { ProviderOAuthClient } from '@process/services/security/providerExecution/providerOAuthClient';
-import { createConfiguredProviderOAuthClients } from '@process/services/security/providerExecution/providerOAuthBootstrap';
+import {
+  createProviderOAuthRuntime,
+  providerOAuthConfiguration,
+} from '@process/services/security/providerExecution/providerOAuthBootstrap';
+import { matchesOAuthProviderBinding, isCopilotSdkAccountId } from '@/common/models/providerOAuthCatalog';
 
-import { createFileSemanticEgressAuditSink } from '@process/services/security/semanticEgressAuditSink';
+import {
+  createFileSemanticEgressAuditSink,
+  createProviderDiscoveryReceiptSink,
+} from '@process/services/security/semanticEgressAuditSink';
 import { createSemanticEgressGuard, type SemanticEgressModel } from '@process/services/security/semanticEgressGuard';
 import type { LocalInferenceBroker } from '@process/experimentalCore/adapters/sidecar/localInferenceBroker';
 import { createLocalSemanticEgressModel } from '@process/services/security/localSemanticEgressModel';
 import { configureProviderChatBroker } from '@process/services/agentChat';
+import {
+  createInternalCoreModelLeases,
+  configureInternalCoreModelLeaseIssuer,
+} from '@process/tomnigateway/internalCoreModelLease';
 import { registerSocialBridge } from '@process/services/social/socialBridge';
 import { createAccountSessionService } from '@process/services/security/accountSession/accountSessionService';
 import { createAccountSessionVault } from '@process/services/security/accountSession/accountSessionVault';
@@ -51,6 +67,16 @@ import {
   type AccountExecutionLease,
 } from '@process/services/security/accountSession/accountExecutionLifecycle';
 import { registerAccountAuthBridge } from '@process/services/security/accountSession/accountAuthBridge';
+import { bindAppControlAccountAuthority } from '@process/system/desktopAgent/tomnyAppControl';
+import { configureFishingCloudClient } from '../pet/fishingCloudClient';
+import { invalidatePetOnlineAccount } from '../pet/petManager';
+import { createCloudDeviceService } from '@process/services/security/accountSession/cloudDeviceService';
+import { configureBrokerRuntimeAccess } from '@process/connectors/brokerRuntimeAccess';
+import {createBrokerConnectorService} from '@process/connectors/brokerConnectorService';
+import {resolveLocalBrokerDev} from '@process/connectors/localBrokerDevTransport';
+import {getMcpRegistry} from '@process/resources/mcpRegistry/mcpRegistryBridge';
+import { packagedCloudServiceOrigin } from '../../common/config/cloudUpdateBuildConfig';
+import { systemEgressAuthority } from '@process/services/security/systemEgressAuthority';
 import {
   createBrowserOidcClient,
   createOidcOnlineSessionValidator,
@@ -82,7 +108,11 @@ import type { WindowsCreatorSandboxProductionConfiguration } from '@process/exte
 import { registerManagerBridge } from '@process/manager/managerBridge';
 import { getManagerServices } from '@process/manager/managerWiring';
 
-import { createAutomationBackgroundController, createAutomationStudioPackageLease, registerAutomationBridge } from '@process/automation/automationBridge';
+import {
+  createAutomationBackgroundController,
+  createAutomationStudioPackageLease,
+  registerAutomationBridge,
+} from '@process/automation/automationBridge';
 import { registerAutomationChatBridge } from '@process/automation/automationChatBridge';
 import { registerCredentialBridge } from '@process/automation/credentialBridge';
 import { startTelegramRemoteTunnel, stopTelegramRemoteTunnel } from '@process/startup/telegramRemoteStartup';
@@ -96,6 +126,7 @@ import { router9ConfigSession } from '@process/router9/router9Lifecycle';
 import { registerPricingBridge } from '@process/pricing/pricingBridge';
 import { getReadyProviderStore, registerProviderBridge } from '@process/services/tomnyProviderBridge';
 import { registerProviderDiscoveryBridge } from '@process/services/security/providerDiscovery/providerDiscoveryBridge';
+import { registerProviderModelTestBridge } from '@process/services/security/providerDiscovery/providerModelTestBridge';
 import { registerMcpRegistryBridge } from '@process/resources/mcpRegistry';
 import { registerFileGatewayBridge } from '@process/resources/nativeFileGatewayBridge';
 import { registerDesktopSessionMemory } from '@process/resources/sessionMemory/sessionMemoryBootstrap';
@@ -132,7 +163,6 @@ import { registerAgentCatalogBridge } from '@process/resources/agentCatalogBridg
 import { registerSkillDocumentBridge } from '@process/resources/skillDocument/skillDocumentBridge';
 import { createNativeSkillCatalog } from '@process/resources/nativePlatform/capabilityBridge';
 
-
 import {
   registerNativeCapabilityBridge,
   registerNativeFileOperationBridge,
@@ -150,7 +180,7 @@ import {
   disposeConnectionRuntime,
   getConnectionRegistry,
   getConnectionRuntime,
-    registerPackageManagerBridge,
+  registerPackageManagerBridge,
   registerAutomationStudioBackgroundLifecycle,
 } from '@process/extensions/package-manager';
 import { registerPackageContextPorts } from '@process/integrations/packageContext/agentPorts';
@@ -212,6 +242,8 @@ const C4_DEV_PILOT_PACKAGE_ID = 'com.tomni.ide';
 const C4_DEV_PILOT_LOOPBACK_HOSTS = ['127.0.0.1', '::1', '[::1]'];
 
 let backgroundLifecycleReady: Promise<void> | undefined;
+let accountSessionRestored: Promise<void> | undefined;
+export const whenAccountSessionRestored = ():Promise<void> => accountSessionRestored??Promise.resolve();
 
 export const whenAccountBackgroundLifecycleReady = (): Promise<void> => backgroundLifecycleReady ?? Promise.resolve();
 
@@ -238,7 +270,8 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
   }
   let supabaseAdmission: ReturnType<typeof createSupabaseSessionAdmission> | undefined;
   const accountSession = createAccountSessionService({
-    vault: createAccountSessionVault(),
+        vault: createAccountSessionVault(),
+    autoRevalidate:true,
     onlineValidationMaxAgeMs:
       oidcConfiguration?.onlineValidationMaxAgeMs ?? supabaseConfiguration?.onlineValidationMaxAgeMs,
     validateOnline: async (session, signal) => {
@@ -272,7 +305,8 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
       return;
     }
   };
-  const providerOAuthClients = deps.providerOAuthClients ?? createConfiguredProviderOAuthClients(accountSession);
+  const providerOAuthRuntime = deps.providerOAuthClients ? undefined : createProviderOAuthRuntime(accountSession);
+  const providerOAuthClients = deps.providerOAuthClients ?? providerOAuthRuntime!.clients;
   const accountModelSelectionVault = createAccountModelSelectionVault();
   const browserOidcClient =
     oidcConfiguration === undefined
@@ -284,9 +318,31 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
             await shell.openExternal(url);
           },
         });
+  configureFishingCloudClient({
+    accountSession,
+    origin: packagedCloudServiceOrigin(),
+    allowDestination: (destination) =>
+      systemEgressAuthority.authorize({ egressClass: 'cloud-fishing', destination }).decision === 'allow',
+  });
+    accountSession.subscribe?.(() => invalidatePetOnlineAccount());
+  bindAppControlAccountAuthority(accountSession);
+  let localBroker:ReturnType<typeof resolveLocalBrokerDev>;
+  try{localBroker=resolveLocalBrokerDev(app.isPackaged);}catch{console.warn('[Broker] Dev TLS configuration unavailable');}
+  const brokerOrigin=localBroker?.origin??(!app.isPackaged&&process.env.TOMNY_LOCAL_BROKER_DEV==='true'?null:packagedCloudServiceOrigin());
+  configureBrokerRuntimeAccess({origin:brokerOrigin,request:localBroker?.request,session:()=>accountSession.requireOnlineSession()});
+  const cloudDevice = createCloudDeviceService({
+    accountSession,
+    origin: packagedCloudServiceOrigin(),
+    allowDestination: (destination) =>
+      systemEgressAuthority.authorize({ egressClass: 'cloud-device', destination }).decision === 'allow',
+  });
+    const brokerConnectors=createBrokerConnectorService({origin:brokerOrigin,request:localBroker?.request,session:()=>accountSession.requireOnlineSession(),
+    registry:getMcpRegistry(),probe:async server=>{const {NativeMcpProbe}=await import('@process/resources/nativePlatform/mcpDrivers');return new NativeMcpProbe().test(server);},open:async url=>{await shell.openExternal(url);}});
   registerAccountAuthBridge({
+    brokerConnectors:brokerConnectors.run,
     ipcMain,
     accountSession,
+    cloudDevice,
     verifySender: (event) => foundationTrustedOrigin(event) !== undefined,
     diagnosticsConsent: {
       get: hasDiagnosticsConsent,
@@ -318,7 +374,11 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
   console.log(
     `[Bridge] Account session bridge registered (${supabaseConfiguration !== undefined ? 'Supabase enabled' : oidcConfiguration === undefined ? 'fail-closed; OIDC unavailable' : 'OIDC enabled'}).`
   );
-  void accountSession.restore().catch((error) => {
+  // Bridge handlers are registered during module loading; Electron safeStorage
+  // may be unavailable until app readiness (especially on Windows).
+  accountSessionRestored = app.whenReady().then(async()=>{
+    await accountSession.restore();
+  }).catch((error) => {
     console.warn('[Bridge] Initial account session restoration failed:', error);
   });
 
@@ -338,14 +398,14 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
 
     getMainWindow: getApplicationMainWindow,
   });
-    console.log('[Bridge] Package platform bridge registered.');
+  console.log('[Bridge] Package platform bridge registered.');
 
   // Browser and IDE runtime activation follows verified package state in PackageManager.
   app.once('before-quit', () => {
-        void disposeConnectionRuntime();
+    void disposeConnectionRuntime();
   });
 
-    const automationBackground = createAutomationBackgroundController({
+  const automationBackground = createAutomationBackgroundController({
     requireAuthenticatedAccount: () => {
       accountSession.requireOnlineSession();
     },
@@ -371,8 +431,9 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
    * abort a legacy operation that was already in flight.
    */
   const accountBackgroundLeases: AccountExecutionLease[] = [
+    { name: 'cloud-device-heartbeat', start: () => cloudDevice.start(), stop: () => cloudDevice.stop() },
     {
-            name: 'automation-background',
+      name: 'automation-background',
       start: () => automationPackageLease.start(),
       stop: () => automationPackageLease.stop(),
     },
@@ -415,6 +476,7 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
   deps.subscribeTelegramExternalAuthorityRevocation?.(() => {
     stopTelegramRemoteTunnel();
   });
+    void Promise.all([import('@process/system/desktopAgent/desktopMonitorMain'), import('@/common/adapter/main')]).then(([{registerDesktopMonitorBridge}, {isTrustedDesktopRendererSender}]) => registerDesktopMonitorBridge(isTrustedDesktopRendererSender)).catch(error => console.error('[Bridge] Desktop Monitor unavailable:', error));
   initDialogBridge();
   initApplicationBridge();
   initWindowControlsBridge();
@@ -538,7 +600,7 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
     console.error('[Bridge] Failed to register Realtime Knowledge bridge:', error);
   }
 
-    try {
+  try {
     registerRealtimeContentBridge({ ipcMain });
     console.log('[Bridge] Realtime public content bridge registered.');
   } catch (error) {
@@ -631,26 +693,13 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
     console.error('[Bridge] Failed to register Pricing bridge:', error);
   }
 
-  try {
-    registerProviderDiscoveryBridge({
-      ipcMain,
-      accountSession,
-      providerStore: {
-        get: async (providerId) => (await getReadyProviderStore()).get(providerId),
-      },
-      verifySender: (event) => foundationTrustedOrigin(event) !== undefined,
-    });
-    console.log('[Bridge] Native provider discovery bridge registered.');
-  } catch (error) {
-    console.error('[Bridge] Failed to register native provider discovery bridge:', error);
-  }
-
   const meshService = getSharedAgentMeshService();
 
   try {
     const foundationAllowedOrigins = new Set([
       'tomny://native-conversation',
       'tomny://direct-cli',
+      'tomny://external-mcp-capability',
       'tomny://automation',
 
       'tomny://experimental-core',
@@ -724,7 +773,14 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
     const semanticEgressAuditSink = createFileSemanticEgressAuditSink(
       path.join(app.getPath('userData'), 'tomny-security', 'semantic-egress-audit.jsonl')
     );
+    const claudeLinked = createClaudeLinkedDesktop({
+      accountSession,
+      base: claudeLinkedBase(),
+      openExternal: (url) => shell.openExternal(url),
+    });
+    registerClaudeLinkedBridge({ accountSession, client: claudeLinked, getStore: getReadyProviderStore });
     const providerExecutionBroker = createProviderExecutionBroker({
+      resolveClaudeLinkedCredential: claudeLinked.credential,
       trustRuntime: foundationTrustRuntime,
       providerStore: {
         list: async () => (await getReadyProviderStore()).list(),
@@ -735,10 +791,32 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
       semanticEgressGuard,
       semanticModelVersion: 'unavailable',
       semanticEgressAuditSink,
+      discoveryReceipt: createProviderDiscoveryReceiptSink(
+        path.join(app.getPath('userData'), 'tomny-security', 'provider-discovery-receipts.jsonl')
+      ),
+      resolveCopilotSdkBinding: async (provider) =>
+        isCopilotSdkAccountId(provider.id) && matchesOAuthProviderBinding(provider)
+          ? await providerOAuthClients.get(provider.id)?.storedSdkBinding?.()
+          : undefined,
       resolveProviderCredential: async (provider) =>
-        provider.auth_type === 'oauth' ? await providerOAuthClients.get(provider.id)?.getAccessToken() : undefined,
+        matchesOAuthProviderBinding(provider)
+          ? await providerOAuthClients.get(provider.id)?.getAccessToken()
+          : undefined,
     });
     configureProviderChatBroker(providerExecutionBroker);
+    registerProviderDiscoveryBridge({
+      ipcMain,
+      accountSession,
+      providerStore: { get: async (providerId) => (await getReadyProviderStore()).get(providerId) },
+      verifySender: (event) => foundationTrustedOrigin(event) !== undefined,
+      discoverSavedModels: (providerId, signal) => providerExecutionBroker.discoverModels(providerId, signal),
+    });
+    registerProviderModelTestBridge({
+      ipcMain,
+      accountSession,
+      verifySender: (event) => foundationTrustedOrigin(event) !== undefined,
+      execute: (request) => providerExecutionBroker.execute(request),
+    });
     const modelConsumerRegistry = createTomniGatewayModelConsumerRegistry({
       vault: createModelConsumerVault(),
       actorId: resolveCurrentAccountId,
@@ -748,6 +826,10 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
       accountSession,
       providerStore: { get: async (providerId) => (await getReadyProviderStore()).get(providerId) },
       clients: providerOAuthClients,
+      configuration: providerOAuthRuntime ? providerOAuthRuntime.configuration : providerOAuthConfiguration,
+      ensureClientConfigsLoaded: providerOAuthRuntime?.ensureLoaded,
+      saveClientConfig: providerOAuthRuntime?.saveClientConfig,
+      clearClientConfig: providerOAuthRuntime?.clearClientConfig,
     });
 
     const modelRequestHistory = createModelRequestHistory(
@@ -759,10 +841,31 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
     const modelReplay = createModelReplayStore({
       filePath: path.join(app.getPath('userData'), 'tomny-core', 'model-replay.v1.enc'),
     });
+    const coreModelLeases = createInternalCoreModelLeases(resolveCurrentAccountId);
+    configureInternalCoreModelLeaseIssuer(async (providerId, model) => {
+      const actor = resolveCurrentAccountId();
+      if (!actor) throw new Error('ACCOUNT_SESSION_ONLINE_REQUIRED');
+      const provider = await (await getReadyProviderStore()).get(providerId);
+      if (
+        !provider ||
+        provider.auth_type !== 'oauth' ||
+        !matchesOAuthProviderBinding(provider) ||
+        provider.enabled === false ||
+        !provider.models.includes(model) ||
+        provider.model_enabled?.[model] === false
+      )
+        throw new Error('TOMNY_OAUTH_MODEL_UNAVAILABLE');
+      const client = providerOAuthClients.get(providerId);
+      if (!client || (await client.status()) !== 'active') throw new Error('PROVIDER_OAUTH_REAUTH_REQUIRED');
+      const endpoint = await getTomniGatewayEndpoint();
+      if (resolveCurrentAccountId() !== actor) throw new Error('PROVIDER_OAUTH_ACCOUNT_CHANGED');
+      return coreModelLeases.issue(providerId, model, endpoint.url + '/v1');
+    });
     const modelService = createBrokerBackedTomniModelService({
       broker: providerExecutionBroker,
-      resolveCredential: modelConsumerRegistry.resolveCredential,
-      getConsumer: modelConsumerRegistry.getConsumer,
+      resolveCredential: async (credential) =>
+        (await coreModelLeases.resolveCredential(credential)) ?? modelConsumerRegistry.resolveCredential(credential),
+      getConsumer: async (id) => (await coreModelLeases.getConsumer(id)) ?? modelConsumerRegistry.getConsumer(id),
       history: modelRequestHistory,
       quotaSnapshots: modelQuotaSnapshots,
       replay: modelReplay,
@@ -771,6 +874,7 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
     registerTomniModelConsumerBridge(modelConsumerRegistry, {
       requireAuthenticatedAccount: requireCurrentAccount,
       getApprovedGatewayBaseUrl: async () => (await getTomniGatewayEndpoint()).url + '/v1',
+      restoreConfiguration: () => router9ConfigSession.restoreActive(),
       applyConfiguration: (request) =>
         router9ConfigSession.apply((hooks) =>
           applyConnectorPlan(request.targetId, request.endpoint, {
@@ -1148,7 +1252,7 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
   try {
     // Social Hub — multi-platform client-side aggregator (Feed, Reels, Messenger, Settings).
     // Stores accounts, posts, reels, and conversations in SQLite with isolated session partitions.
-        registerSocialBridge({
+    registerSocialBridge({
       dbPath: path.join(app.getPath('userData'), 'social.sqlite'),
       getWindow: getApplicationMainWindow,
     });

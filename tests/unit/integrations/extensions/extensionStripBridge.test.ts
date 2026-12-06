@@ -18,7 +18,8 @@ const setup = (
   options: {
     allowed?: boolean;
     records?: () => Promise<unknown>;
-    actions?: ExtensionStripActions;
+        actions?: ExtensionStripActions;
+    invokeAction?:(id:string)=>Promise<boolean>;
   } = {}
 ) => {
   const handlers = new Map<string, Handler>();
@@ -40,7 +41,8 @@ const setup = (
         configOf: () => ({ mode: 'all-sites', sites: [], sessionSites: [] }),
       }) as never,
     activeOrigin,
-    actions: stripActions,
+        actions: stripActions,
+    invokeAction:options.invokeAction,
   });
   const call = (channel: string, raw: unknown): Promise<unknown> => {
     const handler = handlers.get(channel);
@@ -82,6 +84,16 @@ describe('registerExtensionStripBridge', () => {
     expect(await call(EXTENSION_STRIP_CHANNELS.list, 'not an object')).toEqual({ ok: false, error: 'INVALID_REQUEST' });
   });
 
+    it('invokes only the trusted header action with the extension ID, never a caller-selected tab or URL',async()=>{
+    const invokeAction=vi.fn(async()=>true);
+    const {call}=setup({invokeAction});
+    expect(await call(EXTENSION_STRIP_CHANNELS.invokeAction,{id:ID_A,tabId:123})).toEqual({ok:false,error:'INVALID_REQUEST'});
+    expect(await call(EXTENSION_STRIP_CHANNELS.invokeAction,{id:ID_A,url:'https://private.test'})).toEqual({ok:false,error:'INVALID_REQUEST'});
+    expect(await setup({allowed:false,invokeAction}).call(EXTENSION_STRIP_CHANNELS.invokeAction,{id:ID_A})).toEqual({ok:false,error:'DENIED'});
+    expect(invokeAction).not.toHaveBeenCalled();
+    expect(await call(EXTENSION_STRIP_CHANNELS.invokeAction,{id:ID_A})).toEqual({ok:true});
+    expect(invokeAction).toHaveBeenCalledExactlyOnceWith(ID_A);
+  });
   it('denies every channel to a sender that is not the window', async () => {
     const { call } = setup({ allowed: false });
     expect(await call(EXTENSION_STRIP_CHANNELS.list, {})).toEqual({ ok: false, error: 'DENIED' });

@@ -18,7 +18,7 @@ export const QUICK_VIEW_MAX_RANGE_BYTES = 4 * 1024 * 1024;
 const CAPABILITY_TTL_MS = 30 * 60 * 1000;
 const MAX_ACTIVE_MEDIA = 128;
 
-type MediaMime = 'video/mp4' | 'video/webm' | 'video/ogg' | 'application/pdf';
+type MediaMime = 'video/mp4' | 'video/webm' | 'video/ogg' | 'application/pdf' | 'audio/mpeg' | 'audio/wav' | 'audio/ogg' | 'audio/flac' | 'audio/mp4';
 type MediaEntry = {
   path: string;
   mime: MediaMime;
@@ -29,6 +29,8 @@ type MediaEntry = {
 };
 
 const entries = new Map<string, MediaEntry>();
+/** Invalidate outstanding bearer URLs after a human permission or block change. */
+export const revokeQuickViewMediaStreams = (): void => { entries.clear(); };
 
 /** Main-only grant after normal picker/Explorer file admission and signature verification. */
 export const grantQuickViewMediaStream = (path: string, mime: MediaMime, info: Stats): string => {
@@ -88,7 +90,8 @@ export const serveQuickViewMediaRequest = async (request: Request): Promise<Resp
   try {
         handle = await open(entry.path, process.platform === 'win32'
       ? fsConstants.O_RDONLY : fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
-    const current = await handle.stat();
+        const current = await handle.stat();
+    if (entries.get(id) !== entry) { await handle.close(); return failure(404); }
     if (!current.isFile() || current.size !== entry.size ||
       current.dev !== entry.device || current.ino !== entry.inode) {
       await handle.close();

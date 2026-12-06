@@ -22,7 +22,7 @@ import { emitTo } from '@process/integrations/browserExtensions/api/groups/share
 import { defineApiMethod, type ApiGroup, type GroupContext } from '@process/integrations/browserExtensions/api/types';
 
 /** One key press as the wiring reads it: the key in the accelerator grammar and the modifiers held. */
-export type KeyPress = Readonly<{ key: string; ctrl: boolean; alt: boolean; shift: boolean; meta: boolean }>;
+export type KeyPress = Readonly<{ key: string; ctrl: boolean; alt: boolean; shift: boolean; meta: boolean; tabId?:number }>;
 
 export type CommandsPort = Readonly<{
   /** Returns the unsubscribe function. The listener returns true when the press matched a command. */
@@ -62,7 +62,9 @@ const sameKey = (left: KeyPress, right: KeyPress): boolean =>
 export const createCommandsApi = (
   context: GroupContext,
   port: CommandsPort | undefined,
-  platform: NodeJS.Platform = process.platform
+    platform: NodeJS.Platform = process.platform,
+  invokeAction?:(extensionId:string,tabId:number)=>boolean
+
 ): ApiGroup => {
   const both = ['service-worker', 'frame'] as const;
   const mac = platform === 'darwin';
@@ -70,6 +72,17 @@ export const createCommandsApi = (
   const shortcutOf = (spec: CommandSpec): string =>
     spec.shortcuts[platformKey(platform)] ?? spec.shortcuts.default ?? '';
 
+    const owners=(press:KeyPress)=>{
+    const found:{extensionId:string;spec:CommandSpec}[]=[];
+    for(const extensionId of context.grants.ids()){
+      const grant=context.grants.get(extensionId);
+      for(const spec of grant?.commands??[]){
+        const text=shortcutOf(spec);
+        if(text&&sameKey(parseAccelerator(text,mac),press))found.push({extensionId,spec});
+      }
+    }
+    return found;
+  };
   const methods = [
     defineApiMethod({
       name: 'commands.getAll',
@@ -79,24 +92,19 @@ export const createCommandsApi = (
         call.grants.commands.map((spec) => ({
           name: spec.name,
           description: spec.description,
-          shortcut: shortcutOf(spec),
+                    shortcut:shortcutOf(spec)&&owners(parseAccelerator(shortcutOf(spec),mac)).length===1?shortcutOf(spec):'',
         })),
     }),
   ];
 
   const unsubscribe = port?.subscribeKeys((press) => {
-    let matched = false;
-    for (const extensionId of context.grants.ids()) {
-      const grants = context.grants.get(extensionId);
-      if (grants === undefined) continue;
-      for (const spec of grants.commands) {
-        const text = shortcutOf(spec);
-        if (text === '' || !sameKey(parseAccelerator(text, mac), press)) continue;
-        matched = true;
-        emitTo(context, extensionId, 'commands.onCommand', [spec.name]);
-      }
-    }
-    return matched;
+        const matches=owners(press);
+    // A conflict must never trigger multiple extensions or swallow the page's key.
+    if(matches.length!==1)return false;
+    const {extensionId,spec}=matches[0]!;
+        if(spec.name==='_execute_action'||spec.name==='_execute_browser_action')return press.tabId!==undefined&&invokeAction?.(extensionId,press.tabId)===true;
+    emitTo(context,extensionId,'commands.onCommand',[spec.name]);
+    return true;
   });
 
   return { methods, ...(unsubscribe === undefined ? {} : { dispose: unsubscribe }) };

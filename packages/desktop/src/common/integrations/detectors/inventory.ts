@@ -24,7 +24,8 @@ export const MAX_TOTAL_CHARS = 32 * 1024 * 1024;
  */
 export const DECLARATION_FILES: readonly RegExp[] = [
   /(?:^|\/)package\.json$/u,
-  /(?:^|\/)pyproject\.toml$/u,
+    /(?:^|\/)pyproject\.toml$/u,
+  /(?:^|\/)(?:__about__|__version__)\.py$/u,
   /(?:^|\/)cargo\.toml$/u,
   /(?:^|\/)go\.mod$/u,
   /(?:^|\/)requirements[^/]*\.txt$/u,

@@ -16,12 +16,12 @@ describe('SystemEgressAuthority', () => {
     expect(
       authority.authorize({
         egressClass: 'signed-app-update',
-        destination: 'https://github.com/VNDT1625/OmniAgent/releases/download/latest/',
+        destination: 'https://github.com/VNDT1625/Tomny/releases/download/latest/',
       })
     ).toEqual({
       decision: 'allow',
       code: 'SYSTEM_EGRESS_ALLOWED',
-      destination: 'https://github.com/VNDT1625/OmniAgent/releases/download/latest/',
+      destination: 'https://github.com/VNDT1625/Tomny/releases/download/latest/',
     });
   });
 
@@ -40,7 +40,11 @@ describe('SystemEgressAuthority', () => {
         egressClass: 'signed-app-update',
         destination: 'https://github.com/VNDT1625/OmniAgent/archive/main.zip',
       }).code
-    ).toBe('SYSTEM_EGRESS_UPDATE_DESTINATION_DENIED');
+        ).toBe('SYSTEM_EGRESS_UPDATE_DESTINATION_DENIED');
+    expect(authority.authorize({
+      egressClass: 'signed-app-update',
+      destination: 'https://github.com/VNDT1625/OmniAgent/releases/download/latest/',
+    }).code).toBe('SYSTEM_EGRESS_UPDATE_DESTINATION_DENIED');
   });
 
   it('allows only canonical public Store catalog endpoints and pins packaged refreshes to the signed release', () => {

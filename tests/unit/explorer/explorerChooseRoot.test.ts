@@ -113,11 +113,42 @@ describe('Explorer folder consent', () => {
     expect(entries[0].toLowerCase()).toBe(path.resolve(alpha).toLowerCase());
   });
 
-  it('defaults to the work directory without asking, and remembers it', async () => {
+    it('accepts a native folder pick without another dialog and remembers it', async () => {
+    const first = await fixture(grantFile);
+    first.pickFolder.mockResolvedValue(alpha);
+    expect(await first.choose(event, { pick: true })).toBe(alpha);
+    expect(first.confirmGrant).not.toHaveBeenCalled();
+    expect(await new ExplorerGrantStore(grantFile).covers([alphaChild])).toBe(true);
+  });
+
+  it('revokes overlapping permissions durably, without revoking unrelated folders', async () => {
+    const store = new ExplorerGrantStore(grantFile);
+    await store.grant(alphaChild);
+    await store.grant(alpha);
+    await store.grant(beta);
+    await store.revoke(alphaChild);
+    const restarted = new ExplorerGrantStore(grantFile);
+    expect(await restarted.covers([alpha])).toBe(false);
+    expect(await restarted.covers([alphaChild])).toBe(false);
+    expect(await restarted.covers([beta])).toBe(true);
+    const next = await fixture(grantFile);
+    next.confirmGrant.mockResolvedValue(false);
+    expect(await next.choose(event, { path: alpha })).toBeNull();
+    expect(next.confirmGrant).toHaveBeenCalledOnce();
+  });
+
+  it('migrates the experimental grant-level format without introducing another prompt', async () => {
+    await writeFile(grantFile, JSON.stringify([{ root: alpha, permission: 'read' }]));
+    const first = await fixture(grantFile);
+    expect(await first.choose(event, { path: alphaChild })).toBe(alphaChild);
+    expect(first.confirmGrant).not.toHaveBeenCalled();
+  });
+
+  it('asks only once for the default work directory and remembers it', async () => {
     const first = await fixture(grantFile);
     const workdir = path.join(path.dirname(grantFile), 'workdir');
-    expect(await first.choose(event, {})).toBe(workdir);
-    expect(first.confirmGrant).not.toHaveBeenCalled();
+        expect(await first.choose(event, {})).toBe(workdir);
+    expect(first.confirmGrant).toHaveBeenCalledOnce();
 
     const second = await fixture(grantFile);
     expect(await second.choose(event, { path: workdir })).toBe(workdir);

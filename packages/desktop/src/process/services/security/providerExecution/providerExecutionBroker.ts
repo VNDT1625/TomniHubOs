@@ -1,21 +1,46 @@
 import { randomUUID } from 'node:crypto';
+import { providerHttpFailure, type PublicProviderFailure } from '@/common/models/providerExecutionError';
+import { isClaudeLinkedCandidate } from '@/common/models/providerAlternativeRoutes';
+import { consumeProviderTextStream } from './providerTextStream';
+import {
+  executeCopilotChat,
+  listCopilotModels,
+  validateCopilotModelRequest,
+  type CopilotSdkBinding,
+} from './githubCopilotSdk';
+import { GITLAB_DUO_MESSAGES, isGitLabDuoModel, mintGitLabDuoAccess } from './gitlabDuoOAuthClient';
+import { exchangeQoderServiceToken, requireQoderServiceBinding } from './qoderServiceAccount';
+import { codeBuddyKeyLane, requireCodeBuddyKeyBinding, codeBuddyKeyHeaders } from './codeBuddyApiKey';
+import {
+  isGoogleProjectId,
+  isCopilotSdkAccountId,
+  matchesOAuthProviderBinding,
+  oauthPresetForAccount,
+} from '@/common/models/providerOAuthCatalog';
 import http from 'node:http';
 import https from 'node:https';
 
 import type { IProvider } from '@/common/config/storage';
+import { isQualifiedGatewayModelId, parseGatewayModelId } from '@/common/models/gatewayModelId';
 import type { FoundationTrustRuntime } from '@process/foundation/runKernel';
 import type { IProviderStore } from '@process/services/tomnyProviderStore';
 import {
   ProviderDestinationAuthorityError,
+  resolveProviderModelListDestination,
+  resolveChatDestination,
   type ProviderDestinationAuthority,
 } from '@process/services/security/providerExecution/providerDestinationAuthority';
 import {
   assertProviderDiscoveryDestination,
+  createPinnedProviderDiscoveryFetch,
   type ProviderDnsLookup,
 } from '@process/services/security/providerDiscovery/providerDiscoveryBridge';
 import type { ChatMessageInput } from '@process/services/agentChat/types';
 import { createSemanticEgressGuard, type SemanticEgressGuard } from '@process/services/security/semanticEgressGuard';
-import type { SemanticEgressAuditSink } from '@process/services/security/semanticEgressAuditSink';
+import type {
+  ProviderDiscoveryReceipt,
+  SemanticEgressAuditSink,
+} from '@process/services/security/semanticEgressAuditSink';
 
 const PROVIDER_EXECUTION_ORIGIN = 'tomny://provider-execution';
 const PROVIDER_EXECUTION_TIMEOUT_MS = 90_000;
@@ -31,11 +56,15 @@ export type ProviderExecutionBrokerErrorCode =
   | 'PROVIDER_EXECUTION_NETWORK_FAILED'
   | 'PROVIDER_EXECUTION_TIMEOUT'
   | 'PROVIDER_EXECUTION_RESPONSE_INVALID'
-  | 'PROVIDER_EXECUTION_UNAVAILABLE';
+  | 'PROVIDER_EXECUTION_UNAVAILABLE'
+  | Extract<PublicProviderFailure, `PROVIDER_EXECUTION_${string}`>;
 
 /** Only this stable, redacted error can cross a provider execution boundary. */
 export class ProviderExecutionBrokerError extends Error {
-  public constructor(public readonly code: ProviderExecutionBrokerErrorCode) {
+  public constructor(
+    public readonly code: ProviderExecutionBrokerErrorCode,
+    public readonly upstreamStatus?: number
+  ) {
     super(code);
     this.name = 'ProviderExecutionBrokerError';
   }
@@ -45,6 +74,12 @@ export type ProviderExecutionRequest = Readonly<{
   model: string;
   messages: readonly ChatMessageInput[];
   signal?: AbortSignal;
+  /** Scoped external consumers may not substitute another model. */
+  requireExactModel?: boolean;
+  /** Main-owned explicit smoke test; never a renderer-controlled payload override. */
+  modelTest?: true;
+    onTextDelta?: (text: string) => Promise<void>;
+  onThinkingDelta?: (text: string) => Promise<void>;
 }>;
 
 /** Provider secret values never occur in this result or its evidence reference. */
@@ -83,11 +118,18 @@ export type ProviderExecutionBrokerOptions = Readonly<{
   semanticEgressAuditSink?: SemanticEgressAuditSink;
   /** Main-only credential resolver; OAuth providers never expose tokens through IProvider.api_key. */
   resolveProviderCredential?: (provider: IProvider) => Promise<string | undefined>;
+  /** Only the deployment-bound Claude billing route may receive the Main session credential. */
+  resolveClaudeLinkedCredential?: (provider: IProvider) => string | undefined;
   timeoutMs?: number;
+  discoveryReceipt?: (receipt: ProviderDiscoveryReceipt) => Promise<void>;
+  copilot?: Readonly<{ execute: typeof executeCopilotChat; listModels: typeof listCopilotModels }>;
+  resolveCopilotSdkBinding?: (provider: IProvider) => Promise<CopilotSdkBinding | undefined>;
 }>;
 
 type SelectedProvider = Readonly<{ providerId: string; model: string }>;
-type ProviderHttpResponse = Readonly<{ status: number; body: string }>;
+type ProviderHttpResponse = Readonly<{ status: number; body: string; headers?: Record<string, string> }>;
+const isCopilotOAuth = (p: IProvider): boolean =>
+  matchesOAuthProviderBinding(p) && oauthPresetForAccount(p.id)?.id === 'github';
 
 const byteLength = (value: string): number => Buffer.byteLength(value, 'utf8');
 const nonNegativeCount = (value: unknown): number | undefined =>
@@ -113,8 +155,16 @@ const firstProviderApiKey = (apiKeys: string): string =>
     .map((key) => key.trim())
     .find(Boolean) ?? '';
 
+const isClinePass = (provider: IProvider): boolean =>
+  provider.platform === 'cline-pass' &&
+  provider.base_url.replace(/\/+$/u, '') === 'https://api.cline.bot/api/v1' &&
+  !provider.is_full_url;
+const isGitLabDuoOAuth = (p: IProvider): boolean =>
+  matchesOAuthProviderBinding(p) && oauthPresetForAccount(p.id)?.id === 'gitlab';
 const isProviderModelEnabled = (provider: IProvider, model: string): boolean =>
-  provider.model_enabled?.[model] !== false;
+  provider.model_enabled?.[model] !== false &&
+  (!isClinePass(provider) || /^cline-pass\/[A-Za-z0-9._-]+$/u.test(model)) &&
+  (!isGitLabDuoOAuth(provider) || isGitLabDuoModel(model));
 
 const isUsableProvider = (provider: IProvider): boolean =>
   provider.enabled !== false &&
@@ -123,26 +173,44 @@ const isUsableProvider = (provider: IProvider): boolean =>
   Array.isArray(provider.models) &&
   provider.models.length > 0;
 
-const selectProvider = (providers: readonly IProvider[], requestedModel: string): SelectedProvider | undefined => {
+const selectProvider = (
+  providers: readonly IProvider[],
+  requestedModel: string,
+  requireExactModel = false
+): SelectedProvider | undefined => {
   const usable = providers.filter(isUsableProvider);
+  if (isQualifiedGatewayModelId(requestedModel)) {
+    const route = parseGatewayModelId(requestedModel);
+    if (!route) return undefined;
+    const provider = usable.find(
+      (item) =>
+        item.id === route.providerId && item.models.includes(route.model) && isProviderModelEnabled(item, route.model)
+    );
+    return provider ? { providerId: provider.id, model: route.model } : undefined;
+  }
   const owner = usable.find(
-    (provider) => provider.models.includes(requestedModel) && isProviderModelEnabled(provider, requestedModel)
+    (provider) =>
+      !isClaudeLinkedCandidate(provider) &&
+      !isCopilotSdkAccountId(provider.id) &&
+      provider.models.includes(requestedModel) &&
+      isProviderModelEnabled(provider, requestedModel)
   );
   if (owner) return { providerId: owner.id, model: requestedModel };
+  if (requireExactModel) return undefined;
   for (const provider of usable) {
-    const fallback = provider.models.find((model) => isProviderModelEnabled(provider, model)) ?? provider.models[0];
+    if (isClaudeLinkedCandidate(provider) || isCopilotSdkAccountId(provider.id)) continue; // Never silently select a linked billing or local SDK account.
+    const fallback = provider.models.find((model) => isProviderModelEnabled(provider, model));
     if (fallback) return { providerId: provider.id, model: fallback };
   }
   return undefined;
 };
 
 const resolveProviderChatUrl = (provider: IProvider): string => {
-  if (provider.is_full_url) return provider.base_url.replace(/\/+$/u, '');
-  const base = provider.base_url.replace(/\/+$/u, '');
-  const platform = provider.platform?.toLowerCase();
-  if (platform === 'anthropic') return `${base}/v1/messages`;
-  if (platform === 'gemini' || platform === 'gemini-vertex-ai') return `${base}/v1beta/models`;
-  return `${base}/chat/completions`;
+  return resolveChatDestination({
+    endpoint: provider.base_url,
+    isFullUrl: provider.is_full_url === true,
+    platform: provider.platform,
+  });
 };
 
 const messageText = (content: ChatMessageInput['content']): string => {
@@ -199,15 +267,112 @@ const formatGeminiPayload = (model: string, messages: readonly ChatMessageInput[
   };
 };
 
-const formatProviderPayload = (
+const isChatGPTOAuth = (provider: IProvider): boolean =>
+  matchesOAuthProviderBinding(provider) && oauthPresetForAccount(provider.id)?.id === 'chatgpt';
+const isCodexOAuth = (provider: IProvider): boolean =>
+  matchesOAuthProviderBinding(provider) && oauthPresetForAccount(provider.id)?.id === 'codex';
+
+/** Read the granted account catalog; never invent aliases or infer entitlement from static lists. */
+export const codexCatalogRows = (payload: Record<string, unknown>): unknown =>
+  Array.isArray(payload.models) ? payload.models : payload.data;
+export const codexCatalogModelId = (record: Record<string, unknown>): string | undefined => {
+  if (record.visibility !== undefined && record.visibility !== 'list') return undefined;
+  const id = typeof record.slug === 'string' ? record.slug : record.id;
+  return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u.test(id) ? id : undefined;
+};
+const isCodeBuddyOAuth = (provider: IProvider): boolean =>
+  matchesOAuthProviderBinding(provider) &&
+  ['codebuddy-cn', 'codebuddy-intl'].includes(oauthPresetForAccount(provider.id)?.id ?? '');
+const isGrokCliOAuth = (provider: IProvider): boolean =>
+  matchesOAuthProviderBinding(provider) && oauthPresetForAccount(provider.id)?.id === 'grok-cli';
+const isGeminiOAuth = (provider: IProvider): boolean =>
+  matchesOAuthProviderBinding(provider) && oauthPresetForAccount(provider.id)?.id === 'gemini-api';
+const isMiniMaxOAuth = (provider: IProvider): boolean =>
+  matchesOAuthProviderBinding(provider) &&
+  ['minimax-code', 'minimax-code-global'].includes(oauthPresetForAccount(provider.id)?.id ?? '');
+const googleProject = (): string => {
+  const project = process.env.TOMNY_GOOGLE_QUOTA_PROJECT?.trim() ?? '';
+  if (!isGoogleProjectId(project)) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+  return project;
+};
+const formatGeminiOAuthPayload = (messages: readonly ChatMessageInput[]): Record<string, unknown> => {
+  const system = messages
+    .filter((m) => m.role.toLowerCase() === 'system')
+    .map((m) => messageText(m.content))
+    .join('\n');
+  const contents = messages
+    .filter((m) => m.role.toLowerCase() !== 'system')
+    .map((m) => ({
+      role: m.role.toLowerCase() === 'assistant' ? 'model' : 'user',
+      parts: [{ text: messageText(m.content) }],
+    }));
+  return { contents, ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}) };
+};
+export const formatProviderPayload = (
   provider: IProvider,
   model: string,
   messages: readonly ChatMessageInput[]
 ): Record<string, unknown> => {
   const platform = provider.platform?.toLowerCase();
-  if (platform === 'anthropic') {
+  if (isClaudeLinkedCandidate(provider)) {
+    if (
+      messages.some(
+        (m) =>
+          !['system', 'user', 'assistant'].includes(m.role) ||
+          (typeof m.content !== 'string' &&
+            (!Array.isArray(m.content) || m.content.some((part) => part.type !== 'text')))
+      )
+    )
+      throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+    return {
+      model,
+      messages: messages.map((m) => ({ role: m.role, content: messageText(m.content) })),
+      max_tokens: 4096,
+      stream: false,
+    };
+  }
+  if (isCodexOAuth(provider)) {
+    if (
+      messages.some(
+        (m) =>
+          !['system', 'developer', 'user', 'assistant'].includes(m.role) ||
+          (typeof m.content !== 'string' &&
+            (!Array.isArray(m.content) || m.content.some((part) => part.type !== 'text')))
+      )
+    )
+      throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+    const instructions = messages
+      .filter((m) => m.role === 'system' || m.role === 'developer')
+      .map((m) => messageText(m.content))
+      .join('\n\n');
+    return {
+      model,
+      instructions: instructions || 'You are a helpful assistant.',
+      input: messages
+        .filter((m) => m.role !== 'system' && m.role !== 'developer')
+        .map((m) => ({
+          type: 'message',
+          role: m.role,
+          content: [{ type: m.role === 'assistant' ? 'output_text' : 'input_text', text: messageText(m.content) }],
+        })),
+      store: false,
+      stream: true,
+    };
+  }
+  if (isChatGPTOAuth(provider) || isGrokCliOAuth(provider))
+    return {
+      model,
+      input: messages.map((m) => ({
+        role: m.role.toLowerCase() === 'system' ? 'developer' : m.role,
+        content: messageText(m.content),
+      })),
+      store: false,
+      stream: true,
+    };
+  if (platform === 'anthropic' || isMiniMaxOAuth(provider) || isGitLabDuoOAuth(provider)) {
     return formatAnthropicPayload(model, messages);
   }
+  if (isGeminiOAuth(provider)) return formatGeminiOAuthPayload(messages);
   if (platform === 'gemini' || platform === 'gemini-vertex-ai') {
     return formatGeminiPayload(model, messages);
   }
@@ -220,14 +385,23 @@ const buildProviderHeaders = (provider: IProvider, apiKey: string, body: string)
     'content-type': 'application/json',
     'content-length': String(byteLength(body)),
   };
-  if (platform === 'anthropic') {
+  if (codeBuddyKeyLane(provider.platform)) return { ...headers, ...codeBuddyKeyHeaders(provider, apiKey) };
+  if (isMiniMaxOAuth(provider)) {
+    if (apiKey) headers.authorization = 'Bearer ' + apiKey;
+    headers['anthropic-version'] = '2023-06-01';
+  } else if (platform === 'anthropic') {
     if (apiKey) headers['x-api-key'] = apiKey;
     headers['anthropic-version'] = '2023-06-01';
+  } else if (isGeminiOAuth(provider)) {
+    if (apiKey) headers.authorization = 'Bearer ' + apiKey;
+    headers['x-goog-user-project'] = googleProject();
   } else if (platform === 'gemini' || platform === 'gemini-vertex-ai') {
     if (apiKey) headers['x-goog-api-key'] = apiKey;
   } else {
     if (apiKey) headers.authorization = `Bearer ${apiKey}`;
   }
+  if (provider.base_url.replace(/\/+$/u, '') === 'https://api.cline.bot/api/v1')
+    headers['X-Response-Format'] = 'openai';
   return headers;
 };
 
@@ -265,7 +439,11 @@ const postPinnedProviderRequest = async (
   body: string,
   signal: AbortSignal,
   timeoutMs: number,
-  resolveDns: ProviderDnsLookup | undefined
+  resolveDns: ProviderDnsLookup | undefined,
+  onTextDelta?: (text: string) => Promise<void>,
+    preserveRawResponse = false,
+  onThinkingDelta?: (text: string) => Promise<void>
+
 ): Promise<ProviderHttpResponse> => {
   const destination = await assertProviderDiscoveryDestination(urlValue, resolveDns);
   assertNotAborted(signal);
@@ -283,18 +461,65 @@ const postPinnedProviderRequest = async (
     const request = transport.request(
       {
         protocol: destination.url.protocol,
-        hostname: destination.url.hostname,
+        hostname: destination.url.hostname.replace(/^\[|\]$/gu, ''),
         port: destination.url.port || undefined,
         path: `${destination.url.pathname}${destination.url.search}`,
         method: 'POST',
         headers,
-        lookup: (_hostname, _options, callback) => callback(null, address, isIpv6(address) ? 6 : 4),
+        // Node may request an array of addresses for automatic family selection.
+        // Return only the validated address; never resolve the hostname again.
+        lookup: (_hostname, lookupOptions, callback) => {
+          const family = isIpv6(address) ? 6 : 4;
+          if (typeof lookupOptions === 'object' && lookupOptions.all) callback(null, [{ address, family }]);
+          else callback(null, address, family);
+        },
       },
       (response) => {
+        const encoding = String(response.headers['content-encoding'] ?? 'identity');
+        if (preserveRawResponse && encoding !== 'identity') {
+          response.destroy();
+          settle(() => reject(new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID')));
+          return;
+        }
         const expectedLength = Number(response.headers['content-length']);
         if (Number.isFinite(expectedLength) && expectedLength > MAX_PROVIDER_RESPONSE_BYTES) {
           response.destroy();
           settle(() => reject(new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_TOO_LARGE')));
+          return;
+        }
+        if (
+          !preserveRawResponse &&
+          (response.statusCode ?? 502) >= 200 &&
+          (response.statusCode ?? 502) < 300 &&
+          String(response.headers['content-type'] ?? '').includes('text/event-stream')
+        ) {
+          void consumeProviderTextStream(response, onTextDelta, signal, MAX_PROVIDER_RESPONSE_BYTES, onThinkingDelta)
+            .then((body) => settle(() => resolve({ status: response.statusCode ?? 502, body })))
+            .catch((error) => {
+              response.destroy();
+              const codes: Record<string, ProviderExecutionBrokerErrorCode> = {
+                PROVIDER_STREAM_INCOMPLETE: 'PROVIDER_EXECUTION_STREAM_INCOMPLETE',
+                PROVIDER_STREAM_TOOL_UNSUPPORTED: 'PROVIDER_EXECUTION_STREAM_UNSUPPORTED',
+                PROVIDER_STREAM_FAILED: 'PROVIDER_EXECUTION_STREAM_FAILED',
+                PROVIDER_STREAM_TOO_LARGE: 'PROVIDER_EXECUTION_RESPONSE_TOO_LARGE',
+                PROVIDER_STREAM_ABORTED: 'PROVIDER_EXECUTION_ABORTED',
+              };
+              const code =
+                error instanceof Error && Object.hasOwn(codes, error.message)
+                  ? codes[error.message]
+                  : 'PROVIDER_EXECUTION_RESPONSE_INVALID';
+              settle(() => reject(new ProviderExecutionBrokerError(code)));
+            });
+          return;
+        }
+        if (
+          !preserveRawResponse &&
+          onTextDelta &&
+          (response.statusCode ?? 502) >= 200 &&
+          (response.statusCode ?? 502) < 300
+        ) {
+          response.destroy();
+          settle(() => reject(new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID')));
           return;
         }
         const chunks: Buffer[] = [];
@@ -311,9 +536,31 @@ const postPinnedProviderRequest = async (
         response.once('error', () =>
           settle(() => reject(new ProviderExecutionBrokerError('PROVIDER_EXECUTION_NETWORK_FAILED')))
         );
-        response.once('end', () =>
-          settle(() => resolve({ status: response.statusCode ?? 502, body: Buffer.concat(chunks).toString('utf8') }))
-        );
+        response.once('end', () => {
+          const rawHeaders: Record<string, string> = {};
+          if (preserveRawResponse)
+            for (const [key, value] of Object.entries(response.headers)) {
+              if (
+                value !== undefined &&
+                ![
+                  'set-cookie',
+                  'content-length',
+                  'content-encoding',
+                  'connection',
+                  'transfer-encoding',
+                  'authorization',
+                ].includes(key.toLowerCase())
+              )
+                rawHeaders[key] = Array.isArray(value) ? value.join(', ') : value;
+            }
+          settle(() =>
+            resolve({
+              status: response.statusCode ?? 502,
+              body: Buffer.concat(chunks).toString('utf8'),
+              ...(preserveRawResponse ? { headers: rawHeaders } : {}),
+            })
+          );
+        });
       }
     );
     const abort = (): void => {
@@ -353,6 +600,201 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
   const semanticEgressGuard = options.semanticEgressGuard ?? createSemanticEgressGuard();
   const semanticModelVersion = options.semanticModelVersion ?? 'unavailable';
   return {
+    /** Main-owned configuration-time discovery; no anonymous credential transport. */
+    async discoverModels(providerId: string, signal?: AbortSignal): Promise<readonly string[]> {
+      const authority = options.destinationAuthority;
+      const receipt = options.discoveryReceipt;
+      const actorId = options.actorId();
+      if (!authority || !receipt || !actorId.trim()) {
+        throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+      }
+      const runId = `provider-discovery-${newId()}`;
+      const taskId = `provider-task-${newId()}`;
+      const idempotencyKey = `${runId}:${taskId}`;
+      const writeReceipt = (outcome: ProviderDiscoveryReceipt['outcome']) =>
+        receipt({ runId, taskId, outcome, recordedAt: new Date().toISOString() });
+      await writeReceipt('started');
+      let grantId: string | undefined;
+      let outcome: ProviderDiscoveryReceipt['outcome'] = 'failed';
+      try {
+        assertNotAborted(signal);
+        const admission = await authority.admit(providerId, 'discovery');
+        const destination = new URL(admission.destination);
+        const trustRequest = {
+          runId,
+          taskId,
+          actorId,
+          operation: 'provider' as const,
+          targetId: `provider:${providerId}`,
+          requestedCapabilities: ['provider.execute', 'secret.use'],
+          workspaceScope: 'provider://main-only',
+          policyVersion: options.trustRuntime.policyVersion,
+          idempotencyKey,
+          reason: 'Discover models for a saved provider',
+          networkHost: destination.hostname,
+        };
+        const grant = await options.trustRuntime.trustBroker.requestCapability(trustRequest, PROVIDER_EXECUTION_ORIGIN);
+        if (grant.decision !== 'allow' || !grant.grantId)
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+        grantId = grant.grantId;
+        const serializedPayload = JSON.stringify({ method: 'GET', destination: destination.href });
+        const egress = await options.trustRuntime.trustBroker.inspectFinalEgress({
+          ...trustRequest,
+          origin: PROVIDER_EXECUTION_ORIGIN,
+          grantId,
+          serializedPayload,
+        });
+        if (egress.decision !== 'allow') throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+        await authority.assertCurrent(admission);
+        await options.trustRuntime.trustBroker.resolveSecret({
+          runId,
+          taskId,
+          actorId,
+          targetId: trustRequest.targetId,
+          origin: PROVIDER_EXECUTION_ORIGIN,
+          secretHandle: `provider-secret:${providerId}`,
+          purpose: 'provider-model-discovery',
+          policyVersion: trustRequest.policyVersion,
+          idempotencyKey,
+          grantId,
+          destinationHost: destination.hostname,
+        });
+        assertNotAborted(signal);
+        const provider = await options.providerStore.get(providerId);
+        if (!provider || provider.enabled === false)
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+        if (provider.platform === 'vertex-oauth' || isMiniMaxOAuth(provider) || isGitLabDuoOAuth(provider))
+          throw new Error('PROVIDER_DISCOVERY_UNSUPPORTED');
+        const expected = resolveProviderModelListDestination({
+          providerId,
+          endpoint: provider.base_url,
+          platform: provider.platform,
+          isFullUrl: provider.is_full_url === true,
+          version: admission.version,
+        });
+        if (expected !== destination.href)
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_INVALID_DESTINATION');
+        requireCodeBuddyKeyBinding(provider);
+        const qoderRegion = requireQoderServiceBinding(provider);
+        const sdkLink = isCopilotSdkAccountId(provider.id);
+        const sdkBinding =
+          sdkLink && isCopilotOAuth(provider) ? await options.resolveCopilotSdkBinding?.(provider) : undefined;
+        if (sdkLink && !sdkBinding) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+        const credential = sdkLink
+          ? ''
+          : isClaudeLinkedCandidate(provider)
+            ? options.resolveClaudeLinkedCredential?.(provider)
+            : ((await options.resolveProviderCredential?.(provider)) ??
+              (provider.auth_type === 'oauth' ? '' : firstProviderApiKey(provider.api_key)));
+        if (!credential && !sdkBinding) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+        if (options.actorId() !== actorId) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+        if (isCopilotOAuth(provider)) {
+          await authority.assertCurrent(admission);
+          const models = await (options.copilot?.listModels ?? listCopilotModels)(sdkBinding ?? credential!, signal);
+          assertNotAborted(signal);
+          await authority.assertCurrent(admission);
+          if (options.actorId() !== actorId) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+          outcome = 'succeeded';
+          return models.filter((model) => !credential || !model.includes(credential));
+        }
+        if (!credential) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+        const inferenceCredential = qoderRegion
+          ? await exchangeQoderServiceToken(
+              qoderRegion,
+              credential,
+              'models.read',
+              signal,
+              createPinnedProviderDiscoveryFetch(options.dnsLookup)
+            )
+          : credential;
+        if (options.actorId() !== actorId) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+        const headers = buildProviderHeaders(provider, inferenceCredential, '');
+        delete headers['content-length'];
+        await authority.assertCurrent(admission);
+        assertNotAborted(signal);
+        const response = await createPinnedProviderDiscoveryFetch(options.dnsLookup)(destination, {
+          method: 'GET',
+          headers,
+          signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12_000)]) : AbortSignal.timeout(12_000),
+        });
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 403) throw new Error('PROVIDER_DISCOVERY_AUTH_FAILED');
+          if (response.status === 404) throw new Error('PROVIDER_DISCOVERY_ENDPOINT_NOT_FOUND');
+          if (response.status === 429) throw new Error('PROVIDER_DISCOVERY_RATE_LIMITED');
+          if (response.status >= 500) throw new Error('PROVIDER_DISCOVERY_UPSTREAM_FAILED');
+          throw new Error('PROVIDER_DISCOVERY_NETWORK_FAILED');
+        }
+        let raw: unknown;
+        try {
+          raw = await response.json();
+        } catch {
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+        }
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+        }
+        const payload = raw as Record<string, unknown>;
+        if (isClaudeLinkedCandidate(provider) && payload.complete !== true)
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+        const clineCatalog = destination.href === 'https://api.cline.bot/api/v1/ai/cline/recommended-models';
+        const rows = clineCatalog
+          ? isClinePass(provider)
+            ? payload.clinePass
+            : [
+                ...(Array.isArray(payload.recommended) ? payload.recommended : []),
+                ...(Array.isArray(payload.free) ? payload.free : []),
+              ]
+          : isCodexOAuth(provider)
+            ? codexCatalogRows(payload)
+            : provider.platform === 'gemini' || isChatGPTOAuth(provider) || isClaudeLinkedCandidate(provider)
+              ? payload.models
+              : payload.data;
+        if (!Array.isArray(rows)) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+        const models = new Set<string>();
+        for (const row of rows) {
+          if (!row || typeof row !== 'object') continue;
+          const record = row as Record<string, unknown>;
+          if (
+            isGeminiOAuth(provider) &&
+            (!Array.isArray(record.supportedGenerationMethods) ||
+              !record.supportedGenerationMethods.includes('generateContent'))
+          )
+            continue;
+          if (isChatGPTOAuth(provider) && record.visibility !== 'list') continue;
+          const id = isCodexOAuth(provider)
+            ? codexCatalogModelId(record)
+            : isChatGPTOAuth(provider)
+              ? record.slug
+              : provider.platform === 'gemini'
+                ? record.name
+                : record.id;
+          if (typeof id !== 'string') continue;
+          const normalized = (provider.platform === 'gemini' ? id.replace(/^models\//u, '') : id).trim();
+          if (
+            clineCatalog &&
+            (isClinePass(provider)
+              ? !/^cline-pass\/[A-Za-z0-9._-]+$/u.test(normalized)
+              : normalized.startsWith('cline-pass/'))
+          )
+            continue;
+          if (
+            normalized.length > 0 &&
+            normalized.length <= 2_048 &&
+            !normalized.includes(credential) &&
+            !normalized.includes(inferenceCredential)
+          )
+            models.add(normalized);
+        }
+        assertNotAborted(signal);
+        await authority.assertCurrent(admission);
+        outcome = 'succeeded';
+        return [...models];
+      } finally {
+        if (grantId) await options.trustRuntime.trustBroker.revoke(grantId, 'provider-model-discovery-finished');
+        await writeReceipt(outcome);
+      }
+    },
+
     async execute(request: ProviderExecutionRequest): Promise<ProviderExecutionResult> {
       assertNotAborted(request.signal);
       if (!options.destinationAuthority) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
@@ -393,7 +835,7 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
         throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
       }
 
-      const selected = selectProvider(await options.providerStore.list(), request.model);
+      const selected = selectProvider(await options.providerStore.list(), request.model, request.requireExactModel);
       if (!selected) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
       let destinationAdmission;
       try {
@@ -408,12 +850,25 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
       // Never accept a provider object or secret from a caller. Re-read this exact
       // opaque ID from the Main store after model selection.
       const provider = await options.providerStore.get(selected.providerId);
-      if (!provider || !isUsableProvider(provider))
+      if (
+        !provider ||
+        !isUsableProvider(provider) ||
+        (provider.auth_type === 'oauth' &&
+          oauthPresetForAccount(provider.id) &&
+          !matchesOAuthProviderBinding(provider)) ||
+        (request.requireExactModel &&
+          (!provider.models.includes(selected.model) || !isProviderModelEnabled(provider, selected.model))) ||
+        !isProviderModelEnabled(provider, selected.model)
+      )
         throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
-      const resolvedCredential = await options.resolveProviderCredential?.(provider);
-      const apiKey =
-        resolvedCredential ?? (provider.auth_type === 'oauth' ? '' : firstProviderApiKey(provider.api_key));
-      if (!apiKey) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+
+      let qoderRegion: ReturnType<typeof requireQoderServiceBinding>;
+      try {
+        requireCodeBuddyKeyBinding(provider);
+        qoderRegion = requireQoderServiceBinding(provider);
+      } catch {
+        throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+      }
       let storedDestination: string;
       try {
         storedDestination = new URL(resolveProviderChatUrl(provider)).href;
@@ -424,8 +879,45 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
         throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_INVALID_DESTINATION');
       }
       const destination = new URL(destinationAdmission.destination);
+      const nativeGemini = isGeminiOAuth(provider);
+      if (nativeGemini) {
+        if (
+          !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(selected.model) ||
+          destination.origin !== 'https://generativelanguage.googleapis.com' ||
+          destination.pathname !== '/v1beta/models' ||
+          destination.search ||
+          destination.hash
+        )
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_INVALID_DESTINATION');
+        destination.pathname +=
+          '/' + selected.model + (request.onTextDelta ? ':streamGenerateContent' : ':generateContent');
+        if (request.onTextDelta) destination.searchParams.set('alt', 'sse');
+      }
       assertNotAborted(request.signal);
       const payloadObject = formatProviderPayload(provider, selected.model, request.messages);
+      // Match the 9Router dashboard's ordinary OpenAI-compatible model probe.
+      // Do not modify normal chat budgets or provider-specific OAuth formats.
+      if (
+        request.modelTest &&
+        provider.auth_type !== 'oauth' &&
+        ['openai', 'custom'].includes(provider.platform.toLowerCase()) &&
+        !isResponsesEndpoint(provider)
+      )
+        payloadObject.max_tokens = 1024;
+      if (codeBuddyKeyLane(provider.platform) || isCodeBuddyOAuth(provider)) payloadObject.stream = true;
+      if (request.onTextDelta && !nativeGemini) {
+        if (provider.platform === 'gemini' || provider.platform === 'gemini-vertex-ai')
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+        payloadObject.stream = true;
+        if (
+          !isResponsesEndpoint(provider) &&
+          provider.platform !== 'anthropic' &&
+          !isMiniMaxOAuth(provider) &&
+          !isGitLabDuoOAuth(provider) &&
+          !isClaudeLinkedCandidate(provider)
+        )
+          payloadObject.stream_options = { include_usage: true };
+      }
       let serializedPayload = JSON.stringify(payloadObject);
       if (byteLength(serializedPayload) > MAX_PROVIDER_REQUEST_BYTES) {
         throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_REQUEST_TOO_LARGE');
@@ -527,22 +1019,197 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
         } catch {
           throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
         }
-        const requestHeaders = buildProviderHeaders(provider, apiKey, serializedPayload);
+        const sdkLink = isCopilotSdkAccountId(provider.id);
+        const sdkBinding =
+          sdkLink && isCopilotOAuth(provider) ? await options.resolveCopilotSdkBinding?.(provider) : undefined;
+        if (sdkLink && !sdkBinding) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+        const apiKey = sdkLink
+          ? ''
+          : isClaudeLinkedCandidate(provider)
+            ? options.resolveClaudeLinkedCredential?.(provider)
+            : ((await options.resolveProviderCredential?.(provider)) ??
+              (provider.auth_type === 'oauth' ? '' : firstProviderApiKey(provider.api_key)));
+        if (!apiKey && !sdkBinding) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+        if (options.actorId() !== actorId) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+        await options.destinationAuthority.assertCurrent(destinationAdmission);
+        assertNotAborted(controller.signal);
+        if (isCopilotOAuth(provider)) {
+          try {
+            let dispatchCount = 0;
+            const approved = JSON.parse(serializedPayload) as { messages?: unknown };
+            if (!Array.isArray(approved.messages) || serializedPayload !== JSON.stringify(payloadObject))
+              throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+            const result = await (options.copilot?.execute ?? executeCopilotChat)({
+              access: sdkBinding ?? apiKey!,
+              model: selected.model,
+              messages: request.messages,
+              signal: controller.signal,
+              onTextDelta: request.onTextDelta,
+              dispatch: async (sdkRequest, sdkSignal) => {
+                if (++dispatchCount !== 1 || options.actorId() !== actorId)
+                  throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+                const raw = await validateCopilotModelRequest(sdkRequest, selected.model);
+                const actual = await semanticEgressGuard.inspect({
+                  serializedPayload: raw,
+                  origin: PROVIDER_EXECUTION_ORIGIN,
+                  policyVersion: options.trustRuntime.policyVersion,
+                  modelVersion: semanticModelVersion,
+                  semanticPolicy: {
+                    route: 'external',
+                    destinationAuthorized: true,
+                    capabilityGranted: true,
+                    scopeAuthorized: true,
+                    confirmation: 'not_required',
+                    allowedRiskTypes: ['none'],
+                  },
+                });
+                if (!options.semanticEgressAuditSink)
+                  throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+                await options.semanticEgressAuditSink.append({
+                  ...actual.audit,
+                  origin: PROVIDER_EXECUTION_ORIGIN,
+                  recordedAt: new Date().toISOString(),
+                });
+                if (actual.decision === 'block' || actual.serializedPayload !== raw)
+                  throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+                const inspected = await options.trustRuntime.trustBroker.inspectFinalEgress({
+                  ...trustRequest,
+                  origin: PROVIDER_EXECUTION_ORIGIN,
+                  grantId: trustGrant.grantId!,
+                  serializedPayload: raw,
+                });
+                if (inspected.decision !== 'allow') throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+                await options.destinationAuthority!.assertCurrent(destinationAdmission);
+                assertNotAborted(sdkSignal);
+                const safeHeaders: Record<string, string> = {};
+                sdkRequest.headers.forEach((value, key) => {
+                  if (
+                    ![
+                      'host',
+                      'content-length',
+                      'transfer-encoding',
+                      'connection',
+                      'accept-encoding',
+                      'cookie',
+                      'proxy-authorization',
+                    ].includes(key.toLowerCase())
+                  )
+                    safeHeaders[key] = value;
+                });
+                safeHeaders['content-length'] = String(byteLength(raw));
+                safeHeaders['accept-encoding'] = 'identity';
+                const response = await postPinnedProviderRequest(
+                  sdkRequest.url,
+                  safeHeaders,
+                  raw,
+                  sdkSignal,
+                  timeoutMs,
+                  options.dnsLookup,
+                  undefined,
+                  true
+                );
+                return new Response([204, 205, 304].includes(response.status) ? null : response.body, {
+                  status: response.status,
+                  headers: response.headers,
+                });
+              },
+            });
+            if (dispatchCount !== 1 || options.actorId() !== actorId)
+              throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+            return {
+              providerId: selected.providerId,
+              content: result.content,
+              evidenceRef: 'provider-egress:' + newId(),
+              ...(result.usage ? { usage: result.usage } : {}),
+            };
+          } catch (error) {
+            if (error instanceof ProviderExecutionBrokerError) throw error;
+            throw new ProviderExecutionBrokerError(
+              controller.signal.aborted ? 'PROVIDER_EXECUTION_ABORTED' : 'PROVIDER_EXECUTION_NETWORK_FAILED'
+            );
+          }
+        }
+        if (!apiKey) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+        let inferenceCredential = apiKey;
+        if (qoderRegion) {
+          try {
+            inferenceCredential = await exchangeQoderServiceToken(
+              qoderRegion,
+              apiKey,
+              'chat.completions',
+              controller.signal,
+              createPinnedProviderDiscoveryFetch(options.dnsLookup)
+            );
+            if (options.actorId() !== actorId || requireQoderServiceBinding(provider) !== qoderRegion)
+              throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+            await options.destinationAuthority.assertCurrent(destinationAdmission);
+            assertNotAborted(controller.signal);
+          } catch (error) {
+            if (error instanceof ProviderExecutionBrokerError) throw error;
+            throw new ProviderExecutionBrokerError(
+              controller.signal.aborted ? 'PROVIDER_EXECUTION_ABORTED' : 'PROVIDER_EXECUTION_NETWORK_FAILED'
+            );
+          }
+        }
+        let requestHeaders = buildProviderHeaders(provider, inferenceCredential, serializedPayload);
+        if (isGitLabDuoOAuth(provider)) {
+          if (destination.href !== GITLAB_DUO_MESSAGES || !isGitLabDuoModel(selected.model))
+            throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+          try {
+            const direct = await mintGitLabDuoAccess(
+              apiKey,
+              controller.signal,
+              createPinnedProviderDiscoveryFetch(options.dnsLookup)
+            );
+            if (options.actorId() !== actorId) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+            await options.destinationAuthority.assertCurrent(destinationAdmission);
+            assertNotAborted(controller.signal);
+            requestHeaders = {
+              ...direct.headers,
+              'content-type': 'application/json',
+              'content-length': String(byteLength(serializedPayload)),
+              authorization: 'Bearer ' + direct.token,
+              'anthropic-version': '2023-06-01',
+            };
+          } catch (error) {
+            if (error instanceof ProviderExecutionBrokerError) throw error;
+            throw new ProviderExecutionBrokerError(
+              controller.signal.aborted ? 'PROVIDER_EXECUTION_ABORTED' : 'PROVIDER_EXECUTION_NETWORK_FAILED'
+            );
+          }
+        }
         const response = await postPinnedProviderRequest(
           destination.href,
           requestHeaders,
           serializedPayload,
           controller.signal,
           timeoutMs,
-          options.dnsLookup
+          options.dnsLookup,
+                    request.onTextDelta,
+          false,
+          request.onThinkingDelta
         );
         if (response.status < 200 || response.status >= 300)
-          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_NETWORK_FAILED');
+          throw new ProviderExecutionBrokerError(
+            providerHttpFailure(response.status) as ProviderExecutionBrokerErrorCode,
+            response.status
+          );
         let parsed: Record<string, unknown>;
         try {
           const value = JSON.parse(response.body) as unknown;
           if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid response');
           parsed = value as Record<string, unknown>;
+          // Cline sometimes wraps the non-streaming completion in a success envelope.
+          if (provider.base_url.replace(/\/+$/u, '') === 'https://api.cline.bot/api/v1' && 'success' in parsed) {
+            if (
+              parsed.success !== true ||
+              !parsed.data ||
+              typeof parsed.data !== 'object' ||
+              Array.isArray(parsed.data)
+            )
+              throw new Error('invalid Cline response');
+            parsed = parsed.data as Record<string, unknown>;
+          }
         } catch {
           throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
         }
@@ -574,8 +1241,8 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
           const candidate = parsed.candidates[0] as Record<string, unknown>;
           const candidateContent = candidate.content as Record<string, unknown> | undefined;
           if (candidateContent && Array.isArray(candidateContent.parts)) {
-            const textParts = (candidateContent.parts as Array<{ text?: string }>)
-              .filter((p) => p && typeof p.text === 'string')
+            const textParts = (candidateContent.parts as Array<{ text?: string; thought?: boolean }>)
+              .filter((p) => p && p.thought !== true && typeof p.text === 'string')
               .map((p) => p.text as string);
             if (textParts.length > 0) content = textParts.join('');
           }

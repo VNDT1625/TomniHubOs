@@ -86,7 +86,8 @@ const connect = async (opts: {
   ide?: IdeMcpService;
   mode?: 'local' | 'external';
   quickTestScenarios?: QuickTestScenarioAgentService;
-  toolPermissions?: Record<string, boolean>;
+    toolPermissions?: Record<string, boolean>;
+  storageBridge?: import('@/process/omni-gateway/omniStorageTools').OmniStorageBridge;
   /** Exercise the production Node Sidecar path without the test-only fake lease. */
   nodeSidecarCoordinator?: boolean;
   rootPath?: string;
@@ -108,7 +109,8 @@ const connect = async (opts: {
     sessionTtlMs: TTL_MS,
     ideDeps: { ide, quickTestScenarios: opts.quickTestScenarios },
     mode: opts.mode,
-    toolPermissions: opts.toolPermissions,
+        toolPermissions: opts.toolPermissions,
+    storageBridge: opts.storageBridge,
     workflowLayaPredictor: opts.layaPredictor,
     ...(opts.nodeSidecarCoordinator
       ? {}
@@ -133,6 +135,34 @@ const connect = async (opts: {
 type CallResult = { content: Array<{ type: string; text?: string }>; isError?: boolean };
 
 const textOf = (result: CallResult): string => result.content.find((c) => c.type === 'text')?.text ?? '';
+
+describe('shared cleanup capability on actual gateway registration', () => {
+  it('exposes the canonical name and legacy alias under one revocable permission', async () => {
+    const permissions: Record<string, boolean> = { omni_storage_cleanup: true };
+    const requestCleanup = vi.fn(async (scope, isActive: () => boolean) => {
+      expect(isActive()).toBe(true);
+      return { state: 'cancelled', scope };
+    });
+    const { client, server } = await connect({ allowDangerous: false, mode: 'external',
+      toolPermissions: permissions, storageBridge: { requestCleanup } });
+    try {
+      const boot = (await client.callTool({ name: 'omni_bootstrap_session', arguments: { clientName: 'test', chatName: 'cleanup' } })) as CallResult;
+      const { sessionId } = JSON.parse(textOf(boot)) as { sessionId: string };
+      const call = (name: string, id = sessionId) => client.callTool({ name, arguments: { sessionId: id, scope: 'managed-cache' } }) as Promise<CallResult>;
+      expect((await call('storage_cleanup', 'invalid')).isError).toBe(true);
+      expect(JSON.parse(textOf(await call('storage_cleanup')))).toEqual({ state: 'cancelled', scope: 'managed-cache' });
+      expect(JSON.parse(textOf(await call('omni_storage_cleanup')))).toEqual({ state: 'cancelled', scope: 'managed-cache' });
+            permissions['capability:desktop'] = false;
+      expect((await call('storage_cleanup')).isError).toBe(true);
+      expect((await call('omni_storage_cleanup')).isError).toBe(true);
+      delete permissions['capability:desktop'];
+      permissions.storage_cleanup = false;
+      expect((await call('storage_cleanup')).isError).toBe(true);
+      expect((await call('omni_storage_cleanup')).isError).toBe(true);
+      expect(requestCleanup).toHaveBeenCalledTimes(2);
+    } finally { await client.close(); await server.close(); }
+  });
+});
 
 describe('Workflow v2 smoke tool on the externally connected MCP Gateway', () => {
       it('supports showAll alias and bounded safe retry policy via the external gateway', async () => {
@@ -646,7 +676,21 @@ describe('External MCP real Workflow v2', () => {
       },
     })) as CallResult;
     expect(chunk.isError).not.toBe(true);
-    expect(JSON.parse(textOf(chunk))).toMatchObject({ offset: 0, contentFormat: 'json' });
+        expect(JSON.parse(textOf(chunk))).toMatchObject({ offset: 0, contentFormat: 'json' });
+    const batch = (await client.callTool({
+      name: 'workflow_result_get',
+      arguments: { sessionId, resultRefs: body.steps.map((step) => step.resultRef), limit: 300 },
+    })) as CallResult;
+    expect(batch.isError).not.toBe(true);
+    const batchData = JSON.parse(textOf(batch)) as { results: Array<{ resultRef: string; text: string }> };
+    expect(batchData.results.map((item) => item.resultRef)).toEqual(body.steps.map((step) => step.resultRef));
+        expect(batchData.results.reduce((size, item) => size + item.text.length, 0)).toBeLessThanOrEqual(300);
+    const adaptive = (await client.callTool({
+      name: 'workflow_result_get',
+      arguments: { sessionId, requests: body.steps.map((step) => ({ resultRef: step.resultRef })), limit: 300 },
+    })) as CallResult;
+    expect(adaptive.isError).not.toBe(true);
+    expect(JSON.parse(textOf(adaptive))).toMatchObject({ results: expect.arrayContaining([expect.objectContaining({ resultRef: ref })]), pendingCount: expect.any(Number) });
     const anotherBoot = (await client.callTool({ name: 'omni_bootstrap_session', arguments: { clientName: 'Test Client', chatName: 'Test Conversation' } })) as CallResult;
     const anotherSessionId = (JSON.parse(textOf(anotherBoot)) as { sessionId: string }).sessionId;
     const foreign = (await client.callTool({

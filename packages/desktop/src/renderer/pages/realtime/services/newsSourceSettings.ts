@@ -44,7 +44,7 @@ export const readFollowedNewsSources = (): FollowedNewsSource[] => {
     return defaults;
   }
   if (!Array.isArray(raw)) return defaults;
-  const choices = new Map<string, FollowedNewsSource>(defaults.map((entry) => [entry.source.id, entry]));
+    const choices = new Map<string, FollowedNewsSource>();
   for (const input of raw.slice(0, 24)) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) continue;
     const record = input as Record<string, unknown>;
@@ -52,11 +52,12 @@ export const readFollowedNewsSources = (): FollowedNewsSource[] => {
     if (!isSafeSource(source) || typeof record.enabled !== 'boolean') continue;
     const preset = DEFAULT_REALTIME_NEWS_SOURCES.find((item) => item.id === source.id);
     if (preset) choices.set(preset.id, { source: preset, enabled: record.enabled, preset: true });
-    else if (source.id.startsWith('website:') && choices.size < 16) {
+        else if (source.id.startsWith('website:') && [...choices.values()].filter(item => !item.preset).length < 16 - defaults.length) {
       choices.set(source.id, { source, enabled: record.enabled, preset: false });
     }
   }
-  return [...choices.values()];
+    for (const entry of defaults) if (!choices.has(entry.source.id)) choices.set(entry.source.id, entry);
+  return [...choices.values()].slice(0, 16);
 };
 export const saveFollowedNewsSources = (items: readonly FollowedNewsSource[]): void => {
   try {
@@ -66,5 +67,15 @@ export const saveFollowedNewsSources = (items: readonly FollowedNewsSource[]): v
     /* Storage unavailable: keep session-level state in the component. */
   }
 };
+/** Move one source to another source's existing slot, retaining enabled/preset flags. */
+export function moveFollowedNewsSource(items: readonly FollowedNewsSource[], fromId: string, toId: string): FollowedNewsSource[] {
+  const next = [...items];
+  const from = next.findIndex(item => item.source.id === fromId);
+  const to = next.findIndex(item => item.source.id === toId);
+  if (from < 0 || to < 0 || from === to) return next;
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return next;
+}
 export const enabledNewsSources = (items: readonly FollowedNewsSource[]): RealtimeNewsSource[] =>
   items.filter((item) => item.enabled).map((item) => item.source);

@@ -98,13 +98,15 @@ export type HookEntry = {
 };
 
 /** A hook handed over by the package host (task T3.4). */
-export type PackageHookInput = { handler: HookHandler; pluginRoot: string; pluginData?: string };
+export type PackageHookInput = { handler: HookHandler; pluginRoot: string; pluginData?: string; pluginPath?: string; pluginOwned?: boolean };
 
 /** Sanitized hook for the renderer: no real paths and no hash. */
 export type HookView = {
   id: string;
   source: HookSource;
   pluginId?: string;
+    pluginPath?: string;
+  pluginOwned?: boolean;
   event: string;
   matcher?: string;
   form: HookHandler['form'];
@@ -145,6 +147,8 @@ export type WorkspaceHooksResult = { consented: boolean; hooks: HookView[]; issu
 
 /** Per-run inputs. The test seams mirror those of `runHook`. */
 export type HookRunContext = {
+  /** Explicitly applied plugin scopes; missing is never permission to run a plugin-owned hook. */
+  appliedPluginScopes?: readonly string[];
   /** Session workspace: selects workspace hooks and is the working directory. */
   workspaceDir?: string;
   signal?: AbortSignal;
@@ -211,6 +215,8 @@ type HookBase = {
   id: string;
   source: HookSource;
   pluginId?: string;
+    pluginPath?: string;
+  pluginOwned?: boolean;
   pluginRoot?: string;
   pluginData?: string;
   workspaceDir?: string;
@@ -368,7 +374,9 @@ export const createHookRegistry = (options: HookRegistryOptions): HookRegistry =
       approved: approval !== undefined && status !== 'stale',
       active: status === 'ready' && !state.disableAll && state.sourceEnabled[base.source],
     };
-    if (base.pluginId !== undefined) view.pluginId = base.pluginId;
+        if (base.pluginId !== undefined) view.pluginId = base.pluginId;
+        if (base.pluginPath !== undefined) view.pluginPath = base.pluginPath;
+    if (base.pluginOwned) view.pluginOwned = true;
     if (base.handler.matcher !== undefined) view.matcher = base.handler.matcher;
     if (base.handler.args !== undefined) view.args = base.handler.args.map((arg) => redactHookPaths(arg, context));
     if (reason !== undefined) view.statusReason = reason;
@@ -474,9 +482,11 @@ export const createHookRegistry = (options: HookRegistryOptions): HookRegistry =
     const collected: HookBase[] = [];
     for (const entry of entries.slice(0, MAX_PACKAGE_HOOKS)) {
       const base: HookBase = {
-        id: computeHookId('package', packageId, entry.handler),
+        id: computeHookId('package', packageId, entry.handler, entry.pluginPath),
         source: 'package',
-        pluginId: packageId,
+                pluginId: packageId,
+                ...(entry.pluginPath ? { pluginPath: entry.pluginPath } : {}),
+        ...(entry.pluginOwned ? { pluginOwned: true } : {}),
         pluginRoot: entry.pluginRoot,
         handler: entry.handler,
       };
@@ -691,7 +701,8 @@ export const createHookRegistry = (options: HookRegistryOptions): HookRegistry =
     const warnings: string[] = [];
     const toolName = typeof payload.tool_name === 'string' ? payload.tool_name : undefined;
     const selected = candidates.filter((base) => {
-      if (!state.sourceEnabled[base.source] || base.handler.event !== event) return false;
+            if (!state.sourceEnabled[base.source] || base.handler.event !== event) return false;
+      if (base.source === 'package' && base.pluginOwned && !context.appliedPluginScopes?.includes(`${base.pluginId}:${base.pluginPath}`)) return false;
       if (statusOf(base, state).status !== 'ready') return false;
       if (isMatchAll(base.handler.matcher)) return true;
       if (!TOOL_EVENTS.has(event) || toolName === undefined) return false;

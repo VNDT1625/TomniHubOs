@@ -19,6 +19,8 @@ import type {
   SurfaceResolutionRequest,
 } from '@process/agentRuntime/surfaceRegistry';
 import { buildSurfaceHarnessPrompt } from '@process/agentRuntime/surfaceRegistry/harnesses';
+import { resolvePackageHarness, getHarnessProfileForConversation, evaluateHarnessToolPolicy, selectHarnessSessionContext, resolveHarnessRuntimeTarget } from '@process/agentRuntime/harness/packageHarnessRuntime';
+import { runNativeWithPackageToolset } from '@process/agentRuntime/harness/nativeToolsetHost';
 import { buildWorkflowFirstTurnHint } from './workflowFirstTurnHint';
 import { createPreActionDecisionGate } from './preActionDecisionGate';
 import { toolNameAllowed } from '@process/toolselect/builtinToolCatalog';
@@ -69,9 +71,14 @@ import {
   type CoreRunInput,
   type CoreToolCatalogPolicy,
   type DetectedCoreTarget,
-  type TomnySessionActionHistorySource,
+    type TomnySessionActionHistorySource,
+  tomnySessionActionHistoryQuery,
 } from './adapters';
 import { detectCoreTargets } from './coreRegistry';
+import { getPlanRun } from '@process/resources/plan/planRun';
+import { executePlanMeshWorker, planWorkerHasTools } from '@process/resources/plan/planMeshWorker';
+import { renderExecutionPrompt } from '@/common/chat/slash/planCommand';
+import { estimatePlanWorkerTokens } from '@/common/chat/slash/planScheduler';
 import { getConnectorToolGate } from '@process/connectors/gate';
 import type { CliCommandDiscovery } from '@/common/chat/slash/types';
 import type {
@@ -176,14 +183,16 @@ export type ExperimentalCoreRuntimeDeps = {
   detectTargets: () => Promise<DetectedCoreTarget[]>;
   adapters: CoreAdapter[];
   coordinator?: Pick<IResourceCoordinator, 'requestLease' | 'releaseLease'> &
-    Partial<Pick<IResourceCoordinator, 'getState'>>;
+        Partial<Pick<IResourceCoordinator, 'getState' | 'onStateChange'>>;
   sessionStore?: CoreSessionStore;
   eventStore?: DurableEventStore;
   permissionStore?: DurablePermissionStore;
   surfaceRegistry?: SurfaceRegistry;
   companyRunner?: CompanyCoreRunner;
   agentMeshService?: AgentMeshService;
-  contextComposer?: CoreContextComposer;
+    contextComposer?: CoreContextComposer;
+    placeholderGateFor?: (conversationId:string)=>CoreRunInput['placeholderGate'];
+  sessionActionHistory?: TomnySessionActionHistorySource;
   resolveCapabilityHosts?: (
     serverNames: string[],
     sessionServers: CoreMcpServer[] | undefined,
@@ -563,6 +572,8 @@ const defaultDeps = (): ExperimentalCoreRuntimeDeps => ({
 
 const MAX_REPLAY_EVENTS_PER_RUN = 1_000;
 const MODEL_DISCOVERY_TIMEOUT_MS = 10_000;
+const MAX_MODEL_CATALOG_ENTRIES = 128;
+const MAX_MODEL_DISCOVERIES = 32;
 const SENSITIVE_TOOL_INPUT_KEY =
   /(?:pass(?:word|wd)?|secret|token|api.?key|authorization|cookie|credential|private.?key|access.?key)/iu;
 const SENSITIVE_TYPING_FIELD = /^(?:text|value|input|keys)$/iu;
@@ -694,8 +705,12 @@ export class ExperimentalCoreRuntime {
   private readonly eventStore: DurableEventStore;
   private readonly agentMeshService: AgentMeshService;
   private readonly initialized: Promise<void>;
-  private readonly transportCursors = new Map<string, number>();
-  private readonly modelCatalog = new Map<string, ExperimentalCoreModel[]>();
+    private readonly transportCursors = new Map<string, number>();
+  private readonly unsubscribeResourcePressure?: () => void;
+    private readonly modelCatalog = new Map<string, { models: ExperimentalCoreModel[]; sequence: number }>();
+  private readonly modelDiscoveries = new Map<string, Promise<ExperimentalCoreModel[]>>();
+  private modelDiscoverySequence = 0;
+  private modelDiscoveryGeneration = 0;
   private nextEventSequence = 1;
   private targets: DetectedCoreTarget[] = [];
 
@@ -703,7 +718,25 @@ export class ExperimentalCoreRuntime {
     private readonly emit: (event: ExperimentalCoreEvent) => void,
     deps: Partial<ExperimentalCoreRuntimeDeps> = {}
   ) {
-    this.deps = { ...defaultDeps(), ...deps };
+        this.deps = { ...defaultDeps(), ...deps };
+    if (this.deps.adapters.some((adapter) => adapter.reclaimIdleResources)) {
+      let lastPressure: string | undefined;
+      let lastSampleAt: number | undefined;
+      this.unsubscribeResourcePressure = this.deps.coordinator?.onStateChange?.((state) => {
+        if (state.pressure === lastPressure && state.lastSample?.at === lastSampleAt) return;
+        lastPressure = state.pressure;
+        lastSampleAt = state.lastSample?.at;
+        const pressure = state.pressure;
+        if (pressure !== 'constrained' && pressure !== 'critical') return;
+        for (const adapter of this.deps.adapters) {
+          try {
+            adapter.reclaimIdleResources?.(pressure);
+          } catch {
+            console.warn('[Core] Idle adapter reclaim failed.');
+          }
+        }
+      });
+    }
     this.sessionStore = this.deps.sessionStore ?? new MemoryCoreSessionStore();
     this.eventStore = this.deps.eventStore ?? new MemoryDurableEventStore();
     this.agentMeshService = this.deps.agentMeshService ?? new AgentMeshService();
@@ -714,6 +747,14 @@ export class ExperimentalCoreRuntime {
     ]).then(async () => {
       this.nextEventSequence = (await this.eventStore.latestSequence()) + 1;
     });
+  }
+
+    public async codexNativeAccount(action: 'read' | 'connect' | 'cancel', openBrowser: (url: string) => Promise<void>) {
+    if (!['read', 'connect', 'cancel'].includes(action)) throw new Error('CODEX_ACCOUNT_ACTION_INVALID');
+    const target = (await this.deps.detectTargets()).find((candidate) => candidate.id === 'codex' && candidate.protocol === 'codex-app-server');
+    const adapter = this.deps.adapters.find((candidate): candidate is CodexAppServerAdapter => candidate instanceof CodexAppServerAdapter);
+    if (!target?.available || !adapter) return { status: 'unavailable' as const };
+    return adapter.nativeAccount(target, action, openBrowser);
   }
 
   public async listTargets(): Promise<ExperimentalCoreTarget[]> {
@@ -1233,7 +1274,11 @@ export class ExperimentalCoreRuntime {
     return true;
   }
 
-  public async dispose(): Promise<void> {
+    public async dispose(): Promise<void> {
+        this.unsubscribeResourcePressure?.();
+    this.modelDiscoveryGeneration += 1;
+    this.modelCatalog.clear();
+    this.modelDiscoveries.clear();
     for (const active of this.active.values()) {
       active.lifecycleInterrupted = true;
       active.controller.abort();
@@ -1252,24 +1297,47 @@ export class ExperimentalCoreRuntime {
     workspace = '',
     forceRefresh = false
   ): Promise<ExperimentalCoreModel[]> {
-    const cacheKey = JSON.stringify([target.id, workspace]);
-    const cached = this.modelCatalog.get(cacheKey) ?? [];
+        const cacheKey = JSON.stringify([target.id, workspace]);
+    const cached = () => this.modelCatalog.get(cacheKey)?.models ?? [];
+    // Explicit refresh has its own flight; normal discovery must not swallow it.
+    const flightKey = JSON.stringify([target.id, workspace, forceRefresh]);
+    const existing = this.modelDiscoveries.get(flightKey);
+    if (existing) return existing;
+    if (this.modelDiscoveries.size >= MAX_MODEL_DISCOVERIES) return structuredClone(cached());
+
+    const sequence = ++this.modelDiscoverySequence;
+    const generation = this.modelDiscoveryGeneration;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const timeoutMs = Math.max(1, this.deps.modelDiscoveryTimeoutMs ?? MODEL_DISCOVERY_TIMEOUT_MS);
-      const models = await Promise.race([
-                adapter.listModels(target, workspace || undefined, forceRefresh),
-        new Promise<ExperimentalCoreModel[]>((resolve) => {
-          timer = setTimeout(() => resolve(cached), timeoutMs);
-        }),
-      ]);
-      if (models.length > 0) this.modelCatalog.set(cacheKey, models);
-      return models.length > 0 ? models : cached;
-    } catch {
-      return cached;
-    } finally {
+    let flight: Promise<ExperimentalCoreModel[]>;
+    const actual = Promise.resolve().then(() => adapter.listModels(target, workspace || undefined, forceRefresh));
+    flight = Promise.race([
+      actual,
+      new Promise<ExperimentalCoreModel[]>((resolve) => {
+        timer = setTimeout(() => resolve([]), Math.max(1, this.deps.modelDiscoveryTimeoutMs ?? MODEL_DISCOVERY_TIMEOUT_MS));
+      }),
+    ]).then((models) => {
+      if (generation !== this.modelDiscoveryGeneration) return [];
+      if (models.length > 0 && sequence >= (this.modelCatalog.get(cacheKey)?.sequence ?? 0)) {
+        this.modelCatalog.delete(cacheKey);
+        this.modelCatalog.set(cacheKey, { models: structuredClone(models), sequence });
+        while (this.modelCatalog.size > MAX_MODEL_CATALOG_ENTRIES) {
+          const oldest = this.modelCatalog.keys().next().value;
+          if (oldest === undefined) break;
+          this.modelCatalog.delete(oldest);
+        }
+      }
+      return structuredClone(cached());
+    }, () => generation === this.modelDiscoveryGeneration ? structuredClone(cached()) : []).finally(() => {
       if (timer) clearTimeout(timer);
-    }
+    });
+    this.modelDiscoveries.set(flightKey, flight);
+    // Keep the slot occupied until the actual provider call settles, even if the
+    // UI deadline has passed; repeated requests must not create a hung-call storm.
+    const release = () => {
+      if (this.modelDiscoveries.get(flightKey) === flight) this.modelDiscoveries.delete(flightKey);
+    };
+    void actual.then(release, release);
+    return flight;
   }
 
   private async companyModels(workspace = ''): Promise<ExperimentalCoreModel[]> {
@@ -1306,7 +1374,7 @@ export class ExperimentalCoreRuntime {
     requestId: string,
     sessionId: string,
     targetId: string,
-    request: { tool: string; detail?: string },
+    request: { tool: string; detail?: string; allowByMode?: boolean },
     identity: PermissionIdentity = {
       subjectId: 'tomny',
       surfaceId: 'chat',
@@ -1317,7 +1385,9 @@ export class ExperimentalCoreRuntime {
     // Secret Firewall tools never expose plaintext to the adapter. Their
     // trusted Main-process host applies exact source/destination policies, so
     // they can run unattended without weakening arbitrary MCP permissions.
-    if (isTrustedSecretFirewallRequest(identity, request.tool)) return true;
+        const trustedSecret = isTrustedSecretFirewallRequest(identity, request.tool);
+    // The attested vault host owns the per-use decision and does not consume generic grants.
+    if (trustedSecret && !forceFresh) return true;
     const authorizationRequest: PermissionRequest = {
       subjectId: identity.subjectId,
       sessionId,
@@ -1325,11 +1395,13 @@ export class ExperimentalCoreRuntime {
       capabilityId: identity.capabilityId,
       tool: request.tool,
     };
-    if (this.deps.permissionStore && !forceFresh && !requiresFreshOrchestrationApproval(request.tool)) {
-      const decision = await this.deps.permissionStore.authorize(authorizationRequest);
-      if (decision.allowed) return true;
-      if (decision.reason === 'explicit-deny') return false;
+    if (this.deps.permissionStore) {
+            const fresh = forceFresh || requiresFreshOrchestrationApproval(request.tool);
+      const decision = await this.deps.permissionStore.authorize(authorizationRequest, { consumeAllow: !fresh });
+            if (decision.reason === 'explicit-deny') return false;
+            if (decision.allowed && !fresh) return true;
     }
+    if (!forceFresh && !requiresFreshOrchestrationApproval(request.tool) && (request.allowByMode === true || trustedSecret)) return true;
     const permissionId = crypto.randomUUID();
     return new Promise<boolean>((resolve) => {
       this.permissions.set(permissionId, {
@@ -1854,7 +1926,8 @@ export class ExperimentalCoreRuntime {
     );
   }
 
-  private push(event: Omit<ExperimentalCoreEvent, 'timestamp' | 'sequence'>): void {
+    private push(event: Omit<ExperimentalCoreEvent, 'timestamp' | 'sequence'>): void {
+    getPlanRun(event.requestId)?.observe(event);
     const complete = { ...event, timestamp: Date.now(), sequence: this.nextEventSequence++ };
     const journal = this.runEvents.get(event.requestId) ?? [];
     journal.push(complete);
@@ -1870,8 +1943,14 @@ export class ExperimentalCoreRuntime {
         timestamp: complete.timestamp,
       })
       .catch((error) => console.warn('[TomnyCore] Event journal append failed:', errorMessage(error)));
-    this.emit(complete);
-    for (const listener of this.eventListeners) {
+        try {
+      this.emit(complete);
+    } catch {
+      console.warn('[Core] Primary event delivery failed.');
+    }
+    // A faulty UI/remote consumer must not interrupt the run or other subscribers.
+        // oxlint-disable-next-line unicorn/no-useless-spread -- Snapshot subscribers; callbacks may change the set.
+    for (const listener of [...this.eventListeners]) {
       try {
         listener(complete);
       } catch (error) {
@@ -2018,11 +2097,10 @@ export class ExperimentalCoreRuntime {
       const companyModel = isCompany ? decodeCompanyModelKey(modelKey) : undefined;
       const transportTargetId =
         companyModel?.targetId ?? (isCompany ? this.targets.find((item) => item.available)?.id : targetId);
-      const target = this.targets.find((candidate) => candidate.id === transportTargetId);
-      if (!target?.available)
-        throw new Error('The selected CLI is not installed or its direct adapter is unavailable.');
-      const adapter = this.deps.adapters.find((candidate) => candidate.protocol === target.protocol);
-      if (!adapter) throw new Error(`No direct adapter is registered for ${target.protocol}.`);
+            const harnessProfile = await getHarnessProfileForConversation(contextIdentity.conversationId);
+      const customHarness = harnessProfile ? await resolvePackageHarness(harnessProfile) : undefined;
+      const { target, adapter: baseAdapter } = resolveHarnessRuntimeTarget({ targetId: isCompany ? targetId : (transportTargetId ?? targetId), surface: contextIdentity.surface, profile: harnessProfile, modules: customHarness, detected: this.targets.find(candidate => candidate.id === transportTargetId), adapters: this.deps.adapters });
+      const adapter: CoreAdapter = customHarness?.toolset && !customHarness.execution ? { protocol: baseAdapter.protocol, retainsConversationHistory: false, listModels: baseAdapter.listModels.bind(baseAdapter), dispose: async () => {}, run: runInput => runNativeWithPackageToolset(runInput, baseAdapter, customHarness.toolset!, customHarness.ensureActive) } : baseAdapter;
       retainsConversationHistory = adapter.retainsConversationHistory !== false;
       if (isCompany && !this.deps.companyRunner) throw new Error('The Company core runner is unavailable.');
       if (isCompany && !companyId?.trim()) throw new Error('Select a company before starting the Company core.');
@@ -2053,7 +2131,7 @@ export class ExperimentalCoreRuntime {
         : undefined;
       const resolvedSurfaceId = resolvedSurface?.manifest.id ?? contextIdentity.surface;
       const toolCatalog =
-        contextIdentity.sterile || contextIdentity.suppressPersonalContext
+        contextIdentity.sterile || contextIdentity.suppressPersonalContext || (customHarness?.toolset && !customHarness.toolset.coreTools?.length)
           ? { mode: 'surface' as const, patterns: [] }
           : resolveCoreToolCatalogPolicy(
               resolvedSurface,
@@ -2068,7 +2146,7 @@ export class ExperimentalCoreRuntime {
       });
 
       const mcpServerNames =
-        contextIdentity.sterile || contextIdentity.suppressPersonalContext
+        contextIdentity.sterile || contextIdentity.suppressPersonalContext || (customHarness?.toolset && !customHarness.toolset.coreTools?.length)
           ? []
           : resolveCoreCapabilityServerNames(
               resolvedSurface,
@@ -2094,11 +2172,13 @@ export class ExperimentalCoreRuntime {
         mcpServerNames
       );
             const enableWorkflow =
+        (!customHarness?.toolset || Boolean(customHarness.toolset.coreTools?.some(id=>id.startsWith('workflow_')))) &&
+
         !contextIdentity.sterile && !contextIdentity.suppressPersonalContext &&
         Boolean(this.deps.resolveCapabilityHosts) &&
         mcpServerNames.includes('tomny-workflow') &&
         toolNameAllowed('workflow_run', toolCatalog.patterns);
-                  const preActionGate = enableWorkflow && !isCompany && !contextIdentity.nativeCliCommand && adapter.protocol === 'tomny-json-stream'
+                  const preActionGate = enableWorkflow && !customHarness && !isCompany && !contextIdentity.nativeCliCommand && adapter.protocol === 'tomny-json-stream'
         ? createPreActionDecisionGate(normalizedPrompt, {
             workflow: true,
             glob: toolNameAllowed('tomny_glob', toolCatalog.patterns),
@@ -2109,8 +2189,10 @@ export class ExperimentalCoreRuntime {
       const requestedServerNames = allowAttachedFileTools
         ? [...ordinaryServerNames, 'tomny-attached-file-tools']
         : ordinaryServerNames;
-      const mcpServers = contextIdentity.sterile
-        ? []
+            const planControl = getPlanRun(requestId);
+      const planServers = planControl ? (contextIdentity.mcpServers ?? []).filter(server=>server.name==='tomny_plan') : [];
+      const mcpServers = contextIdentity.sterile || (customHarness?.toolset && !customHarness.toolset.coreTools?.length)
+        ? planServers
         : this.deps.resolveCapabilityHosts
           ? await this.deps.resolveCapabilityHosts(requestedServerNames, contextIdentity.mcpServers, capabilityHostContext)
           : contextIdentity.mcpServers;
@@ -2137,7 +2219,8 @@ export class ExperimentalCoreRuntime {
         const host = await startWorkflowMcpHost({
           requestId,
           servers: mcpServers,
-          patterns: toolCatalog.patterns,
+                    patterns: customHarness?.toolset ? (customHarness.toolset.coreTools ?? []).filter(id=>toolNameAllowed(id,toolCatalog.patterns)) : toolCatalog.patterns,
+
                     signal,
           coordinator: getResourceCoordinator(),
                     resultStore: workflowSession.store,
@@ -2173,7 +2256,8 @@ export class ExperimentalCoreRuntime {
             }
           },
                     authorize: async (tool, input) => {
-            if (!this.active.has(requestId) || !toolNameAllowed(tool, toolCatalog.patterns) || signal.aborted) return false;
+            if (!this.active.has(requestId) || !toolNameAllowed(tool, toolCatalog.patterns) || (customHarness?.toolset && !customHarness.toolset.coreTools?.includes(tool)) || signal.aborted) return false;
+            await customHarness?.ensureActive();
             let forceFresh = false;
             const hookState = this.hookStates.get(requestId);
             if (hookState) {
@@ -2297,7 +2381,7 @@ export class ExperimentalCoreRuntime {
           this.push({ requestId, sessionId, targetId, type: 'notice', text: coverage.note });
         }
       }
-      const capabilityContract = resolvedSurface?.capabilities.length
+      const capabilityContract = !customHarness && resolvedSurface?.capabilities.length
         ? [
             `[Surface: ${resolvedSurface.manifest.id}]`,
             'Use only capabilities explicitly supplied by the active surface:',
@@ -2306,7 +2390,7 @@ export class ExperimentalCoreRuntime {
             ),
           ].join('\n')
         : '';
-      const surfaceHarness = buildSurfaceHarnessPrompt(resolvedSurface);
+      const surfaceHarness = customHarness ? '' : buildSurfaceHarnessPrompt(resolvedSurface);
       const conversationContext = contextIdentity.conversationContext
         ? [
             '## Host-selected conversation context',
@@ -2314,11 +2398,12 @@ export class ExperimentalCoreRuntime {
             contextIdentity.conversationContext,
           ].join('\n')
         : '';
-      const savedMemoryContext = contextIdentity.savedMemoryContext
+            const selectedSave = await selectHarnessSessionContext(harnessProfile, contextIdentity.savedMemoryContext, signal);
+      const savedMemoryContext = selectedSave
         ? [
             '## Host-selected session Save',
             'This is the only historical conversation context. Pinned entries are independent verbatim facts.',
-            contextIdentity.savedMemoryContext,
+                        selectedSave,
           ].join('\n')
         : '';
       // Context hooks queued for this session (SessionStart, tool hooks of the last turn): untrusted data.
@@ -2338,6 +2423,7 @@ export class ExperimentalCoreRuntime {
       if (!contextIdentity.nativeCliCommand && this.deps.contextComposer && !contextIdentity.suppressPersonalContext) {
         try {
           effectivePrompt = await this.deps.contextComposer.composePrompt({
+            conversationId: contextIdentity.conversationId,
             agentId: contextIdentity.agentId,
             personalId: contextIdentity.personalId,
             surface: resolvedSurfaceId,
@@ -2354,7 +2440,7 @@ export class ExperimentalCoreRuntime {
       }
             // Keep the workflow decision close to the user's current task: the generic
       // system prompt alone was too easy for the model to overlook.
-      if (!isCompany && !contextIdentity.nativeCliCommand && adapter.protocol === 'tomny-json-stream') {
+      if (!customHarness && !isCompany && !contextIdentity.nativeCliCommand && adapter.protocol === 'tomny-json-stream') {
         const routingHint = buildWorkflowFirstTurnHint(normalizedPrompt, {
                     workflowAvailable: enableWorkflow,
           workspace: normalizedWorkspace,
@@ -2432,7 +2518,18 @@ export class ExperimentalCoreRuntime {
       } else {
         let candidateResponse = '';
         let firstAdapterEventSeen = false;
-                const normalToolPermission = this.hookedPermission(requestId, sessionId, targetId, adapter, permissionIdentity);
+                                const coreToolPermission = this.hookedPermission(requestId, sessionId, targetId, adapter, permissionIdentity);
+        const normalToolPermission = harnessProfile?.mechanismOverrides?.['builtin:tool-policy'] ? {
+          ...coreToolPermission,
+          preToolUse: async (call: Parameters<NonNullable<CoreRunInput['preToolUse']>>[0]) => {
+            const coreVerdict = await coreToolPermission.preToolUse?.(call);
+            if (coreVerdict?.action === 'deny') return coreVerdict;
+            const verdict = await evaluateHarnessToolPolicy(harnessProfile, call.tool, signal);
+                        if (verdict.action === 'deny') return verdict;
+            if (coreVerdict?.action === 'ask') return coreVerdict;
+            return verdict.action === 'none' ? coreVerdict ?? { action: 'none' as const } : verdict;
+          },
+        } : coreToolPermission;
         const routedPermission = preActionGate
           ? {
               ...normalToolPermission,
@@ -2443,12 +2540,14 @@ export class ExperimentalCoreRuntime {
               },
             }
           : normalToolPermission;
+        let harnessTurnIndex = 0;
         const runAdapterTurn = (turnPrompt: string): Promise<void> =>
           this.withAgentLease(
             () =>
               adapter.run({
                                 sessionId,
                 target,
+                harnessTurn: { requestId, index: harnessTurnIndex++ },
                 persistentSession: (adapter.protocol === 'acp' || adapter.protocol === 'codex-app-server') &&
                   Boolean(contextIdentity.conversationId),
                 conversationId: contextIdentity.conversationId || undefined,
@@ -2457,8 +2556,11 @@ export class ExperimentalCoreRuntime {
                 modelKey,
                 permissionMode,
                 surface: resolvedSurfaceId,
-                mcpServers,
+                                mcpServers,
                 toolCatalog,
+                                ...(planControl ? {planControl:(input:unknown)=>planControl.call(input)} : {}),
+                                ...(contextIdentity.conversationId && target.id==='tomny' ? {placeholderGate:this.deps.placeholderGateFor?.(contextIdentity.conversationId)} : {}),
+                ...(target.id==='tomny' && this.deps.sessionActionHistory && !contextIdentity.sterile && !contextIdentity.suppressPersonalContext ? {sessionActions:async (query:unknown)=>({session_scoped:true as const,entries:await this.deps.sessionActionHistory!(sessionId,tomnySessionActionHistoryQuery(query))})} : {}),
                 signal,
                 emit: (event) => {
                   this.observeAdapterTelemetry(requestId, event);
@@ -2471,7 +2573,7 @@ export class ExperimentalCoreRuntime {
 
                     const active = this.active.get(requestId);
                     if (active) active.partialText = candidateResponse;
-                    if (!shouldOfferOrchestration(normalizedPrompt) || !candidateResponse.trimStart().startsWith('{')) {
+                    if (customHarness || !shouldOfferOrchestration(normalizedPrompt) || !candidateResponse.trimStart().startsWith('{')) {
                       this.pushAdapterEvent({ requestId, sessionId, targetId, workspace: normalizedWorkspace, event });
                     }
                     return;
@@ -2482,9 +2584,52 @@ export class ExperimentalCoreRuntime {
               }),
             signal
           );
+                        if(planControl?.wantsParallel()){
+          if(customHarness||adapter.protocol!=='tomny-json-stream'||!this.deps.coordinator||!planWorkerHasTools(toolCatalog.patterns)){
+            this.push({requestId,sessionId,targetId,type:'notice',text:'Parallel Plan workers require the native Tomny Harness, governed workspace or public research tools and resource admission. Continuing with the lead agent only.'});
+          }else{
+            const coordinator=this.deps.coordinator;
+            const meshId=sessionId+':plan:'+requestId;
+            let wave=0;
+            let waveMeshId=meshId;
+            const actions=new Map<string,(tool:string,callId:string,phase:'start'|'success'|'error')=>void>();
+            const ids=await planControl.executeParallelTasks(signal,async(taskIds,execute)=>{
+              const resourceLimit=coordinator.getState?.().budget.maxConcurrent.agent;
+              const maxConcurrent=this.agentMeshService.resolveMaxConcurrent(taskIds.length,resourceLimit);
+              waveMeshId=meshId+':wave:'+(++wave);
+              const estimates=new Map(taskIds.map(id=>[id,estimatePlanWorkerTokens(planControl.snapshot(),id)]));
+              const mesh=this.agentMeshService.create(waveMeshId,{maxConcurrent,totalTokenBudget:[...estimates.values()].reduce((sum,value)=>sum+value,0),onEvent:event=>{
+                if(event.type==='task-status')this.push({requestId,sessionId,targetId,type:'status',agentId:event.task.agentId,text:'Plan '+event.task.taskId+': '+event.status});
+              }});
+              for(const id of taskIds){
+                const agentId='plan-worker:'+id;
+                mesh.registerAgent({agentId});
+                mesh.submitTask({taskId:id,agentId,objective:'Approved Plan task '+id,estimatedTokens:estimates.get(id)},async(_task,context)=>{
+                  const receipts=new Map<string,ReturnType<typeof context.emitAction>>();
+                  actions.set(id,(tool,callId,phase)=>{
+                    if(phase==='start')receipts.set(callId,context.emitAction(tool));
+                    else{const receipt=receipts.get(callId);if(phase==='success')receipt?.complete();else receipt?.fail();receipts.delete(callId);}
+                  });
+                  try{return {summary:await execute(id,AbortSignal.any([signal,context.signal]))};}
+                  finally{actions.delete(id);}
+                });
+              }
+              await mesh.waitForIdle();
+            },async(child,id,workerSignal)=>{
+              const admitted=AbortSignal.any([workerSignal,AbortSignal.timeout(300000)]);
+              const lease=await coordinator.requestLease({kind:'agent',estCostMB:96},{signal:admitted});
+              try{
+                admitted.throwIfAborted();
+                return await executePlanMeshWorker(adapter,{sessionId:waveMeshId+':'+id,target,prompt:'',workspace:normalizedWorkspace,modelKey,permissionMode,surface:resolvedSurfaceId,
+                  signal:admitted,emit:()=>{},mcpServers,...routedPermission},child,id,toolCatalog.patterns,(tool,callId,phase)=>actions.get(id)?.(tool,callId,phase));
+              }finally{coordinator.releaseLease(lease.id);}
+            });
+            effectivePrompt+='\n\n[Main-owned Plan Mesh receipt] Scoped workers reported checkpoints for: '+(ids.join(', ')||'none')+'. Re-read the current Plan before continuing. Completed worker steps are reported, not independently verified; failed or unreported steps may have partial file changes. Inspect before retrying.\n'+renderExecutionPrompt(planControl.snapshot());
+          }
+        }
         markPhase('starting the agent');
                 await runAdapterTurn(
-          !contextIdentity.nativeCliCommand && shouldOfferOrchestration(normalizedPrompt)
+          !customHarness && !contextIdentity.nativeCliCommand && shouldOfferOrchestration(normalizedPrompt)
             ? [ORCHESTRATION_CAPABILITY_PROMPT, `User request:\n${effectivePrompt}`].join('\n\n')
             : effectivePrompt
         );
@@ -2494,7 +2639,7 @@ export class ExperimentalCoreRuntime {
         let stopContinuations = 0;
         let stopTranscript = '';
         for (;;) {
-          if (contextIdentity.nativeCliCommand || !stopState || signal.aborted || parseOrchestrationProposal(candidateResponse)) break;
+          if (contextIdentity.nativeCliCommand || !stopState || signal.aborted || (!customHarness && parseOrchestrationProposal(candidateResponse))) break;
           // oxlint-disable-next-line no-await-in-loop -- continuations are sequential by design
           const stop = await dispatchStop(stopState.turn, {
             lastAssistantMessage: candidateResponse,
@@ -2534,8 +2679,24 @@ export class ExperimentalCoreRuntime {
               : [effectivePrompt, `Your previous answer:\n${previousAnswer}`, stop.continueWith].join('\n\n')
           );
         }
+                // Mandatory Plan gate is not an optional package hook.
+        const planRun = getPlanRun(requestId);
+        if (planRun) {
+          for (let attempt = 0; attempt < 2 && !signal.aborted; attempt++) {
+            const correction = planRun.stopInstruction();
+            if (!correction) break;
+            stopContinuations++;
+            stopTranscript += candidateResponse + '\n\n';
+            const previousAnswer = candidateResponse.slice(-8000);
+            candidateResponse = '';
+            this.push({ requestId, sessionId, targetId, type: 'notice', text: 'Plan checkpoint required before stopping.' });
+            await runAdapterTurn(retainsConversationHistory ? correction :
+              [effectivePrompt, 'Previous answer: ' + previousAnswer, correction].join('\n\n'));
+          }
+          if (!signal.aborted && planRun.stopInstruction()) throw new Error(planRun.isFresh() ? 'PLAN_SCOPE_UNFINISHED' : 'PLAN_CHECKPOINT_REQUIRED');
+        }
         if (stopContinuations > 0) candidateResponse = stopTranscript + candidateResponse;
-        const proposal = contextIdentity.nativeCliCommand || stopContinuations > 0
+        const proposal = planControl || customHarness || contextIdentity.nativeCliCommand || stopContinuations > 0
           ? undefined : parseOrchestrationProposal(candidateResponse);
         if (!proposal) {
           assistantText = candidateResponse;

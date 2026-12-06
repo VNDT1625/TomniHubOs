@@ -1,0 +1,172 @@
+/* Shared, theme-aware controls. Keep emphasis on the send action. */
+.targetSwitch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  padding: 3px;
+  border: 1px solid color-mix(in srgb, var(--text-primary, var(--color-text-1)) 8%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-primary, var(--color-text-1)) 4%, transparent);
+  white-space: nowrap;
+}
+.targetSwitch .targetButton:global(.arco-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px !important;
+  padding: 0 8px !important;
+  min-width: 0 !important;
+  border: 1px solid transparent !important;
+  border-radius: 7px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--text-secondary, var(--color-text-2)) !important;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.targetSwitch .targetButton[aria-pressed='true']:global(.arco-btn) {
+  color: var(--text-primary, var(--color-text-1)) !important;
+  border-color: color-mix(in srgb, var(--text-primary, var(--color-text-1)) 10%, transparent) !important;
+  background: color-mix(in srgb, var(--text-primary, var(--color-text-1)) 10%, transparent) !important;
+  font-weight: 600;
+}
+.targetSwitch .targetButton:not(:disabled):hover:global(.arco-btn) {
+  color: var(--text-primary, var(--color-text-1)) !important;
+  background: color-mix(in srgb, var(--text-primary, var(--color-text-1)) 8%, transparent) !important;
+}
+.targetSwitch .targetButton[aria-pressed='true']:not(:disabled):hover:global(.arco-btn) {
+  background: color-mix(in srgb, var(--text-primary, var(--color-text-1)) 14%, transparent) !important;
+}
+.targetSwitch .targetButton:disabled:global(.arco-btn) {
+  cursor: not-allowed;
+  opacity: .65 !important;
+}
+.targetSwitch .targetButton[aria-pressed='true']:disabled:global(.arco-btn) {
+  opacity: .9 !important;
+}
+.targetIcon { width: 14px; height: 14px; flex: 0 0 14px; }
+/* Quiet, compact Hub context controls, independent of the conversation toolbar. */
+:global(.hub-composer-execution-target) .targetSwitch {
+  border: 0;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--g-text, var(--color-text-1)) 5%, transparent);
+}
+:global(.hub-composer-execution-target) .targetSwitch .targetButton:global(.arco-btn) {
+  height: 24px !important;
+  padding-inline: 7px !important;
+  font-size: 11px;
+  border: 0 !important;
+  border-radius: 6px !important;
+  gap: 4px;
+}
+:global(.hub-composer-execution-target) .targetIcon {
+  width: 13px;
+  height: 13px;
+  flex-basis: 13px;
+}
+:global(.hub-composer-execution-target) .targetSwitch .targetButton[aria-pressed='true']:global(.arco-btn) {
+  background: color-mix(in srgb, var(--g-text, var(--color-text-1)) 12%, transparent) !important;
+  color: var(--g-text, var(--color-text-1)) !important;
+}
+.targetSwitch .targetButton:focus-visible,
+.composerToolbar :global(button:focus-visible) {
+  outline: 2px solid var(--hub-accent, rgb(var(--primary-6))) !important;
+  outline-offset: 2px;
+}
+
+/* Scoped to composers; do not override Arco controls throughout Settings. */
+.composerToolbar .selectorControl:global(.arco-btn.arco-btn-secondary) {
+  height: 32px !important;
+  max-width: 192px;
+  padding-inline: 10px !important;
+  color: var(--text-secondary, var(--color-text-2)) !important;
+  border: 1px solid transparent !important;
+  border-radius: 9px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  transform: none !important;
+}
+.composerToolbar .selectorControl:hover:global(.arco-btn.arco-btn-secondary),
+.composerToolbar .selectorControl[aria-expanded='true']:global(.arco-btn.arco-btn-secondary) {
+  color: var(--text-primary, var(--color-text-1)) !important;
+  background: color-mix(in srgb, var(--text-primary, var(--color-text-1)) 7%, transparent) !important;
+}
+.composerToolbar .iconControl:global(.arco-btn) {
+  width: 32px !important;
+  min-width: 32px !important;
+  height: 32px !important;
+  border-radius: 9px !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--text-secondary, var(--color-text-2)) !important;
+  transform: none !important;
+}
+.composerToolbar .iconControl:not(:disabled):hover:global(.arco-btn) {
+  background: color-mix(in srgb, var(--text-primary, var(--color-text-1)) 7%, transparent) !important;
+  color: var(--text-primary, var(--color-text-1)) !important;
+}
+.composerToolbar :global(.tomny-harness-chat-selector) {
+  min-width: 0;
+  max-width: 200px;
+  flex: 0 0 auto;
+}
+.composerToolbar :global(.tomny-harness-chat-selector .arco-select) {
+  width: auto;
+  min-width: 112px;
+  max-width: 200px;
+}
+.composerToolbar :global(.tomny-harness-chat-selector .arco-select-view) {
+  height: 32px !important;
+  padding-inline: 10px !important;
+  border: 1px solid transparent !important;
+  border-radius: 9px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--text-secondary, var(--color-text-2)) !important;
+  font-size: 12px !important;
+}
+.composerToolbar :global(.tomny-harness-chat-selector .arco-select-view:hover),
+.composerToolbar :global(.tomny-harness-chat-selector .arco-select-focused .arco-select-view) {
+  color: var(--text-primary, var(--color-text-1)) !important;
+  background: color-mix(in srgb, var(--text-primary, var(--color-text-1)) 7%, transparent) !important;
+}
+.composerToolbar :global(.tomny-harness-chat-selector .arco-select-view-value) {
+  line-height: 30px !important;
+  font-size: 12px !important;
+}
+.composerToolbar .sendControl:global(.arco-btn) {
+  width: 34px !important;
+  min-width: 34px !important;
+  height: 34px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  background: var(--hub-accent, rgb(var(--primary-6))) !important;
+  color: #fff !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  transform: none !important;
+}
+.composerToolbar .sendControl:not(:disabled):hover:global(.arco-btn) {
+  background: var(--hub-accent-hover, rgb(var(--primary-7))) !important;
+}
+.composerToolbar .sendControl:disabled:global(.arco-btn) {
+  background: color-mix(in srgb, var(--text-primary, var(--color-text-1)) 9%, transparent) !important;
+  color: var(--text-secondary, var(--color-text-2)) !important;
+  opacity: .65 !important;
+}
+.composerToolbar .sendControl:global(.arco-btn) svg {
+  color: inherit !important;
+  fill: none !important;
+  stroke-width: 2 !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .targetSwitch .targetButton { transition: none !important; }
+}

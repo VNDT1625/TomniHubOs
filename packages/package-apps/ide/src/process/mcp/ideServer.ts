@@ -1421,7 +1421,7 @@ export const createIdeServer = (deps: IdeServerDeps): McpServer => {
   // declare one, so an external host can echo the session id back.
   if (deps.toolGuard) {
     const guardFn = deps.toolGuard;
-    type ToolHandler = (args: Record<string, unknown>) => unknown;
+        type ToolHandler = (args: Record<string, unknown>, ...extra: unknown[]) => unknown;
     type ToolRegistrar = (
       name: string,
       description: string,
@@ -1437,14 +1437,14 @@ export const createIdeServer = (deps: IdeServerDeps): McpServer => {
           .optional()
           .describe('Session id from omni_bootstrap_session (External MCP Gateway only).');
       }
-      const wrappedHandler: ToolHandler = async (args) => {
+            const wrappedHandler: ToolHandler = async (args, ...extra) => {
         const verdict = guardFn(name, args);
         if (verdict.allow === false) return textResult(verdict.reason, true);
                 const tracking = typeof args.sessionId === 'string' ? deps.onToolActivity?.(args.sessionId, name, args) : undefined;
         let failed = true;
         let output: unknown;
         try {
-                    const result = await handler(args);
+                    const result = await handler(args, ...extra);
           output = result;
           failed = Boolean(
             result &&

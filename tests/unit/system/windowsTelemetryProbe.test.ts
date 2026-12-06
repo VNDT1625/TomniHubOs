@@ -164,6 +164,8 @@ describe('SystemInfoService OS telemetry privacy and cadence', () => {
     await vi.waitFor(() =>
       expect(received.some((sample) => sample.hostTelemetry?.source === 'windows-cim')).toBe(true)
     );
+        timer?.();
+    expect(received.at(-1)?.hostTelemetry?.processes).toEqual(telemetry().processes);
     expect(service.getSnapshot()?.live).not.toHaveProperty('hostTelemetry');
     expect(writes.every((snapshot) => !snapshot?.live.hostTelemetry)).toBe(true);
     service.stop();

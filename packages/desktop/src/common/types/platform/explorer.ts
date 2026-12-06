@@ -4,7 +4,11 @@ export const EXPLORER_CHANNELS = {
   list: 'explorer.list',
   action: 'explorer.action',
   close: 'explorer.close',
-  quickView: 'explorer.quick-view',
+    quickView: 'explorer.quick-view',
+  permissions: 'explorer.permissions',
+  
+  revokePermission: 'explorer.revoke-permission',
+  unblockPath: 'explorer.unblock-path',
 } as const;
 
 export type ExplorerEntry = {
@@ -81,7 +85,13 @@ export type ExplorerActionOutcome = {
   affectedPaths: string[];
 };
 
+export type ExplorerPermissions = { grants: string[]; blocked: string[] };
+
 export type ExplorerNativeAPI = {
+    permissions?(): Promise<ExplorerResult<ExplorerPermissions>>;
+    
+    revokePermission?(request: { root: string }): Promise<ExplorerResult<null>>;
+    unblockPath?(request: { root: string }): Promise<ExplorerResult<null>>;
   open(request: {
     path?: string;
     pick?: boolean;

@@ -2,6 +2,7 @@
  * A package agent is a read-only Assistant with Main-owned provenance.
  * Its suggested tools never grant capabilities, and model hints are optional, not execution policy.
  */
+import { pluginOwnerPath } from '@/common/integrations/pluginScope';
 import type { Assistant } from '@/common/types/agent/assistantTypes';
 import type { AssistantCatalogStore } from '@process/resources/assistantCatalogStore';
 import {
@@ -108,6 +109,11 @@ export const createAgentHost = (deps: AgentHostDeps): AnyConnectionHost =>
         prompts_i18n: {},
         models: modelsFor(connection.model),
       };
+            // Internal agent definitions are retained in the plugin's source, not registered as global characters.
+      if (pluginOwnerPath(connection)) {
+        await catalog.removePackageAssistant(context.packageId, `agent:${connection.id}`);
+        return { installed: [] };
+      }
       const saved = await catalog.upsertPackageAssistant(row);
       return { installed: [saved.id] };
     },

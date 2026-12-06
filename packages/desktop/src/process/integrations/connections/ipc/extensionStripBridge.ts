@@ -30,7 +30,8 @@ export type ExtensionStripBridgeOptions = Readonly<{
   userState: () => Promise<ExtensionUserState>;
   /** Origin of the active web tab (or of the tab the request names, if it names one). Read by Main only. */
   activeOrigin: (requestedTabId?: string) => string | undefined;
-  actions: ExtensionStripActions;
+    actions: ExtensionStripActions;
+  invokeAction?: (id:string)=>Promise<boolean>;
 }>;
 
 /**
@@ -76,7 +77,8 @@ export const registerExtensionStripBridge = (options: ExtensionStripBridgeOption
   handleRequest(EXTENSION_STRIP_CHANNELS.setSiteAccess, MODE_REQUEST, (request) =>
     options.actions.setSiteAccess(request.id, request.mode)
   );
-  handleRequest(EXTENSION_STRIP_CHANNELS.allowSite, ID_REQUEST, (request) => options.actions.allowSite(request.id));
+    handleRequest(EXTENSION_STRIP_CHANNELS.allowSite, ID_REQUEST, (request) => options.actions.allowSite(request.id));
+  handleRequest(EXTENSION_STRIP_CHANNELS.invokeAction,ID_REQUEST,async({id})=>await options.invokeAction?.(id)===true?{ok:true}:{ok:false,error:'NOT_ALLOWED'});
   handleRequest(EXTENSION_STRIP_CHANNELS.uninstall, UNINSTALL_REQUEST, (request) =>
     options.actions.uninstall(request.packageId)
   );

@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Radio, Switch, Tag } from '@arco-design/web-react';
-import React, { useMemo, useState } from 'react';
+import { Button, Input, Radio, Switch, Tag } from '@arco-design/web-react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { PipelineModelCallTrace, StageDecision } from '@/common/types/pipeline';
 import styles from './ChatPipelineModal.module.css';
@@ -26,7 +26,10 @@ export const PipelineStageInspector: React.FC<Props> = ({ editor }) => {
   const [preferred, setPreferred] = useState<Source>('lastRun');
 
   const stage = editor.definition?.stages.find((candidate) => candidate.id === editor.selectedId);
-  const meta = stage ? editor.metaById.get(stage.stageRegistryId) : undefined;
+    const meta = stage ? editor.metaById.get(stage.stageRegistryId) : undefined;
+  const [connectorArgs, setConnectorArgs] = useState('{}');
+  const [configError, setConfigError] = useState(false);
+  useEffect(() => { setConnectorArgs(JSON.stringify(stage?.config?.connectorInput ?? {}, null, 2)); setConfigError(false); }, [stage?.id, stage?.config?.connectorInput]);
 
   const source: Source = preferred === 'lastRun' && !editor.lastRun ? 'dryRun' : preferred;
   const calls: readonly PipelineModelCallTrace[] | undefined =
@@ -111,6 +114,22 @@ export const PipelineStageInspector: React.FC<Props> = ({ editor }) => {
         )}
       </div>
 
+            {(stage.stageRegistryId.startsWith('harness-stage:') || meta?.id.startsWith('harness-stage:')) && (
+        <div className={styles.section}>
+          <div className={styles.sectionTitle}>{t('settings.harnessCenter.connectorInput')}</div>
+          <div className={styles.hint}>{t('settings.harnessCenter.connectorInputHint')}</div>
+          <Input.TextArea aria-label={t('settings.harnessCenter.connectorInput')} value={connectorArgs} onChange={setConnectorArgs} maxLength={16000} autoSize={{ minRows: 3, maxRows: 6 }} error={configError} />
+          <Button size='small' onClick={() => {
+            try {
+              const value: unknown = JSON.parse(connectorArgs);
+              if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid JSON');
+              editor.setConfig(stage.id, { connectorInput: value });
+              setConfigError(false);
+            } catch { setConfigError(true); }
+          }}>{t('settings.harnessCenter.applyConfig')}</Button>
+          {configError && <div role='alert' className={styles.errorText}>{t('settings.harnessCenter.invalidConfig')}</div>}
+        </div>
+      )}
       {(isSecurity || isToolSchema) && (
         <div className={styles.section}>
           <div className={styles.sectionTitle}>{t('conversation.pipeline.inspector.settings')}</div>

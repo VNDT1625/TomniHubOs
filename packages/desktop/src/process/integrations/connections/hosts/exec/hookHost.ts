@@ -145,7 +145,7 @@ export const createHookHost = (deps: HookHostDeps = {}): AnyConnectionHost => {
   const inputOf = async (context: HostContext, connection: HookHostConnection): Promise<PackageHookInput> => {
     const pluginRoot = await resolvePluginRoot(context, connection);
     const pluginData = deps.pluginDataDirectory?.(context.packageId);
-    return { handler: handlerOf(connection), pluginRoot, ...(pluginData === undefined ? {} : { pluginData }) };
+    return { handler: handlerOf(connection), pluginRoot, ...(connection.plugin ? { pluginPath: connection.plugin, pluginOwned: ['claude-plugin', 'codex-plugin', 'copilot', 'agent-plugins', 'gemini-extension', 'cursor-plugin', 'antigravity-plugin'].includes(connection.origin ?? '') } : {}), ...(pluginData === undefined ? {} : { pluginData }) };
   };
 
   /** Builds the registrations of every turned-on hook connection (those in `keep` when it is given). */
@@ -253,7 +253,7 @@ export const createHookHost = (deps: HookHostDeps = {}): AnyConnectionHost => {
       enabled.set(context.packageId, set);
       try {
         await registry.registerPackageHooks(context.packageId, [...set.values()]);
-        const hookId = computeHookId('package', context.packageId, input.handler);
+        const hookId = computeHookId('package', context.packageId, input.handler, input.pluginPath);
         const description = await registry.describeHook(hookId);
         if (description === undefined) throw new Error('The hook was not registered.');
         // The person approved the connection, which showed exactly these lines; the registry pins that content.

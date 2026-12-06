@@ -54,6 +54,38 @@ const gate = (initial: number) => {
   };
 };
 
+describe('scene composition workflow',()=>{
+ const ids=['tomny:space.saturnv','nasa:3D Models/Mobile Launcher/assembled.glb'];
+ const steps:WorkflowToolStep[]=[
+  {id:'find',tool:'search_3d_models',input:{queries:['Saturn V','Mobile Launcher (assembled)']}},
+  {id:'prepare',tool:'load_3d_model',input:{inspectGeometry:true},dependsOn:['find'],inputFrom:{ids:{stepId:'find',decode:'mcpJson',path:['selectedIds'],valueType:'sceneModelIds'}}}
+ ];
+ const groups=ids.map(id=>({selection:'exact',selectedId:id,results:[{id,availability:'ready'}]}));
+ const run=(payload:unknown,stepsToRun=steps)=>{
+  const invoke=vi.fn(async(entry:WorkflowToolStep)=>entry.tool==='search_3d_models'?[{type:'text',text:JSON.stringify(payload)}]:[{type:'text',text:'prepared'}]);
+  const admit=vi.fn(async()=>({release:()=>undefined}));
+  return {invoke,admit,result:executeToolWorkflow(stepsToRun,{signal:new AbortController().signal,invoke,admit})};
+ };
+ it('passes verified unique IDs to one batch prepare and admits both tools',async()=>{
+  const r=run({groups,selectedIds:ids});
+  expect((await r.result).status).toBe('completed');
+  expect(r.invoke).toHaveBeenCalledTimes(2);
+  expect(r.invoke.mock.calls[1][0].input).toEqual({inspectGeometry:true,ids});
+  expect(r.admit).toHaveBeenCalledTimes(2);
+ });
+ it('stops before prepare when any selection is ambiguous or invalid',async()=>{
+  for(const payload of [{groups:[groups[0],{selection:'choose',results:[]}]},{groups,selectedIds:['https://example.com/a.glb']},{groups,selectedIds:[ids[0]]}]){
+   const r=run(payload);
+   expect((await r.result).steps[1]?.error).toContain('WORKFLOW_SCENE_SELECTION_REQUIRED');
+   expect(r.invoke).toHaveBeenCalledTimes(1);
+  }
+ });
+ it('rejects use of the dedicated list binding with an unrelated destination',async()=>{
+  const r=run({groups,selectedIds:ids},[steps[0],{...steps[1],tool:'mock_read'}]);
+  await expect(r.result).rejects.toThrow('WORKFLOW_SCENE_MODEL_BINDING_INVALID');
+  expect(r.invoke).not.toHaveBeenCalled();
+ });
+});
 describe('safe dynamic read fan-out', () => {
   const readAll = (maxItems = 32): WorkflowToolStep[] => [
     { id: 'find', tool: 'tomny_glob', input: { pattern: 'docs/plan/**/*', maxResults: 33 } },
@@ -78,7 +110,7 @@ describe('safe dynamic read fan-out', () => {
       'docs/plan/a.md', 'docs/plan/b.md', 'docs/plan/c.md',
     ]);
     expect(result.steps[1]?.output).toMatchObject({ total: 3, completed: 3, failed: 0 });
-    expect((result.steps[1]?.output as { files: Array<{output:unknown}> }).files).toHaveLength(3);
+    expect((result.steps[1]?.output as { files: Array<{output:unknown}> } | undefined)?.files).toHaveLength(3);
   });
     it('accepts absolute Windows file paths from the IDE glob but still refuses UNC and traversal', async () => {
         const file = String.raw`C:\repo\docs\plan\a.md`;

@@ -29,6 +29,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import {disposeSceneVideoEncoders} from './sceneVideoEncoder';
 import { BrowserWindow, dialog, type SaveDialogOptions } from 'electron';
 
 import type { LocalTtsSynthesisResult } from '@/common/types/provider/localVoice';
@@ -256,4 +257,5 @@ export const cancelVideoExport = async (sessionId: unknown): Promise<void> => {
 /** Called on app quit so abandoned sessions do not leave frames behind. */
 export const disposeRichUiExports = async (): Promise<void> => {
   await Promise.all([...sessions.keys()].map((id) => cancelVideoExport(id)));
+  await disposeSceneVideoEncoders();
 };

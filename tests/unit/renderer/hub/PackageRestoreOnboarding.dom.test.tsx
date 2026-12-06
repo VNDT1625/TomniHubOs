@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const packageMocks = vi.hoisted(() => ({ list: vi.fn(), install: vi.fn(), enable: vi.fn() }));
+const packageMocks = vi.hoisted(() => ({ list: vi.fn(), install: vi.fn(), enable: vi.fn(), refresh: vi.fn() }));
 const consentMocks = vi.hoisted(() => ({ request: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
@@ -14,6 +14,8 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('@/renderer/pages/hub/packageClient', () => ({ packageClient: packageMocks }));
+vi.mock('@/renderer/components/settings/SettingsModal/contents/SystemModalContent/LocalVoicePanel', () => ({ default: () => <div data-testid='setup-voice-models' /> }));
+vi.mock('@/renderer/components/settings/ComponentSetup', () => ({ ComponentCenter: ({ compact }: { compact?: boolean }) => <div data-testid='setup-inventory'>{compact ? 'read-only' : 'optional-ai-controls'}</div> }));
 vi.mock('@/renderer/pages/hub/StoreProductDetail/permissionConsent', () => ({
   requestPackagePermissionUpdateConsent: consentMocks.request,
 }));
@@ -172,12 +174,42 @@ describe('PackageRestoreOnboarding (account library prompts)', () => {
     render(<PackageRestoreOnboarding userId={USER} ready />);
 
     await screen.findByText('guid.hubHome.layout.firstLoginTitle');
+        expect(screen.getAllByRole('radio')).toHaveLength(2);
     expect(screen.getAllByRole('checkbox')).toHaveLength(5);
+    expect(screen.getAllByRole('checkbox').every(box => (box as HTMLInputElement).disabled)).toBe(true);
+    expect(screen.getByTestId('setup-inventory')).toHaveTextContent('read-only');
     fireEvent.click(screen.getByText('guid.hubHome.layout.skip'));
 
     await waitFor(() => expect(screen.queryByText('guid.hubHome.layout.firstLoginTitle')).toBeNull());
     expect(window.localStorage.getItem(`tomni.hub.package-restore-handled.${USER}`)).toBe('1');
     expect(bridge.decline).not.toHaveBeenCalled();
+  });
+
+    it('Quick Setup downloads and enables the five available defaults after confirmation', async () => {
+    bridge.snapshot.mockResolvedValue(snapshotOk({ onboarding: null }));
+    packageMocks.list.mockResolvedValue(DEFAULTS.map(id => listing(id)));
+    render(<PackageRestoreOnboarding userId={USER} ready />);
+    await screen.findByText('guid.hubHome.layout.firstLoginTitle');
+    expect(packageMocks.install).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('guid.hubHome.layout.installSelected'));
+    await waitFor(() => expect(packageMocks.enable).toHaveBeenCalledTimes(5));
+    expect(packageMocks.install.mock.calls.map(call => call[0])).toEqual(DEFAULTS);
+    await waitFor(() => expect(window.localStorage.getItem(`tomni.hub.package-restore-handled.${USER}`)).toBe('1'));
+  });
+
+  it('Custom Setup exposes optional component actions and installs only the selected apps', async () => {
+    bridge.snapshot.mockResolvedValue(snapshotOk({ onboarding: null }));
+    packageMocks.list.mockResolvedValue(DEFAULTS.map(id => listing(id)));
+    render(<PackageRestoreOnboarding userId={USER} ready />);
+    await screen.findByText('guid.hubHome.layout.firstLoginTitle');
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    expect(screen.getByTestId('setup-inventory')).toHaveTextContent('optional-ai-controls');
+    const boxes = screen.getAllByRole('checkbox');
+    expect(boxes.every(box => !(box as HTMLInputElement).disabled)).toBe(true);
+    boxes.slice(1).forEach(box => fireEvent.click(box));
+    fireEvent.click(screen.getByText('guid.hubHome.layout.installSelected'));
+    await waitFor(() => expect(window.localStorage.getItem(`tomni.hub.package-restore-handled.${USER}`)).toBe('1'));
+    expect(packageMocks.install.mock.calls.map(call => call[0])).toEqual([DEFAULTS[0]]);
   });
 
   it('shows nothing when the account list cannot be read, and never treats that as a new account', async () => {

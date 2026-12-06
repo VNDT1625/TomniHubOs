@@ -40,7 +40,9 @@ export type WorkflowOutputBinding = Readonly<{
   /** Resolve the unique path from an earlier tomny_glob; refuse ambiguous or truncated results. */
   select?: 'singleFile';
   /** Optional generic adapter: decode one MCP text block, rather than guessing its shape. */
-  decode?: 'mcpText' | 'mcpJson';
+    decode?: 'mcpText' | 'mcpJson';
+  /** Explicit bounded list binding from verified scene discovery. */
+  valueType?: 'sceneModelIds';
 }>;
 
 /** A strictly read-only map operation driven by an earlier verified tomny_glob result. */
@@ -228,7 +230,8 @@ const validateWorkflow = (steps: readonly WorkflowToolStep[]): void => {
       if (binding.decode && !['mcpText', 'mcpJson'].includes(binding.decode)) {
         throw new Error('WORKFLOW_BINDING_DECODER_INVALID');
       }
-                  if (binding.select && binding.decode) {
+                  if(binding.valueType!==undefined && (binding.valueType!=='sceneModelIds'||step.tool!=='load_3d_model'||key!=='ids'||byId.get(binding.stepId)?.tool!=='search_3d_models'||binding.decode!=='mcpJson'||binding.path?.length!==1||binding.path[0]!=='selectedIds'||binding.select))throw new Error('WORKFLOW_SCENE_MODEL_BINDING_INVALID');
+      if (binding.select && binding.decode) {
         throw new Error(`WORKFLOW_BINDING_MODE_INVALID: inputFrom.${key} select=singleFile cannot be combined with decode; remove decode.`);
       }
       if ((binding.select === 'singleFile') === (binding.path !== undefined)) {
@@ -344,7 +347,7 @@ const executeFileFanout = async (
   const limit = step.foreach!.maxItems ?? MAX_FANOUT_FILES;
   if (matches.length > limit) throw new Error(`WORKFLOW_FANOUT_LIMIT_EXCEEDED: ${matches.length} > ${limit}`);
   const maxBytes = (step.input.maxBytes as number | undefined) ?? DEFAULT_FANOUT_FILE_BYTES;
-  const files: Array<{ filePath: string; status: 'succeeded' | 'failed' | 'cancelled' | 'truncated'; output?: unknown; error?: string }> = new Array(matches.length);
+  const files: Array<{ filePath: string; status: 'succeeded' | 'failed' | 'cancelled' | 'truncated'; output?: unknown; error?: string }> = matches.map((filePath) => ({ filePath, status: 'cancelled', error: 'WORKFLOW_CANCELLED' }));
   let cursor = 0;
   const worker = async (): Promise<void> => {
     while (cursor < matches.length && !options.signal.aborted) {
@@ -495,6 +498,17 @@ export const executeToolWorkflow = async (
                       }
                     }
                   } else source = undefined;
+                }
+                if(binding.valueType==='sceneModelIds'){
+                  const record=source&&typeof source==='object'&&!Array.isArray(source)?source as Record<string,unknown>:undefined;
+                  const ids=record?.selectedIds;
+                  const groups=record?.groups;
+                  if(!Array.isArray(ids)||!ids.length||ids.length>6||!Array.isArray(groups)||!groups.length||groups.length>6||
+                     ids.some(id=>typeof id!=='string'||id.length>500||! /^(?:tomny:|nasa:|khronos:|polyhaven:)[^\u0000-\u001f\u007f]+$/u.test(id))||
+                     groups.some(g=>!g||g.selection!=='exact'||typeof g.selectedId!=='string'||!Array.isArray(g.results)||!g.results.some((r:Record<string,unknown>)=>r?.id===g.selectedId&&['ready','check-on-load'].includes(String(r.availability))))||
+                     ids.length!==new Set(groups.map(g=>g.selectedId)).size||ids.some(id=>!groups.some(g=>g.selectedId===id))||new Set(ids).size!==ids.length)
+                    throw new Error('WORKFLOW_SCENE_SELECTION_REQUIRED');
+                  resolvedInput[key]=[...ids];continue;
                 }
                 const selected = scalarAtPath(source, binding.path ?? []);
                 if (!selected?.found || (typeof selected.value === 'string' && selected.value.length > 4_096)) {

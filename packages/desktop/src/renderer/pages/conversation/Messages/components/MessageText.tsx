@@ -503,7 +503,7 @@ const MessageText: React.FC<{ message: IMessageText }> = ({ message }) => {
 
   return (
     <>
-      <div className={classNames('min-w-0 flex flex-col group', isUserMessage ? 'items-end' : 'items-start')}>
+      <div className={classNames('min-w-0 max-w-full flex flex-col group', isUserMessage ? 'items-end' : 'items-start w-full flex-1')} style={isUserMessage?undefined:{width:'100%',minWidth:0}}>
         {thinkingMessageObj && <MessageThinking message={thinkingMessageObj} />}
         {cronMeta && <MessageCronBadge meta={cronMeta} />}
         {isCanonicalOverride && (
@@ -619,7 +619,7 @@ const MessageText: React.FC<{ message: IMessageText }> = ({ message }) => {
                   </div>
                 </CollapsibleContent>
               ) : (
-                <div data-testid='message-text-content'>
+                <div data-testid='message-text-content' style={{width:'100%',minWidth:0}}>
                   <MarkdownView codeStyle={CODE_STYLE}>{data}</MarkdownView>
                 </div>
               )}

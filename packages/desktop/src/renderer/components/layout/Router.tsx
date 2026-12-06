@@ -1,4 +1,5 @@
 import React, { Suspense } from 'react';
+import TomnyAppGuide from './TomnyAppGuide';
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import AppLoader from '@renderer/components/layout/AppLoader';
 import RouteErrorBoundary from '@renderer/components/layout/RouteErrorBoundary';
@@ -84,6 +85,7 @@ const PanelRoute: React.FC<{ layout: React.ReactElement }> = ({ layout }) => {
 
   return (
     <HashRouter>
+      <TomnyAppGuide />
       <Routes>
         <Route
           path='/login'
@@ -129,7 +131,7 @@ const PanelRoute: React.FC<{ layout: React.ReactElement }> = ({ layout }) => {
           <Route path='/library' element={withRouteFallback(LibraryPage)} />
           <Route path='/file-viewer' element={withRouteFallback(FileViewerPage)} />
 
-          <Route path='/monitor' element={<Navigate to='/store/package/com.tomni.monitor' replace />} />
+          <Route path='/monitor' element={<Navigate to='/settings/webui?tab=mcp' replace />} />
 
           <Route path='/knowledge' element={<Navigate to='/store/package/com.tomni.knowledge' replace />} />
 
@@ -165,7 +167,7 @@ const PanelRoute: React.FC<{ layout: React.ReactElement }> = ({ layout }) => {
           <Route path='/settings/knowledge' element={<Navigate to='/store/package/com.tomni.knowledge' replace />} />
           <Route path='/settings/browser' element={<Navigate to='/browser' replace />} />
 
-          <Route path='/settings/monitor' element={<Navigate to='/store/package/com.tomni.monitor' replace />} />
+          <Route path='/settings/monitor' element={<Navigate to='/settings/webui?tab=mcp' replace />} />
 
           <Route path='/settings/git' element={withRouteFallback(GitSettings)} />
 

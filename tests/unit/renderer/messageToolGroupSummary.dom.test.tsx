@@ -27,6 +27,16 @@ vi.mock('react-i18next', () => ({
 }));
 
 describe('MessageToolGroupSummary', () => {
+  it('presents a completed structured tool result without changing the original data', () => {
+    const raw = '{"cpu":25,"ram":8}';
+    render(<MessageToolGroupSummary messages={[{id:'structured-1',conversation_id:'conversation-1',type:'tool_group',content:[{call_id:'tool-structured-1',name:'Read system',status:'Success',description:'',result_display:raw}]} as unknown as ToolMessage]}/>);
+    fireEvent.click(screen.getByText('1 action steps'));
+    fireEvent.click(screen.getByText('Read system'));
+    expect(screen.getByTestId('tool-result-visual')).toBeInTheDocument();
+    expect(screen.getByText('cpu')).toBeInTheDocument();
+    expect(screen.getByText('25')).toBeInTheDocument();
+    expect(screen.getByText(raw)).toBeInTheDocument();
+  });
   it('loads full tool content when expanding a compact history item', async () => {
     const invoke = vi.mocked(ipcBridge.database.getConversationMessage.invoke);
     invoke.mockResolvedValue({

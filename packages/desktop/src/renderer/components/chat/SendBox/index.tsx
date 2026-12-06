@@ -12,12 +12,14 @@ import SlashCommandMenu, { type SlashCommandMenuItem } from '@/renderer/componen
 import { useBtwCommand } from '@/renderer/components/chat/BtwOverlay/useBtwCommand';
 import { runGuideCommand } from '@/renderer/components/Spotlight/spotlightBus';
 import { runScheduleCommand } from '@/renderer/pages/cron/scheduleDraft';
+import { runBuildPluginCommand } from '@/renderer/pages/settings/ToolsSettings/pluginBuilderCommand';
 import { handlePersonalMemoryCommand } from '@/renderer/services/personalMemoryCommand';
 import { useCommandPaletteController } from '@/renderer/hooks/chat/useCommandPaletteController';
 import { useSlashCommandController } from '@/renderer/hooks/chat/useSlashCommandController';
 import { paletteSlashCommands } from '@/renderer/utils/chat/commandPalette';
 import { useLayoutContext } from '@/renderer/hooks/context/LayoutContext';
 import { useConversationContextSafe } from '@/renderer/hooks/context/ConversationContext';
+import { appendReviewedDraft } from '@/renderer/components/Markdown/richUi/formSpec';
 import { useBuild0CommandSafe } from '@/renderer/hooks/context/Build0Context';
 import { useTeamPermission } from '@/renderer/pages/team/hooks/TeamPermissionContext';
 import { usePreviewContext } from '@/renderer/pages/conversation/Preview';
@@ -163,7 +165,9 @@ function extractBtwQuestion(value: string): string | null {
 const SendBox: React.FC<{
   value?: string;
   onChange?: (value: string) => void;
-  onSend: (message: string) => Promise<void>;
+    onSend: (message: string) => Promise<void>;
+  beforeSubmit?: () => boolean;
+  executionTargetControl?: React.ReactNode;
   onStop?: () => Promise<void>;
   disabled?: boolean;
   loading?: boolean;
@@ -194,7 +198,9 @@ const SendBox: React.FC<{
    */
   onMobilePlusClick?: () => void;
 }> = ({
-  onSend,
+    onSend,
+  beforeSubmit,
+  executionTargetControl,
   onStop,
   prefix,
   className,
@@ -244,7 +250,13 @@ const SendBox: React.FC<{
   const mobileUserFocusIntentUntilRef = useRef(0);
   const warmedConversationRef = useRef<string | undefined>(undefined);
   const warmupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latestInputRef = useLatestRef(input);
+      const latestInputRef = useLatestRef(input);
+    useAddEventListener('sendbox.appendReviewedDraft', (conversationId, draft, acknowledge) => {
+    const next = appendReviewedDraft(conversationContext?.conversation_id, conversationId, latestInputRef.current, draft, Boolean(disabled || conversationContext?.hideSendBox));
+    if (next === null) return;
+    setInput(next);
+    acknowledge();
+  }, [conversationContext, disabled, setInput, latestInputRef]);
   const setInputRef = useLatestRef(setInput);
   const messageList = useMessageList();
   const [historyNavigationIndex, setHistoryNavigationIndex] = useState<number | null>(null);
@@ -542,7 +554,7 @@ const SendBox: React.FC<{
     }
     // The shared catalog comes last, so agent commands and contextual built-ins keep their names.
     for (const command of paletteSlashCommands()) {
-      if (!map.has(command.name)) {
+            if (!map.has(command.name) || command.name === 'build-plugin') {
         map.set(command.name, command);
       }
     }
@@ -1265,8 +1277,10 @@ const SendBox: React.FC<{
     [activeAtFileTokenKey, atFileMenuActiveIndex, insertSelectedAtFile, isAtFileMenuOpen, visibleAtFileMenuItems]
   );
 
-  const sendMessageHandler = () => {
+        const sendMessageHandler = () => {
+    if (beforeSubmit && !beforeSubmit()) return;
     if (isUploading) return;
+    if (runBuildPluginCommand(input)) { setInput(''); return; }
     // Cancel any pending warmup: once the user actually submits, the
     // forthcoming /messages request will build the agent on its own.
     // Without this, a focus-triggered warmup timer still fires ~1s later
@@ -1463,7 +1477,7 @@ const SendBox: React.FC<{
 
   // On mobile compact mode, the parent supplies the action sheet — collapse
   // tools/rightTools into the `+` launcher and skip the inline speech button.
-  const renderedTools = isMobileCompact ? mobilePlusButton : tools;
+    const renderedTools = isMobileCompact ? mobilePlusButton : tools;
   const renderedRightTools = isMobileCompact ? null : rightTools;
   const renderedSpeechButton = isMobileCompact ? null : (
     <SpeechInputButton
@@ -1679,7 +1693,8 @@ const SendBox: React.FC<{
             </div>
           )}
         </div>
-        <UploadProgressBar source='sendbox' />
+                <UploadProgressBar source='sendbox' />
+        {executionTargetControl&&<div className='flex items-center min-w-0 mb-6px'>{executionTargetControl}</div>}
         <div
           className={isSingleLine ? 'flex items-center gap-2 w-full min-w-0 overflow-hidden' : 'w-full overflow-hidden'}
         >

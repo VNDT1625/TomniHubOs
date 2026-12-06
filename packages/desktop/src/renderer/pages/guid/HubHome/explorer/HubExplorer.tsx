@@ -24,16 +24,18 @@ import {
   Search,
   ListTree,
 } from 'lucide-react';
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { explorerAbsolutePath, explorerCrumbs, explorerFileType, explorerSize } from './path';
 import { useExplorer } from './useExplorer';
+import { ExplorerPermissionDialog } from './ExplorerPermissionDialog';
 
 import { fileViewerPath } from '@/renderer/pages/integrations/fileViewer/fileViewerRoute';
 import { fileExtension, loadFileAssociations, openerFor } from '@/renderer/pages/integrations/fileViewer/fileAssociations';
 
 type HubExplorerProps = {
-  workspaceName?: string;
+    workspaceName?: string;
+  explorerContext?: string;
   onFocusDirectory: (path: string) => Promise<void> | void;
   focusDisabled?: boolean;
 };
@@ -56,9 +58,9 @@ const Tool: React.FC<ToolProps> = ({ label, disabled, onClick, children }) => (
 );
 
 /** Human file operations use only the narrow, sender-bound native Explorer API. */
-export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocusDirectory, focusDisabled }) => {
+export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, explorerContext, onFocusDirectory, focusDisabled }) => {
   const { t, i18n } = useTranslation();
-  const explorer = useExplorer(workspaceName);
+  const explorer = useExplorer(workspaceName, explorerContext);
   const [detailColumn, setDetailColumn] = useState<'size' | 'type' | 'date'>('type');
   const [viewMode, setViewMode] = useState<'tree' | 'detail'>('tree');
   const [isWide, setIsWide] = useState(false);
@@ -76,10 +78,15 @@ export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocus
   const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
   const [dropGroupTarget, setDropGroupTarget] = useState(false);
   const [blankDropTarget, setBlankDropTarget] = useState(false);
-  const [propertiesOpen, setPropertiesOpen] = useState(false);
+    const [propertiesOpen, setPropertiesOpen] = useState(false);
+  const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [conflictFollowUp, setConflictFollowUp] = useState<((newName: string) => Promise<void>) | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const crumbsRef = useRef<HTMLOListElement>(null);
+    const crumbsRef = useRef<HTMLOListElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [viewportHeight, setViewportHeight] = useState(480);
+  const [scrollTop, setScrollTop] = useState(0);
+  const pendingFocus = useRef<string | null>(null);
   const key = (name: string) => t(`guid.hubHome.explorer.${name}`);
   const { location, selection, entries, loading, busy } = explorer;
   const disabled = loading || busy || focusBusy;
@@ -92,7 +99,45 @@ export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocus
     one?.isDirectory && location ? explorerAbsolutePath(location.session.root, one.relativePath) : absolute;
   const pasteDisabled =
     disabled || !location || !explorer.clipboard || explorer.clipboard.sessionId !== location.session.id;
-  const dateFormatter = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'short' });
+    const dateFormatter = useMemo(() => new Intl.DateTimeFormat(i18n.language, { dateStyle: 'short' }), [i18n.language]);
+  const treeMode = isWide || viewMode === 'tree';
+  // Flatten the expanded tree only when its data changes, not on every scroll event.
+  const visibleRows = useMemo(() => {
+    const rows: { entry: ExplorerEntry; depth: number }[] = [];
+    const visit = (items: ExplorerEntry[], depth: number): void => {
+      for (const entry of items) {
+        rows.push({ entry, depth });
+        if (treeMode && expandedDirectories.has(entry.relativePath) && depth < 32)
+          visit(childEntries[entry.relativePath] ?? [], depth + 1);
+      }
+    };
+    visit(entries, 0);
+    return rows;
+  }, [entries, childEntries, expandedDirectories, treeMode]);
+  const rowHeight = 32;
+  const virtual = visibleRows.length > 150;
+  const firstRow = Math.max(0, Math.min(visibleRows.length - 1, Math.floor(scrollTop / rowHeight) - 8));
+  const lastRow = Math.min(visibleRows.length, firstRow + Math.ceil(viewportHeight / rowHeight) + 16);
+  useEffect(() => {
+    const element = listRef.current;
+    if (!element) return;
+    const update = (): void => { if (element.clientHeight > 0) setViewportHeight(element.clientHeight); };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
+    setScrollTop(0);
+    pendingFocus.current = null;
+  }, [absolute, explorer.search, explorer.sort, explorer.descending, explorer.showHidden, treeMode]);
+  useLayoutEffect(() => {
+    if (!pendingFocus.current) return;
+    const row = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[data-explorer-path]') ?? [])
+      .find(element => element.dataset.explorerPath === pendingFocus.current);
+    if (row) { row.focus({ preventScroll: true }); pendingFocus.current = null; }
+  }, [firstRow, lastRow, visibleRows, virtual]);
   // A rename/create conflict opens its own dialog, so the name prompt retires unless a
   // group follow-up still owns it and closes it after the retry.
   useEffect(() => {
@@ -257,13 +302,13 @@ export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocus
     if (!location || disabled) return;
     const result = await window.electronAPI?.fileViewer?.openFromExplorer({
       sessionId: location.session.id, relativePath: entry.relativePath,
-    }).catch(() => undefined);
+    }).catch((): undefined => undefined);
     if (!result?.ok) return;
     const ref = { kind: 'view' as const, id: result.data.viewId };
-    const settings = await loadFileAssociations().catch(() => null);
+    const settings = await loadFileAssociations().catch((): null => null);
     const opener = settings ? openerFor(settings, fileExtension(entry.name)) : 'quick-view';
         if (opener === 'system') {
-      const opened = await window.electronAPI?.fileViewer?.openExternal({ ref }).catch(() => undefined);
+      const opened = await window.electronAPI?.fileViewer?.openExternal({ ref }).catch((): undefined => undefined);
       // If the OS refuses this file type, keep the person in safe read-only Quick View.
       if (opened?.ok) return;
     }
@@ -530,7 +575,7 @@ export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocus
     void explorer.action({ operation: 'move', paths, destination });
   };
 
-  const row = (entry: ExplorerEntry, tree = true): React.ReactNode => {
+    const row = (entry: ExplorerEntry, tree = true, flat = false): React.ReactNode => {
     const expanded = tree && expandedDirectories.has(entry.relativePath);
     const children = childEntries[entry.relativePath] ?? [];
     const loadingChildren = loadingDirectories.has(entry.relativePath);
@@ -539,7 +584,9 @@ export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocus
         <Dropdown trigger='contextMenu' disabled={disabled} droplist={menu}>
           <button
             type='button'
-            role='option'
+                        role='option'
+            data-explorer-path={entry.relativePath}
+            style={flat ? { height: rowHeight } : undefined}
             aria-selected={selection.includes(entry.relativePath)}
             aria-expanded={tree && entry.isDirectory ? expanded : undefined}
             draggable={!disabled}
@@ -601,6 +648,24 @@ export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocus
               }
               if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault();
+                                if (virtual) {
+                  const index = visibleRows.findIndex(item => item.entry.relativePath === entry.relativePath);
+                  const nextIndex = index + (event.key === 'ArrowDown' ? 1 : -1);
+                  const next = visibleRows[nextIndex];
+                  const list = listRef.current;
+                  if (next && list) {
+                    pendingFocus.current = next.entry.relativePath;
+                    const top = nextIndex * rowHeight;
+                    const bottom = top + rowHeight;
+                    if (top < list.scrollTop) list.scrollTop = top;
+                    else if (bottom > list.scrollTop + viewportHeight) list.scrollTop = bottom - viewportHeight;
+                    setScrollTop(list.scrollTop);
+                    const button = Array.from(list.querySelectorAll<HTMLButtonElement>('[data-explorer-path]'))
+                      .find(element => element.dataset.explorerPath === next.entry.relativePath);
+                    if (button) { button.focus({ preventScroll: true }); pendingFocus.current = null; }
+                  }
+                  return;
+                }
                 const options = [
                   ...(containerRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []),
                 ];
@@ -640,7 +705,7 @@ export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocus
             )}
           </button>
         </Dropdown>
-        {tree && entry.isDirectory && expanded && (
+        {!flat && tree && entry.isDirectory && expanded && (
           <div className='hub-explorer-tree-children'>
             {loadingChildren ? (
               <div className='hub-explorer-tree-loading' role='status'>
@@ -666,7 +731,11 @@ export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocus
       data-testid='hub-explorer'
       aria-busy={loading || busy}
     >
+            <ExplorerPermissionDialog visible={permissionsOpen} onClose={() => setPermissionsOpen(false)} onChanged={explorer.permissionsChanged} />
       <div className='hub-explorer-navigation'>
+        {window.electronAPI?.explorer?.permissions && <Tool label={key('permissionsTitle')} disabled={busy || loading} onClick={() => setPermissionsOpen(true)}>
+          <Lock size={15} />
+        </Tool>}
         <Dropdown trigger='click' droplist={menu} disabled={disabled}>
           <button
             type='button'
@@ -835,7 +904,9 @@ export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocus
       )}
       <Dropdown trigger='contextMenu' disabled={disabled} droplist={menu}>
         <div
-          className='hub-explorer-list'
+                    className='hub-explorer-list'
+          ref={listRef}
+          onScroll={event => setScrollTop(event.currentTarget.scrollTop)}
           role='listbox'
           aria-label={key('files')}
           aria-multiselectable='true'
@@ -861,7 +932,17 @@ export const HubExplorer: React.FC<HubExplorerProps> = ({ workspaceName, onFocus
             void dropOnBlank(event);
           }}
         >
-          {entries.map((entry) => row(entry, isWide || viewMode === 'tree'))}
+                    {virtual ? (
+            <div data-testid='explorer-virtual-list' style={{ height: visibleRows.length * rowHeight, position: 'relative' }}>
+              <div style={{ position: 'absolute', top: firstRow * rowHeight, left: 0, right: 0 }}>
+                {visibleRows.slice(firstRow, lastRow).map(({ entry, depth }) => (
+                  <div key={entry.relativePath} style={{ height: rowHeight, paddingInlineStart: Math.min(depth * 12, 120), boxSizing: 'border-box' }}>
+                    {row(entry, treeMode, true)}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : entries.map((entry) => row(entry, treeMode))}
           {!entries.length && !loading && !explorer.error && (
             <div className='hub-explorer-empty'>{key(explorer.search ? 'noMatches' : 'empty')}</div>
           )}

@@ -46,6 +46,10 @@ export class ChatStageRegistry {
     });
   }
 
+    public unregisterPackageStage(id: string): void {
+    if (this.stages.get(id)?.isBuiltin === false) this.stages.delete(id);
+  }
+
   public unregisterPackageStages(packageId: string): void {
     for (const [id, entry] of this.stages.entries()) {
       if (entry.packageId === packageId) {

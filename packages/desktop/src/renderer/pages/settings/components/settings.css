@@ -63,6 +63,972 @@
   }
 }
 
+/* Dedicated Settings chrome. Adapt to the actual Hub centre width, not the window. */
+.settings-page-wrapper.settings-workspace {
+  container-type: inline-size;
+  padding: clamp(14px, 2vw, 28px);
+}
+.settings-workspace .settings-page-header {
+  align-items: center;
+  margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--g-line);
+}
+.settings-workspace .settings-page-header__title {
+  font-size: 24px;
+  line-height: 32px;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.settings-workspace .settings-page-layout {
+  grid-template-columns: minmax(168px, 208px) minmax(0, 1fr);
+  gap: clamp(16px, 2vw, 28px);
+}
+.settings-workspace .settings-page-nav {
+  position: sticky;
+  top: 0;
+  max-height: min(72vh, 760px);
+  padding: 10px;
+  gap: 2px;
+  border: 1px solid var(--g-line);
+  border-radius: 12px;
+  background: var(--g-inner);
+}
+.settings-workspace .settings-page-nav__group {
+  margin: 12px 0 4px;
+  padding: 0 8px;
+  letter-spacing: 0.04em;
+}
+.settings-workspace .settings-page-nav__item {
+  min-height: 34px;
+  gap: 9px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.settings-workspace .settings-page-nav__item--active {
+  background: var(--g-chip);
+  border-color: var(--g-card-line);
+  box-shadow: inset 2px 0 var(--color-primary-light-4, #6d8ef0);
+}
+.settings-workspace .settings-page-nav__item:focus-visible,
+.settings-workspace .settings-page-nav__search:focus-within {
+  outline: 2px solid var(--color-primary-light-4, #6d8ef0);
+  outline-offset: 1px;
+}
+.settings-page-nav__search {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 8px;
+  margin-bottom: 4px;
+  border: 1px solid var(--g-line);
+  border-radius: 8px;
+  color: var(--g-text-2);
+}
+.settings-page-nav__search input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--g-text);
+  font-size: 13px;
+}
+.settings-page-nav__search input::-webkit-search-cancel-button {
+  display: none;
+}
+.settings-page-nav__search button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 4px;
+}
+.settings-page-nav__empty {
+  margin: 8px;
+  font-size: 12px;
+  color: var(--g-text-2);
+}
+.settings-workspace .settings-page-content {
+  gap: 16px;
+  min-width: 0;
+}
+@container (max-width: 690px) {
+  .settings-workspace .settings-page-layout {
+    display: block;
+  }
+  .settings-workspace .settings-page-nav {
+    display: none;
+  }
+  .settings-workspace .settings-page-picker {
+    display: block;
+    max-width: 55%;
+  }
+  .settings-workspace .settings-page-picker select {
+    width: 100%;
+    min-height: 36px;
+    min-width: 0;
+    padding: 0 10px;
+    border: 1px solid var(--g-line);
+    border-radius: 8px;
+    background: var(--g-inner);
+    color: var(--g-text);
+  }
+  .settings-workspace .settings-page-header__title {
+    font-size: 20px;
+    line-height: 28px;
+  }
+}
+
+/* Reuse the persistent Hub sidebar without a second navigation column. */
+.hub-sider[data-settings-mode='true'] > .hub-sider-content[hidden],
+.hub-sider[data-settings-mode='true'] > .hub-sidebar-status[hidden] {
+  display: none;
+}
+.hub-sider > .settings-sider {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.hub-sider .settings-sider__item {
+  width: 100%;
+  text-align: left;
+  border: 1px solid transparent;
+  background: transparent;
+}
+.hub-sider .settings-sider__item:hover {
+  background: var(--g-chip);
+}
+.hub-sider .settings-sider__item--active {
+  background: var(--g-inner);
+  border-color: var(--g-card-line);
+}
+.hub-sider .settings-sider__item:focus-visible {
+  outline: 2px solid var(--color-primary-light-4, #6d8ef0);
+  outline-offset: -2px;
+}
+.settings-workspace.settings-workspace--shared-sidebar .settings-page-layout {
+  display: block;
+  max-width: none;
+}
+.settings-workspace--shared-sidebar .settings-page-header {
+  max-width: none;
+}
+.settings-workspace--sidebar-collapsed .settings-page-picker {
+  display: block;
+  max-width: 55%;
+}
+.settings-workspace--sidebar-collapsed .settings-page-picker select {
+  width: 100%;
+  min-height: 36px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--g-line);
+  border-radius: 8px;
+  background: var(--g-inner);
+  color: var(--g-text);
+}
+
+/* Settings content design system: shared surfaces, readable hierarchy and responsive controls.
+   Keep these styles scoped to settings so other Hub apps retain their own designs. */
+.settings-workspace {
+  --settings-surface: var(--g-inner, var(--color-bg-2));
+  --settings-border: var(--g-card-line, var(--color-border-2));
+  --settings-muted: var(--g-text-2, var(--text-secondary));
+  --settings-radius: var(--tomny-ui-radius, 12px);
+}
+.settings-workspace .settings-page-header {
+  align-items: center;
+  gap: 12px;
+}
+.settings-workspace .settings-page-content {
+  color: var(--g-text);
+  line-height: 1.5;
+}
+.settings-workspace .settings-page-content :where(.arco-card),
+.settings-workspace .settings-panel {
+  min-width: 0;
+  box-shadow: none;
+}
+/* Ordinary settings groups are sections, not tiles. Keep a panel only for
+   actual summaries, warnings and interactive editors that need a boundary. */
+.settings-workspace .settings-flat-section.arco-card,
+.settings-workspace .settings-panel {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.settings-workspace .settings-flat-section.arco-card > .arco-card-header {
+  padding: 12px 0 8px;
+  min-height: 0;
+  border-bottom: 0;
+  background: transparent;
+}
+.settings-workspace .settings-flat-section.arco-card > .arco-card-body {
+  padding: 0;
+}
+.settings-workspace .settings-flat-section.arco-card > .arco-card-header .arco-card-header-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+.settings-workspace .settings-flat-section + .settings-flat-section,
+.settings-workspace .settings-panel + .settings-panel {
+  border-top: 1px solid var(--settings-border);
+}
+.settings-workspace .settings-page-content :where(.arco-card-header) {
+  height: auto;
+  min-height: 50px;
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--settings-border);
+  gap: 12px;
+}
+.settings-workspace .settings-page-content :where(.arco-card-header-title) {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: normal;
+}
+.settings-workspace .settings-page-content :where(.arco-card-body) {
+  padding: 16px 18px;
+}
+.settings-workspace .settings-page-content :where(.arco-divider-horizontal) {
+  border-color: var(--settings-border);
+}
+.settings-workspace .settings-page-content :where(.arco-btn:not(.arco-btn-shape-circle)) {
+  border-radius: 8px;
+}
+.settings-workspace .settings-page-content :where(.arco-input-wrapper, .arco-select-view, .arco-input-number) {
+  border-radius: 8px;
+}
+.settings-workspace .settings-page-content :where(.arco-tabs-header-nav) {
+  margin-bottom: 16px;
+}
+.settings-workspace .settings-page-content :where(.arco-tabs-header-title) {
+  padding-inline: 12px;
+  font-weight: 500;
+}
+.settings-workspace .settings-page-content :where(.arco-tabs-header-title-active) {
+  font-weight: 600;
+}
+.settings-workspace .settings-page-content :where(.arco-table-container) {
+  border: 1px solid var(--settings-border);
+  border-radius: 10px;
+}
+.settings-panel {
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--g-card-line, var(--color-border-2));
+  border-radius: 12px;
+  background: var(--g-inner, var(--color-bg-2));
+}
+.settings-workspace .settings-panel {
+  padding: 14px 0;
+}
+.settings-panel__heading {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--g-text, var(--text-primary));
+}
+.settings-preference-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  min-width: 0;
+  padding: 12px 0;
+}
+.settings-preference-row__copy {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-preference-row__label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--g-text, var(--text-primary));
+}
+.settings-preference-row__description {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--g-text-2, var(--text-secondary));
+}
+.settings-preference-row__control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.settings-model-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.settings-connection-grid,
+.settings-agent-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.settings-connection-action {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 8px;
+  min-width: 0;
+  min-height: 58px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--g-text, var(--text-primary));
+  text-align: left;
+  cursor: pointer;
+}
+.settings-connection-action:hover {
+  background: var(--g-chip, var(--color-fill-1));
+}
+.settings-connection-action:focus-visible {
+  outline: 2px solid rgb(var(--primary-6));
+  outline-offset: 2px;
+}
+.settings-connection-action__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--g-text-2, var(--text-secondary));
+}
+.settings-connection-action__copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.settings-connection-action__copy strong {
+  font-weight: 600;
+  font-size: 14px;
+}
+.settings-connection-action__copy small {
+  color: var(--g-text-2, var(--text-secondary));
+  font-size: 12px;
+}
+.settings-connection-action__count {
+  font-weight: 500;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.settings-metric-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 16px;
+  border-radius: 10px;
+  border: 1px solid var(--g-card-line, var(--color-border-2));
+  background: var(--g-chip, var(--color-fill-1));
+}
+.settings-metric-card > .arco-btn {
+  margin-top: auto;
+}
+.settings-metric-card > div:nth-child(2) {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.settings-agent-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.settings-agent-card > .arco-btn {
+  flex: none;
+}
+.settings-agent-card__identity {
+  flex: 1 1 180px;
+}
+.settings-agent-card__identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.settings-agent-card__info {
+  flex: 1;
+  min-width: 0;
+}
+.settings-agent-card__info .arco-typography {
+  overflow-wrap: anywhere;
+}
+.settings-agent-section-heading {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--g-text, var(--text-primary));
+}
+@container (max-width: 480px) {
+  .settings-workspace .settings-page-content :where(.arco-card-header, .arco-card-body),
+  .settings-panel {
+    padding-inline: 12px;
+  }
+  .settings-preference-row__control {
+    justify-content: flex-start;
+  }
+}
+
+/* Page-specific settings layouts. Container widths reflect both Hub panels. */
+.settings-detail-grid,
+.settings-metrics-grid,
+.settings-category-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+.settings-metrics-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+}
+.settings-category-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 8px;
+}
+.settings-detail-wide {
+  grid-column: 1 / -1;
+}
+.settings-action-strip,
+.settings-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+.settings-section-header {
+  margin-bottom: 14px;
+}
+.settings-action-strip__copy,
+.settings-section-header > div:first-child {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.settings-action-strip__copy p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--g-text-2, var(--text-secondary));
+}
+.settings-action-strip__copy .settings-panel__heading {
+  margin-bottom: 3px;
+}
+.settings-profile-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border: 1px solid var(--g-card-line, var(--color-border-2));
+  border-radius: 14px;
+  background: var(--g-chip, var(--color-fill-2));
+  color: var(--g-text, var(--text-primary));
+  font-size: 24px;
+  font-weight: 600;
+}
+.settings-profile-hero .arco-card-body {
+  padding: 22px;
+}
+.settings-inset-panel,
+.settings-quiet-hours {
+  padding: 12px 14px;
+  border: 1px solid var(--g-card-line, var(--color-border-2));
+  background: var(--g-chip, var(--color-fill-1));
+  border-radius: 10px;
+  min-width: 0;
+}
+.settings-security-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-access-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--g-line, var(--color-border-2));
+}
+.settings-access-row > svg {
+  flex: none;
+  color: var(--g-text-2, var(--text-secondary));
+}
+.settings-credential-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--g-card-line, var(--color-border-2));
+  border-radius: 8px;
+  background: var(--g-chip, var(--color-fill-1));
+  padding: 5px 10px;
+}
+.settings-resource-intro {
+  margin-bottom: 16px;
+}
+.settings-about-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 620px;
+  margin-inline: auto;
+}
+.settings-about-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-block: 24px;
+}
+.settings-about-links {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding-block: 6px;
+}
+.settings-about-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 4px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--g-text, var(--text-primary));
+  text-align: left;
+  cursor: pointer;
+}
+.settings-about-link + .settings-about-link {
+  border-top: 1px solid var(--g-card-line, var(--color-border-2));
+}
+.settings-about-link:hover {
+  color: var(--color-primary-light-4, #6d8ef0);
+}
+.settings-file-apps-grid {
+  display: grid;
+  grid-template-columns: minmax(64px, 1fr) minmax(0, 2fr) minmax(0, 2fr);
+  gap: 10px;
+  align-items: center;
+}
+.settings-file-apps-grid > strong {
+  font-size: 12px;
+  color: var(--g-text-2, var(--text-secondary));
+}
+.settings-file-apps-row {
+  display: contents;
+}
+.settings-file-apps-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-file-apps-row > span > small {
+  display: block;
+  color: var(--g-text-2, var(--text-secondary));
+}
+.settings-file-apps-row > .arco-select {
+  min-width: 0;
+}
+.settings-workspace .tomny-harness-profiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 12px;
+  border-top: 1px solid var(--settings-border);
+}
+.settings-workspace .tomny-harness-metadata {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 12px;
+}
+.settings-workspace .tomny-harness-metadata label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.settings-workspace .tomny-harness-footer {
+  border-top: 1px solid var(--settings-border);
+  padding-top: 12px;
+}
+@container (max-width: 740px) {
+  .settings-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-workspace .tomny-harness-metadata {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 510px) {
+  .settings-file-apps-grid {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .settings-file-apps-grid > strong {
+    display: none;
+  }
+  .settings-file-apps-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding-block: 10px;
+    border-bottom: 1px solid var(--settings-border);
+  }
+  .settings-file-apps-row > span {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+  }
+}
+/* Individual AI capability layouts; scoped to avoid changing other apps. */
+.settings-assistant-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--g-line, var(--color-border-2));
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.settings-assistant-row--highlight,
+.settings-assistant-row:hover {
+  background: var(--g-chip, var(--color-fill-1));
+}
+.settings-assistant-duplicate {
+  border: 0;
+  background: transparent;
+  color: rgb(var(--primary-6));
+  font-size: 12px;
+  cursor: pointer;
+  padding: 4px;
+}
+.settings-capability-header > p {
+  margin: 0;
+}
+.settings-workspace .settings-plugin-hub {
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+.settings-workspace .settings-plugin-hub .plugin-hub-row {
+  border: 0;
+  border-bottom: 1px solid var(--settings-border);
+  border-radius: 0;
+  background: transparent;
+}
+.settings-workspace .settings-plugin-hub .plugin-hub__scroll {
+  max-height: var(--settings-list-height);
+  overflow-y: auto;
+}
+.settings-workspace .settings-hook-header {
+  padding: 12px 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--settings-border);
+  border-radius: 0;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.settings-hook-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.settings-extensions-surface .hub-store-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--g-card-line, var(--color-border-2));
+  border-radius: 10px;
+}
+.settings-extensions-surface .hub-store-views > * {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.settings-extensions-surface .hub-extensions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.settings-extensions-surface .hub-extensions-row {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--g-line, var(--color-border-2));
+  border-radius: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-extensions-surface .hub-extensions-head,
+.settings-extensions-surface .hub-extensions-actions {
+  flex-wrap: wrap;
+}
+.settings-harness-description {
+  line-height: 1.6;
+}
+.settings-harness-tabs {
+  min-width: 0;
+  margin-top: 12px;
+}
+.settings-workspace .settings-capability-tabs > .arco-tabs-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--g-inner, var(--color-bg-1));
+  border-radius: 10px;
+}
+.settings-workspace .settings-capability-tabs > .arco-tabs-header .arco-tabs-header-nav {
+  margin-bottom: 0;
+}
+.settings-workspace .settings-capability-tabs > .arco-tabs-content {
+  margin-top: 14px;
+}
+.settings-connection-grid > .settings-connection-action + .settings-connection-action,
+.settings-agent-grid > .settings-agent-card + .settings-agent-card,
+.settings-agent-card + .settings-agent-card {
+  border-top: 1px solid var(--g-line, var(--color-border-2));
+}
+.settings-workspace .settings-hook-sources .hooks-section {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--settings-border);
+  border-radius: 0;
+  padding: 12px 0;
+}
+.settings-workspace .settings-hook-sources .hooks-list {
+  gap: 0;
+}
+.settings-workspace .settings-extensions-surface .hub-store-views {
+  border: 0;
+  border-radius: 0;
+  padding-inline: 0;
+}
+.settings-workspace .settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.settings-workspace .settings-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  gap: 0;
+  background: var(--settings-surface);
+  border: 1px solid var(--settings-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.settings-workspace .settings-summary-strip > .settings-metric-card {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 16px;
+}
+.settings-workspace .settings-summary-strip > .settings-metric-card + .settings-metric-card {
+  border-inline-start: 1px solid var(--settings-border);
+}
+.settings-workspace .settings-preference-row {
+  padding: 10px 0;
+}
+.settings-workspace .settings-preference-row > :first-child:not(.settings-preference-row__control) {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.settings-workspace .settings-quiet-hours,
+.settings-workspace .settings-inset-panel {
+  background: transparent;
+  border: 0;
+  padding-inline: 0;
+}
+.settings-workspace .settings-about-links {
+  padding-inline: 0;
+}
+@container (max-width: 420px) {
+  .settings-workspace .settings-summary-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-workspace .settings-summary-strip > .settings-metric-card + .settings-metric-card {
+    border-inline-start: 0;
+    border-top: 1px solid var(--settings-border);
+  }
+}
+/* Bound only the list, never the page or the toolbar.
+   Native scroll chaining keeps the rest of Settings reachable at list edges. */
+.settings-workspace {
+  --settings-list-height: clamp(180px, 46vh, 440px);
+}
+.settings-workspace .settings-list-scroll,
+.settings-workspace .settings-plugin-hub .plugin-hub__scroll {
+  max-height: var(--settings-list-height);
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  overscroll-behavior-y: auto;
+  scroll-padding-block: 6px;
+}
+.settings-workspace .settings-list-scroll:focus-visible,
+.settings-workspace .plugin-hub__scroll:focus-visible {
+  outline: 2px solid var(--color-primary-light-4, #6d8ef0);
+  outline-offset: -2px;
+}
+.settings-workspace .settings-list-scroll > * {
+  flex-shrink: 0;
+}
+.settings-workspace .settings-file-apps-grid.settings-list-scroll > strong {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 8px;
+  background: var(--g-inner, var(--color-bg-1));
+}
+/* Display preferences: one visible category at a time, with a separate theme gallery scroll. */
+.settings-display-tabs {
+  min-width: 0;
+}
+.settings-workspace .settings-display-tabs > .arco-tabs-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--g-inner, var(--color-bg-1));
+}
+.settings-workspace .settings-display-tabs > .arco-tabs-header .arco-tabs-header-nav {
+  margin-bottom: 0;
+}
+.settings-display-tabs > .arco-tabs-content {
+  padding-top: 8px;
+}
+.settings-theme-gallery {
+  align-content: start;
+  grid-auto-rows: 112px;
+  padding: 4px 4px 6px;
+}
+/* Keep the short General tab compact and the advanced toggle below basic preferences. */
+.settings-workspace .settings-panel.settings-display-general {
+  max-width: 880px;
+  margin-inline: auto;
+  padding-block: 4px 12px;
+}
+.settings-display-general .settings-preference-row {
+  min-height: 44px;
+  padding-block: 9px;
+  gap: 8px 16px;
+}
+.settings-display-developer {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--g-line, var(--color-border-2));
+}
+.settings-display-developer .settings-panel__heading {
+  margin-bottom: 2px;
+  font-size: 14px;
+}
+/* Comfortable text insets: flat sections remain borderless; their rows and
+   actual bounded controls must not let text touch an edge. */
+.settings-workspace {
+  --settings-row-inset: var(--tomny-ui-padding, 10px);
+  --settings-control-inset: var(--tomny-ui-padding, 10px);
+  --settings-card-inset: var(--tomny-ui-padding, 16px);
+}
+.settings-workspace .settings-page-content .arco-card:not(.settings-flat-section) > .arco-card-header,
+.settings-workspace .settings-page-content .arco-card:not(.settings-flat-section) > .arco-card-body {
+  padding-inline: var(--settings-card-inset);
+}
+.settings-workspace .settings-page-content .arco-card:not(.settings-flat-section) > .arco-card-body {
+  padding-block: 14px;
+}
+.settings-workspace .settings-flat-section.arco-card > .arco-card-header {
+  padding-inline: var(--settings-row-inset);
+}
+.settings-workspace .settings-preference-row,
+.settings-workspace .settings-agent-card,
+.settings-workspace .settings-assistant-row,
+.settings-workspace .settings-access-row,
+.settings-workspace .settings-about-link,
+.settings-workspace .settings-connection-action {
+  padding-inline: var(--settings-row-inset);
+}
+.settings-workspace .settings-panel__heading,
+.settings-workspace .settings-section-header {
+  overflow-wrap: anywhere;
+}
+.settings-workspace
+  .settings-page-content
+  .arco-btn:not(.arco-btn-shape-circle):not(.arco-btn-icon-only):not(.arco-btn-shape-round) {
+  padding-inline: var(--settings-control-inset);
+}
+.settings-workspace .settings-page-content .arco-btn-size-mini:not(.arco-btn-shape-circle):not(.arco-btn-icon-only) {
+  padding-inline: 8px;
+}
+.settings-workspace .settings-page-content .arco-tag {
+  padding-inline: 7px;
+  max-width: 100%;
+}
+.settings-workspace .settings-page-content .arco-tag .arco-tag-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-workspace .settings-credential-field {
+  padding: 6px 10px;
+}
+.settings-workspace .settings-page-content .arco-table-th,
+.settings-workspace .settings-page-content .arco-table-td {
+  padding-inline: 10px;
+}
+.settings-workspace .settings-list-scroll {
+  padding-inline-end: 6px;
+}
+.settings-workspace .settings-theme-gallery {
+  padding-inline: 6px;
+}
+@container (max-width: 480px) {
+  .settings-workspace .settings-page-content {
+    --settings-row-inset: 8px;
+    --settings-card-inset: 12px;
+  }
+}
 /* Browser page: use the full available width/height instead of the centered,
    max-1024px settings content column, so the embedded browser scales to the
    actual panel size (especially when the chat dock is closed). */

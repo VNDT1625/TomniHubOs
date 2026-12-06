@@ -83,6 +83,24 @@ describe('Followed website source management', () => {
     fireEvent.click(screen.getByRole('button', { name: /news.hub.custom.removeSource techcrunch.com/ }));
     expect(screen.getByTestId('enabled').textContent).not.toContain('techcrunch.com');
   });
+    it('moves an added source by drag/drop and restores the exact order on remount',async()=>{
+    const first=mounted();
+    fireEvent.click(screen.getByRole('button',{name:/news.hub.custom.manageSources/}));
+    fireEvent.change(screen.getByLabelText('news.hub.custom.addWebsite'),{target:{value:'https://techcrunch.com'}});
+    fireEvent.click(screen.getByRole('button',{name:'news.hub.custom.inspectAndAdd'}));
+    await waitFor(()=>expect(readFollowedNewsSources().some(item=>!item.preset)).toBe(true));
+    const custom=document.querySelector('[data-source-id="website:techcrunch.com:"]')!;
+    const target=document.querySelector('[data-source-id="hacker-news"]')!;
+    const dataTransfer={effectAllowed:'',dropEffect:'',setData:vi.fn()};
+    fireEvent.dragStart(custom.querySelector('.realtime-drag-handle')!,{dataTransfer});
+    fireEvent.dragOver(target,{dataTransfer});
+    expect(target.getAttribute('data-drop-target')).toBe('true');
+    fireEvent.drop(target,{dataTransfer});
+    expect(readFollowedNewsSources()[0]!.source.id).toBe('website:techcrunch.com:');
+    expect(readFollowedNewsSources()).toHaveLength(6);
+    first.unmount();mounted();
+    expect(screen.getByTestId('enabled').textContent?.startsWith('techcrunch.com,')).toBe(true);
+  });
   it('shows admission failures instead of silently saving unvalidated URLs', async () => {
     vi.mocked(window.electronAPI!.realtimeContent!.discoverWebsite).mockResolvedValue({ ok: false, code: 'DENIED' });
     mounted();

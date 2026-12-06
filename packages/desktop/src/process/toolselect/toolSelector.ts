@@ -84,7 +84,7 @@ export type SelectionResult = {
 };
 
 export type IToolSelector = {
-  shortlist(request: string): Promise<ScoredEntry[]>;
+    shortlist(request: string, scope?: (entry: CatalogEntry) => boolean): Promise<ScoredEntry[]>;
   select(request: string, attempt: AttemptFn): Promise<SelectionResult>;
 };
 
@@ -103,9 +103,10 @@ export const createToolSelector = (deps: ToolSelectorDeps): IToolSelector => {
   const factorValues = (entry: CatalogEntry, request: string): SelectionFactors => deps.factors?.(entry, request) ?? {};
   let shortlistTier: Exclude<SelectionTier, 'recall' | 'advisor'> = 'keyword';
 
-  const shortlist: IToolSelector['shortlist'] = async (request) => {
+  const shortlist: IToolSelector['shortlist'] = async (request, scope) => {
     const entries = await deps.catalog.list();
-    const eligible = entries.filter(
+        const scoped = scope ? entries.filter(scope) : entries;
+    const eligible = scoped.filter(
       (entry) => deps.eligible?.(entry, request) !== false && typeof deps.eligible?.(entry, request) !== 'string'
     );
     const keyworded = keywordFilter(request, eligible, { ...deps.keywordOptions, limit: Math.max(topK * 2, topK) });

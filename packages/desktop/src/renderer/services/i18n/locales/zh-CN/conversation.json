@@ -659,7 +659,8 @@
   "skills": {
     "loaded": "已加载技能"
   },
-  "attachMenu": {
+    "attachMenu": {
+    "capabilities": "能力",
 
     "hookLabel": "Hook",
     "hookCount": "{{count}} 个 Hook",

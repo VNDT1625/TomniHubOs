@@ -64,8 +64,9 @@ export class BoundedSessionPool<T extends PooledSession> {
       (resource) => {
         const current = this.entries.get(key);
         if (current?.token !== token) {
+                    // The invalidated generation owns cleanup; callers must not receive a disposed process.
           resource.dispose();
-          return resource;
+          throw new Error('Tomny session startup was invalidated.');
         }
         entry.resource = resource;
         entry.lastUsedAt = this.now();
@@ -82,11 +83,12 @@ export class BoundedSessionPool<T extends PooledSession> {
 
   public invalidate(key: string, expected?: T): boolean {
     const entry = this.entries.get(key);
-    if (!entry || (expected && entry.resource && entry.resource !== expected)) return false;
+        if (!entry || (expected && entry.resource !== expected)) return false;
     this.entries.delete(key);
     if (entry.idleTimer) clearTimeout(entry.idleTimer);
     if (entry.resource) entry.resource.dispose();
-    else void entry.promise.then((resource) => resource.dispose()).catch((): undefined => undefined);
+        // A pending startup disposes itself when its generation is no longer current.
+    else void entry.promise.catch((): undefined => undefined);
     return true;
   }
 
@@ -103,9 +105,10 @@ export class BoundedSessionPool<T extends PooledSession> {
     for (const entry of entries) {
       if (entry.idleTimer) clearTimeout(entry.idleTimer);
     }
-    const settled = await Promise.allSettled(entries.map((entry) => entry.promise));
-    for (const result of settled) {
-      if (result.status === 'fulfilled') result.value.dispose();
+            // Pending startups clean themselves up; dispose only resources that became ready before invalidation.
+    await Promise.allSettled(entries.map((entry) => entry.promise));
+    for (const entry of entries) {
+      entry.resource?.dispose();
     }
   }
 
@@ -128,6 +131,21 @@ export class BoundedSessionPool<T extends PooledSession> {
       this.invalidate(key, entry.resource);
     }, remainingMs);
     entry.idleTimer.unref?.();
+  }
+
+    /** Shrink the idle cache under host pressure, without cancelling active or starting sessions. */
+  public trimIdle(maxIdle: number, minIdleMs = 0): number {
+    const keep = Math.max(0, Math.floor(maxIdle));
+    const cutoff = this.now() - Math.max(0, minIdleMs);
+    const idle = [...this.entries.entries()]
+      .filter(([, entry]) => entry.resource && !entry.resource.isBusy())
+      .toSorted((left, right) => left[1].lastUsedAt - right[1].lastUsedAt);
+    let removed = 0;
+    for (const [key, entry] of idle.slice(0, Math.max(0, idle.length - keep))) {
+      if (entry.lastUsedAt > cutoff || !entry.resource || entry.resource.isBusy()) continue;
+      if (this.invalidate(key, entry.resource)) removed += 1;
+    }
+    return removed;
   }
 
   private sweepIdle(): void {

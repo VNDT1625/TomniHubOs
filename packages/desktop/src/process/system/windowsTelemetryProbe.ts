@@ -152,8 +152,23 @@ export const probeWindowsTelemetry = async (
   try {
     const output = await executor(WINDOWS_SAMPLE_SCRIPT);
     if (!output || Buffer.byteLength(output, 'utf8') > MAX_OUTPUT_BYTES) return null;
-    return parseWindowsTelemetry(JSON.parse(output) as unknown, Date.now());
+        return parseWindowsTelemetry(JSON.parse(output) as unknown, Date.now());
   } catch {
     return null;
   }
+};
+
+let latestHostSample: HostTelemetry | null = null;
+let latestHostAttempt = 0;
+let hostProbeInFlight: Promise<HostTelemetry | null> | null = null;
+/** Shared bounded on-demand sample; avoids duplicate PowerShell processes when UI and agent overlap. */
+export const getSharedWindowsTelemetry = (): Promise<HostTelemetry | null> => {
+  if (hostProbeInFlight) return hostProbeInFlight;
+  if (Date.now() - latestHostAttempt < 8000) return Promise.resolve(latestHostSample);
+  latestHostAttempt = Date.now();
+  hostProbeInFlight = probeWindowsTelemetry().then(sample => {
+    latestHostSample = sample;
+    return sample;
+  }).finally(() => { hostProbeInFlight = null; });
+  return hostProbeInFlight;
 };

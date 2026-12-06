@@ -54,6 +54,27 @@ afterEach(() => {
 });
 
 describe('human Explorer renderer', () => {
+  it('windows 5000 entries and still allows scrolling to distant files', async () => {
+    const large = Array.from({ length: 5000 }, (_, i) => {
+      const name = 'file-' + String(i).padStart(4, '0') + '.txt';
+      return { name, relativePath: name, isDirectory: false, size: i, modifiedAt: 1 };
+    });
+    vi.mocked(api.open).mockResolvedValue({ ok: true, data: { session, listing: { ...listing, entries: large } } });
+    render(<HubExplorer onFocusDirectory={() => undefined} />);
+    await screen.findByRole('option', { name: 'file-0000.txt' });
+    expect(screen.getByTestId('explorer-virtual-list')).toBeTruthy();
+    expect(screen.getAllByRole('option').length).toBeLessThan(60);
+    const list = screen.getByRole('listbox');
+    fireEvent.scroll(list, { target: { scrollTop: 4000 * 32 } });
+    const distant = await screen.findByRole('option', { name: 'file-4000.txt' });
+    expect(screen.queryByRole('option', { name: 'file-0000.txt' })).toBeNull();
+    expect(screen.getAllByRole('option').length).toBeLessThan(60);
+    distant.focus();
+    fireEvent.keyDown(distant, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(screen.getByRole('option', { name: 'file-4001.txt' }));
+    expect(vi.mocked(api.open)).toHaveBeenCalledTimes(1);
+  });
+
   it('switches from the compact tree to detail when a metadata column is chosen', async () => {
     render(<HubExplorer onFocusDirectory={() => undefined} />);
     await screen.findByRole('option', { name: 'a.txt' });
@@ -476,6 +497,24 @@ describe('human Explorer renderer', () => {
     expect(within(path).getByRole('button', { name: 'Users' })).toBeTruthy();
     expect(within(path).getByRole('button', { name: 'MyPC' })).toBeTruthy();
     expect(within(path).queryByRole('button', { name: 'guid.hubHome.explorer.pathLabel' })).toBeNull();
+  });
+
+    it('resets to the selected agent root even if two agents share a workspace and preserves manual navigation on unchanged context', async () => {
+    vi.mocked(api.list).mockResolvedValue({ ok: true, data: { ...listing, relativePath: 'folder' } });
+    const { result, rerender } = renderHook(({ context }: { context: string }) => useExplorer('C:/work', context), {
+      initialProps: { context: 'agent:a:1' },
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => { await result.current.load('C:/work/folder'); });
+    expect(result.current.location?.listing.relativePath).toBe('folder');
+    rerender({ context: 'agent:a:1' });
+    expect(api.open).toHaveBeenCalledTimes(1);
+    expect(result.current.location?.listing.relativePath).toBe('folder');
+    rerender({ context: 'agent:b:2' });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(api.open).toHaveBeenCalledTimes(2);
+    expect(result.current.location?.listing.relativePath).toBe('');
+    expect(result.current.canBack).toBe(false);
   });
 
   it('opens the native default directory when the workspace is empty or cleared', async () => {

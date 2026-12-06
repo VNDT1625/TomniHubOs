@@ -42,6 +42,22 @@ const validManifest = {
 } as const;
 
 describe('package manifest validation', () => {
+    it('validates custom chat widget panels as signed declarations',()=>{
+    const custom={id:'stock',title:'Stock',apiVersion:1,mode:'custom',panels:[{title:'Stock',fields:[{key:'count',label:'Count',unit:'items'}]}]};
+    const wrap=(entry:unknown)=>({...validManifest,contributions:{version:1,chatWidgets:[entry]}});
+    expect(parsePackageManifest(wrap(custom)).contributions?.chatWidgets).toEqual([custom]);
+    expect(()=>parsePackageManifest(wrap({...custom,panels:undefined}))).toThrow();
+    expect(()=>parsePackageManifest(wrap({...custom,mode:'table'}))).toThrow();
+    expect(()=>parsePackageManifest(wrap({...custom,panels:[{title:'X',fields:[{key:'constructor',label:'X'}]}]}))).toThrow();
+  });
+  it('admits bounded data-only chat widget declarations and rejects executable fields', () => {
+    const widget = {id:'inventory',title:'Inventory',apiVersion:1,mode:'table'};
+    const withWidgets = (chatWidgets:unknown[])=>({...validManifest,contributions:{version:1,chatWidgets}});
+    expect(parsePackageManifest(withWidgets([widget])).contributions?.chatWidgets).toEqual([widget]);
+    expect(()=>parsePackageManifest(withWidgets([widget,widget]))).toThrow();
+    expect(()=>parsePackageManifest(withWidgets([{...widget,script:'alert(1)'}]))).toThrow();
+    expect(()=>parsePackageManifest(withWidgets([{...widget,mode:'html'}]))).toThrow();
+  });
   it('admits bounded file handlers only with valid module and file permissions', () => {
     const handler = {
       id: 'documents', moduleId: 'main', apiVersion: 1,
@@ -315,7 +331,7 @@ describe('package manifest validation', () => {
     expect(isPackageCompatible(legacy, '0.0.0')).toBe(false);
   });
 
-  it('keeps the first-party >=1.0.0 packages compatible with the 1.0.0 app release', () => {
+  it('keeps current first-party packages compatible with the clean Core baseline', () => {
     const ids = [
       'com.tomni.browser',
       'com.tomni.document-studio',
@@ -325,9 +341,9 @@ describe('package manifest validation', () => {
     for (const id of ids) {
       const entry = FIRST_PARTY_PACKAGE_CATALOG.find((candidate) => candidate.manifest.id === id);
       expect(entry, id).toBeDefined();
-      expect(entry!.manifest.engines.tomni, id).toBe('>=1.0.0');
+            expect(entry!.manifest.engines.tomni, id).toBe('>=0.0.0');
       expect(isPackageCompatible(entry!.manifest, '1.0.0'), id).toBe(true);
-      expect(isPackageCompatible(entry!.manifest, '0.0.0'), id).toBe(false);
+      expect(isPackageCompatible(entry!.manifest, '0.0.0'), id).toBe(true);
     }
   });
 

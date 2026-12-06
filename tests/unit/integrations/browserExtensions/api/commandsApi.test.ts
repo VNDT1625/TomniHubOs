@@ -6,6 +6,7 @@ import {
   type KeyPress,
 } from '@process/integrations/browserExtensions/api/groups/ui/commands';
 import { createGrantRegistry, grantSeedFromManifest } from '@process/integrations/browserExtensions/api/grants';
+import {fakeTabs,makeTab} from './portsFixture';
 import { ID_A, ID_B, call, manifestOf, shimWith, workerOf } from './shimFixture';
 import { eventsOf } from './portsFixture';
 
@@ -74,6 +75,28 @@ describe('chrome.commands.onCommand', () => {
     expect(keys.press({ ...toggle, key: 'Q' })).toBe(false);
   });
 
+    it('never fires two extensions sharing the same shortcut and reports it unbound',async()=>{
+    const keys=fakeKeys(),commands={toggle:{suggested_key:{default:'Ctrl+Shift+Y'}}};
+    const shim=shimWith({[ID_A]:manifestOf({commands}),[ID_B]:manifestOf({commands})},{ports:{commands:keys.port}});
+    const events=eventsOf(shim);
+    expect(keys.press(toggle)).toBe(false);
+    expect(events).toEqual([]);
+    expect(await call(shim,workerOf(ID_A),'commands.getAll')).toMatchObject({ok:true,value:[{name:'toggle',shortcut:''}]});
+    shim.port.detach(ID_B);
+    expect(keys.press(toggle)).toBe(true);
+    expect(events).toHaveLength(1);
+  });
+    it('routes reserved action only from the focused active Browser tab',()=>{
+    const keys=fakeKeys();
+    const tabs=fakeTabs([makeTab(1,'https://example.com/',{active:true}),makeTab(2,'https://example.com/other')]);
+    const invoked:string[]=[];
+    const shim=shimWith({[ID_A]:manifestOf({commands:{_execute_action:{suggested_key:{default:'Ctrl+Shift+Y'}}}})},{ports:{commands:keys.port,tabs:tabs.port},invokeActionShortcut:id=>{invoked.push(id);return true;}});
+    expect(keys.press(toggle)).toBe(false);
+    expect(keys.press({...toggle,tabId:2})).toBe(false);
+    expect(keys.press({...toggle,tabId:1})).toBe(true);
+    expect(invoked).toEqual([ID_A]);
+    expect(eventsOf(shim)).toEqual([]);
+  });
   it('reads Ctrl as Command on macOS, which the shim uses through the same grants', () => {
     const grants = createGrantRegistry({ log: () => undefined });
     const seed = grantSeedFromManifest(

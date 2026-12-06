@@ -4,9 +4,8 @@
  * cookies, requests, or tokens and is not a Graph API connector.
  */
 import type { BrowserWindow, WebContentsView } from 'electron';
-import type { SocialAccount } from '@/common/types/social';
-
-export type SocialWebSection = 'feed' | 'reels' | 'messages';
+import { SOCIAL_WEB_PAGES, type SocialAccount, type SocialPlatform, type SocialWebSection } from '@/common/types/social';
+export type { SocialWebSection } from '@/common/types/social';
 export type SocialWebBounds = { x: number; y: number; width: number; height: number };
 type WebViewFactory = (partition: string) => Promise<WebContentsView>;
 
@@ -40,7 +39,15 @@ export function validateSocialWebBounds(value: unknown): SocialWebBounds {
   };
 }
 
-export function socialWebNavigationAllowed(url: string): boolean {
+const SOCIAL_WEB_HOSTS: Readonly<Record<SocialPlatform, readonly string[]>> = {
+  facebook: ['facebook.com', 'meta.com', 'messenger.com', 'instagram.com'],
+  x: ['x.com', 'twitter.com'],
+  threads: ['threads.com', 'threads.net', 'instagram.com', 'facebook.com'],
+  reddit: ['reddit.com'],
+  tiktok: ['tiktok.com'],
+  youtube: ['youtube.com', 'accounts.google.com'],
+};
+export function socialWebNavigationAllowed(url: string, platform: SocialPlatform = 'facebook'): boolean {
   try {
     const parsed = new URL(url);
     const host = parsed.hostname.toLowerCase();
@@ -48,14 +55,8 @@ export function socialWebNavigationAllowed(url: string): boolean {
       parsed.protocol === 'https:' &&
       !parsed.username &&
       !parsed.password &&
-      (host === 'facebook.com' ||
-        host.endsWith('.facebook.com') ||
-        host === 'meta.com' ||
-        host.endsWith('.meta.com') ||
-        host === 'messenger.com' ||
-        host.endsWith('.messenger.com') ||
-        host === 'instagram.com' ||
-        host.endsWith('.instagram.com'))
+            !parsed.port &&
+      Boolean(SOCIAL_WEB_HOSTS[platform]?.some((domain) => host === domain || host.endsWith(`.${domain}`)))
     );
   } catch {
     return false;
@@ -89,8 +90,11 @@ export class SocialWebViewController {
   ) {}
 
   async show(account: SocialAccount, section: SocialWebSection, rawBounds: unknown): Promise<void> {
-    if (account.platform !== 'facebook') throw new Error('SOCIAL_WEB_PLATFORM_UNAVAILABLE');
-    if (!Object.hasOwn(SOCIAL_WEB_URLS, section)) throw new Error('SOCIAL_WEB_SECTION_INVALID');
+        const pages = SOCIAL_WEB_PAGES[account.platform];
+    if (!pages) throw new Error('SOCIAL_WEB_PLATFORM_UNAVAILABLE');
+    if (!Object.hasOwn(pages, section)) throw new Error('SOCIAL_WEB_SECTION_INVALID');
+    const url = pages[section];
+    if (!url) throw new Error('SOCIAL_WEB_SECTION_INVALID');
     const bounds = validateSocialWebBounds(rawBounds);
     const window = this.getWindow();
     if (!window || window.isDestroyed()) throw new Error('SOCIAL_WEB_WINDOW_UNAVAILABLE');
@@ -115,7 +119,7 @@ export class SocialWebViewController {
       existing.view.setBounds(clipped);
       if (existing.section !== section) {
         existing.section = section;
-        await existing.view.webContents.loadURL(SOCIAL_WEB_URLS[section]);
+        await existing.view.webContents.loadURL(url);
       }
       return;
     }
@@ -136,10 +140,10 @@ export class SocialWebViewController {
       return;
     }
     view.webContents.on('will-navigate', (event, url) => {
-      if (!socialWebNavigationAllowed(url)) event.preventDefault();
+      if (!socialWebNavigationAllowed(url, account.platform)) event.preventDefault();
     });
     view.webContents.on('will-redirect', (event, url) => {
-      if (!socialWebNavigationAllowed(url)) event.preventDefault();
+      if (!socialWebNavigationAllowed(url, account.platform)) event.preventDefault();
     });
     view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     view.setBounds(clipped);
@@ -156,7 +160,7 @@ export class SocialWebViewController {
     window.on('show', resume);
     this.current = { accountId: account.id, partition: account.partitionKey, section, view, window, suspend, resume };
     try {
-      await view.webContents.loadURL(SOCIAL_WEB_URLS[section]);
+      await view.webContents.loadURL(url);
     } catch (error) {
       if (epoch === this.generation) this.hide();
       throw error;

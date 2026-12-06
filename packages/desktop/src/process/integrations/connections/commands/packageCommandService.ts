@@ -17,6 +17,7 @@
 import { GOAL_ALL_COMMAND_NAME, GOAL_COMMAND_NAME } from '@/common/chat/slash/goalCommand';
 import { BUILD0_COMMAND_NAME } from '@/common/chat/slash/build0Command';
 import { SLASH_MODES } from '@/common/chat/slash/modes';
+import { permitsPluginMember } from '@/common/integrations/pluginScope';
 import type { PackageCommandSummary } from '@/common/chat/slash/types';
 import {
   assignPackageCommandNames,
@@ -36,7 +37,8 @@ export const RESERVED_SLASH_NAMES: ReadonlySet<string> = new Set([
   ...SLASH_MODES.map((mode) => mode.name),
   'plan',
   'plan-run',
-  'repotopackage',
+    'repotopackage',
+  'build-plugin',
   'guide',
   'schedule',
   'remember',
@@ -64,13 +66,13 @@ export type PackageCommandExpansion = Readonly<{ name: string; packageId: string
 
 export type PackageCommandService = Readonly<{
   /** Enabled package commands as the `/` menu shows them. Never rejects: a failing registry gives an empty list. */
-  list: () => Promise<PackageCommandSummary[]>;
+  list: (scopes?: readonly string[]) => Promise<PackageCommandSummary[]>;
   /**
    * `undefined` when the line is not a package command (send it unchanged). Otherwise the text for the agent; the
    * chat bubble keeps the typed line. Throws {@link PACKAGE_COMMAND_UNAVAILABLE} when the command is on but its file
    * can no longer be read, and {@link PACKAGE_COMMAND_TOO_LARGE} when the filled template is too big.
    */
-  expand: (input: string) => Promise<PackageCommandExpansion | undefined>;
+  expand: (input: string, scopes?: readonly string[]) => Promise<PackageCommandExpansion | undefined>;
 }>;
 
 /**
@@ -133,14 +135,14 @@ export const createPackageCommandService = (
   };
 
   return {
-    list: async () => {
+    list: async (scopes = []) => {
       try {
-        return (await entries()).map(summaryOf);
+        return (await entries()).filter(item => permitsPluginMember(item.packageId, item.connection, scopes)).map(summaryOf);
       } catch {
         return [];
       }
     },
-    expand: async (input) => {
+    expand: async (input, scopes = []) => {
       const slash = parsePackageSlash(input);
       // The fixed names are never package commands, so the common `/boost ...` costs no registry read.
       if (slash === undefined || RESERVED_SLASH_NAMES.has(slash.name)) return undefined;
@@ -151,6 +153,7 @@ export const createPackageCommandService = (
         return undefined;
       }
       if (found === undefined) return undefined;
+      if (!permitsPluginMember(found.packageId, found.connection, scopes)) throw new Error('PLUGIN_SCOPE_REQUIRED');
       let body: string;
       try {
         body = (await loadCommandTemplate(found.context, found.connection)).body;

@@ -24,9 +24,7 @@ export type ExtractedSkills = Readonly<{
 }>;
 
 /**
- * Puts the outermost skill folders first. A repository often ships the same skill once per host plugin
- * (`skills/x` and `plugins/cursor/x/skills/x`); importing in this order lets the installer keep the first
- * copy of each name.
+  * Orders skill folders deterministically by depth and path. Distinct paths remain independent members.
  */
 export const orderSkillRoots = (roots: readonly string[]): string[] =>
   roots.toSorted(

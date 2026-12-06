@@ -78,22 +78,48 @@ export const installShimInWorld = (
     }
   };
 
+    let menuQueue:Promise<unknown>=Promise.resolve();
+  let menuCounter=0;
+  const menuPrefix='tomny-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-';
   const makeMethod =
+
     (fullName: string) =>
     (...args: unknown[]): unknown => {
+            if(fullName==='identity.getRedirectURL'){
+        const id=(chromeObject.runtime as Bag|undefined)?.id;
+        const path=args[0]??'';
+        if(typeof id!=='string'||!/^[a-p]{32}$/u.test(id)||typeof path!=='string'||path.length>512||/[\\\u0000-\u001f]/u.test(path)||path.startsWith('//')||args.length>1)throw new TypeError('Invalid extension redirect path.');
+        return new URL('/'+path.replace(/^\//u,''),'https://'+id+'.chromiumapp.org').href;
+      }
       const last = args.length > 0 ? args[args.length - 1] : undefined;
       const callback = typeof last === 'function' ? (args.pop() as (value?: unknown) => void) : undefined;
-      const promise = (async () => {
+            let menuId:string|undefined;
+      if(fullName==='contextMenus.create'){
+        const details=args[0];
+        if(!details||typeof details!=='object'||Array.isArray(details))throw new TypeError('Context menu properties are required.');
+        const value=details as Record<string,unknown>;
+        if(value.id!==undefined&&typeof value.id!=='string')throw new TypeError('Context menu ID must be a string.');
+        menuId=(value.id as string|undefined)??menuPrefix+(++menuCounter);
+        args[0]={...value,id:menuId};
+      }
+      const run=async()=>{
         const result = await call(fullName, args);
         if (result && result.ok) return result.value;
         throw new Error(
           result && typeof result.message === 'string' ? result.message : 'The extension API call failed.'
         );
-      })();
+            };
+      const isMenu=fullName.startsWith('contextMenus.');
+      const promise=isMenu?menuQueue.then(run):run();
+      if(isMenu)menuQueue=promise.catch(():undefined=>undefined);
+      if(menuId!==undefined&&!callback){
+        void promise.catch(error=>console.error(error));
+        return menuId;
+      }
       if (!callback) return promise;
       promise.then(
         (value) => {
-          callback(value);
+                    callback(menuId!==undefined?undefined:value);
         },
         (error: unknown) => {
           const message = (error as { message?: unknown } | null)?.message;
@@ -105,18 +131,51 @@ export const installShimInWorld = (
           }
         }
       );
-      return undefined;
+            return menuId;
     };
 
+    type NetworkFilter={urls:string[];types?:string[];tabId?:number;windowId?:number};
+  const networkFilters=new Map<string,Map<(...values:unknown[])=>void,NetworkFilter>>();
+  const matchNetworkUrl=(pattern:string,raw:string):boolean=>{
+    if(pattern==='<all_urls>')return /^https?:\/\//u.test(raw);
+    const parts=/^(https?|\*):\/\/(\*|\*\.[a-zA-Z0-9.-]+|[a-zA-Z0-9.-]+)(\/.*)$/u.exec(pattern);
+    if(!parts)return false;
+    try{
+      const url=new URL(raw),scheme=parts[1],host=parts[2]!,path=parts[3]!;
+      if((scheme==='*'?!/^https?:$/u.test(url.protocol):url.protocol!==scheme+':')||(host!=='*'&&(host.startsWith('*.')?!(url.hostname===host.slice(2)||url.hostname.endsWith(host.slice(1))):url.hostname!==host)))return false;
+      const value=url.pathname+url.search;
+      // Bounded wildcard matching without evaluating a caller's regular expression.
+      let p=0,t=0,star=-1,resume=0;
+      while(t<value.length){
+        if(p<path.length&&path[p]==='*'){star=p++;resume=t;}
+        else if(p<path.length&&path[p]===value[t]){p++;t++;}
+        else if(star>=0){p=star+1;t=++resume;}
+        else return false;
+      }
+      while(path[p]==='*')p++;
+      return p===path.length;
+    }catch{return false;}
+  };
   const makeEvent = (fullName: string) => {
     const set = new Set<(...values: unknown[]) => void>();
     listeners.set(fullName, set);
     return {
-      addListener: (listener: unknown): void => {
-        if (typeof listener === 'function') set.add(listener as (...values: unknown[]) => void);
+            addListener:(listener:unknown,filter?:unknown,extra?:unknown):void=>{
+        if(typeof listener!=='function')return;
+        const fn=listener as (...values:unknown[])=>void;
+        if(fullName.startsWith('webRequest.')){
+          const f=filter as NetworkFilter|undefined;
+          if(!f||!Array.isArray(f.urls)||!f.urls.length||f.urls.length>100||f.urls.some(p=>typeof p!=='string'||p.length>500)||f.types!==undefined&&(!Array.isArray(f.types)||f.types.length>32||f.types.some(t=>typeof t!=='string'))||extra!==undefined&&(!Array.isArray(extra)||extra.length!==0))throw new TypeError('Only read-only WebRequest filters are supported.');
+          let filters=networkFilters.get(fullName);
+          if(!filters){filters=new Map();networkFilters.set(fullName,filters);}
+          if(filters.size>=64&&!filters.has(fn))throw new Error('Too many WebRequest listeners.');
+          filters.set(fn,{urls:[...f.urls],types:f.types?[...f.types]:undefined,tabId:f.tabId,windowId:f.windowId});
+        }
+        set.add(fn);
       },
       removeListener: (listener: unknown): void => {
-        set.delete(listener as (...values: unknown[]) => void);
+                set.delete(listener as (...values: unknown[]) => void);
+        networkFilters.get(fullName)?.delete(listener as (...values:unknown[])=>void);
       },
       hasListener: (listener: unknown): boolean => set.has(listener as (...values: unknown[]) => void),
       hasListeners: (): boolean => set.size > 0,
@@ -154,18 +213,62 @@ export const installShimInWorld = (
     for (const member of namespace.events) {
       if (target[member] !== undefined && !replaced.includes(member)) continue;
       try {
-        target[member] = makeEvent(`${namespace.path}.${member}`);
+                const event=makeEvent(`${namespace.path}.${member}`);
+        // Chromium exposes some events as getter-only properties. Replace the
+        // accessor when configurable, or patch the stable native event object.
+        try {target[member]=event;} catch {/* getter-only */}
+        if(target[member]===event)continue;
+        try {Object.defineProperty(target,member,{value:event,configurable:true,writable:true,enumerable:true});} catch {/* fixed accessor */}
+        if(target[member]===event)continue;
+        const existing=target[member];
+        if(typeof existing==='object'&&existing!==null){
+          for(const [key,value] of Object.entries(event)){
+            try {Object.defineProperty(existing,key,{value,configurable:true,writable:true});} catch {/* immutable native event */}
+          }
+        }
       } catch {
-        // A frozen namespace keeps what it has.
+        // Leave genuinely immutable native members untouched.
       }
     }
   }
 
+    // Global storage.onChanged combines the native local store and both shim areas.
+  const storage=objectAt('storage');
+  if(storage){
+    const native=storage.onChanged as {addListener?:(listener:(...args:unknown[])=>void)=>void}|undefined;
+    const globalEvent=makeEvent('storage.onChanged');
+    const forward=(changes:unknown,area:unknown):void=>{
+      if(area!=='local'&&area!=='managed')return;
+      for(const listener of Array.from(listeners.get('storage.onChanged')??[])){
+        try{listener(changes,area);}catch(error){console.error(error);}
+      }
+    };
+    try{native?.addListener?.(forward);}catch{/* native event unavailable */}
+    try{storage.onChanged=globalEvent;}catch{/* getter-only */}
+    if(storage.onChanged!==globalEvent){
+      try{Object.defineProperty(storage,'onChanged',{value:globalEvent,configurable:true,writable:true});}catch{/* fixed accessor */}
+    }
+    if(storage.onChanged!==globalEvent&&native){
+      for(const [key,value] of Object.entries(globalEvent)){
+        try{Object.defineProperty(native,key,{value,configurable:true,writable:true});}catch{/* immutable native event */}
+      }
+    }
+  }
   root[Symbol.for('tomny.ext.dispatch')] = (name: unknown, payload: unknown, args?: unknown): void => {
+    if(name==='storage.sync.onChanged'||name==='storage.session.onChanged'){
+      for(const listener of Array.from(listeners.get('storage.onChanged')??[])){
+        try{listener(payload,name.split('.')[1]);}catch(error){console.error(error);}
+      }
+    }
     const set = typeof name === 'string' ? listeners.get(name) : undefined;
     if (!set) return;
     for (const listener of Array.from(set)) {
       try {
+                if(typeof name==='string'&&name.startsWith('webRequest.')){
+          const filter=networkFilters.get(name)?.get(listener);
+          const details=payload as {url?:string;type?:string;tabId?:number};
+          if(!filter||typeof details?.url!=='string'||!filter.urls.some(pattern=>matchNetworkUrl(pattern,details.url!))||filter.types&&!filter.types.includes(details.type??'')||filter.tabId!==undefined&&filter.tabId!==details.tabId||filter.windowId!==undefined&&filter.windowId!==1)continue;
+        }
         if (Array.isArray(args)) listener(...args);
         else listener(payload);
       } catch (error) {

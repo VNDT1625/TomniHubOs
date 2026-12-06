@@ -16,6 +16,8 @@ import {
 import { createTurnNotePolicy, type TurnNotePolicy } from '@process/services/database/nativeConversation/turnNotes';
 import { sanitizeNoteText } from '@process/services/database/nativeConversation/turnNotesWiring';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -170,10 +172,20 @@ describe('Main-owned Plan approval gate', () => {
     expect(h.starts[1]?.[2]).toContain('user-approved plan');
     expect((await h.service.getPlan(conversation.id))?.status).toBe('executing');
     const second = h.starts[1]!;
-    h.service.handleCoreEvent({
-      requestId: second[0], sessionId: second[6], targetId: 'claude', type: 'delta', sequence: 1, timestamp: Date.now(),
-      text: '[[PLAN:1:running]][[PLAN:1:completed]][[PLAN:2:running]][[PLAN:2:completed]]',
-    });
+        const host = second[8]?.mcpServers?.find(server => server.name === 'tomny_plan');
+    expect(host).toBeDefined();
+    if (!host || !('url' in host)) throw new Error('Missing Plan host');
+    const client = new Client({ name: 'plan-test', version: '1' });
+    const headers = Object.fromEntries((host.headers ?? []).map(header => [header.name, header.value]));
+    await client.connect(new SSEClientTransport(new URL(host.url), { requestInit: { headers } }));
+    try {
+      const result = await client.callTool({ name: 'plan', arguments: {
+        operation: 'checkpoint', summary: 'Persistence implemented and tested', remaining: '',
+        steps: [{ id: '1', status: 'completed', evidence: 'Inspected persistence path' },
+          { id: '2', status: 'completed', evidence: 'Restart regression test passed' }],
+      } });
+      expect(result.isError).not.toBe(true);
+    } finally { await client.close(); }
     h.service.handleCoreEvent({
       requestId: second[0], sessionId: second[6], targetId: 'claude', type: 'completed', sequence: 2, timestamp: Date.now(),
     });
@@ -182,6 +194,100 @@ describe('Main-owned Plan approval gate', () => {
     });
     expect((await h.service.getPlan(conversation.id))?.steps.every((step) => step.status === 'completed')).toBe(true);
   });
+    it('executes only the selected approved task and retains other pending tasks', async () => {
+    const h = await createHarness();
+    const conversation = await h.service.create(params());
+    await h.service.send({ conversation_id: conversation.id, input: '/plan Build feature' });
+    const first = h.starts[0]!;
+    h.service.handleCoreEvent({ requestId: first[0], sessionId: first[6], targetId: 'claude', type: 'delta', sequence: 1, timestamp: Date.now(),
+      text: '{"steps":[{"title":"Foundation","dependsOn":[]},{"title":"Unrelated work","dependsOn":["1"]}],"successCriteria":["Works"]}' });
+    h.service.handleCoreEvent({ requestId: first[0], sessionId: first[6], targetId: 'claude', type: 'completed', sequence: 2, timestamp: Date.now() });
+    await vi.waitFor(async () => expect((await h.service.getPlan(conversation.id))?.status).toBe('awaiting_approval'));
+    await expect(h.service.send({ conversation_id: conversation.id, input: '/plan-run 1' })).rejects.toThrow('PLAN_APPROVAL_REQUIRED');
+    await h.service.decidePlan(conversation.id, 1, true);
+    await expect(h.service.send({ conversation_id: conversation.id, input: '/plan-run 2' })).rejects.toThrow('PLAN_TASK_DEPENDENCIES_PENDING');
+    await h.service.send({ conversation_id: conversation.id, input: '/plan-run 1' });
+    const second = h.starts[1]!;
+    expect(second[2]).toContain('SINGLE TASK ONLY');
+    expect(second[2]).not.toContain('Unrelated work');
+    expect((await h.service.getPlan(conversation.id))?.activeTaskId).toBe('1');
+    const host = second[8]?.mcpServers?.find(server => server.name === 'tomny_plan');
+    if (!host || !('url' in host)) throw new Error('Missing Plan host');
+    const client = new Client({ name: 'plan-scope-test', version: '1' });
+    const headers = Object.fromEntries((host.headers ?? []).map(header => [header.name, header.value]));
+    await client.connect(new SSEClientTransport(new URL(host.url), { requestInit: { headers } }));
+    try {
+            const advisory=await client.callTool({name:'plan',arguments:{operation:'schedule',maxAgents:2}});
+      expect(advisory.isError).not.toBe(true);
+      expect(JSON.stringify(advisory)).toContain('advisoryOnly');
+      const invalid = await client.callTool({ name: 'plan', arguments: { operation: 'checkpoint', summary: 'Wrong', remaining: '', steps: [{ id: '2', status: 'completed', evidence: 'No' }] } });
+      expect(invalid.isError).toBe(true);
+      const result = await client.callTool({ name: 'plan', arguments: { operation: 'checkpoint', summary: 'Foundation done', remaining: '', steps: [{ id: '1', status: 'completed', evidence: 'Foundation test passed' }] } });
+      expect(result.isError).not.toBe(true);
+    } finally { await client.close(); }
+    h.service.handleCoreEvent({ requestId: second[0], sessionId: second[6], targetId: 'claude', type: 'completed', sequence: 2, timestamp: Date.now() });
+    await vi.waitFor(async () => {
+      const saved = await h.service.getPlan(conversation.id);
+      expect(saved?.status).toBe('awaiting_verification');
+      expect(saved?.steps.map(step => step.status)).toEqual(['completed','pending']);
+      expect(saved?.activeTaskId).toBeUndefined();
+    });
+    expect(h.starts).toHaveLength(2);
+  });
+
+    it('requires phase approvals, handles live human decisions, and requires final acceptance for Advanced Plan',async()=>{
+    const h=await createHarness();
+    const conversation=await h.service.create(params());
+    await h.service.send({conversation_id:conversation.id,input:'/plan --advanced --strategy research Compare evidence'});
+    const first=h.starts[0]!;
+    h.service.handleCoreEvent({requestId:first[0],sessionId:first[6],targetId:'claude',type:'delta',sequence:1,timestamp:Date.now(),
+      text:JSON.stringify({steps:['Compare evidence'],successCriteria:['Reviewed evidence'],documents:['questions','sources','analysis'].map(phaseId=>({phaseId,content:'Analysis '+phaseId}))})});
+    h.service.handleCoreEvent({requestId:first[0],sessionId:first[6],targetId:'claude',type:'completed',sequence:2,timestamp:Date.now()});
+    await vi.waitFor(async()=>expect((await h.service.getPlan(conversation.id))?.status).toBe('awaiting_approval'));
+    await expect(h.service.decidePlan(conversation.id,1,true)).rejects.toThrow('PLAN_PHASE_APPROVAL_REQUIRED');
+    for(const phase of ['questions','sources','analysis'])await h.service.manageProjectPlan(conversation.id,1,'approve_phase',phase);
+    await h.service.decidePlan(conversation.id,1,true);
+    await h.service.send({conversation_id:conversation.id,input:'/plan-run'});
+    const second=h.starts[1]!;
+    const host=second[8]?.mcpServers?.find(server=>server.name==='tomny_plan');
+    if(!host||!('url'in host))throw new Error('Missing Plan host');
+    const client=new Client({name:'plan-review-test',version:'1'});
+    await client.connect(new SSEClientTransport(new URL(host.url),{requestInit:{headers:Object.fromEntries((host.headers??[]).map(header=>[header.name,header.value]))}}));
+    try{
+      expect((await client.callTool({name:'plan',arguments:{operation:'checkpoint',summary:'Need decision',remaining:'Compare',steps:[{id:'1',status:'waiting_user',question:{question:'Which source?',reason:'Need preference'}}]}})).isError).not.toBe(true);
+      const question=(await h.service.getPlan(conversation.id))?.steps[0]?.question;
+      expect(question).toBeDefined();
+      await h.service.answerPlanningQuestion(conversation.id,'1',question!.id,'Both sources');
+      expect((await h.service.getPlan(conversation.id))?.steps[0]?.question?.answer).toBe('Both sources');
+      expect((await client.callTool({name:'plan',arguments:{operation:'status'}})).isError).not.toBe(true);
+      expect((await client.callTool({name:'plan',arguments:{operation:'checkpoint',summary:'Compared both',remaining:'',steps:[{id:'1',status:'completed',evidence:'Comparison prepared'}]}})).isError).not.toBe(true);
+    }finally{await client.close();}
+    h.service.handleCoreEvent({requestId:second[0],sessionId:second[6],targetId:'claude',type:'completed',sequence:2,timestamp:Date.now()});
+    await vi.waitFor(async()=>expect((await h.service.getPlan(conversation.id))?.status).toBe('awaiting_verification'));
+    expect((await h.service.manageProjectPlan(conversation.id,1,'review','accept','Checked evidence')).status).toBe('completed');
+    expect((await h.service.manageProjectPlan(conversation.id,1,'retry','1')).steps[0]?.status).toBe('pending');
+  });
+
+    it('gates explicit multi-agent Run All on approval, eligible work and a qualified Tomny model',async()=>{
+    const h=await createHarness();
+    const base=params();
+    const conversation=await h.service.create({...base,type:'tomnyagentic',extra:{...base.extra,backend:'tomny',current_model_id:'app-provider:provider-1:gpt-test'}});
+    await h.service.send({conversation_id:conversation.id,input:'/plan Build project'});
+    const first=h.starts[0]!;
+    const steps=['A','B'].map((title,i)=>({id:String(i+1),title,dependsOn:[],criteria:['Reviewed'],execution:{resources:[{key:'workspace:output'+i,access:'write'}],capabilities:['drafting'],deliverables:[title],effort:'medium'}}));
+    h.service.handleCoreEvent({requestId:first[0],sessionId:first[6],targetId:'tomny',type:'delta',sequence:1,timestamp:Date.now(),text:JSON.stringify({steps,successCriteria:['Done']})});
+    h.service.handleCoreEvent({requestId:first[0],sessionId:first[6],targetId:'tomny',type:'completed',sequence:2,timestamp:Date.now()});
+    await vi.waitFor(async()=>expect((await h.service.getPlan(conversation.id))?.status).toBe('awaiting_approval'));
+    await expect(h.service.send({conversation_id:conversation.id,input:'/plan-run --multi'})).rejects.toThrow('PLAN_APPROVAL_REQUIRED');
+    await h.service.decidePlan(conversation.id,1,true);
+    await h.service.send({conversation_id:conversation.id,input:'/plan-run --multi'});
+    expect(h.starts[1]?.[1]).toBe('tomny');
+    expect(h.starts[1]?.[4]).toBe('app-provider:provider-1:gpt-test');
+    const second=h.starts[1]!;
+    h.service.handleCoreEvent({requestId:second[0],sessionId:second[6],targetId:'tomny',type:'cancelled',sequence:2,timestamp:Date.now()});
+    await vi.waitFor(async()=>expect((await h.service.getPlan(conversation.id))?.status).toBe('interrupted'));
+  });
+
   it('rejects without dispatch and keeps the decision after reopening repository', async () => {
     const h = await createHarness();
     const conversation = await h.service.create(params());
@@ -545,8 +651,8 @@ describe('native CLI command discovery', () => {
     await harness.service.reset(conversation.id);
     expect((await harness.service.history(conversation.id)).total).toBe(0);
     const next = await harness.service.get(conversation.id);
-    expect((next?.extra as Record<string, unknown>).tomny_core_session_id).toEqual(expect.any(String));
-    expect((next?.extra as Record<string, unknown>).tomny_core_session_id).not.toBe(conversation.id);
+    expect((next?.extra as Record<string, unknown> | undefined)?.tomny_core_session_id).toEqual(expect.any(String));
+    expect((next?.extra as Record<string, unknown> | undefined)?.tomny_core_session_id).not.toBe(conversation.id);
     expect(release).toHaveBeenCalledWith(conversation.id);
   });
 
@@ -1800,6 +1906,21 @@ describe('config notices', () => {
 
     const stored = await harness.repository.listMessages(conversation.id);
     expect(JSON.stringify(stored)).not.toContain('config updated');
+  });
+
+    it('does not create thinking from runtime status, steps or empty thinking events', async () => {
+    const harness = await createHarness();
+    const conversation = await harness.service.create(params());
+    await harness.service.send({ conversation_id: conversation.id, input: 'hello' });
+    const requestId = harness.starts.at(-1)![0];
+    harness.service.handleCoreEvent(coreEvent(requestId, conversation.id, 'status', { text: 'Connecting' }));
+    harness.service.handleCoreEvent(coreEvent(requestId, conversation.id, 'step', { text: 'Running' }));
+    harness.service.handleCoreEvent(coreEvent(requestId, conversation.id, 'thinking', { text: '' }));
+    harness.service.handleCoreEvent(coreEvent(requestId, conversation.id, 'delta', { text: 'Hello' }));
+    harness.service.handleCoreEvent(coreEvent(requestId, conversation.id, 'completed'));
+    await vi.waitFor(() => expect(harness.service.activeCount()).toBe(0));
+    expect(harness.responses.filter(response => response.type === 'thinking')).toHaveLength(0);
+    expect(harness.responses.filter(response => response.type === 'thought')).toHaveLength(2);
   });
 
   it('ignores an empty notice', async () => {

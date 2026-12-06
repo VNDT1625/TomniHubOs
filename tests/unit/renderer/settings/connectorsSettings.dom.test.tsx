@@ -25,6 +25,8 @@ const mockT = vi.hoisted(
 );
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: mockT }) }));
 vi.mock('@/renderer/pages/hub/packageClient', () => ({ packageClient: pkg }));
+vi.mock('@/common/adapter/ipcBridge',()=>({mcpService:{listServers:{invoke:vi.fn(async()=>[])}}}));
+vi.mock('@/common/config/configService',()=>({configService:{setLocal:vi.fn()}}));
 vi.mock('@/renderer/pages/hub/installedPackageApps', () => ({
   isPackageListingInstalled: (item: { state: string; installedManifest?: unknown }) =>
     item.state === 'installed' && item.installedManifest !== undefined,
@@ -94,23 +96,26 @@ afterEach(() => {
 });
 
 describe('App-first connector settings', () => {
-  it('always shows Blender even without the support package, with no manual MCP configuration', async () => {
+    it('shows Blender as unavailable without advertising an installable unpublished package', async () => {
     show();
-    expect(await screen.findByTestId('connector-blender')).toBeTruthy();
-    expect(screen.getByTestId('connector-blender-connect')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+        expect(screen.getByTestId('connector-blender')).toHaveTextContent('settings.capabilitiesTab.connectorsNotPublished');
+    expect(screen.getByTestId('connector-blender-connect')).toBeDisabled();
+    expect(pkg.install).not.toHaveBeenCalled();
     expect(screen.queryByTestId('connectors-empty')).toBeNull();
     expect(screen.queryByText(/MCP server/i)).toBeNull();
     expect(screen.queryByTestId('connectors-custom-mcp')).toBeNull();
     expect(screen.queryByTestId('connectors-external-gateway')).toBeNull();
   });
 
-  it('fails safely if the Blender support package has not been published to the signed catalog', async () => {
+    it('keeps the Blender identity but disables installation if its catalog entry disappears', async () => {
+    f.listings = [blender('available')];
     show();
     await screen.findByTestId('connector-blender');
-    fireEvent.click(screen.getByTestId('connector-blender-connect'));
-    expect(await screen.findByTestId('connectors-error')).toHaveTextContent(
-      'settings.capabilitiesTab.connectorsNotPublished'
-    );
+    f.listings = [];
+    fireEvent(window, new Event('tomni-packages-changed'));
+        await waitFor(() => expect(screen.getByTestId('connector-blender')).toHaveTextContent('settings.capabilitiesTab.connectorsNotPublished'));
+    expect(screen.getByTestId('connector-blender-connect')).toBeDisabled();
     expect(pkg.install).not.toHaveBeenCalled();
   });
 
@@ -203,7 +208,8 @@ describe('App-first connector settings', () => {
     expect(screen.getByTestId('connections-com.example.editor')).toBeTruthy();
   });
 
-  it('never runs install or pairing without the desktop connector API', async () => {
+    it('never runs install or pairing without the desktop connector API', async () => {
+    f.listings = [blender('available')];
     Object.defineProperty(window, 'electronAPI', { configurable: true, value: undefined });
     show();
     await screen.findByTestId('connector-blender');

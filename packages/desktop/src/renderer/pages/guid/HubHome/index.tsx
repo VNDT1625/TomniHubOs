@@ -1,5 +1,5 @@
 import { ipcBridge } from '@/common';
-import { Bot, Cpu, FolderOpen, Paperclip, X } from 'lucide-react';
+import { Bot, ChevronDown, FolderOpen, Paperclip, X } from 'lucide-react';
 import { rememberApprovedWorkspace } from '@/renderer/components/workspace';
 import { workspaceFolderName } from '@/renderer/components/workspace/workspaceFolderName';
 import { useDefaultWorkspace } from '@/renderer/hooks/system/useDefaultWorkspace';
@@ -25,7 +25,8 @@ type HubHomeProps = {
   agentCount?: number;
   capabilityCount: number;
   selectedAgentName: string;
-  selectedModelName?: string;
+    /** Local / Workspace switch, always accessible below the main composer. */
+  executionTargetNode?: React.ReactNode;
   workspaceName?: string;
   attachmentCount?: number;
   /** Collapsible attachment inventory rendered in the context strip below the composer. */
@@ -57,7 +58,7 @@ const HubHome: React.FC<HubHomeProps> = ({
   onFocusComposer,
   onPromptSelect,
   selectedAgentName,
-  selectedModelName,
+    executionTargetNode,
   workspaceName,
   attachmentCount = 0,
   attachmentInventory,
@@ -74,10 +75,12 @@ const HubHome: React.FC<HubHomeProps> = ({
   // Every agent turn, team, scheduled run and app process running anywhere, pushed live from Main.
   const activity = shell?.activity ?? EMPTY_ACTIVITY;
     const [selectedActivityId, setSelectedActivityId] = useState<string>();
+  const [explorerSelection, setExplorerSelection] = useState(0);
   useEffect(() => {
     const focusAgent = (id: string | undefined) => {
       if (!id || !activity.items.some((item) => item.id === id)) return;
-      setSelectedActivityId(id);
+            setSelectedActivityId(id);
+      setExplorerSelection(value => value + 1);
       onSelectActivity?.(activity.items.find((item) => item.id === id));
       window.sessionStorage.removeItem('tomni.hub.focusAgentId');
     };
@@ -136,14 +139,15 @@ const HubHome: React.FC<HubHomeProps> = ({
   );
   const railTarget = useMemo<HubRailTarget>(
     () => ({
-      workspaceName: selectedActivity ? selectedActivity.workspace : workspaceName,
+            workspaceName: terminalMode ? undefined : selectedActivity ? selectedActivity.workspace : workspaceName,
+      explorerContext: !terminalMode && selectedActivity ? `agent:${selectedActivity.id}:${explorerSelection}` : 'home',
       agentName: selectedActivity?.title ?? selectedAgentName,
       workspace: selectedActivity?.kind === 'agent' ? selectedActivity.workspace : undefined,
             conversationId: selectedActivity?.kind === 'agent' ? selectedActivity.sourceId : undefined,
       activityId: selectedActivity?.id,
       onFocusDirectory: railFocusDirectory,
     }),
-    [railFocusDirectory, selectedActivity, selectedAgentName, workspaceName]
+        [railFocusDirectory, selectedActivity, selectedAgentName, workspaceName, terminalMode, explorerSelection]
   );
   useHubRailTarget(railTarget);
 
@@ -236,7 +240,8 @@ const HubHome: React.FC<HubHomeProps> = ({
             clearActivitySelection();
             return;
           }
-          setSelectedActivityId(item.id);
+                    setSelectedActivityId(item.id);
+          setExplorerSelection(value => value + 1);
           onSelectActivity?.(item);
         }}
         onOpenItem={openActivity}
@@ -247,7 +252,7 @@ const HubHome: React.FC<HubHomeProps> = ({
         onSelectAssistant={onSelectAssistant}
       />
       <div className='hub-composer'>{composer}</div>
-      {hasContext ? (
+            {hasContext || executionTargetNode ? (
         <div className='hub-composer-context' data-testid='hub-composer-context'>
           <div className='hub-composer-context-strip' role='group' aria-label={t('guid.hubHome.composerContext.label')}>
             {attachmentInventory}
@@ -266,8 +271,9 @@ const HubHome: React.FC<HubHomeProps> = ({
                   {composerWorkspace ||
                     (defaultWorkspace
                       ? workspaceFolderName(defaultWorkspace.path)
-                      : t('guid.hubHome.composerContext.defaultWorkspace'))}
+                                            : t('guid.hubHome.composerContext.defaultWorkspace'))}
                 </span>
+                <ChevronDown size={12} strokeWidth={1.75} aria-hidden='true' />
               </button>
               {composerRoot && (
                 <button
@@ -287,15 +293,7 @@ const HubHome: React.FC<HubHomeProps> = ({
               )}
             </div>
             <div className='hub-composer-context-meta'>
-              {selectedModelName && (
-                <span
-                  className='hub-composer-context-model'
-                  title={`${t('guid.hubHome.composerContext.model')}: ${selectedModelName}`}
-                >
-                  <Cpu size={14} strokeWidth={1.75} aria-hidden='true' />
-                  <span>{selectedModelName}</span>
-                </span>
-              )}
+              
               {attachmentCount > 0 && !attachmentInventory && (
                 <span
                   title={t('guid.hubHome.composerContext.attachments', { count: attachmentCount })}
@@ -308,13 +306,16 @@ const HubHome: React.FC<HubHomeProps> = ({
               {runningAgentCount > 0 && (
                 <span className='hub-composer-context-running'>
                   <Bot size={14} strokeWidth={1.75} aria-hidden='true' />
-                  {t('guid.hubHome.live.running', { count: runningAgentCount })}
+                                    {t('guid.hubHome.live.running', { count: runningAgentCount })}
                 </span>
               )}
+                            {executionTargetNode && <div className='hub-composer-execution-target'>{executionTargetNode}</div>}
+
             </div>
           </div>
         </div>
-      ) : (
+            ) : null}
+      {!hasContext && (
         <div className='hub-suggest-row' aria-label={t('guid.hubHome.quickPromptsLabel')}>
           {HUB_QUICK_PROMPTS.map((key) => (
             <button key={key} type='button' className='hub-suggest-chip' onClick={() => onPromptSelect(t(key))}>

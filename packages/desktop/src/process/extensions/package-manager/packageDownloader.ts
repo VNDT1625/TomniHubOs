@@ -11,6 +11,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import JSZip from 'jszip';
 import { parsePackageManifest, type PackageManifest } from '../../../common/packages';
+import { PackageOperationError } from '../../../common/packages/dependencyResolver';
 import { systemEgressAuthority } from '../../services/security/systemEgressAuthority';
 import { PACKAGE_MANIFEST_FILE, packageArtifactManifestsMatch, verifyArtifactSignature } from './artifactSecurity';
 import { isVerifiedRemoteStoreArtifactBinding, type VerifiedRemoteStoreArtifactBinding } from './remoteCatalog';
@@ -566,7 +567,7 @@ export const downloadPackageArtifact = async (
       throw new Error(`Signed Store artifact egress denied: ${egress.code}.`);
     }
   } else if (!isExplicitLocalDevelopmentArtifact(parsed, verification.allowLocalDevelopment === true)) {
-    throw new Error('Package artifact download lacks verified signed Store catalog authority.');
+    throw new PackageOperationError({ phase: 'install', code: 'PACKAGE_CATALOG_AUTHORITY_REQUIRED' });
   }
 
   if (

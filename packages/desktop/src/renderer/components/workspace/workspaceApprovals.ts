@@ -14,7 +14,7 @@ const isWorkspaceApproval = (value: unknown): value is WorkspaceApproval => {
     typeof approval.path === 'string' &&
     approval.path.trim().length > 0 &&
     approval.path.length <= 2048 &&
-    !/[\u0000-\u001f]/.test(approval.path) &&
+    !Array.from(approval.path).some((char) => char.charCodeAt(0) <= 0x1f) &&
     typeof approval.approvedAt === 'number' &&
     Number.isFinite(approval.approvedAt)
   );
@@ -31,7 +31,7 @@ export const getApprovedWorkspaces = (): WorkspaceApproval[] => {
 
 export const rememberApprovedWorkspace = (path: string): void => {
   const normalized = path.trim();
-  if (!normalized || normalized.length > 2048 || /[\u0000-\u001f]/.test(normalized)) return;
+  if (!normalized || normalized.length > 2048 || Array.from(normalized).some((char) => char.charCodeAt(0) <= 0x1f)) return;
   try {
     const approvals = getApprovedWorkspaces();
     const next = [

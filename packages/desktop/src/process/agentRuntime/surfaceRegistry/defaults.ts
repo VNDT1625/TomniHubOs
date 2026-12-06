@@ -1,4 +1,5 @@
 import type { SurfaceCapabilityBinding, SurfaceManifest, SurfacePermissionMode } from './types';
+import { STORAGE_CLEANUP_TOOL } from '@/common/types/platform/storageCleanupTool';
 
 const ALL_PERMISSION_MODES: SurfacePermissionMode[] = ['read-only', 'workspace-write', 'full-access'];
 const BASE_CONTEXT = ['agent', 'personal', 'conversation', 'surface'] as const;
@@ -64,7 +65,7 @@ const createCoreCapabilities = (options: { requireOrchestrator?: boolean } = {})
     kind: 'mcp',
     providerId: 'builtin.desktop-control',
     serverName: 'tomny-desktop-control',
-    toolPatterns: ['desktop_*'],
+    toolPatterns: ['desktop_*', 'system_manager', STORAGE_CLEANUP_TOOL.name],
     availability: 'core',
     optional: true,
     minimumPermissionMode: 'full-access',
@@ -78,7 +79,18 @@ const createCoreCapabilities = (options: { requireOrchestrator?: boolean } = {})
     kind: 'mcp',
     providerId: 'builtin.tool-selector',
     serverName: 'tomny-tool-selector',
-    toolPatterns: ['tools_search', 'tools_recall', 'tools_guide', 'skills_*', 'plugin'],
+    toolPatterns: [
+      'tools_search',
+      'tools_recall',
+      'tools_guide',
+      'skills_*',
+      'plugin',
+      'search_3d_models',
+      'get_3d_model_info',
+      'load_3d_model',
+      'ui_guide',
+      'ui_customize',
+    ],
     availability: 'core',
     optional: true,
     minimumPermissionMode: 'read-only',
@@ -91,7 +103,7 @@ const createCoreCapabilities = (options: { requireOrchestrator?: boolean } = {})
     providerId: 'builtin.workflow',
     serverName: 'tomny-workflow',
     toolPatterns: [
-            'workflow_setup',
+      'workflow_setup',
       'workflow_run',
       'workflow_result_get',
       'workflow_adapter_get',
@@ -115,7 +127,7 @@ const createCoreCapabilities = (options: { requireOrchestrator?: boolean } = {})
     minimumPermissionMode: 'read-only',
     requireExplicitGrant: false,
   },
-    createSecretContextCapability(),
+  createSecretContextCapability(),
   createNotificationHubCapability(),
   {
     id: 'core.public-search',

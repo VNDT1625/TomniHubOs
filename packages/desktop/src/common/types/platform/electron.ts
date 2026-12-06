@@ -103,6 +103,18 @@ export const ACCOUNT_SESSION_NATIVE_CHANNELS = {
   beginSignIn: 'account-session.begin-sign-in',
   admitSupabaseSession: 'account-session.admit-supabase-session',
   signOut: 'account-session.sign-out',
+    localAgentEnable: 'account-session.local-agent-enable',
+  localAgentDisable: 'account-session.local-agent-disable',
+  cloudDeviceStatus: 'account-session.cloud-device-status',
+  cloudDeviceEnable: 'account-session.cloud-device-enable',
+    cloudDeviceDisable: 'account-session.cloud-device-disable',
+  cloudDeviceInbox: 'account-session.cloud-device-inbox',
+    cloudDeviceDecide: 'account-session.cloud-device-decide',
+  cloudWorkspaceList: 'account-session.cloud-workspace-list',
+  cloudWorkspaceSave: 'account-session.cloud-workspace-save',
+    cloudWorkspaceDelete: 'account-session.cloud-workspace-delete',
+    cloudHeadless: 'account-session.cloud-headless',
+  brokerConnectors: 'account-session.broker-connectors',
   getDiagnosticsConsent: 'account-session.get-diagnostics-consent',
   setDiagnosticsConsent: 'account-session.set-diagnostics-consent',
 } as const;
@@ -161,10 +173,42 @@ export type ProviderDiscoveryNativeResult =
         | 'PROVIDER_DISCOVERY_ACCOUNT_REQUIRED'
         | 'PROVIDER_DISCOVERY_REQUEST_INVALID'
         | 'PROVIDER_DISCOVERY_PROVIDER_UNAVAILABLE'
+        | 'PROVIDER_DISCOVERY_AUTH_FAILED'
+        | 'PROVIDER_DISCOVERY_ENDPOINT_NOT_FOUND'
+        | 'PROVIDER_DISCOVERY_RATE_LIMITED'
+        | 'PROVIDER_DISCOVERY_UPSTREAM_FAILED'
+        | 'PROVIDER_DISCOVERY_TIMEOUT'
+        | 'PROVIDER_DISCOVERY_NETWORK_FAILED'
+        | 'PROVIDER_DISCOVERY_RESPONSE_INVALID'
+        | 'PROVIDER_DISCOVERY_DESTINATION_REJECTED'
+        | 'PROVIDER_DISCOVERY_UNSUPPORTED'
         | 'PROVIDER_DISCOVERY_EGRESS_FAILED';
     }>;
 
+export const PROVIDER_MODEL_TEST_NATIVE_CHANNEL = 'provider-discovery.test-model';
+export type ProviderModelTestNativeResult =
+  | Readonly<{ ok: true; latencyMs: number }>
+  | Readonly<{
+      ok: false;
+            upstreamStatus?:number;
+      code:
+        | 'MODEL_TEST_UNTRUSTED'
+        | 'MODEL_TEST_ACCOUNT_REQUIRED'
+        | 'MODEL_TEST_INVALID_REQUEST'
+        | 'MODEL_TEST_BUSY'
+        | 'MODEL_TEST_CANCELLED'
+        | 'MODEL_TEST_IPC_TIMEOUT'
+        | 'MODEL_TEST_IPC_UNAVAILABLE'
+        | 'MODEL_TEST_NO_RESPONSE'
+        | 'MODEL_TEST_DENIED'
+        | 'MODEL_TEST_UNAVAILABLE'
+                | 'MODEL_TEST_FAILED'
+        | Extract<import('../../models/providerExecutionError').PublicProviderFailure,`PROVIDER_EXECUTION_${string}`>;
+    }>;
 export type ProviderDiscoveryNativeAPI = {
+  testModel(
+    payload: Readonly<{ providerId: string; model: string; confirmed: true }>
+  ): Promise<ProviderModelTestNativeResult>;
   fetchModels(payload: Readonly<{ providerId: string }>): Promise<ProviderDiscoveryNativeResult>;
 };
 
@@ -294,7 +338,33 @@ export type AccountDiagnosticsConsentNativeResult =
         | 'ACCOUNT_DIAGNOSTICS_CONSENT_UNAVAILABLE';
     }>;
 
+export type CloudDeviceAssignment = Readonly<{id:string;title:string;state:'queued'|'accepted'}>;
+export type CloudDeviceDecision = Readonly<{id:string;action:'accept'|'decline'|'complete';result?:string}>;
+export type CloudRecordKind = 'note'|'memory'|'knowledge'|'chat'|'settings'|'harness'|'skill';
+export type CloudWorkspaceRecord = Readonly<{kind:CloudRecordKind;id:string;revision:number;content:string}>;
+export type CloudWorkspaceMutation = Readonly<{kind:CloudRecordKind;id?:string;revision:number;content:string}>;
+export type CloudWorkspaceDelete = Readonly<{kind:CloudRecordKind;id:string;revision:number}>;
+export type CloudHeadlessJob=Readonly<{id:string;prompt:string;state:string;result:string|null;model:string|null;createdAt:string}>;
+export type CloudHeadlessRequest={conversationId:string}&({action:'status'|'list'}|{action:'submit';requestId:string;prompt:string;confirm:true}|{action:'cancel';jobId:string});
+export type CloudHeadlessResponse=Readonly<{configured?:boolean;items?:CloudHeadlessJob[];id?:string;ok?:boolean;state?:string}>;
+export type CloudDeviceNativeStatus = Readonly<{ localAgentEnabled?: boolean; configured: boolean; enabled: boolean; online: boolean }>;
+export type BrokerConnectorId='asana'|'asana-api'|'slack'|'hubspot-mcp';
+export type BrokerConnectorRequest={action:'status'}|{action:'start'|'verify'|'disconnect';id:BrokerConnectorId};
+export type BrokerConnectorStatus={id:BrokerConnectorId;configured:boolean;connected:boolean;ready:boolean;expiresAt:string|null;callbackReady?:boolean};
+export type BrokerConnectorResponse={items:BrokerConnectorStatus[];error?:string};
 export type AccountSessionNativeAPI = {
+  brokerConnectors?(input:BrokerConnectorRequest):Promise<BrokerConnectorResponse>;
+    cloudDeviceInbox?():Promise<CloudDeviceAssignment[]>;
+    cloudDeviceDecide?(input:CloudDeviceDecision):Promise<{ok:true}>;
+    cloudHeadless?(input:CloudHeadlessRequest):Promise<CloudHeadlessResponse>;
+  cloudWorkspaceList?(kind:CloudRecordKind):Promise<CloudWorkspaceRecord[]>;
+  cloudWorkspaceSave?(input:CloudWorkspaceMutation):Promise<{id:string;revision:number}>;
+  cloudWorkspaceDelete?(input:CloudWorkspaceDelete):Promise<{ok:true}>;
+    localAgentEnable?(): Promise<CloudDeviceNativeStatus>;
+  localAgentDisable?(): Promise<CloudDeviceNativeStatus>;
+  cloudDeviceStatus?(): Promise<CloudDeviceNativeStatus>;
+  cloudDeviceEnable?(): Promise<CloudDeviceNativeStatus>;
+  cloudDeviceDisable?(): Promise<CloudDeviceNativeStatus>;
   getStatus(): Promise<AccountSessionNativeSnapshot>;
   beginSignIn(): Promise<AccountSessionNativeSignInResult>;
   admitSupabaseSession(
@@ -700,7 +770,7 @@ export interface ElectronBridgeAPI {
   emit: (name: string, data: unknown) => Promise<unknown> | void;
   on: (callback: (event: { value: string }) => void) => void;
   // ??????/??????? / Get absolute path for dragged file/directory
-    getPathForFile?: (file: File) => string;
+  getPathForFile?: (file: File) => string;
   clipboardImage?: { stage: (bytes?: Uint8Array) => Promise<ClipboardImageAttachment | null> };
   // Feedback log collection / ??????
   collectFeedbackLogs?: () => Promise<{ filename: string; data: number[] } | null>;
@@ -708,7 +778,8 @@ export interface ElectronBridgeAPI {
   captureFeedbackScreenshot?: () => Promise<{ filename: string; data: number[] } | null>;
   explorer?: ExplorerNativeAPI;
   realtimeContent?: RealtimeContentNativeAPI;
-  sessionMemory?: SessionMemoryNativeAPI;
+    sessionMemory?: SessionMemoryNativeAPI;
+  desktopMonitor?: import('./desktopMonitor').DesktopMonitorNativeAPI;
   sessionSecrets?: SessionSecretsNativeAPI;
   companySecrets?: CompanySecretsNativeAPI;
   packageSecrets?: PackageSecretsNativeAPI;

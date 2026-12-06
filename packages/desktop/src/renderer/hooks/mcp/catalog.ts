@@ -56,6 +56,27 @@ export const toSessionMcpServer = (server: Pick<IMcpServer, 'id' | 'name' | 'tra
   transport: server.transport,
 });
 
+/** Attach only a currently enabled, verified registry connector to this chat. */
+export async function attachVerifiedConnectorToConversation(conversationId:string, serverId:string):Promise<boolean>{
+  return setVerifiedConnectorForConversation(conversationId,serverId,true);
+}
+
+/** Change a conversation grant without changing the account connection. */
+export async function setVerifiedConnectorForConversation(conversationId:string,serverId:string,enabled:boolean):Promise<boolean>{
+    const live=(await mcpService.listServers.invoke()).find(server=>server.id===serverId && server.name.startsWith('connector-') && (!enabled || (server.enabled && server.last_test_status==='connected')));
+  if(!live)return false;
+  const conversation=await ipcBridge.conversation.get.invoke({id:conversationId});
+  if(!conversation)return false;
+  const extra=(conversation.extra??{}) as {selected_session_mcp_servers?:ISessionMcpServer[];session_mcp_servers?:ISessionMcpServer[];selected_mcp_server_ids?:string[];surface?:string};
+  if(extra.surface && extra.surface!=='chat')return false;
+  const selected=Array.isArray(extra.selected_session_mcp_servers)?extra.selected_session_mcp_servers:[];
+  const session=Array.isArray(extra.session_mcp_servers)?extra.session_mcp_servers:[];
+  const snapshot=toSessionMcpServer(live);
+    const remove=(rows:ISessionMcpServer[])=>rows.filter(row=>row.id!==live.id&&row.name!==live.name);
+  const ids=(Array.isArray(extra.selected_mcp_server_ids)?extra.selected_mcp_server_ids:[]).filter(id=>id!==live.id);
+  return Boolean(await ipcBridge.conversation.update.invoke({id:conversationId,updates:{selected_session_mcp_servers:enabled?[...remove(selected),snapshot]:remove(selected),session_mcp_servers:remove(session),selected_mcp_server_ids:enabled?[...new Set([...ids,live.id])]:ids} as never,merge_extra:true}));
+}
+
 /** Merge the live Browser-Control server into a conversation session snapshot. */
 export const mergeBrowserControlSessionServer = (
   servers: ISessionMcpServer[],

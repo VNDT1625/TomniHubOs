@@ -11,7 +11,7 @@ import { changeLanguage } from '@/renderer/services/i18n';
 import AppLoader from '@renderer/components/layout/AppLoader';
 import WindowControls from '@renderer/components/layout/WindowControls';
 import { useAuth } from '@/renderer/hooks/context/AuthContext';
-import { ipcBridge } from '@/common';
+
 import { isMacOS } from '@/renderer/utils/platform';
 import loginLogo from '@renderer/assets/logos/brand/app.png';
 import './LoginPage.css';
@@ -53,7 +53,7 @@ const deobfuscate = (text: string): string => {
 const LoginPage: React.FC = () => {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  const { status, ready, login, register, forgotPassword, resendVerification, verifyOtp, isSupabaseConfigured } =
+  const { status, login, register, forgotPassword, resendVerification, verifyOtp, isSupabaseConfigured } =
     useAuth();
 
   const [mode, setMode] = useState<FormMode>('login');
@@ -366,7 +366,12 @@ const LoginPage: React.FC = () => {
         setMessage(null);
 
         const result = await register({ username: trimmedUsername, password });
-        if (result.success) {
+        if (result.confirmationPending) {
+          setMode('login');
+          setPassword('');
+          setConfirmPassword('');
+          showMessage({ type: 'success', text: t('login.confirmationPending') });
+        } else if (result.success) {
           showMessage({ type: 'success', text: t('login.registerSuccess') });
           window.setTimeout(() => {
             void navigate('/guid', { replace: true });
@@ -476,8 +481,8 @@ const LoginPage: React.FC = () => {
       {/* Top Frameless Window Bar */}
       <header className='login-page__window-bar'>
         <div className='login-page__window-title'>
-          <span className='login-page__window-dot' aria-hidden='true' />
-          <span>Tomny Hub Agent OS</span>
+                    <img className='login-page__window-logo' src={loginLogo} alt='' />
+          <strong>Tomny</strong><span className='login-page__window-divider' /><span>AI Home Hub</span>
         </div>
 
         <div className='login-page__window-actions'>
@@ -515,104 +520,114 @@ const LoginPage: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Workspace: Asymmetric Split Architecture */}
+            {/* Central Hub Gateway */}
       <main className='login-page__content'>
-        {/* Left Column: Kernel Matrix & Architecture Showcase */}
         <section className='login-page__matrix'>
           <div className='login-page__brand-header'>
-            <div className='login-page__brand-badge'>
-              <span>ARCHITECTURAL KERNEL • v0.9.4</span>
-            </div>
             <div className='login-page__brand-title-wrap'>
-              <img src={loginLogo} alt={t('login.brand')} className='login-page__brand-logo' />
-              <div>
-                <h1 className='login-page__brand-title'>{t('login.brand')}</h1>
-                <p className='login-page__brand-tagline'>Autonomous Multi-Agent Operating System & Sovereign Vault</p>
-              </div>
+              <img src={loginLogo} alt='' className='login-page__brand-logo' />
+              <h1 className='login-page__brand-title'>{t('login.brand')}</h1>
             </div>
+            <h2 className='login-page__hub-heading'>AI <span>Home Hub</span></h2>
+            <p className='login-page__brand-tagline'>
+              {t('login.hubTagline', { defaultValue: 'One workspace for AI, tools and workflows.' })}
+            </p>
           </div>
-
-          <div className='login-page__pillars'>
-            <div className='login-page__pillar'>
-              <div className='login-page__pillar-icon'>🛡️</div>
-              <div className='login-page__pillar-body'>
-                <span className='login-page__pillar-title'>Autonomous Agent Mesh</span>
-                <span className='login-page__pillar-desc'>
-                  Multi-agent governed execution with causal memory, immutable audit receipts & zero prompt leakage.
-                </span>
+          <div className='login-page__hub-stage' aria-hidden='true'>
+            <svg className='login-page__hub-art' viewBox='0 0 760 500' fill='none' xmlns='http://www.w3.org/2000/svg'>
+              <defs>
+                <linearGradient id='hub-platform' x1='0' y1='0' x2='0' y2='1'>
+                                    <stop stopColor='var(--bg-3)' />
+                  <stop offset='1' stopColor='var(--bg-1)' />
+                </linearGradient>
+                <linearGradient id='hub-glass' x1='0' y1='0' x2='1' y2='1'>
+                  <stop stopColor='var(--aou-8)' stopOpacity='.35' />
+                  <stop offset='.5' stopColor='var(--aou-4)' stopOpacity='.75' />
+                  <stop offset='1' stopColor='var(--aou-6)' stopOpacity='.55' />
+                </linearGradient>
+                <linearGradient id='hub-top' x1='0' y1='0' x2='1' y2='1'>
+                  <stop stopColor='var(--aou-7)' stopOpacity='.6' />
+                  <stop offset='.7' stopColor='var(--bg-1)' stopOpacity='.95' />
+                  <stop offset='1' stopColor='var(--aou-3)' />
+                </linearGradient>
+                <radialGradient id='hub-halo'>
+                  <stop stopColor='var(--brand)' stopOpacity='.28' />
+                  <stop offset='1' stopColor='var(--brand)' stopOpacity='0' />
+                </radialGradient>
+                <filter id='hub-glow' x='-50%' y='-50%' width='200%' height='200%'>
+                  <feGaussianBlur stdDeviation='6' />
+                </filter>
+              </defs>
+              <ellipse cx='380' cy='300' rx='285' ry='185' fill='url(#hub-halo)' />
+              <ellipse cx='380' cy='275' rx='268' ry='164' stroke='var(--aou-5)' strokeOpacity='.5' />
+              <ellipse cx='380' cy='275' rx='235' ry='143' stroke='var(--aou-7)' strokeOpacity='.66' />
+              <ellipse cx='380' cy='275' rx='210' ry='125' stroke='var(--aou-4)' strokeDasharray='3 9' />
+              <path d='M380 111V44M146 200L75 169M614 200L686 169M211 393L122 446M549 393L638 446' stroke='var(--aou-6)' strokeOpacity='.6' />
+              {[ [380,111], [146,200], [614,200], [211,393], [549,393], [380,439] ].map(([x,y]) => (
+                <g key={`${x}-${y}`}><circle cx={x} cy={y} r='9' fill='var(--aou-7)' opacity='.45' filter='url(#hub-glow)' /><circle cx={x} cy={y} r='3.5' fill='var(--aou-8)' /></g>
+              ))}
+              <path d='M198 285v30c0 48 81 87 182 87s182-39 182-87v-30' fill='url(#hub-platform)' stroke='var(--aou-4)' />
+              <ellipse cx='380' cy='285' rx='182' ry='87' fill='var(--bg-2)' stroke='var(--aou-4)' />
+              <path d='M222 317c27 40 90 60 158 60s130-20 158-60' stroke='var(--brand)' strokeWidth='4' opacity='.32' filter='url(#hub-glow)' />
+              <path d='M222 317c27 40 90 60 158 60s130-20 158-60' stroke='var(--aou-7)' strokeWidth='2' />
+              <ellipse cx='380' cy='269' rx='144' ry='63' fill='var(--bg-3)' stroke='var(--aou-5)' strokeOpacity='.5' />
+              <path d='M266 194v63q0 12 14 20l87 48q13 7 26 0l87-48q14-8 14-20v-63' fill='url(#hub-glass)' stroke='var(--aou-7)' strokeOpacity='.65' />
+              <path d='M380 257v69' stroke='var(--aou-6)' strokeOpacity='.7' />
+              <path d='M280 181l87-49q13-8 26 0l87 49q28 16 0 32l-87 49q-13 7-26 0l-87-49q-28-16 0-32z' fill='url(#hub-top)' stroke='var(--aou-7)' strokeWidth='1.6' />
+              <path d='M280 213l87 49q13 7 26 0l87-49' stroke='var(--aou-7)' strokeWidth='2' />
+              <ellipse cx='380' cy='277' rx='77' ry='25' fill='var(--brand)' opacity='.18' filter='url(#hub-glow)' />
+              <image href={loginLogo} x='342' y='161' width='76' height='70' />
+              <text x='380' y='355' textAnchor='middle' fill='var(--text-primary)' fontSize='16' fontWeight='600'>Tomny Hub Core</text>
+            </svg>
+            {[
+              { id: 'agents', title: 'Agent Mesh', desc: t('login.hubAgents', { defaultValue: 'AI agents' }), path: 'M5 9h14v10H5zM9 9V6h6v3M9 13h.01M15 13h.01M9 16h6M3 12v4M21 12v4' },
+              { id: 'workspace', title: 'Workspace', desc: t('login.hubWorkspace', { defaultValue: 'Your workspace' }), path: 'M12 3 3 8l9 5 9-5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5' },
+              { id: 'remote', title: 'Remote Connect', desc: t('login.hubRemote', { defaultValue: 'Remote access' }), path: 'M10 13a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2M14 11a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l2-2' },
+              { id: 'tools', title: 'Tool Hub', desc: t('login.hubTools', { defaultValue: 'Connected tools' }), path: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z' },
+              { id: 'vault', title: 'Secure Vault', desc: t('login.hubVault', { defaultValue: 'Your data' }), path: 'M12 3 4 6v6c0 5 4 8 8 10 4-2 8-5 8-10V6zM8 12l3 3 5-6' },
+            ].map((node) => (
+              <div className={`login-page__hub-node login-page__hub-node--${node.id}`} key={node.id}>
+                <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.7' strokeLinecap='round' strokeLinejoin='round'>
+                  <path d={node.path} />
+                </svg>
+                <strong>{node.title}</strong>
+                <span>{node.desc}</span>
               </div>
-            </div>
-
-            <div className='login-page__pillar'>
-              <div className='login-page__pillar-icon'>⚡</div>
-              <div className='login-page__pillar-body'>
-                <span className='login-page__pillar-title'>Local-First SQLite Vault</span>
-                <span className='login-page__pillar-desc'>
-                  Client-side AES-256 GCM isolation. Sovereign data ownership with zero telemetry leakage.
-                </span>
-              </div>
-            </div>
-
-            <div className='login-page__pillar'>
-              <div className='login-page__pillar-icon'>🪙</div>
-              <div className='login-page__pillar-body'>
-                <span className='login-page__pillar-title'>TOM Realtime Economy</span>
-                <span className='login-page__pillar-desc'>
-                  1 TOM = $1.00 USD native model compute tokens with live WebSocket sync & transaction ledger.
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className='login-page__telemetry'>
-            <div className='login-page__telemetry-item'>
-              <span>Gateway:</span>
-              <span className='login-page__telemetry-val'>
-                {isSupabaseConfigured ? 'ONLINE (Supabase)' : 'STANDBY (Local)'}
-              </span>
-            </div>
-            <div className='login-page__telemetry-item'>
-              <span>Security:</span>
-              <span className='login-page__telemetry-val'>AES-256 GCM</span>
-            </div>
-            <div className='login-page__telemetry-item'>
-              <span>Latency:</span>
-              <span className='login-page__telemetry-val'>&lt; 40ms</span>
-            </div>
+            ))}
           </div>
         </section>
 
-        {/* Right Column: Authentication Console */}
+                {/* Right Column: Authentication Console */}
         <section className='login-page__console'>
           <div className='login-page__console-header'>
+            <span className='login-page__identity-icon' aria-hidden='true'>
+              <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.6' strokeLinecap='round'>
+                <circle cx='12' cy='8' r='4' /><path d='M4 21v-3a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v3' />
+              </svg>
+            </span>
             <h2 className='login-page__console-title'>
-              {mode === 'login' && 'Đăng nhập Hệ thống'}
-              {mode === 'register' && 'Khởi tạo Danh tính'}
+              {mode === 'login' && 'Enter the Hub'}
+              {mode === 'register' && t('login.tabRegister')}
               {mode === 'forgot' && 'Khôi phục Mật khẩu'}
               {mode === 'verifyOtp' && 'Xác thực Bảo mật OTP'}
             </h2>
             <p className='login-page__console-subtitle'>
-              {mode === 'login' && t('login.subtitle')}
+              {mode === 'login' && t('login.hubSubtitle', { defaultValue: 'Sign in to access your Home Hub.' })}
               {mode === 'register' && t('login.registerSubtitle')}
               {mode === 'forgot' && 'Nhập email để nhận liên kết thiết lập lại mật khẩu'}
               {mode === 'verifyOtp' && 'Nhập mã 6 chữ số từ email để kích hoạt tài khoản'}
             </p>
-            {isSupabaseConfigured ? (
-              <div className='login-page__provider-badge' title='Supabase Cloud Authentication'>
-                <span className='login-page__provider-badge-dot' />
-                <span>{t('login.supabaseBadge')}</span>
-              </div>
-            ) : null}
+
           </div>
 
-          {/* Segmented Mode Switcher */}
-          {(mode === 'login' || mode === 'register') && (
+          {/* Registration can be opened from the link below the form. */}
+          {mode === 'register' && (
             <div className='login-page__tabs' role='tablist'>
               <button
                 type='button'
                 role='tab'
-                aria-selected={mode === 'login'}
-                className={`login-page__tab ${mode === 'login' ? 'login-page__tab--active' : ''}`}
+                aria-selected={false}
+                className='login-page__tab'
                 onClick={() => {
                   setMode('login');
                   setMessage(null);
@@ -676,6 +691,7 @@ const LoginPage: React.FC = () => {
                 <input
                   ref={usernameRef}
                   id='username'
+                  data-tomny-guide={mode==='login'?'account.sign_in_identity':undefined}
                   name='username'
                   className='login-page__input'
                   placeholder={
@@ -876,7 +892,7 @@ const LoginPage: React.FC = () => {
               </div>
             )}
 
-            <button type='submit' className='login-page__submit' disabled={loading}>
+            <button type='submit' data-tomny-guide={mode==='login'?'account.sign_in_submit':undefined} className='login-page__submit' disabled={loading}>
               {loading && (
                 <svg className='login-page__spinner' viewBox='0 0 24 24' width='18' height='18'>
                   <circle
@@ -901,7 +917,7 @@ const LoginPage: React.FC = () => {
                       ? 'Gửi liên kết khôi phục'
                       : mode === 'verifyOtp'
                         ? 'Xác thực & Kích hoạt'
-                        : t('login.submit')}
+                        : t('login.enterHub', { defaultValue: 'Enter Home Hub' })}
               </span>
             </button>
 
@@ -1022,15 +1038,26 @@ const LoginPage: React.FC = () => {
             </div>
           </form>
 
-          <div className='login-page__footer'>
-            <div className='login-page__footer-content'>
-              <span>{t('login.footerPrimary')}</span>
-              <span className='login-page__footer-divider'>•</span>
-              <span>{t('login.footerSecondary')}</span>
-            </div>
+                    <div className='login-page__footer'>
+            {isSupabaseConfigured ? (
+              <div className='login-page__provider-badge' title='Supabase Cloud Authentication'>
+                <span className='login-page__provider-badge-dot' />
+                <span>{t('login.supabaseBadge')}</span>
+              </div>
+            ) : <span>Tomny Account</span>}
           </div>
         </section>
       </main>
+      <footer className='login-page__hub-footer'>
+        {[
+          ['Local-first', t('login.hubLocalNote', { defaultValue: 'Work on your device' })],
+          ['Agent-ready', t('login.hubAgentNote', { defaultValue: 'AI workspace' })],
+          ['Workspace', t('login.hubWorkspaceNote', { defaultValue: 'Projects and tools' })],
+          ['Connected', t('login.hubConnectedNote', { defaultValue: 'Extend your workspace' })],
+        ].map(([label, note]) => (
+          <div key={label}><span className='login-page__footer-mark' aria-hidden='true' /><span><strong>{label}</strong><small>{note}</small></span></div>
+        ))}
+      </footer>
     </div>
   );
 };

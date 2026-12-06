@@ -16,7 +16,8 @@ export type ExplorerConsentDeps = {
   t: (key: string, options?: Record<string, unknown>) => string;
   pickFolder: (window: BrowserWindow, defaultPath: string, title: string) => Promise<string | null>;
   /** Native consent for one folder; resolves true when the user approves it. */
-  confirmGrant: (window: BrowserWindow, target: string) => Promise<boolean>;
+    confirmGrant: (window: BrowserWindow, target: string) => Promise<boolean>;
+  canonicalize?: (root: string) => Promise<string>;
 };
 
 /**
@@ -35,18 +36,17 @@ export const createChooseRoot =
     let chosen: string | null = null;
     if (request.pick) {
       chosen = await deps.pickFolder(window, defaultRoot, deps.t('guid.hubHome.explorer.pickFolder'));
-    } else if (!request.path) {
-      chosen = defaultRoot;
-    } else {
-      if (!path.isAbsolute(request.path) || request.path.startsWith('\\\\') || request.path.startsWith('//'))
-        throw new ExplorerServiceError('INVALID_REQUEST');
-      const alreadyGranted = await deps.grantStore.covers([path.resolve(request.path)]);
-      if (!alreadyGranted) {
-        const approved = await deps.confirmGrant(window, request.path);
-        if (!approved) return null;
-      }
-      chosen = request.path;
+        } else {
+      chosen = request.path || defaultRoot;
     }
-    if (chosen) await deps.grantStore.grant(path.resolve(chosen));
+    if (!chosen) return null;
+    if (!path.isAbsolute(chosen) || chosen.startsWith('\\\\') || chosen.startsWith('//'))
+      throw new ExplorerServiceError('INVALID_REQUEST');
+    chosen = deps.canonicalize ? await deps.canonicalize(chosen) : path.resolve(chosen);
+    if (!await deps.grantStore.covers([chosen])) {
+      if (!request.pick && !await deps.confirmGrant(window, chosen)) return null;
+            // The picker or explicit native consent admits normal human Explorer operations.
+      await deps.grantStore.grant(chosen);
+    }
     return chosen;
   };

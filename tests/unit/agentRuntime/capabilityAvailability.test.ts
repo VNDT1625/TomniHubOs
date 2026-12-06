@@ -100,7 +100,10 @@ describe('capability availability tiers', () => {
     }, hosts, 'chat');
     expect(limited.map((item) => item.id)).not.toContain('core.desktop-control');
     const full = resolveCoreSuperCapabilities(registry(), request, hosts, 'chat');
-    expect(full.map((item) => item.id)).toContain('core.desktop-control');
+        expect(full.map((item) => item.id)).toContain('core.desktop-control');
+        expect(full.find(item => item.id === 'core.desktop-control')?.toolPatterns).toContain('system_manager');
+    expect(full.find(item => item.id === 'core.desktop-control')?.toolPatterns).toContain('storage_cleanup');
+    expect(renderToolNameGuide(['desktop'], ['desktop_*', 'system_manager'])).toContain('system_manager');
     expect(resolveCoreCapabilityServerNames(undefined, registry(), true, hosts, full))
       .toContain('tomny-desktop-control');
   });

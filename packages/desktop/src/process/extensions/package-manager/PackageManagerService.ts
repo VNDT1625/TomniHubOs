@@ -218,7 +218,8 @@ const PACKAGE_PUBLIC_ERROR_CODES = new Set<PackagePublicErrorCode>([
   'PACKAGE_DEPENDENCY_QUARANTINED',
   'PACKAGE_PAYLOAD_INCONSISTENT',
   'PACKAGE_PAYLOAD_MISSING',
-  'PACKAGE_CORE_REPAIR_REQUIRED',
+    'PACKAGE_CORE_REPAIR_REQUIRED',
+  'PACKAGE_CATALOG_AUTHORITY_REQUIRED',
   'PACKAGE_OPERATION_FAILED',
   'PACKAGE_QUARANTINED',
   'PACKAGE_CATALOG_REVOKED',
@@ -2174,6 +2175,10 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
       installed.trust !== 'unsigned-revoked'
     ) {
       throw new Error(`Local package ${manifest.id} cannot replace an installed catalog package.`);
+    }
+        if (installed?.state === 'installed' && installed.trust === 'local-built' && installed.version === manifest.version &&
+        installed.manifest && !packageArtifactManifestsMatch(installed.manifest, manifest)) {
+      throw new Error(`Local package ${manifest.id}@${manifest.version} has changed content. Rebuild with a higher --version to update it; the installed artifact is unchanged.`);
     }
     localEntries.set(manifest.id, entry);
     catalog.set(manifest.id, entry);

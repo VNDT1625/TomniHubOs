@@ -57,6 +57,25 @@
   white-space: nowrap;
 }
 
+.history {
+  margin: 8px 0 12px;
+  padding: 12px;
+  border: 1px solid var(--g-card-line);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.preview {
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--g-chip);
+}
 .meta {
   grid-column: 2;
   overflow: hidden;

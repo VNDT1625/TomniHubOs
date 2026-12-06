@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import { STORAGE_CLEANUP_TOOL } from '@/common/types/platform/storageCleanupTool';
 
 vi.mock('electron', () => ({
   app: { once: vi.fn(), getPath: vi.fn(() => process.cwd()) },
@@ -11,6 +12,28 @@ vi.mock('electron', () => ({
 }));
 
 import { startDesktopControlMcpHost } from '@process/system/desktopAgent/desktopMcpHost';
+import { buildDesktopOverlayHtml } from '@process/system/desktopAgent/desktopOverlay';
+
+describe('Agent cursor presentation', () => {
+  it('shows the declared agent and purpose without a ring', () => {
+    const html = buildDesktopOverlayHtml({ agentName: 'Muse', purpose: 'Kiểm tra benchmark' });
+    expect(html).toContain('>Muse</span>');
+    expect(html).toContain('>Kiểm tra benchmark</div>');
+    expect(html).toContain('width:max-content;min-width:160px;max-width:310px');
+    expect(html).toContain('-webkit-line-clamp:2');
+    expect(html).toContain('#a78bfa');
+    expect(html).not.toContain('class="ring"');
+    expect(html).not.toContain('.ring{');
+    expect(html).toContain('Ctrl+Alt+Shift+Esc');
+  });
+  it('escapes external labels and supplies a fallback identity', () => {
+    const html = buildDesktopOverlayHtml({ agentName: '<img src=x>', purpose: '<script>alert(1)</script>' });
+    expect(html).toContain('&lt;img src=x&gt;');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).not.toContain('<script>');
+    expect(buildDesktopOverlayHtml()).toContain('Tomny Agent');
+  });
+});
 
 describe('Windows Computer Use authenticated MCP host', () => {
   it.skipIf(process.platform !== 'win32')(
@@ -34,7 +57,15 @@ describe('Windows Computer Use authenticated MCP host', () => {
         await client.connect(transport);
         try {
           const toolNames = (await client.listTools()).tools.map((tool) => tool.name);
-                    expect(toolNames).toHaveLength(17);
+                    expect(toolNames).toHaveLength(25);
+          expect(toolNames).toContain('desktop_open_and_control');
+          expect(toolNames).toContain('desktop_full_screenshot');
+          expect(toolNames).toContain('desktop_inspect');
+          expect(toolNames).toContain('desktop_invoke');
+          expect(toolNames).toContain('desktop_set_value');
+          expect(toolNames).toContain('desktop_batch');
+          expect(toolNames).toContain(STORAGE_CLEANUP_TOOL.name);
+          expect(toolNames).toContain('system_manager');
           expect(toolNames).toContain('desktop_windows');
           expect(toolNames).toContain('desktop_session_start');
           expect(toolNames).toContain('desktop_session_status');
@@ -62,7 +93,7 @@ describe('Windows Computer Use authenticated MCP host', () => {
           if (!listing || listing.type !== 'text') throw new Error('Missing desktop windows result');
           expect(Array.isArray((JSON.parse(listing.text) as { windows: unknown[] }).windows)).toBe(true);
           // Input must fail closed when the user has not approved a target window.
-          const click = await client.callTool({ name: 'desktop_click', arguments: { x: 5, y: 5 } });
+          const click = await client.callTool({ name: 'desktop_click', arguments: { x: 5, y: 5, purpose: 'Test blocked input' } });
           expect(click.isError).toBe(true);
           expect(click.content?.[0]).toMatchObject({ type: 'text', text: 'DESKTOP_SESSION_NOT_AUTHORIZED' });
         } finally {

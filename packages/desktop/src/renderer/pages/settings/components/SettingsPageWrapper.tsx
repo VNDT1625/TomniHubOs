@@ -1,4 +1,5 @@
 import classNames from 'classnames';
+import { Search, X } from 'lucide-react';
 import React from 'react';
 import { useLayoutContext } from '@/renderer/hooks/context/LayoutContext';
 import { SettingsViewModeProvider } from '@/renderer/components/settings/SettingsModal/settingsViewContext';
@@ -26,7 +27,9 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useExtI18n } from '@/renderer/hooks/system/useExtI18n';
-import { BUILTIN_TAB_IDS, LEGACY_ANCHOR_REMAP } from './SettingsSider';
+import { BUILTIN_TAB_IDS, LEGACY_ANCHOR_REMAP, isSettingsPathActive, matchesSettingsQuery } from './SettingsSider';
+export { isSettingsPathActive, matchesSettingsQuery } from './SettingsSider';
+import { useHubShell } from '@/renderer/pages/guid/shell/hubShellContext';
 import './settings.css';
 
 interface SettingsPageWrapperProps {
@@ -81,7 +84,7 @@ export function getBuiltinSettingsNavItems(isDesktop: boolean, t: TranslateFn): 
     },
     pipeline: {
       id: 'pipeline',
-      label: t('settings.tabPipeline', { defaultValue: 'Pipeline Chat' }),
+      label: t('settings.tabPipeline'),
       icon: <Shield theme='outline' size='16' />,
       path: 'pipeline',
     },
@@ -142,11 +145,14 @@ export function getBuiltinSettingsNavItems(isDesktop: boolean, t: TranslateFn): 
 
 const SettingsPageWrapper: React.FC<SettingsPageWrapperProps> = ({ children, className, contentClassName }) => {
   const layout = useLayoutContext();
+  const shell = useHubShell();
+  const sharedSidebar = shell?.settingsNavigationInSidebar === true;
   const isMobile = layout?.isMobile ?? false;
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { t } = useTranslation();
   const isDesktop = isElectronDesktop();
+  const [query, setQuery] = React.useState('');
 
   const extensionTabs = useExtensionSettingsTabs();
   const { resolveExtTabName } = useExtI18n();
@@ -219,15 +225,26 @@ const SettingsPageWrapper: React.FC<SettingsPageWrapperProps> = ({ children, cla
     return headers;
   }, [menuItems]);
 
-  const currentItem = menuItems.find((item) => pathname.includes(`/settings/${item.path}`)) ?? menuItems[0];
+  const currentItem =
+    menuItems.find((item) => isSettingsPathActive(pathname, item.path)) ??
+    menuItems.find(
+      (item) => !pathname.startsWith('/settings/ext/') && item.id === LEGACY_ANCHOR_REMAP[pathname.split('/')[2]]
+    );
+  const searchLabel = t('common.search', { defaultValue: 'Search' });
+  const visibleItems = menuItems.filter((item) => matchesSettingsQuery(item.label, query));
+  const isSearching = query.trim().length > 0;
 
   const containerClass = classNames(
-    'settings-page-wrapper w-full min-h-full box-border overflow-y-auto',
-    isMobile ? 'px-16px py-14px' : 'px-12px md:px-40px py-32px',
+    'settings-page-wrapper settings-workspace w-full min-h-full box-border overflow-y-auto',
+    isMobile && 'settings-workspace--mobile',
+    sharedSidebar && 'settings-workspace--shared-sidebar',
+    sharedSidebar &&
+      (shell?.sidebarCollapsed || shell?.settingsSidebarActive === false) &&
+      'settings-workspace--sidebar-collapsed',
     className
   );
 
-  const contentClass = classNames('settings-page-content mx-auto w-full md:max-w-1024px', contentClassName);
+  const contentClass = classNames('settings-page-content mx-auto w-full', contentClassName);
 
   return (
     <SettingsViewModeProvider value='page'>
@@ -235,47 +252,86 @@ const SettingsPageWrapper: React.FC<SettingsPageWrapperProps> = ({ children, cla
         <header className='settings-page-header'>
           <div>
             <p className='settings-page-header__eyebrow'>{t('common.settings', { defaultValue: 'Settings' })}</p>
-            <h1 className='settings-page-header__title'>{currentItem?.label}</h1>
+            <h1 className='settings-page-header__title'>
+              {currentItem?.label ?? t('common.settings', { defaultValue: 'Settings' })}
+            </h1>
           </div>
-          <label className='settings-page-picker'>
-            <span className='sr-only'>{t('common.settings', { defaultValue: 'Settings' })}</span>
-            <select
-              value={currentItem?.path ?? ''}
-              onChange={(event) => void navigate(`/settings/${event.target.value}`, { replace: true })}
-            >
-              {menuItems.map((item) => (
-                <option key={item.path} value={item.path}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          {(!sharedSidebar || shell?.sidebarCollapsed || shell?.settingsSidebarActive === false) && (
+            <label className='settings-page-picker'>
+              <span className='sr-only'>{t('common.settings', { defaultValue: 'Settings' })}</span>
+              <select
+                value={currentItem?.path ?? ''}
+                onChange={(event) => void navigate(`/settings/${event.target.value}`, { replace: true })}
+              >
+                {!currentItem && (
+                  <option value='' disabled>
+                    {t('common.settings', { defaultValue: 'Settings' })}
+                  </option>
+                )}
+                {menuItems.map((item) => (
+                  <option key={item.path} value={item.path}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </header>
         <div className='settings-page-layout'>
-          <nav className='settings-page-nav' aria-label={t('common.settings', { defaultValue: 'Settings' })}>
-            {menuItems.map((item, index) => {
-              const active = pathname.includes(`/settings/${item.path}`);
-              const groupHeaderKey = groupHeaderAt.get(index);
-              return (
-                <React.Fragment key={item.path}>
-                  {groupHeaderKey ? (
-                    <div className='settings-page-nav__group'>
-                      {t(groupHeaderKey, { defaultValue: groupHeaderKey })}
-                    </div>
-                  ) : null}
+          {!sharedSidebar && (
+            <nav className='settings-page-nav' aria-label={t('common.settings', { defaultValue: 'Settings' })}>
+              <div className='settings-page-nav__search'>
+                <Search size={15} aria-hidden='true' />
+                <input
+                  type='search'
+                  aria-label={searchLabel}
+                  placeholder={searchLabel}
+                  value={query}
+                  onChange={(event) => setQuery(event.currentTarget.value)}
+                />
+                {query && (
                   <button
                     type='button'
-                    className={classNames('settings-page-nav__item', { 'settings-page-nav__item--active': active })}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => void navigate(`/settings/${item.path}`, { replace: true })}
+                    aria-label={t('common.clear', { defaultValue: 'Clear' })}
+                    onClick={() => setQuery('')}
                   >
-                    <span className='settings-page-nav__icon'>{item.icon}</span>
-                    <span className='settings-page-nav__label'>{item.label}</span>
+                    <X size={14} aria-hidden='true' />
                   </button>
-                </React.Fragment>
-              );
-            })}
-          </nav>
+                )}
+              </div>
+              {isSearching && visibleItems.length === 0 && (
+                <p className='settings-page-nav__empty' role='status'>
+                  {t('common.noResults', { defaultValue: 'No results' })}
+                </p>
+              )}
+              {visibleItems.map((item) => {
+                const active = isSettingsPathActive(pathname, item.path);
+                const groupHeaderKey = isSearching ? undefined : groupHeaderAt.get(menuItems.indexOf(item));
+                return (
+                  <React.Fragment key={item.path}>
+                    {groupHeaderKey ? (
+                      <div className='settings-page-nav__group'>
+                        {t(groupHeaderKey, { defaultValue: groupHeaderKey })}
+                      </div>
+                    ) : null}
+                    <button
+                      type='button'
+                      className={classNames('settings-page-nav__item', { 'settings-page-nav__item--active': active })}
+                      aria-current={active ? 'page' : undefined}
+                      title={item.label}
+                      onClick={() => {
+                        setQuery('');
+                        void navigate(`/settings/${item.path}`, { replace: true });
+                      }}
+                    >
+                      <span className='settings-page-nav__icon'>{item.icon}</span>
+                      <span className='settings-page-nav__label'>{item.label}</span>
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+            </nav>
+          )}
           <div className={contentClass}>{children}</div>
         </div>
       </div>

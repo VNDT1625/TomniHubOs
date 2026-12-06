@@ -1,7 +1,8 @@
 import { Dropdown, Menu } from '@arco-design/web-react';
 import {
   FolderOpen,
-  GitCompareArrows,
+    GitCompareArrows,
+  ListTodo,
   Brain,
   KeyRound,
   Layers3,
@@ -25,6 +26,10 @@ import { createPortal } from 'react-dom';
 import { previewTitleOf } from './previewTitle';
 import type { HubActivityItem } from '@/common/types/agent/hubActivity';
 import { HubExecutionPanel } from './inspector/HubExecutionPanel';
+import { HubSessionWork } from './inspector/HubSessionWork';
+import { AgentPlanPanel } from '@/renderer/components/agent/AgentSessionDrawer/AgentPlanPanel';
+import { ipcBridge } from '@/common';
+import { selectTasks } from './inspector/sessionEvidence';
 import { useHumanTerminals } from './terminal/HumanTerminalContext';
 import { HumanTerminalViewport } from './terminal/HumanTerminalViewport';
 import { HubSystemMonitor } from './monitor/HubSystemMonitor';
@@ -46,7 +51,9 @@ type TabId =
   | 'activity'
   | 'live'
   | 'subagents'
-  | 'artifacts'
+    | 'artifacts'
+    | 'tasks'
+  | 'plan'
   | 'diff'
   | 'memory'
   | 'context'
@@ -66,7 +73,8 @@ type HubPreview = {
 };
 const HTMLViewer = React.lazy(() => import('@/renderer/pages/conversation/Preview/components/viewers/HTMLViewer'));
 type HubRailProps = {
-  workspaceName?: string;
+    workspaceName?: string;
+  explorerContext?: string;
   onFocusDirectory: (path: string) => void | Promise<void>;
   agentName: string;
   /** Workspace explicitly selected by the active agent tile. */
@@ -97,7 +105,9 @@ const TAB_LABEL: Record<TabId, string> = {
   live: 'guid.hubHome.inspector.live',
   subagents: 'guid.hubHome.inspector.subagents',
   artifacts: 'guid.hubHome.inspector.artifacts',
-  diff: 'guid.hubHome.layout.tabDiff',
+    tasks: 'guid.hubHome.work.tasks',
+  plan: 'guid.hubHome.work.plan',
+  diff: 'guid.hubHome.work.changes',
   memory: 'guid.hubHome.memory.title',
   context: 'guid.hubHome.context.title',
   secrets: 'guid.hubHome.secrets.title',
@@ -114,6 +124,8 @@ const TAB_ICON = {
   live: Monitor,
   subagents: Users,
   artifacts: Package,
+    tasks: ListTodo,
+  plan: ListTodo,
   diff: GitCompareArrows,
   memory: Brain,
   context: Layers3,
@@ -129,7 +141,7 @@ const RAIL_TABS_STORAGE_KEY = 'tomni.hub.railTabs.v1';
 type StoredRailTabs = { openTabs?: unknown; active?: unknown };
 
 const isTabId = (value: unknown): value is TabId =>
-  ['files', 'realtime', 'chat', 'activity', 'live', 'subagents', 'artifacts', 'diff', 'memory', 'context', 'secrets', 'console', 'system-monitor'].includes(
+  ['files', 'realtime', 'chat', 'activity', 'live', 'subagents', 'artifacts', 'tasks', 'plan', 'diff', 'memory', 'context', 'secrets', 'console', 'system-monitor'].includes(
     value as TabId
   );
 
@@ -149,7 +161,8 @@ const readStoredRailTabs = (): { openTabs: TabId[]; active: TabId } => {
 };
 
 export const HubRail: React.FC<HubRailProps> = ({
-  workspaceName,
+    workspaceName,
+  explorerContext,
   onFocusDirectory,
   agentName,
   conversationId,
@@ -202,6 +215,41 @@ export const HubRail: React.FC<HubRailProps> = ({
   const consoleSession = terminals.sessions.find((session) => session.id === consoleSessionId)
     ?? terminals.sessions.find((session) => session.id === terminals.activeId)
     ?? terminals.sessions[0];
+    const [workAvailability, setWorkAvailability] = useState<{ id: string; plan: boolean; tasks: boolean }>();
+  useEffect(() => {
+    if (!conversationId) return;
+    let alive = true;
+    let busy = false;
+    const refresh = async (): Promise<void> => {
+      if (busy || !alive) return;
+      busy = true;
+      try {
+        const native = ipcBridge.conversation;
+        const [plan, repoPlans, history] = await Promise.all([
+          native?.getPlan?.invoke({ conversation_id: conversationId }).catch((): null => null),
+          native?.listProjectPlans?.invoke({ conversation_id: conversationId }).catch((): never[] => []),
+          ipcBridge.database.getConversationMessages.invoke({ conversation_id: conversationId, page: 1, page_size: 240, order: 'desc', content_mode: 'full' }).catch((): null => null),
+        ]);
+        if (!alive) return;
+        const messages = [...(history?.items ?? [])].sort((a, b) => (a.created_at ?? 0) - (b.created_at ?? 0));
+        setWorkAvailability({ id: conversationId, plan: Boolean(plan || repoPlans?.length), tasks: selectTasks(messages).rows.length > 0 });
+      } finally { busy = false; }
+    };
+    void refresh();
+    const unsubscribe = ipcBridge.conversation?.listChanged?.on(event => { if (event.conversation_id === conversationId) void refresh(); });
+    const timer = activityItem?.status === 'running' || activityItem?.status === 'needs_input' ? window.setInterval((): void => { void refresh(); }, 8000) : undefined;
+    return () => { alive = false; unsubscribe?.(); if (timer !== undefined) window.clearInterval(timer); };
+  }, [conversationId, activityItem?.status]);
+  const hasPlan = workAvailability?.id === conversationId && workAvailability?.plan;
+    const hasTasks = workAvailability?.id === conversationId && workAvailability?.tasks;
+  useEffect(() => {
+    if (!hasPlan && !hasTasks) return;
+    setRailTabs(current => {
+      const discovered: TabId[] = [...(hasPlan ? ['plan' as const] : []), ...(hasTasks ? ['tasks' as const] : [])];
+      const missing = discovered.filter(tab => !current.openTabs.includes(tab));
+      return missing.length ? { ...current, openTabs: [...current.openTabs, ...missing] } : current;
+    });
+  }, [conversationId, hasPlan, hasTasks]);
   const sessionPreviews = previewTabs.filter((entry) => activityItem && entry.sourceId === activityItem.id);
       const baseTabs: readonly TabId[] = isRealtime ? ['realtime', 'files'] :
     enableHomePreview && activityItem
@@ -210,12 +258,14 @@ export const HubRail: React.FC<HubRailProps> = ({
           ...(activityItem.kind === 'app' ? (['live'] as const) : []),
           ...(activityItem.kind === 'team' && activityItem.steps.length > 0 ? (['subagents'] as const) : []),
           ...(sessionPreviews.length ? (['artifacts'] as const) : []),
-          ...(sessionPreviews.some((entry) => entry.type === 'diff') ? (['diff'] as const) : []),
+          ...(hasPlan ? (['plan'] as const) : []),
+          ...(hasTasks ? (['tasks'] as const) : []),
+          ...(conversationId ? (['diff'] as const) : []),
           ...(conversationId ? (['memory', 'context', 'secrets'] as const) : []),
           ...(previewTabs.length ? (['preview'] as const) : []),
         ]
       : conversationId
-        ? ['files', 'diff', 'memory', 'context', 'secrets']
+        ? ['files', ...(hasPlan ? (['plan'] as const) : []), ...(hasTasks ? (['tasks'] as const) : []), 'diff', 'memory', 'context', 'secrets']
                  : [...FALLBACK_TABS, ...(previewTabs.length ? (['preview'] as const) : [])];
     const availableTabs: readonly TabId[] = isRealtime
     ? [...baseTabs, 'system-monitor']
@@ -503,7 +553,7 @@ export const HubRail: React.FC<HubRailProps> = ({
           data-testid='hub-workspace-panel'
           hidden={activeTab !== 'files'}
         >
-          <HubExplorer workspaceName={workspaceName} onFocusDirectory={onFocusDirectory} />
+          <HubExplorer workspaceName={workspaceName} explorerContext={explorerContext} onFocusDirectory={onFocusDirectory} />
         </div>
                 {activeTab === 'realtime' && (
           <div id='hub-panel-realtime' role='tabpanel' aria-labelledby='hub-tab-realtime' className='hub-tab-panel realtime-rail-panel'>
@@ -763,10 +813,11 @@ export const HubRail: React.FC<HubRailProps> = ({
             )}
           </div>
         )}
-        {activeTab === 'diff' && (
-          <div id='hub-panel-diff' role='tabpanel' aria-labelledby='hub-tab-diff' className='hub-tab-panel'>
-            <div className='hub-panel-head'>{t('guid.hubHome.layout.tabDiff')}</div>
-            <div className='hub-diff-placeholder'>{t('guid.hubHome.layout.diffEmpty')}</div>
+                {activeTab === 'plan' && <AgentPlanPanel key={conversationId} conversationId={conversationId} active />}
+        {(activeTab === 'tasks' || activeTab === 'diff') && (
+          <div id={'hub-panel-' + activeTab} role='tabpanel' aria-labelledby={'hub-tab-' + activeTab} className='hub-tab-panel'>
+            <HubSessionWork key={conversationId ?? activityItem?.id ?? 'none'} conversationId={conversationId}
+              item={activityItem} mode={activeTab === 'tasks' ? 'tasks' : 'changes'} />
           </div>
         )}
         {activeTab === 'memory' && (

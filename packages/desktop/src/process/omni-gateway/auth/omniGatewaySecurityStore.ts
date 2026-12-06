@@ -34,6 +34,7 @@
  */
 
 import { app } from 'electron';
+import { SHARED_CAPABILITY_GROUPS, type SharedCapabilityGroup } from '@/common/types/platform/sharedCapabilityGroups';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
@@ -225,6 +226,100 @@ const normaliseState = (parsed: unknown): OmniSecurityState => {
 };
 
 const isFileNotFound = (error: unknown): boolean => (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+
+// Separate encrypted document: concurrent OAuth token refreshes must never overwrite desktop consent.
+export const DESKTOP_CONSENT_PREFIX = 'desktop-consent:';
+export const createDesktopConsentStore = (dir: string, key = deriveKey(dir), group: SharedCapabilityGroup | 'desktop-full' | 'desktop-window-direct' | 'desktop-window-background' | 'app-settings' = 'desktop') => {
+  const file = path.join(dir, 'omni-' + group + '-consents.json');
+  const ids = new Set<string>();
+  const listeners = new Map<string, Set<() => void>>();
+    const generations = new Map<string, number>();
+  let revision = 0;
+  const validId = (id: string) => /^[a-zA-Z0-9._:-]{1,200}$/u.test(id);
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8')) as { data?: string };
+    const decoded = typeof data.data === 'string' ? decrypt(data.data, key) : null;
+    const values: unknown = decoded ? JSON.parse(decoded) : [];
+    if (Array.isArray(values)) for (const id of values) if (typeof id === 'string' && validId(id)) ids.add(id);
+  } catch { /* Missing or corrupt consent fails closed. */ }
+  const persist = (next: Set<string>) => {
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = file + '.' + randomBytes(8).toString('hex') + '.tmp';
+    try {
+      fs.writeFileSync(tmp, JSON.stringify({ v: 1, data: encrypt(JSON.stringify([...next]), key) }), { mode: 0o600 });
+      fs.renameSync(tmp, file);
+    } finally { if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true }); }
+  };
+  const generation = (id: string) => generations.get(id) ?? 0;
+  return {
+    has: (id: string) => validId(id) && ids.has(id),
+    list: () => [...ids],
+        generation,
+    revision: () => revision,
+    revokeAll: () => {
+      revision += 1;
+      const previous = new Set([...ids, ...listeners.keys()]);
+      const hadGrants = ids.size > 0;
+      ids.clear();
+      for (const id of previous) {
+        generations.set(id, generation(id) + 1);
+        for (const stop of [...(listeners.get(id) ?? [])]) { try { stop(); } catch { /* continue */ } }
+      }
+      if (hadGrants) persist(ids);
+    },
+    grant: (id: string) => {
+      if (!validId(id)) throw new Error('DESKTOP_CONSENT_INVALID_CLIENT');
+      const next = new Set(ids); next.add(id); persist(next); ids.add(id);
+    },
+    revoke: (id: string) => {
+      if (!validId(id)) throw new Error('DESKTOP_CONSENT_INVALID_CLIENT');
+      // Stop live input synchronously before attempting disk persistence.
+      ids.delete(id);
+      generations.set(id, generation(id) + 1);
+      for (const stop of [...(listeners.get(id) ?? [])]) { try { stop(); } catch { /* continue revoking other hosts */ } }
+      persist(ids);
+    },
+    subscribe: (id: string, stop: () => void) => {
+      let set = listeners.get(id);
+      if (!set) { set = new Set(); listeners.set(id, set); }
+      set.add(stop);
+      return () => { set.delete(stop); if (!set.size) listeners.delete(id); };
+    },
+  };
+};
+let desktopConsentStore: ReturnType<typeof createDesktopConsentStore> | undefined;
+export const getDesktopConsentStore = () => desktopConsentStore ??= createDesktopConsentStore(app.getPath('userData'));
+const capabilityConsentStores = new Map<SharedCapabilityGroup, ReturnType<typeof createDesktopConsentStore>>();
+export const getCapabilityConsentStore = (group: SharedCapabilityGroup) => {
+  if (group === 'desktop') return getDesktopConsentStore();
+  if (!Object.hasOwn(SHARED_CAPABILITY_GROUPS, group)) throw new Error('CAPABILITY_GROUP_UNKNOWN');
+  let store = capabilityConsentStores.get(group);
+  if (!store) { store = createDesktopConsentStore(app.getPath('userData'), undefined, group); capabilityConsentStores.set(group, store); }
+  return store;
+};
+let appSettingsConsentStore: ReturnType<typeof createDesktopConsentStore> | undefined;
+export const getAppSettingsConsentStore = () => appSettingsConsentStore ??= createDesktopConsentStore(app.getPath('userData'), undefined, 'app-settings');
+let fullDesktopConsentStore: ReturnType<typeof createDesktopConsentStore> | undefined;
+export const getFullDesktopConsentStore = () => fullDesktopConsentStore ??= createDesktopConsentStore(app.getPath('userData'), undefined, 'desktop-full');
+const windowControlStores = new Map<'direct' | 'background', ReturnType<typeof createDesktopConsentStore>>();
+export const getDesktopControlConsentStore = (scope: 'window' | 'full_desktop', mode: 'direct' | 'background') => {
+  if (scope === 'full_desktop') return getFullDesktopConsentStore();
+  let store = windowControlStores.get(mode);
+  if (!store) { store = createDesktopConsentStore(app.getPath('userData'), undefined, mode === 'direct' ? 'desktop-window-direct' : 'desktop-window-background'); windowControlStores.set(mode, store); }
+  return store;
+};
+export const revokeAllDesktopControlConsents = () => {
+  getAppSettingsConsentStore().revokeAll();
+  for (const store of [getFullDesktopConsentStore(), getDesktopControlConsentStore('window','direct'), getDesktopControlConsentStore('window','background')]) store.revokeAll();
+};
+export const revokeCapabilityClientConsents = (clientId: string): void => {
+  getAppSettingsConsentStore().revoke(clientId);
+  for (const store of [getFullDesktopConsentStore(), getDesktopControlConsentStore('window','direct'), getDesktopControlConsentStore('window','background')]) store.revoke(clientId);
+  for (const group of Object.keys(SHARED_CAPABILITY_GROUPS) as SharedCapabilityGroup[]) {
+    const store = getCapabilityConsentStore(group);
+    if (store.has(clientId)) store.revoke(clientId);
+  }
+};
 
 // ---------------------------------------------------------------------------
 // Factory

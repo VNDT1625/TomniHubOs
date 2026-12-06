@@ -25,6 +25,10 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as path from 'node:path';
 import { z } from 'zod';
 import { registerOmniBlenderTools, type OmniBlenderBridge } from './omniBlenderTools';
+import { registerOmniStorageTools, type OmniStorageBridge } from './omniStorageTools';
+import { registerOmniCapabilityTools, OMNI_CAPABILITY_GROUPS, type OmniCapabilityBridge } from './omniCapabilityTools';
+import { STORAGE_CLEANUP_TOOL, storageCleanupExternalAllowed } from '@/common/types/platform/storageCleanupTool';
+import { PACKAGE_TOOL_CATALOG, PACKAGE_TOOL_CALL } from '@/common/types/platform/packageToolExposure';
 
 import { createIdeServer, type IdeServerDeps } from '@package-apps/ide/process/mcp/ideServer';
 import type { ToolGuard, ToolGuardResult } from '@package-apps/ide/process/mcp/ideServerToolGuard';
@@ -67,7 +71,11 @@ export type OmniIdeProfileDeps = {
   /** IDE server deps (already wired with all service singletons). */
     ideDeps: Omit<IdeServerDeps, 'toolGuard'>;
   /** Optional desktop-only adapter; rescue sidecars never bypass the Main connector gate. */
-    blenderBridge?: OmniBlenderBridge;
+        blenderBridge?: OmniBlenderBridge;
+  storageBridge?: OmniStorageBridge;
+  capabilityBridge?: OmniCapabilityBridge;
+    capabilityAuthenticated?: () => boolean;
+  capabilityOAuthClientId?: string;
   getToolPermission?: (tool: string) => boolean | undefined;
 
   /**
@@ -162,6 +170,19 @@ export const buildOmniIdeServer = (deps: OmniIdeProfileDeps): McpServer => {
     getToolPermission: deps.getToolPermission,
   });
 
+    registerOmniStorageTools(server, {
+    state: deps.state, bridge: deps.storageBridge,
+    authenticated: deps.capabilityAuthenticated,
+    getToolPermission: name => deps.getToolPermission ? deps.getToolPermission(name) : deps.toolPermissions?.[name],
+  });
+
+    registerOmniCapabilityTools(server, {
+    state: deps.state, bridge: deps.capabilityBridge,
+    authenticated: deps.capabilityAuthenticated ?? (() => false),
+    oauthClientId: deps.capabilityOAuthClientId,
+    getToolPermission: name => deps.getToolPermission ? deps.getToolPermission(name) : deps.toolPermissions?.[name],
+  });
+
   registerOmniWorkflowTools({
     server,
     ideDeps,
@@ -220,8 +241,9 @@ const registerOmniTools = (server: McpServer, deps: OmniIdeProfileDeps): void =>
           allowDangerous: deps.allowDangerous,
                     sessionTtlMs: deps.sessionTtlMs,
           state: deps.state,
-          clientName,
+                    clientName,
           chatName,
+          capabilitiesAvailable: Boolean(deps.capabilityBridge && deps.capabilityAuthenticated?.()),
         })
       )
   );
@@ -273,7 +295,10 @@ after a settings flip.`,
       return jsonResult({
         baseAllowlist: allowlist.baseAllowlist,
         dangerousTools: allowlist.dangerousTools.map((t) => ({ ...t, allowed: deps.allowDangerous })),
-        allowDangerous: deps.allowDangerous,
+                ...(deps.capabilityBridge?.listPackageCatalog ? { packageCatalog: { discoveryTool: PACKAGE_TOOL_CATALOG, requiresPerServerOptIn: true, executable: false, ...(deps.capabilityBridge.callPackageTool ? { executionTool: PACKAGE_TOOL_CALL, executionScope: 'signed-local-read-only' } : {}) } } : {}),
+        ...(deps.capabilityBridge ? { capabilities: { discoveryTool: 'omni_capability_groups', schemaTool: 'omni_capability_tools', executionTool: 'omni_capability_call', groups: OMNI_CAPABILITY_GROUPS, requiresAuthentication: true, requiresLocalApproval: true } } : {}),
+                allowDangerous: deps.allowDangerous,
+        ...(deps.storageBridge ? { storageTools: [{ name: STORAGE_CLEANUP_TOOL.name, allowed: deps.capabilityAuthenticated?.() !== false && storageCleanupExternalAllowed(name => deps.getToolPermission ? deps.getToolPermission(name) : deps.toolPermissions?.[name]), requiresNativeApproval: true }] } : {}),
       });
     }
   );
@@ -286,12 +311,18 @@ const normalizeWorkspaceRoot = (rootPath: string): string => {
 
 /** Per-call guard: refuses tool calls until bootstrap + allowlist hold. */
 export const evaluateExternalTool = (toolName: string, args: unknown, deps: OmniIdeProfileDeps): ToolGuardResult => {
+    if (toolName === STORAGE_CLEANUP_TOOL.name || toolName === STORAGE_CLEANUP_TOOL.legacyExternalName) {
+    const sessionId = args && typeof args === 'object' && 'sessionId' in args ? args.sessionId : undefined;
+    const allowed = deps.storageBridge && deps.capabilityAuthenticated?.() !== false && typeof sessionId === 'string' && deps.state.getSession(sessionId) &&
+      storageCleanupExternalAllowed(name => deps.getToolPermission ? deps.getToolPermission(name) : deps.toolPermissions?.[name]);
+    return allowed ? { allow: true } : { allow: false, reason: 'STORAGE_CLEANUP_PERMISSION_REQUIRED' };
+  }
   if (toolName.startsWith('omni_')) return { allow: true };
 
   // Per-tool explicit DENY takes precedence over everything else (even a base
   // tool the user has turned off). Checked before the allowlist so the user
   // can lock down individual tools regardless of group membership.
-  const explicit = deps.toolPermissions?.[toolName];
+    const explicit = deps.getToolPermission ? deps.getToolPermission(toolName) : deps.toolPermissions?.[toolName];
   if (explicit === false) {
     return { allow: false, reason: `Tool "${toolName}" has been disabled for the External MCP Gateway in Settings.` };
   }

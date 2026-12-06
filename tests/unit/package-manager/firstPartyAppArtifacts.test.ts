@@ -51,7 +51,7 @@ const runPackageBuild = (environment: NodeJS.ProcessEnv): Promise<void> =>
     });
   });
 
-const PACKAGE_IDS = ['com.tomni.design-studio', 'com.tomni.document-studio', 'com.tomni.studio'] as const;
+const PACKAGE_IDS = ['com.tomni.design-studio', 'com.tomni.document-studio'] as const;
 
 const integrityFor = (files: Record<string, string>): { integrity: string; sizeBytes: number } => {
   const hash = createHash('sha256');
@@ -261,17 +261,32 @@ describe('signed first-party app package artifacts', () => {
         TOMNI_PACKAGE_OUTPUT_ROOT: artifactsRoot,
         TOMNI_PACKAGE_TARGETS: ids.join(','),
       });
-      const artifacts = new Map<string, Buffer>();
+            const artifacts = new Map<string, Buffer>();
       const manifests: PackageManifest[] = [];
+      const names = new Map<string, string>();
+      const metadata = JSON.parse(
+        await fs.readFile(path.join(artifactsRoot, 'first-party-package-metadata.dev.json'), 'utf8')
+      ) as { packages: Array<{ artifactUrl: string; manifest: PackageManifest }> };
       for (const id of ids) {
-        const filename = id + '-1.0.0.dev.tomni-package.json';
+        const entry = metadata.packages.find(({ manifest }) => manifest.id === id);
+        if (!entry) throw new Error(`Missing built package metadata: ${id}`);
+        const filename = path.basename(entry.artifactUrl);
+        names.set(id, filename);
         const artifact = await fs.readFile(path.join(artifactsRoot, filename));
-        const bundle = JSON.parse(artifact.toString('utf8')) as PackageBundle;
-        manifests.push(parsePackageManifest(bundle.manifest));
+        let manifest: PackageManifest;
+        let metafile: SourceMetafile;
+        if (filename.endsWith('.tomny')) {
+          const archive = await JSZip.loadAsync(artifact);
+          manifest = parsePackageManifest(JSON.parse(await archive.file('tomny-package.json')!.async('string')));
+          metafile = JSON.parse(await archive.file('metafile.json')!.async('string')) as SourceMetafile;
+        } else {
+          const bundle = JSON.parse(artifact.toString('utf8')) as PackageBundle;
+          manifest = parsePackageManifest(bundle.manifest);
+          metafile = JSON.parse(Buffer.from(bundle.files['metafile.json']!, 'base64').toString('utf8')) as SourceMetafile;
+        }
+        expect(packageArtifactManifestsMatch(entry.manifest, manifest)).toBe(true);
+        manifests.push(manifest);
         artifacts.set('/' + filename, artifact);
-        const metafile = JSON.parse(
-          Buffer.from(bundle.files['metafile.json']!, 'base64').toString('utf8')
-        ) as SourceMetafile;
         const inputs = expectPortableSourceClosure(metafile);
         const owner = id === 'com.tomni.design-studio' ? 'design' : 'document-studio';
         expect(metafile.entry.startsWith('packages/package-apps/' + owner + '/')).toBe(true);
@@ -305,7 +320,7 @@ describe('signed first-party app package artifacts', () => {
               manifest,
               delivery: 'downloaded-package',
               trust: 'signed-first-party',
-              artifactUrl: 'http://127.0.0.1:' + address.port + '/' + manifest.id + '-1.0.0.dev.tomni-package.json',
+              artifactUrl: 'http://127.0.0.1:' + address.port + '/' + names.get(manifest.id)!,
             })
           ),
           trustedKeys: { [signingKey.keyId]: signingKey.publicKey },
@@ -318,7 +333,7 @@ describe('signed first-party app package artifacts', () => {
       await service.initialize();
       for (const id of ids) {
         await expect(service.readAsset(id, 'app.js')).rejects.toThrow(/not installed/i);
-        await expect(service.install(id)).resolves.toMatchObject({ installedVersion: '1.0.0', enabled: true });
+        await expect(service.install(id)).resolves.toMatchObject({ installedVersion: manifests.find((manifest) => manifest.id === id)!.version, enabled: true });
         await expect(service.readAsset(id, 'app.js')).resolves.toMatchObject({ content: expect.any(String) });
       }
       service = createService();
@@ -747,11 +762,10 @@ describe('signed first-party app package artifacts', () => {
       expect(catalogEntry?.delivery).toBe('downloaded-package');
       expect(catalogEntry?.trust).toBe('signed-first-party');
       const artifactName = new URL(catalogEntry!.artifactUrl!).pathname.split('/').at(-1)!;
-      const content = await fs.readFile(path.resolve('store-artifacts', artifactName), 'utf8');
-      const bundle = JSON.parse(content) as PackageBundle;
-      const manifest = parsePackageManifest(bundle.manifest);
-
-      expect(bundle.format).toBe('tomni-package-bundle-v1');
+            const archive = await JSZip.loadAsync(await fs.readFile(path.resolve('store-artifacts', artifactName)));
+      const manifest = parsePackageManifest(JSON.parse(await archive.file('tomny-package.json')!.async('string')));
+      const files = Object.fromEntries(await Promise.all(Object.values(archive.files).filter(file=>!file.dir&&file.name!=='tomny-package.json').map(async file=>[file.name,await file.async('base64')])));
+      const bundle = { files };
       expect(packageArtifactManifestsMatch(catalogEntry!.manifest, manifest)).toBe(true);
       expect(() => verifyArtifactSignature(manifest, FIRST_PARTY_PACKAGE_TRUSTED_KEYS)).not.toThrow();
       expect(integrityFor(bundle.files)).toEqual({
@@ -796,7 +810,7 @@ describe('signed first-party app package artifacts', () => {
         expect(sourceInputs.some((input) => excludedOwnerPaths.some((owner) => input.includes(owner)))).toBe(false);
         expect(excludedBundleMarkers.some((marker) => javascript.toLowerCase().includes(marker))).toBe(false);
         // This historical signed release still requires 1.0.0; new builds target >=0.0.0.
-        expect(manifest.engines.tomni).toBe('>=1.0.0');
+        expect(manifest.engines.tomni).toBe('>=0.0.0');
         expect(manifest.permissions).toEqual(['workspace.read', 'workspace.write']);
         expect(manifest.dependencies).toEqual([]);
         expect(manifest.artifact?.sizeBytes).toBeLessThan(10 * 1024 * 1024);

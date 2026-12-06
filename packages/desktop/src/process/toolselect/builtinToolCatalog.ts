@@ -1,5 +1,6 @@
 /** Searchable short metadata for built-in MCP tools available on Core surfaces. */
 import type { CatalogEntry } from './catalogTypes';
+import { SHARED_TOOL_DEFINITIONS } from '@/common/types/platform/sharedToolCatalog';
 import type { CoreMcpServer, CoreToolCatalogPolicy } from '@process/experimentalCore/adapters/coreAdapter';
 
 const tool = (name: string, server: string, description: string, keywords: string[]): CatalogEntry => ({
@@ -17,6 +18,41 @@ const tool = (name: string, server: string, description: string, keywords: strin
  * instead of incorrectly reporting that no surface tool exists.
  */
 export const BUILTIN_MCP_TOOL_CATALOG: readonly CatalogEntry[] = [
+  tool('ui_guide', 'tomny-tool-selector', 'Read the safe Tomny UI theme contract.', [
+    'theme',
+    'CSS',
+    'font',
+    'appearance',
+    'giao diện',
+    'chủ đề',
+  ]),
+  tool('ui_customize', 'tomny-tool-selector', 'Validate and prepare a theme proposal for user approval.', [
+    'theme',
+    'CSS',
+    'font',
+    'padding',
+    'color',
+    'giao diện',
+    'chủ đề',
+  ]),
+  tool(
+    'search_3d_models',
+    'tomny-tool-selector',
+    'Search multiple 3D object names in one call (queries); returns candidates and unique exact selections.',
+    ['3d', 'model', 'asset', 'NASA', 'Khronos', 'Poly Haven', 'rocket', 'scene', 'mô hình', 'tên lửa', 'vật thể']
+  ),
+  tool(
+    'get_3d_model_info',
+    'tomny-tool-selector',
+    'Get a selected model record, provenance, license and scene readiness by exact discovery ID.',
+    ['3d', 'model', 'asset', 'license', 'source', 'mô hình', 'giấy phép']
+  ),
+  tool(
+    'load_3d_model',
+    'tomny-tool-selector',
+    'Prepare selected 3D model IDs in batch (ids), including provenance, optional geometry and scene guide.',
+    ['3d', 'scene', 'model', 'load', 'hiển thị', 'mô hình']
+  ),
   tool(
     'tomny_secret_list',
     'tomny-secret-context',
@@ -419,6 +455,32 @@ export const BUILTIN_MCP_TOOL_CATALOG: readonly CatalogEntry[] = [
     'default browser',
     'mở trình duyệt ngoài',
   ]),
+  tool(
+    'system_manager',
+    'tomny-desktop-control',
+    'Read Windows CPU, RAM, GPU, processes, installed applications, storage and cleanup estimates; request guarded process controls.',
+    [
+      'system',
+      'monitor',
+      'task manager',
+      'cpu',
+      'ram',
+      'gpu',
+      'disk',
+      'storage',
+      'installed apps',
+      'process',
+      'priority',
+      'tiến trình',
+      'giám sát máy',
+      'dung lượng',
+      'ổ đĩa',
+      'ứng dụng',
+    ]
+  ),
+  ...SHARED_TOOL_DEFINITIONS.filter((definition) => definition.access.chat !== 'unavailable').map((definition) =>
+    tool(definition.name, definition.server, definition.description, [...definition.keywords])
+  ),
   tool('desktop_windows', 'tomny-desktop-control', 'List available Windows application windows.', [
     'windows',
     'desktop',
@@ -478,6 +540,7 @@ export const BUILTIN_MCP_TOOL_CATALOG: readonly CatalogEntry[] = [
     'screen',
     'chụp',
   ]),
+    tool('desktop_batch', 'tomny-desktop-control', 'After observing, execute up to four predictable actions in the approved window and optionally capture the result; prefer specialized tools when available.', ['computer use', 'desktop', 'batch', 'screenshot', 'điều khiển', 'thao tác']),
   tool('desktop_launch_app', 'tomny-desktop-control', 'Ask approval before launching a Windows application.', [
     'open app',
     'launch',
@@ -860,7 +923,8 @@ export const renderComposedToolGuide = (
   for (const server of servers) {
     if (!server.toolGuide?.length || !/^[A-Za-z0-9_. -]{1,64}$/u.test(server.name)) continue;
     const serverId = server.name.trim().replaceAll(/[^A-Za-z0-9_-]/gu, '_');
-    const entries: string[] = [];
+        const entries: string[] = [];
+    const compactConnector=Boolean(server.registryId&&server.name.startsWith('connector-'));
     for (const hint of server.toolGuide) {
       if (!/^[A-Za-z0-9_.-]{1,128}$/u.test(hint.name)) continue;
       const fullName = `mcp__${serverId}__${hint.name}`;
@@ -872,9 +936,12 @@ export const renderComposedToolGuide = (
         .replaceAll(/\s+/gu, ' ')
         .trim()
         .slice(0, 140);
-      entries.push(`${visible}${description ? ` (${description})` : ''}`);
+            entries.push(`${visible}${description ? ` (${compactConnector ? purposeOf(description) : description})` : ''}`);
     }
-    if (entries.length) lines.push(`- MCP ${server.name.trim()}: ${entries.join('; ')}`);
+        if (entries.length) {
+            // The Guide Map is the exact-name index, not a top-N recommendation. Schemas stay deferred.
+      lines.push(`- MCP ${server.name.trim()}: ${entries.join('; ')}`);
+    }
   }
   return lines.join('\n');
 };

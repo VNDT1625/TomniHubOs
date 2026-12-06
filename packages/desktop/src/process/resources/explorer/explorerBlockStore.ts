@@ -28,11 +28,9 @@ export class ExplorerBlockStore {
     try {
       const content = await readFile(this.filePath, 'utf8');
       const parsed: unknown = JSON.parse(content);
-      if (Array.isArray(parsed)) {
-        for (const entry of parsed) {
-          if (typeof entry === 'string') this.blocked.add(this.keyOf(entry));
-        }
-      }
+            if (!Array.isArray(parsed) || parsed.some(entry => typeof entry !== 'string' || !path.isAbsolute(entry)))
+        throw new ExplorerServiceError('IO_ERROR');
+      for (const entry of parsed) this.blocked.add(this.keyOf(entry));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         // A corrupt store must fail closed rather than silently unblock everything.
@@ -51,6 +49,7 @@ export class ExplorerBlockStore {
 
   /** Whether any of the given canonical absolute paths is inside a blocked tree. */
   async isBlocked(canonicalPaths: readonly string[]): Promise<boolean> {
+        await this.writeChain;
     await this.load();
     for (const candidate of canonicalPaths) {
       if (this.isInside(this.keyOf(candidate))) return true;
@@ -58,8 +57,22 @@ export class ExplorerBlockStore {
     return false;
   }
 
+    /** A recursive operation on an ancestor would also touch a blocked descendant. */
+    async intersectsBlocked(canonicalPaths: readonly string[]): Promise<boolean> {
+    await this.writeChain;
+    await this.load();
+    return canonicalPaths.some(candidate => {
+      const key = this.keyOf(candidate);
+      return this.isInside(key) || [...this.blocked].some(blocked => {
+        const relation = path.relative(key, blocked);
+        return relation === '' || (!relation.startsWith('..' + path.sep) && relation !== '..' && !path.isAbsolute(relation));
+      });
+    });
+  }
+
   /** Same check for a single already-canonical absolute path (used by the agent mutation seam). */
-  async isBlockedAbsolute(canonicalPath: string): Promise<boolean> {
+    async isBlockedAbsolute(canonicalPath: string): Promise<boolean> {
+    await this.writeChain;
     await this.load();
     return this.isInside(this.keyOf(canonicalPath));
   }
@@ -88,7 +101,8 @@ export class ExplorerBlockStore {
   }
 
   /** Canonical absolute entries on the block list, for listing and display. */
-  async entries(): Promise<string[]> {
+    async entries(): Promise<string[]> {
+    await this.writeChain;
     await this.load();
     return [...this.blocked];
   }

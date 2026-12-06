@@ -8,18 +8,19 @@ import { useTranslation } from 'react-i18next';
 import useNarration from '@/renderer/hooks/system/useNarration';
 import type { RichUiScene3D, RichUiSolid3D, RichUiTone, RichUiVec3 } from '../richUiSpec';
 import { exportRichUiVideo } from '../MotionScene';
+import { planSceneCapture } from './sceneTimeline';
 import {
   DEFAULT_CAMERA,
   projectPoint,
   resolveScene3D,
-  sampleProgress,
+  
   shadeFactor,
   type Camera3DState,
   type ProjectedPoint,
 } from './scene3dMath';
 
 const RAD = Math.PI / 180;
-const EXPORT_SAMPLES_PER_FRAME = 4;
+
 
 const TONE_BASE: Record<RichUiTone, string> = {
   neutral: '#8b93a7',
@@ -416,7 +417,8 @@ const Scene3D: React.FC<{ scene: RichUiScene3D }> = ({ scene }) => {
   };
 
   const restart = () => {
-    if (!playing) {
+        if (exporting) return;
+    if (!playing && progress >= 1) {
       setProgress(0);
       if (active === frameCount - 1) setIndex(0);
     }
@@ -438,19 +440,17 @@ const Scene3D: React.FC<{ scene: RichUiScene3D }> = ({ scene }) => {
     stopNarration();
     setExporting(true);
     try {
-      const samples = scene.frames.flatMap((_, frameIndex) =>
-        sampleProgress(EXPORT_SAMPLES_PER_FRAME).map((value) => ({ frameIndex, value }))
-      );
-      const seconds = Math.max(0.3, Math.min(4, frameSeconds / EXPORT_SAMPLES_PER_FRAME));
+            const samples=planSceneCapture(scene.frames.map(frame=>Math.max(0.5,(frame.durationMs??5000)/1000)));
       await exportRichUiVideo({
         element: host,
         label: scene.frames[0]?.title ?? 'tomni-scene-3d',
-        frames: samples.map(() => ({ text: '', durationSec: seconds })),
+                frames: samples.map(sample=>({text:'',durationSec:sample.durationSec})),
         showFrame: async (sample) => {
           const target = samples[sample];
           if (!target) return;
           setIndex(target.frameIndex);
-          setProgress(target.value);
+                    setProgress(target.progress);
+          setCamera(resolveScene3D(scene,target.frameIndex,target.progress).camera);
         },
       });
     } catch {
@@ -477,7 +477,8 @@ const Scene3D: React.FC<{ scene: RichUiScene3D }> = ({ scene }) => {
     dragRef.current = null;
     event.currentTarget.releasePointerCapture?.(event.pointerId);
   };
-  const wheel = (event: React.WheelEvent<HTMLCanvasElement>) => {
+    const wheel = (event: React.WheelEvent<HTMLCanvasElement>) => {
+    if ((!event.ctrlKey && !event.metaKey) || exporting) return;
     event.preventDefault();
     setCamera((current) => ({ ...current, distance: clamp(current.distance + event.deltaY * 0.01, 2, 40) }));
   };

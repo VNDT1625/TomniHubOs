@@ -60,6 +60,7 @@ import type {
 import { generateVoice } from './voiceGen';
 import { generateVideoClip } from './videoClipGen';
 import { exportFinalVideo } from './finalExport';
+import { getResourceCoordinator } from '@process/resource/resourceCoordinator';
 
 /** IPC channel names for the Make Video surface (renderer-safe contract). */
 export const MAKE_VIDEO_CHANNELS = {
@@ -366,7 +367,7 @@ export function registerMakeVideoBridge(): void {
     try {
       const defaultOutputPath =
         req.outputPath || path.join(app.getPath('userData'), 'make-video', 'exports', `final-${req.projectId}.mp4`);
-      const result = await exportFinalVideo(req.segments, defaultOutputPath);
+      const result = await exportFinalVideo(req.segments, defaultOutputPath, { coordinator: getResourceCoordinator() });
       return ok(result);
     } catch (error) {
       console.error('[MakeVideoBridge] export-final failed:', error);

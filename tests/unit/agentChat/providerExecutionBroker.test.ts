@@ -3,11 +3,15 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 import type { IProvider } from '@/common/config/storage';
+import { formatGatewayModelId } from '@/common/models/gatewayModelId';
 import { FoundationTrustRuntime } from '@process/foundation/runKernel';
 import { TrustBroker } from '@process/foundation/trustBroker';
 import { createProviderChat } from '@process/services/agentChat';
 import {
   createProviderExecutionBroker,
+  codexCatalogRows,
+  codexCatalogModelId,
+  formatProviderPayload,
   ProviderExecutionBrokerError,
   PROVIDER_EXECUTION_ORIGIN,
 } from '@process/services/security/providerExecution/providerExecutionBroker';
@@ -50,7 +54,8 @@ const createBroker = (
   current: IProvider,
   semanticEgressGuard?: SemanticEgressGuard,
   semanticEgressAuditSink?: { append(record: unknown): Promise<void> },
-  resolveProviderCredential?: (provider: IProvider) => Promise<string | undefined>
+  resolveProviderCredential?: (provider: IProvider) => Promise<string | undefined>,
+  resolveClaudeLinkedCredential?: (provider: IProvider) => string | undefined
 ) => {
   let id = 0;
   const destinationAuthority = createProviderDestinationAuthority({
@@ -75,6 +80,7 @@ const createBroker = (
     semanticEgressGuard,
     semanticEgressAuditSink: semanticEgressAuditSink ?? { append: async () => undefined },
     resolveProviderCredential,
+    resolveClaudeLinkedCredential,
   });
 };
 
@@ -99,6 +105,428 @@ const startProvider = async (): Promise<{
 };
 
 describe('ProviderExecutionBroker', () => {
+  it('formats a bound Codex provider request as streamed Responses input, not a ChatGPT or CLI request', () => {
+    const bound = {
+      ...provider('https://chatgpt.com/backend-api/codex/responses'),
+      id: 'openai-oauth:fixture',
+      platform: 'codex',
+      auth_type: 'oauth',
+      api_key: '',
+    } as IProvider;
+    expect(
+      formatProviderPayload(bound, 'fixture-model', [
+        { role: 'system', content: 'Be concise' },
+        { role: 'user', content: 'Hello' },
+        { role: 'assistant', content: 'Hi' },
+      ])
+    ).toEqual({
+      model: 'fixture-model',
+      instructions: 'Be concise',
+      input: [
+        { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Hello' }] },
+        { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Hi' }] },
+      ],
+      store: false,
+      stream: true,
+    });
+    expect(() => formatProviderPayload(bound, 'fixture-model', [{ role: 'tool', content: 'result' }])).toThrow();
+    expect(
+      formatProviderPayload({ ...bound, id: 'not-a-bound-oauth-account' }, 'fixture-model', [
+        { role: 'user', content: 'Hello' },
+      ])
+    ).toMatchObject({ stream: false });
+  });
+  it('reads Codex catalog rows by actual slug or id and excludes hidden entries', () => {
+    const rows = [
+      { slug: 'fixture-a', visibility: 'list' },
+      { id: 'fixture-b' },
+      { slug: 'hidden', visibility: 'hide' },
+      { slug: 'bad id' },
+    ];
+    expect(codexCatalogRows({ models: rows })).toBe(rows);
+    expect(codexCatalogRows({ data: rows })).toBe(rows);
+    expect(rows.map(codexCatalogModelId)).toEqual(['fixture-a', 'fixture-b', undefined, undefined]);
+  });
+  it('uses the 9Router dashboard probe budget only for explicit direct model checks', async () => {
+    const server = await startProvider();
+    const current = {
+      ...provider(server.url.replace('127.0.0.1', 'localhost')),
+      platform: 'custom',
+      auth_type: 'api-key' as const,
+      models: ['ag/gemini-3.8-flash-high'],
+    };
+    const broker = createBroker(createRuntime({ hosts: ['localhost'] }), current);
+    const request = {
+      model: formatGatewayModelId(current.id, current.models[0]),
+      requireExactModel: true,
+      messages: [{ role: 'user' as const, content: 'hi' }],
+    };
+    await broker.execute({ ...request, modelTest: true });
+    await broker.execute(request);
+    expect(JSON.parse(server.requests[0].body)).toEqual({
+      model: 'ag/gemini-3.8-flash-high',
+      messages: [{ role: 'user', content: 'hi' }],
+      stream: false,
+      max_tokens: 1024,
+    });
+    expect(JSON.parse(server.requests[1].body)).not.toHaveProperty('max_tokens');
+  });
+  it('calls a saved localhost router with the exact slash-containing model ID on modern Node', async () => {
+    const server = await startProvider();
+    const current = {
+      ...provider(server.url.replace('127.0.0.1', 'localhost')),
+      platform: 'custom',
+      models: ['ag/gemini-3.8-flash-high'],
+    };
+    const broker = createBroker(createRuntime({ hosts: ['localhost'] }), current);
+    await expect(
+      broker.execute({
+        model: formatGatewayModelId(current.id, current.models[0]),
+        requireExactModel: true,
+        messages: [{ role: 'user', content: 'OK' }],
+      })
+    ).resolves.toMatchObject({ content: 'admitted completion' });
+    expect(JSON.parse(server.requests[0].body).model).toBe(current.models[0]);
+    expect(server.requests).toHaveLength(1);
+  });
+  it('sends compatible root URL to /v1/chat/completions and preserves upstream failure categories', async () => {
+    let status = 200;
+    const seen: string[] = [];
+    const server = createServer((request, response) => {
+      seen.push(request.url ?? '');
+      request.resume();
+      request.on('end', () => {
+        response.writeHead(status, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify(
+            status === 200
+              ? { choices: [{ message: { content: 'router works' } }] }
+              : { error: { message: 'private upstream body' } }
+          )
+        );
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const current = { ...provider('http://127.0.0.1:' + (server.address() as AddressInfo).port), is_full_url: false };
+    const broker = createBroker(createRuntime(), current);
+    const request = { model: 'test-model', messages: [{ role: 'user' as const, content: 'hello' }] };
+    expect((await broker.execute(request)).content).toBe('router works');
+    for (const [http, code] of [
+      [400, 'PROVIDER_EXECUTION_BAD_REQUEST'],
+      [401, 'PROVIDER_EXECUTION_AUTH_FAILED'],
+      [403, 'PROVIDER_EXECUTION_ACCESS_DENIED'],
+      [404, 'PROVIDER_EXECUTION_NOT_FOUND'],
+      [429, 'PROVIDER_EXECUTION_RATE_LIMITED'],
+      [502, 'PROVIDER_EXECUTION_UPSTREAM_FAILED'],
+      [504, 'PROVIDER_EXECUTION_UPSTREAM_TIMEOUT'],
+    ] as const) {
+      status = http;
+      await expect(broker.execute(request)).rejects.toMatchObject({ code, message: code });
+    }
+    expect(seen.every((url) => url === '/v1/chat/completions')).toBe(true);
+  });
+  it('routes linked billing through the governed broker with an explicit model and no ordinary key fallback', async () => {
+    const server = await startProvider();
+    const current = {
+      ...provider(server.url),
+      id: 'claude-linked-billing:fixture',
+      platform: 'claude-linked-billing',
+      auth_type: 'oauth' as const,
+      api_key: '',
+    };
+    const generic = vi.fn(async () => 'ordinary-key');
+    const dedicated = vi.fn(() => 'fixture-session');
+    const broker = createBroker(createRuntime(), current, undefined, undefined, generic, dedicated);
+    await expect(
+      broker.execute({ model: 'missing-model', messages: [{ role: 'user', content: 'hello' }] })
+    ).rejects.toThrow();
+    expect(dedicated).not.toHaveBeenCalled();
+    await expect(
+      broker.execute({ model: 'test-model', messages: [{ role: 'user', content: 'hello' }] })
+    ).rejects.toThrow();
+    const exact = formatGatewayModelId(current.id, 'test-model');
+    await expect(
+      broker.execute({ model: exact, messages: [{ role: 'user', content: 'hello' }] })
+    ).resolves.toMatchObject({ content: 'admitted completion' });
+    expect(generic).not.toHaveBeenCalled();
+    expect(server.requests).toHaveLength(1);
+    expect(server.requests[0].authorization).toBe('Bearer fixture-session');
+    expect(JSON.parse(server.requests[0].body)).toEqual({
+      model: 'test-model',
+      messages: [{ role: 'user', content: 'hello' }],
+      max_tokens: 4096,
+      stream: false,
+    });
+    const disabled = createBroker(createRuntime(), current, undefined, undefined, generic);
+    await expect(
+      disabled.execute({ model: exact, messages: [{ role: 'user', content: 'hello' }] })
+    ).rejects.toMatchObject({ code: 'PROVIDER_EXECUTION_UNAVAILABLE' });
+    expect(generic).not.toHaveBeenCalled();
+    expect(server.requests).toHaveLength(1);
+  });
+  it('rejects a non-subscription model configured on a ClinePass account before resolving credentials', async () => {
+    const current = {
+      ...provider('https://api.cline.bot/api/v1'),
+      id: 'clinepass-oauth:one',
+      platform: 'cline-pass',
+      is_full_url: false,
+      auth_type: 'oauth',
+      models: ['ordinary-model'],
+      api_key: '',
+    } as IProvider;
+    const resolveCredential = vi.fn(async () => 'test-key');
+    const broker = createBroker(
+      createRuntime({ hosts: ['api.cline.bot'] }),
+      current,
+      undefined,
+      undefined,
+      resolveCredential
+    );
+    await expect(
+      broker.execute({ model: 'ordinary-model', messages: [{ role: 'user', content: 'hello' }] })
+    ).rejects.toMatchObject({ code: 'PROVIDER_EXECUTION_UNAVAILABLE' });
+    expect(resolveCredential).not.toHaveBeenCalled();
+  });
+  it('never refreshes an OAuth credential before the final trust decision', async () => {
+    const server = await startProvider();
+    const runtime = createRuntime();
+    const current = { ...provider(server.url), auth_type: 'oauth', api_key: '' } as IProvider;
+    const resolveCredential = vi.fn(async () => 'test-key');
+    const broker = createBroker(
+      runtime,
+      current,
+      undefined,
+      {
+        append: async () => {
+          throw new Error('audit failure');
+        },
+      },
+      resolveCredential
+    );
+    await expect(
+      broker.execute({ model: 'test-model', messages: [{ role: 'user', content: 'hello' }] })
+    ).rejects.toMatchObject({ code: 'PROVIDER_EXECUTION_DENIED' });
+    expect(resolveCredential).not.toHaveBeenCalled();
+    expect(server.requests).toHaveLength(0);
+  });
+  it('requires an explicit SDK account binding, never uses a regular credential, and refuses unqualified model fallback', async () => {
+    const current = {
+      ...provider('https://api.githubcopilot.com'),
+      id: 'github-copilot-oauth:sdk-one',
+      platform: 'github-copilot',
+      is_full_url: false,
+      auth_type: 'oauth',
+      api_key: '',
+    } as IProvider;
+    const authority = createProviderDestinationAuthority({
+      actorId: () => 'account-1',
+      dnsLookup: async () => ['1.1.1.1'],
+      providerStore: {
+        getDestinationBinding: async (providerId) => ({
+          providerId,
+          endpoint: current.base_url,
+          isFullUrl: false,
+          platform: current.platform,
+          version: 1,
+        }),
+      },
+    });
+    const binding = { provider: 'github-copilot', host: 'github.com', login: 'alice' } as const;
+    const resolveBinding = vi.fn(async () => binding);
+    const generic = vi.fn(async () => 'ordinary-key');
+    const execute = vi.fn(async () => ({ content: 'uninspected' }));
+    const listModels = vi.fn(async () => ['test-model']);
+    const broker = createProviderExecutionBroker({
+      trustRuntime: createRuntime({ hosts: ['api.githubcopilot.com'] }),
+      actorId: () => 'account-1',
+      destinationAuthority: authority,
+      providerStore: { list: async () => [current], get: async () => current },
+      resolveCopilotSdkBinding: resolveBinding,
+      resolveProviderCredential: generic,
+      semanticEgressAuditSink: { append: async () => undefined },
+      copilot: { execute, listModels },
+    });
+    await expect(
+      broker.execute({ model: 'test-model', messages: [{ role: 'user', content: 'hello' }] })
+    ).rejects.toMatchObject({ code: 'PROVIDER_EXECUTION_UNAVAILABLE' });
+    expect(resolveBinding).not.toHaveBeenCalled();
+    await expect(
+      broker.execute({
+        model: formatGatewayModelId(current.id, 'test-model'),
+        messages: [{ role: 'user', content: 'hello' }],
+      })
+    ).rejects.toMatchObject({ code: 'PROVIDER_EXECUTION_DENIED' });
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ access: binding }));
+    expect(generic).not.toHaveBeenCalled();
+  });
+  it('rejects Copilot results without an inspected provider request', async () => {
+    const current = {
+      ...provider('https://api.githubcopilot.com'),
+      id: 'github-copilot-oauth:account-1',
+      platform: 'github-copilot',
+      is_full_url: false,
+      auth_type: 'oauth',
+      api_key: '',
+    } as IProvider;
+    const authority = createProviderDestinationAuthority({
+      actorId: () => 'account-1',
+      dnsLookup: async () => ['1.1.1.1'],
+      providerStore: {
+        getDestinationBinding: async (providerId) => ({
+          providerId,
+          endpoint: current.base_url,
+          isFullUrl: false,
+          platform: current.platform,
+          version: 1,
+        }),
+      },
+    });
+    const execute = vi.fn(async () => ({ content: 'uninspected' }));
+    const broker = createProviderExecutionBroker({
+      trustRuntime: createRuntime({ hosts: ['api.githubcopilot.com'] }),
+      actorId: () => 'account-1',
+      destinationAuthority: authority,
+      providerStore: { list: async () => [current], get: async () => current },
+      resolveProviderCredential: async () => 'gho_testaccount123',
+      semanticEgressAuditSink: { append: async () => undefined },
+      copilot: { execute, listModels: async () => ['test-model'] },
+    });
+    await expect(
+      broker.execute({ model: 'test-model', messages: [{ role: 'user', content: 'hello' }] })
+    ).rejects.toMatchObject({ code: 'PROVIDER_EXECUTION_DENIED' });
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it('delivers provider SSE text before the upstream response closes', async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const server = createServer(async (req, res) => {
+      req.resume();
+      await new Promise<void>((resolve) => req.once('end', resolve));
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"choices":[{"delta":{"content":"first"}}]}\n\n');
+      await gate;
+      res.end('data: {"choices":[{"delta":{"content":" second"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const current = provider('http://127.0.0.1:' + (server.address() as AddressInfo).port + '/v1/chat/completions');
+    const broker = createBroker(createRuntime(), current);
+    const chunks: string[] = [];
+    const pending = broker.execute({
+      model: 'test-model',
+      messages: [{ role: 'user', content: 'hello' }],
+      onTextDelta: async (text) => {
+        chunks.push(text);
+        if (text === 'first') release?.();
+      },
+    });
+    try {
+      await expect(pending).resolves.toMatchObject({ content: 'first second' });
+      expect(chunks).toEqual(['first', ' second']);
+    } finally {
+      release?.();
+    }
+  });
+  it('routes a qualified gateway model only to its stored provider', async () => {
+    const server = await startProvider();
+    const current = provider(server.url);
+    current.models = ['org/test-model'];
+    const broker = createBroker(createRuntime(), current);
+    await expect(
+      broker.execute({
+        model: formatGatewayModelId('other-provider', 'org/test-model'),
+        messages: [{ role: 'user', content: 'hello' }],
+        requireExactModel: true,
+      })
+    ).rejects.toMatchObject({ code: 'PROVIDER_EXECUTION_UNAVAILABLE' });
+    expect(server.requests).toHaveLength(0);
+    await expect(
+      broker.execute({
+        model: formatGatewayModelId(current.id, 'org/test-model'),
+        messages: [{ role: 'user', content: 'hello' }],
+        requireExactModel: true,
+      })
+    ).resolves.toMatchObject({ providerId: current.id });
+    expect(JSON.parse(server.requests[0].body).model).toBe('org/test-model');
+  });
+
+  it('never substitutes another model for an exact-model gateway consumer', async () => {
+    const server = await startProvider();
+    const current = provider(server.url);
+    const broker = createBroker(createRuntime(), current);
+    await expect(
+      broker.execute({
+        model: 'not-configured',
+        messages: [{ role: 'user', content: 'hello' }],
+        requireExactModel: true,
+      })
+    ).rejects.toMatchObject({ code: 'PROVIDER_EXECUTION_UNAVAILABLE' });
+    current.model_enabled = { 'test-model': false };
+    await expect(
+      broker.execute({ model: 'test-model', messages: [{ role: 'user', content: 'hello' }], requireExactModel: true })
+    ).rejects.toMatchObject({ code: 'PROVIDER_EXECUTION_UNAVAILABLE' });
+    expect(server.requests).toHaveLength(0);
+  });
+  it('discovers saved-provider models through a granted pinned GET and records terminal evidence', async () => {
+    const requests: Array<{ url: string | undefined; method: string | undefined }> = [];
+    const server = createServer((request, response) => {
+      requests.push({ url: request.url, method: request.method });
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ data: [{ id: 'model-a' }, { id: 'model-a' }, { id: 'model-b' }] }));
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const current = provider(`http://localhost:${(server.address() as AddressInfo).port}/api/v1/chat/completions`);
+    current.models = [];
+    const receipts: string[] = [];
+    const authority = createProviderDestinationAuthority({
+      actorId: () => 'account-1',
+      providerStore: {
+        getDestinationBinding: async (providerId) => ({
+          providerId,
+          endpoint: current.base_url,
+          isFullUrl: true,
+          platform: current.platform,
+          version: 1,
+        }),
+      },
+    });
+    const trustBroker = new TrustBroker(
+      {
+        allowedCapabilities: ['provider.execute', 'secret.use'],
+        allowedNetworkHosts: [],
+        trustedPackageIds: [],
+        allowedOrigins: [PROVIDER_EXECUTION_ORIGIN],
+        requireApprovalForMutation: true,
+        capabilityGrantTtlMs: 60_000,
+        policyVersion: 'provider-test-v1',
+      },
+      {
+        isProviderDestinationAllowed: ({ actorId, targetId, hostname }) =>
+          authority.allowsProviderExecution({
+            accountId: actorId,
+            providerId: targetId.slice('provider:'.length),
+            hostname,
+          }),
+      }
+    );
+    const broker = createProviderExecutionBroker({
+      trustRuntime: new FoundationTrustRuntime({ actorId: () => 'account-1', trustBroker }),
+      actorId: () => 'account-1',
+      destinationAuthority: authority,
+      providerStore: { list: async () => [current], get: async () => current },
+      discoveryReceipt: async ({ outcome }) => {
+        receipts.push(outcome);
+      },
+    });
+    await expect(broker.discoverModels(current.id)).resolves.toEqual(['model-a', 'model-b']);
+    expect(requests).toEqual([{ url: '/api/v1/models', method: 'GET' }]);
+    expect(receipts).toEqual(['started', 'succeeded']);
+  });
   it('denies a missing destination authority before any provider catalog lookup', async () => {
     const runtime = createRuntime();
     const list = vi.fn(async () => [provider('http://127.0.0.1:1/v1/chat/completions')]);

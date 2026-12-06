@@ -1,5 +1,5 @@
 import type { IMcpServer, IMcpServerTransport } from '@/common/config/storage';
-import { Alert, Button } from '@arco-design/web-react';
+import { Alert, Button, Input, Select } from '@arco-design/web-react';
 import React, { useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import CodeMirror from '@uiw/react-codemirror';
@@ -161,7 +161,27 @@ const validateEditServerNames = (
 const JsonImportModal: React.FC<JsonImportModalProps> = ({ visible, server, onCancel, onSubmit, onBatchImport }) => {
   const { t } = useTranslation();
   const { theme } = useThemeContext();
-  const [jsonInput, setJsonInput] = useState('');
+    const [jsonInput, setJsonInput] = useState('');
+  const [showForm, setShowForm] = useState(false);
+  const [name, setName] = useState('');
+  const [transportType, setTransportType] = useState<'stdio' | 'streamable_http' | 'sse'>('streamable_http');
+  const [endpoint, setEndpoint] = useState('');
+  const [argsText, setArgsText] = useState('[]');
+  const [description, setDescription] = useState('');
+  const fillJson = () => {
+    try {
+      const args: unknown = transportType === 'stdio' ? JSON.parse(argsText) : [];
+      if (!name.trim() || !endpoint.trim() || !Array.isArray(args) || !args.every((item) => typeof item === 'string')) throw new Error();
+      const config = { mcpServers: { [name.trim()]: {
+        description: description.trim(),
+        ...(transportType === 'stdio' ? { command: endpoint.trim(), args } : { type: transportType, url: endpoint.trim() }),
+      } } };
+      const parsed = parseMcpJsonImport(config);
+      if (parsed.isValid === false) { setValidation({ isValid: false, errorMessage: t(parsed.errorKey) }); return; }
+      setJsonInput(JSON.stringify(config, null, 2));
+      setShowForm(false);
+    } catch { setValidation({ isValid: false, errorMessage: t('settings.mcpJsonFormatError') }); }
+  };
   const [copyStatus, setCopyStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [submitting, setSubmitting] = useState(false);
   const [validation, setValidation] = useState<ValidationResult>({ isValid: true });
@@ -223,7 +243,8 @@ const JsonImportModal: React.FC<JsonImportModalProps> = ({ visible, server, onCa
       }
     } else if (visible && !server) {
       // 新建模式下清空JSON输入
-      setJsonInput('');
+            setJsonInput('');
+      setShowForm(true); setName(''); setEndpoint(''); setDescription(''); setArgsText('[]'); setTransportType('streamable_http');
     }
   }, [visible, server]);
 
@@ -303,7 +324,8 @@ const JsonImportModal: React.FC<JsonImportModalProps> = ({ visible, server, onCa
       );
 
       try {
-        await onBatchImport(serversToImport);
+                const saved = await onBatchImport(serversToImport);
+        if (Array.isArray(saved) && saved.length !== serversToImport.length) { setValidation({ isValid: false, errorMessage: t('settings.mcpImportFailed') }); return; }
         onCancel();
       } finally {
         setSubmitting(false);
@@ -313,6 +335,7 @@ const JsonImportModal: React.FC<JsonImportModalProps> = ({ visible, server, onCa
 
     // 单个服务器导入
     try {
+            if (parsedServers.length !== 1) { setValidation({ isValid: false, errorMessage: t('settings.mcpJsonFormatError') }); return; }
       await onSubmit(toImportableServer(parsedServers[0], jsonInput, server?.enabled ?? true));
       onCancel();
     } finally {
@@ -327,7 +350,7 @@ const JsonImportModal: React.FC<JsonImportModalProps> = ({ visible, server, onCa
       visible={visible}
       onCancel={onCancel}
       onOk={handleSubmit}
-      okButtonProps={{ disabled: !validation.isValid || submitting, loading: submitting }}
+      okButtonProps={{ disabled: (!server && showForm) || !validation.isValid || submitting, loading: submitting }}
       header={{ title: server ? t('settings.mcpEditServer') : t('settings.mcpImportFromJSON'), showClose: true }}
       style={{ width: 600, height: 450 }}
       contentStyle={{
@@ -338,8 +361,21 @@ const JsonImportModal: React.FC<JsonImportModalProps> = ({ visible, server, onCa
         height: 420 - 80,
       }} // 与“添加模型”弹窗保持统一尺寸 / Keep same size as Add Model modal
     >
-      <div className='space-y-12px'>
-        <div>
+            <div className='space-y-12px'>
+        {!server && <div className='flex gap-8px'>
+          <Button type={showForm ? 'primary' : 'secondary'} onClick={() => setShowForm(true)}>{t('settings.capabilitiesTab.customMcpForm', { defaultValue: 'Connection form' })}</Button>
+          <Button type={!showForm ? 'primary' : 'secondary'} onClick={() => setShowForm(false)}>JSON</Button>
+        </div>}
+        {!server && showForm ? <div className='flex flex-col gap-8px'>
+          <label>{t('settings.capabilitiesTab.connectionName', { defaultValue: 'Name' })}<Input value={name} onChange={setName} maxLength={100} /></label>
+          <label>{t('settings.capabilitiesTab.connectionDescription', { defaultValue: 'Description' })}<Input value={description} onChange={setDescription} maxLength={500} /></label>
+          <label>{t('settings.capabilitiesTab.connectionTransport', { defaultValue: 'Transport' })}<Select value={transportType} onChange={(value) => { setTransportType(value); setEndpoint(''); }} options={[{label:'Streamable HTTP',value:'streamable_http'},{label:'SSE',value:'sse'},{label:'Stdio',value:'stdio'}]} /></label>
+          <label>{transportType === 'stdio' ? t('settings.capabilitiesTab.connectionCommand', { defaultValue: 'Command' }) : 'URL'}<Input value={endpoint} onChange={setEndpoint} maxLength={2048} /></label>
+          {transportType === 'stdio' && <label>{t('settings.capabilitiesTab.connectionArgs', { defaultValue: 'Arguments (JSON array)' })}<Input value={argsText} onChange={setArgsText} maxLength={8192} /></label>}
+          <Alert type='info' content={t('settings.capabilitiesTab.connectionOAuthHint', {defaultValue:'Review the generated JSON before importing. Use the existing OAuth login after import if required.'})} />
+          {!validation.isValid && <Alert type='error' content={validation.errorMessage} />}
+          <Button type='primary' onClick={fillJson}>{t('settings.capabilitiesTab.connectionPreview', { defaultValue: 'Preview JSON' })}</Button>
+        </div> : <div>
           <div className='mb-2 text-sm text-t-secondary'>{t('settings.mcpImportPlaceholder')}</div>
           {!validation.isValid && jsonInput.trim() && (
             <Alert
@@ -424,9 +460,9 @@ const JsonImportModal: React.FC<JsonImportModalProps> = ({ visible, server, onCa
                     ? t('common.copyFailed')
                     : t('common.copy')}
               </Button>
-            )}
+                        )}
           </div>
-        </div>
+        </div>}
 
         <Alert
           type='info'

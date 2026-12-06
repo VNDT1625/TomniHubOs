@@ -87,6 +87,8 @@ const parseTransport = (
       return { isValid: false, errorKey: 'settings.mcpJsonStdioCommandRequiredError' };
     }
 
+        if (transportType && transportType !== 'stdio') return { isValid: false, errorKey: 'settings.mcpJsonFormatError' };
+    if (transportConfig.env !== undefined && !toStringRecord(transportConfig.env)) return { isValid: false, errorKey: 'settings.mcpJsonFormatError' };
     const args = normalizeArgs(transportConfig.args);
     if (!args) {
       return { isValid: false, errorKey: 'settings.mcpJsonFormatError' };
@@ -108,7 +110,17 @@ const parseTransport = (
     return { isValid: false, errorKey: 'settings.mcpJsonUrlRequiredError' };
   }
 
-  const normalizedType = transportType === 'sse' || url.includes('/sse') ? 'sse' : 'http';
+    try {
+    const address = new URL(url);
+    if (!['http:', 'https:'].includes(address.protocol) || address.username || address.password || address.hash) throw new Error('Invalid endpoint');
+  } catch {
+    return { isValid: false, errorKey: 'settings.mcpJsonUrlRequiredError' };
+  }
+  if (transportType && !['http', 'streamable_http', 'streamable-http', 'sse'].includes(transportType)) {
+    return { isValid: false, errorKey: 'settings.mcpJsonFormatError' };
+  }
+  const normalizedType = transportType === 'sse' || (!transportType && new URL(url).pathname.endsWith('/sse')) ? 'sse' : 'http';
+    if ((transportConfig.headers ?? config.headers) !== undefined && !toStringRecord(transportConfig.headers ?? config.headers)) return { isValid: false, errorKey: 'settings.mcpJsonFormatError' };
   return {
     isValid: true,
     transport: {

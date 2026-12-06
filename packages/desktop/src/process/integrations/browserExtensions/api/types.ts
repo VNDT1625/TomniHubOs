@@ -81,7 +81,7 @@ export type ExtensionEvent = Readonly<{
 }>;
 
 /** What every group receives: the grants (to find who may hear an event) and the bus. */
-export type GroupContext = Readonly<{ grants: GrantRegistry; events: ExtensionEventBus }>;
+export type GroupContext = Readonly<{ grants: GrantRegistry; events: ExtensionEventBus; hasActiveTabGrant?: (extensionId:string,tab: {id:number;url:string;active:boolean})=>boolean }>;
 
 /** The methods of one API group and what to release when the shim is disposed. */
 export type ApiGroup = Readonly<{ methods: readonly ApiMethod[]; dispose?: () => void }>;

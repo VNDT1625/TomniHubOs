@@ -56,7 +56,7 @@ export const RealtimeSourceFocusView: React.FC<Props> = ({ source, itemId, city,
   );
   const route = (id?: string): string => `/realtime?view=${source}${id ? `&item=${encodeURIComponent(id)}` : ''}`;
   return (
-    <main className='realtime-page realtime-focus-page' data-testid={`realtime-focus-${source}`}>
+    <main className='realtime-page realtime-focus-page' data-source={source} data-testid={`realtime-focus-${source}`}>
       <button type='button' className='realtime-back' onClick={() => navigate('/realtime')}>
         ← {t('news.hub.back')}
       </button>
@@ -250,7 +250,7 @@ export const RealtimeSourceFocusView: React.FC<Props> = ({ source, itemId, city,
                   {item.value.toLocaleString()} {item.unit ?? ''}
                 </strong>
               )}
-              {item.changePercent !== undefined && <small>{item.changePercent.toFixed(2)}%</small>}
+              {item.changePercent !== undefined && <small className='realtime-rail-item-change' data-direction={item.changePercent > 0 ? 'up' : item.changePercent < 0 ? 'down' : 'flat'}>{item.changePercent > 0 ? '+' : ''}{item.changePercent.toFixed(2)}%</small>}
               {source === 'github' && item.trendingRank !== undefined && <strong>#{item.trendingRank}</strong>}
               {source === 'github' && item.starsGained !== undefined && (
                 <small>

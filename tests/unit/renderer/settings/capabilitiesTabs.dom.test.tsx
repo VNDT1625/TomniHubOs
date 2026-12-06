@@ -66,7 +66,8 @@ const renderAt = (entry: string) =>
   render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
-        <Route path='/settings/capabilities' element={<CapabilitiesSettings />} />
+                <Route path='/settings/capabilities' element={<CapabilitiesSettings />} />
+        <Route path='/settings/webui' element={<div data-testid='remote-settings' />} />
       </Routes>
     </MemoryRouter>
   );
@@ -83,14 +84,15 @@ afterEach(() => {
 });
 
 describe('Settings > Customize tabs', () => {
-  it('shows five tabs including Connectors', () => {
+  it('shows six tabs including Connectors and Extensions', () => {
     renderAt('/settings/capabilities');
     expect(tabLabels()).toEqual([
       'settings.capabilitiesTab.assistants',
       'settings.capabilitiesTab.skills',
       'settings.capabilitiesTab.hooks',
       'settings.capabilitiesTab.plugins',
-      'settings.capabilitiesTab.connectors',
+            'settings.capabilitiesTab.connectors',
+      'settings.capabilitiesTab.extensions',
     ]);
   });
 
@@ -107,10 +109,10 @@ describe('Settings > Customize tabs', () => {
     expect(probe.pluginsOpenExternal).toBe(false);
   });
 
-  it('opens external MCP gateway only in the advanced Plugins area', () => {
+    it('redirects legacy MCP gateway links to remote settings', () => {
     renderAt('/settings/capabilities?tab=mcp-gateway');
-    expect(selectedLabel()).toBe('settings.capabilitiesTab.plugins');
-    expect(probe.pluginsOpenExternal).toBe(true);
+    expect(screen.getByTestId('remote-settings')).toBeTruthy();
+    expect(probe.pluginsOpenExternal).toBeUndefined();
   });
 
   it('selects the first tab for ?tab=assistants and keeps the other current keys working', () => {
@@ -140,7 +142,8 @@ describe('resolveCapabilitiesTab', () => {
     expect(resolveCapabilitiesTab('tools')).toBe('plugins');
     expect(resolveCapabilitiesTab('mcp-gateway')).toBe('plugins');
     expect(resolveCapabilitiesTab('connections')).toBe('connectors');
-    expect(resolveCapabilitiesTab('connectors')).toBe('connectors');
+        expect(resolveCapabilitiesTab('connectors')).toBe('connectors');
+    expect(resolveCapabilitiesTab('extensions')).toBe('extensions');
     expect(resolveCapabilitiesTab('assistants')).toBe('assistants');
   });
 

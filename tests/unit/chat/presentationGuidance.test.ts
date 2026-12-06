@@ -24,7 +24,8 @@ describe('shared automatic presentation guidance', () => {
     expect(addPresentationGuidance('làm đi', undefined, [prior])).toContain('[TomniNativeRendererAcceptance]');
     expect(addPresentationGuidance('video và motion vẫn k có', undefined, [prior])).toContain('[TomniNativeRendererAcceptance]');
     expect(addPresentationGuidance('làm đi', undefined, ['Đề xuất 4 cải tiến'])).toBeUndefined();
-    expect(addPresentationGuidance('xin chào')).toBeUndefined();
+        expect(addPresentationGuidance('xin chào')).toBeUndefined();
+    expect(addPresentationGuidance('Tôi có ba máy cấu hình khác nhau, chọn cái nào tốt hơn?')).toContain('[TomniPresentation]');
   });
 
   it('injects visual affordances for explanatory turns without requiring /visual', () => {
@@ -41,7 +42,8 @@ describe('shared automatic presentation guidance', () => {
     expect(guidance).not.toContain('The app finds real public images automatically');
   });
   it('leaves simple chat, explicit slash modes, and package commands alone', () => {
-        expect(addPresentationGuidance('xin chào')).toBeUndefined();
+            expect(addPresentationGuidance('xin chào')).toBeUndefined();
+    expect(addPresentationGuidance('Tôi có ba máy cấu hình khác nhau, chọn cái nào tốt hơn?')).toContain('[TomniPresentation]');
     expect(addPresentationGuidance('Đề xuất 4 cải tiến theo mức ưu tiên')).toContain('feature-list');
     expect(addPresentationGuidance('So sánh trực quan kiến trúc AI')).toContain('timeline');
     expect(addPresentationGuidance('So sánh trực quan kiến trúc AI')).toContain('Auto/Cards/Table/Read');

@@ -73,6 +73,14 @@ export const CONNECTOR_TARGETS: ConnectorTarget[] = [
     baseUrlStyle: 'withV1',
   },
   {
+    id: 'zed',
+    label: 'Zed (Gateway client)',
+    protocol: 'openai',
+    mechanism: 'manual',
+    descriptionKey: 'settings.router9.target.zed',
+    baseUrlStyle: 'withV1',
+  },
+  {
     id: 'openclaw',
     label: 'OpenClaw',
     protocol: 'openai',

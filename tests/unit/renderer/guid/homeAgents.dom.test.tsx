@@ -215,7 +215,7 @@ describe('Home welcome and agent action loops', () => {
     expect(view.props.onSelect).toHaveBeenCalledTimes(2);
   });
 
-  it('lets long title and task text wrap instead of using an ellipsis', () => {
+  it('keeps a long title available on hover and omits the repeated task', () => {
     setup(
       activity([
         { ...item('a', 'done'), title: 'Mot tieu de rat dai de xuong dong', task: 'Mot tac vu rat dai de xuong dong' },
@@ -224,7 +224,8 @@ describe('Home welcome and agent action loops', () => {
 
     const tile = screen.getByTestId('hub-agent-tile-a');
     expect(tile.querySelector('.hub-t-summary')).toBeInTheDocument();
-    expect(tile.querySelector('.hub-t-task')).not.toHaveStyle({ whiteSpace: 'nowrap' });
+        expect(tile.querySelector('.hub-t-task')).toBeNull();
+    expect(tile.querySelector('.hub-t-name')).toHaveAttribute('title', 'Mot tieu de rat dai de xuong dong');
   });
 
   it('summarizes the current step instead of mounting long HTML or chat text in the monitor tile', () => {
@@ -259,7 +260,17 @@ describe('Home welcome and agent action loops', () => {
     expect(screen.getByTestId('hub-monitor-stage-finish')).toHaveTextContent('guid.hubHome.monitor.finish');
   });
 
-  it('offers a small button to open the existing full session and keeps double-click', () => {
+  it('shows only the auto name in the header, not the repeated task or follow badge', () => {
+    setup(activity([{ ...item('a'), title: 'Auto name', task: 'Long duplicate question', route: '/conversation/a' }]));
+    const header = screen.getByTestId('hub-agent-tile-a').querySelector('.hub-tile-head')!;
+    expect(header).toHaveTextContent('Auto name');
+    expect(header).not.toHaveTextContent('Long duplicate question');
+    expect(header.querySelector('.hub-t-task')).toBeNull();
+    expect(header.querySelector('.hub-t-badge')).toBeNull();
+    expect(screen.getByTestId('hub-tile-open-session')).toHaveAttribute('aria-label');
+  });
+
+  it('offers a fullscreen-style button to open the existing full session and keeps double-click', () => {
     const view = setup(activity([{ ...item('a'), route: '/conversation/a' }]));
     fireEvent.click(screen.getByTestId('hub-tile-open-session'));
     expect(view.props.onOpenItem).toHaveBeenCalledOnce();
@@ -324,12 +335,11 @@ describe('Home welcome and agent action loops', () => {
     await waitFor(() => expect(messages.error).toHaveBeenCalledTimes(2));
   });
 
-  it('persists follow/ping and keeps finished cards until the user explicitly dismisses them', async () => {
+  it('persists ping and keeps finished cards until the user explicitly dismisses them', async () => {
     const controls = activity([item('a')]);
     const view = setup(controls);
-    menu('a', 'follow');
     menu('a', 'ping');
-    expect(saved().unfollowed).toEqual(['a']);
+    expect(saved().unfollowed).toEqual([]);
     expect(saved().unpinged).toEqual(['a']);
     expect(screen.getByTestId('hub-agent-tile-a')).toHaveTextContent('guid.hubHome.live.pingOff');
     view.update({ ...controls, items: [item('a', 'done')] });
@@ -342,10 +352,9 @@ describe('Home welcome and agent action loops', () => {
     expect(screen.getByTestId('hub-promo-panel')).toBeInTheDocument();
   });
 
-  it('does not auto-remove a failed unfollowed run before the user sees it', async () => {
+  it('does not auto-remove a failed run before the user sees it', async () => {
     const controls = activity([item('a')]);
     const view = setup(controls);
-    menu('a', 'follow');
     view.update({ ...controls, items: [item('a', 'error')] });
     await act(async () => {
       await Promise.resolve();

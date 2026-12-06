@@ -30,11 +30,17 @@ export const StageIcon: React.FC<{ name?: string }> = ({ name }) => {
   }
 };
 
-type Props = Readonly<{ editor: PipelineEditor }>;
+type Props = Readonly<{ editor: PipelineEditor; visual?: boolean }>;
 
-export const PipelineStageList: React.FC<Props> = ({ editor }) => {
+export const PipelineStageList: React.FC<Props> = ({ editor, visual = false }) => {
   const { t } = useTranslation();
-  const stages = editor.definition?.stages ?? [];
+    const stages = editor.definition?.stages ?? [];
+  const [draggedId, setDraggedId] = React.useState<string>();
+  const displayStages = stages.map((stage, index) => ({ stage, index }));
+  const arranged = visual ? [...displayStages.filter(({ stage }) => stage.phase !== 'post_model'), ...displayStages.filter(({ stage }) => stage.phase === 'post_model')] : displayStages;
+  const renderBoundary = () => <div className='tomny-harness-agent-node'><Connection theme='outline' size='22' fill='currentColor' /><strong>Tomny Agent</strong></div>;
+  const samePhase = (from: number, to: number) => from >= 0 && from < stages.length && to >= 0 && to < stages.length && (stages[from].phase === 'post_model') === (stages[to].phase === 'post_model');
+
 
   return (
     <div className={styles.listColumn}>
@@ -43,9 +49,10 @@ export const PipelineStageList: React.FC<Props> = ({ editor }) => {
         <Tag size='small'>{t('conversation.pipeline.stageCount', { count: stages.length })}</Tag>
       </div>
 
-      <div className={styles.list} role='list'>
+            <div className={visual ? styles.list + ' tomny-harness-stage-track' : styles.list} role='list'>
+        {visual && <div className='tomny-harness-endpoint'>{t('conversation.pipeline.phase.pre_model')}</div>}
         {stages.length === 0 && <div className={styles.hint}>{t('conversation.pipeline.emptyStages')}</div>}
-        {stages.map((stage, index) => {
+                {arranged.map(({ stage, index }, position) => {
           const meta = editor.metaById.get(stage.stageRegistryId);
           const name = editor.stageName(meta, stage.stageRegistryId);
           const phase = meta?.phase ?? stage.phase;
@@ -54,12 +61,19 @@ export const PipelineStageList: React.FC<Props> = ({ editor }) => {
             .filter(Boolean)
             .join(' ');
           return (
+                        <React.Fragment key={stage.id}>
+              {visual && stage.phase === 'post_model' && (position === 0 || arranged[position - 1].stage.phase !== 'post_model') && <>{renderBoundary()}<div className='tomny-harness-endpoint'>{t('conversation.pipeline.phase.post_model')}</div></>}
             <div
-              key={stage.id}
               role='listitem'
+              data-harness-stage={visual ? stage.id : undefined}
+              draggable={visual}
+              onDragStart={event => { if (visual) { setDraggedId(stage.id); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', stage.id); } }}
+              onDragOver={event => { if (visual && draggedId && samePhase(stages.findIndex(s => s.id === draggedId), index)) event.preventDefault(); }}
+              onDrop={event => { if (visual && draggedId) { event.preventDefault(); editor.moveTo(stages.findIndex(s => s.id === draggedId), index); setDraggedId(undefined); } }}
+              onDragEnd={() => setDraggedId(undefined)}
               tabIndex={0}
               aria-current={selected}
-              className={rowClass}
+                            className={visual ? rowClass + ' tomny-harness-stage-card' : rowClass}
               onClick={() => editor.select(stage.id)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
@@ -75,7 +89,8 @@ export const PipelineStageList: React.FC<Props> = ({ editor }) => {
                   <span className={styles.rowTitleText}>{name}</span>
                 </div>
                 <div className={styles.rowMeta}>
-                  {t(`conversation.pipeline.phase.${phase}`)}
+                                    {t(`conversation.pipeline.phase.${phase}`)}
+                  {visual && meta?.packageId && ` · ${meta.packageId}`}
                   {meta?.role === 'guard' &&
                     ` · ${t(meta.authorizedGuard ? 'conversation.pipeline.role.authorized' : 'conversation.pipeline.role.unverified')}`}
                 </div>
@@ -86,9 +101,9 @@ export const PipelineStageList: React.FC<Props> = ({ editor }) => {
                     size='mini'
                     type='text'
                     aria-label={t('conversation.pipeline.moveUp')}
-                    disabled={index === 0}
+                    disabled={visual ? !samePhase(index, arranged[position - 1]?.index ?? -1) : index === 0}
                     icon={<Up theme='outline' size='14' fill='currentColor' />}
-                    onClick={() => editor.move(index, -1)}
+                    onClick={() => visual ? editor.moveTo(index, arranged[position - 1]?.index ?? -1) : editor.move(index, -1)}
                   />
                 </Tooltip>
                 <Tooltip content={t('conversation.pipeline.moveDown')}>
@@ -96,9 +111,9 @@ export const PipelineStageList: React.FC<Props> = ({ editor }) => {
                     size='mini'
                     type='text'
                     aria-label={t('conversation.pipeline.moveDown')}
-                    disabled={index === stages.length - 1}
+                    disabled={visual ? !samePhase(index, arranged[position + 1]?.index ?? -1) : index === stages.length - 1}
                     icon={<Down theme='outline' size='14' fill='currentColor' />}
-                    onClick={() => editor.move(index, 1)}
+                    onClick={() => visual ? editor.moveTo(index, arranged[position + 1]?.index ?? -1) : editor.move(index, 1)}
                   />
                 </Tooltip>
                 <Tooltip content={t('conversation.pipeline.duplicate')}>
@@ -129,9 +144,11 @@ export const PipelineStageList: React.FC<Props> = ({ editor }) => {
                   />
                 </Tooltip>
               </div>
-            </div>
+                        </div>
+            </React.Fragment>
           );
         })}
+        {visual && !stages.some(stage => stage.phase === 'post_model') && <>{renderBoundary()}<div className='tomny-harness-endpoint'>{t('conversation.pipeline.phase.post_model')}</div></>}
       </div>
 
       {editor.warnings.length > 0 && (

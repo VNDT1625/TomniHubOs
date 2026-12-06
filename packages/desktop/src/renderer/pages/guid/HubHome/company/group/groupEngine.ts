@@ -203,8 +203,11 @@ const waitForReply = (
   new Promise((resolve, reject) => {
     let off: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let waiting = false;
+        let waiting = false;
+    let settled = false;
     const finish = (settle: () => void): void => {
+      if (settled) return;
+      settled = true;
       if (timer) clearTimeout(timer);
       off?.();
       if (waiting) onWaiting(false);
@@ -218,12 +221,13 @@ const waitForReply = (
     off = ipcBridge.conversation.turnCompleted.on((event) => {
       if (event.session_id !== conversationId) return;
       if (event.state === 'error') return finish(() => reject(new Error(event.detail || 'agent error')));
+            if (event.state === 'stopped') return finish(() => reject(new Error('agent stopped')));
+      const needsApproval = event.state === 'ai_waiting_confirmation' || event.runtime?.pending_confirmations > 0;
       const terminal = event.can_send_message === true || event.state === 'ai_waiting_input';
-      if (terminal || event.state === 'stopped') {
+      if (terminal && !needsApproval) {
         const content = event.last_message?.content;
         return finish(() => resolve(typeof content === 'string' ? content : ''));
       }
-      const needsApproval = event.state === 'ai_waiting_confirmation' || event.runtime?.pending_confirmations > 0;
       if (needsApproval !== waiting) {
         waiting = needsApproval;
         onWaiting(needsApproval);
@@ -252,12 +256,15 @@ type TurnOptions = {
 };
 
 const enqueue = (ctx: GroupContext, role: RoleNode, options: TurnOptions): Promise<string | null> => {
-  const previous = queues.get(role.id) ?? Promise.resolve();
+    const queueKey = JSON.stringify([ctx.companyId, role.id]);
+  const previous = queues.get(queueKey) ?? Promise.resolve();
   const next = previous.then(() => takeTurn(ctx, role, options));
   queues.set(
-    role.id,
+        queueKey,
     next.catch((): null => null)
   );
+  const tail = queues.get(queueKey);
+  void tail?.then(() => { if (queues.get(queueKey) === tail) queues.delete(queueKey); });
   return next;
 };
 
@@ -272,8 +279,15 @@ const takeTurn = async (ctx: GroupContext, role: RoleNode, options: TurnOptions)
   const backlog = options.guest ? transcript.slice(-GUEST_CONTEXT_LINES) : transcript.slice(chat.seen[role.id] ?? 0);
   const unseen = backlog.slice(-MAX_BACKLOG_LINES);
   const omitted = backlog.length - unseen.length;
-  chat.seen[role.id] = transcript.length;
-  persist(key);
+    const lastSeenId = transcript.at(-1)?.id;
+  const acknowledgeBacklog = (): void => {
+    if (chatFor(key) !== chat || !lastSeenId) return;
+    const index = chat.messages.findIndex((line) => line.id === lastSeenId);
+    if (index >= 0) {
+      chat.seen[role.id] = Math.max(chat.seen[role.id] ?? 0, index + 1);
+      persist(key);
+    }
+  };
   const goal = readMeta(key).goal;
   const step = options.step;
   const workflowTag = step
@@ -329,8 +343,10 @@ const takeTurn = async (ctx: GroupContext, role: RoleNode, options: TurnOptions)
         emit(key);
       }
     );
-    const answer = reply.trim();
-    if (!answer || (!step && isPass(answer))) return step ? '' : null;
+        const answer = reply.trim();
+    if (step && (!answer || isPass(answer))) throw new Error('workflow step produced no output');
+    acknowledgeBacklog();
+    if (!answer || isPass(answer)) return null;
     append(key, {
       id: newId(),
       from: role.id,

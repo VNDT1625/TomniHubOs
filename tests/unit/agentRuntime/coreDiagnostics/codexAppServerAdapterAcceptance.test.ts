@@ -61,6 +61,64 @@ describe('CodexAppServerAdapter stateless provider context', () => {
     expect(catalog.status).toBe('available');
   }, 60_000);
 
+    it('deduplicates simultaneous startup and reclaims only an idle stateless process', async () => {
+    let now = Date.now();
+    adapter = new CodexAppServerAdapter(5000, () => now);
+    const [first, second] = await Promise.all([adapter.listModels(target), adapter.listModels(target)]);
+    expect(first[0].label).toBe(second[0].label);
+    await adapter.run({ ...input('context', []), persistentSession: true });
+    now += 20_000;
+    adapter.reclaimIdleResources('critical');
+    expect((await adapter.listModels(target))[0].label).toBe(first[0].label);
+    adapter.releaseCommands('same-logical-session');
+    now += 20_000;
+    adapter.reclaimIdleResources('critical');
+    expect((await adapter.listModels(target))[0].label).not.toBe(first[0].label);
+  });
+
+      it.runIf(process.env.TOMNY_REAL_CODEX_SMOKE === '1')('reads installed Codex account through the official native protocol without opening login', async () => {
+    adapter = new CodexAppServerAdapter(30_000);
+    const definition = CORE_ADAPTER_DEFINITIONS.find((entry) => entry.id === 'codex')!;
+    const targets = await detectCoreTargets(undefined, [definition]);
+    const current = targets.find((entry) => entry.id === 'codex');
+    expect(current?.available).toBe(true);
+    const open = vi.fn(async () => {});
+    const result = await adapter.nativeAccount(current!, 'read', open);
+    console.info('[Real Codex account]', result.status);
+    expect(['signed-out', 'connected', 'other-account']).toContain(result.status);
+    expect(open).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('reads a Codex-managed account, native model catalog and valid usage windows without copying credentials',async()=>{
+    adapter=new CodexAppServerAdapter();
+    const open=vi.fn(async()=>{});
+    const result=await adapter.nativeAccount(target,'connect',open);
+    expect(result).toMatchObject({status:'connected',identity:'fixture@example.test',plan:'plus',models:[{key:'fixture'}],windows:[{kind:'primary',usedPercent:25,minutes:300}]});
+    expect(open).not.toHaveBeenCalled();
+  });
+  it('starts official Codex login once, then observes the completed native account',async()=>{
+    adapter=new CodexAppServerAdapter();
+    const t={...target,args:[...target.args,'native-signed-out']};
+    const open=vi.fn(async()=>{});
+    expect(await adapter.nativeAccount(t,'read',open)).toEqual({status:'signed-out'});
+    expect(await adapter.nativeAccount(t,'connect',open)).toEqual({status:'pending'});
+    expect(open).toHaveBeenCalledWith('https://auth.openai.com/oauth/authorize?state=fixture');
+    await vi.waitFor(async()=>expect(await adapter!.nativeAccount(t,'read',open)).toMatchObject({status:'connected'}));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+  it('does not replace API-key login or open a non-OpenAI authorization URL',async()=>{
+    adapter=new CodexAppServerAdapter();
+    const open=vi.fn(async()=>{});
+    expect(await adapter.nativeAccount({...target,args:[...target.args,'native-api-key']},'connect',open)).toEqual({status:'other-account'});
+    await expect(adapter.nativeAccount({...target,args:[...target.args,'native-invalid-url']},'connect',open)).rejects.toThrow('CODEX_LOGIN_BROWSER_FAILED');
+    expect(open).not.toHaveBeenCalled();
+  });
+  it('times out unresponsive RPCs without letting them accumulate', async () => {
+    adapter = new CodexAppServerAdapter(1000);
+    await expect(adapter.listModels({ ...target, args: [...target.args, 'hang-models'] })).rejects.toThrow('RPC deadline exceeded');
+    await expect(adapter.listModels(target)).resolves.toHaveLength(1);
+  });
+
   it('reuses the process but starts a fresh thread for every run', async () => {
     adapter = new CodexAppServerAdapter();
     const firstEvents: CoreAdapterEvent[] = [];

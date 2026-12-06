@@ -19,10 +19,34 @@ import { randomBytes } from 'node:crypto';
 import type { IdeServerDeps } from '@package-apps/ide/process/mcp/ideServer';
 import { buildOmniIdeServer } from './omniGatewayProfile';
 import type { OmniBlenderBridge } from './omniBlenderTools';
+import type { OmniStorageBridge } from './omniStorageTools';
+import type { OmniCapabilityBridge } from './omniCapabilityTools';
 import { closeOmniWorkflowContexts } from './omniWorkflowBridge';
 import { publishOmniSessionMonitor } from './omniSessionMonitor';
-import { createOmniGatewayState, type OmniGatewayState } from './omniGatewayState';
-import { startOmniGatewayHost, type OmniGatewayHost } from './omniGatewayHost';
+import { createOmniGatewayState, type OmniGatewayState, type OmniSession } from './omniGatewayState';
+
+// Private server-owned binding: a client name or supplied session ID is not an OAuth identity.
+const oauthPrincipals = new WeakMap<OmniSession, string>();
+const sessionScopeKeys = new WeakMap<OmniSession, string>();
+export const getVerifiedDesktopClientId = (session: OmniSession): string | undefined => oauthPrincipals.get(session);
+export const scopeGatewaySessionState = (
+  state: OmniGatewayState,
+  oauthClientId?: string,
+  scopeKey = oauthClientId ? 'oauth:' + oauthClientId : 'shared'
+): OmniGatewayState => ({
+  ...state,
+  issueSession: (input) => {
+    const session = state.issueSession(input);
+    sessionScopeKeys.set(session, scopeKey);
+    if (oauthClientId) oauthPrincipals.set(session, oauthClientId);
+    return session;
+  },
+  getSession: (id) => {
+    const session = state.getSession(id);
+    return session && sessionScopeKeys.get(session) === scopeKey ? session : undefined;
+  },
+});
+import { startOmniGatewayHost, type OmniGatewayHost, type StartOmniGatewayHostInput } from './omniGatewayHost';
 import {
   createOmniGatewayTokenStore,
   OMNI_EXTERNAL_TOKEN_DEFAULT_TTL_MS,
@@ -30,7 +54,7 @@ import {
   type OmniGatewayTokenStore,
 } from './omniGatewayExternalToken';
 import { createOmniDebugBridge } from './omniGatewayDebugBridge';
-import { startOmniTunnel, stopOmniTunnel, type StartOmniTunnelResult } from './omniGatewayTunnel';
+import { getOmniTunnelUrl, startOmniTunnel, stopOmniTunnel, type StartOmniTunnelResult } from './omniGatewayTunnel';
 import { createOmniOAuthHandler, type OmniOAuthHandler } from './auth/omniGatewayOAuth';
 import type { OmniOAuthStore } from './auth/omniGatewayOAuthStore';
 import { OMNI_DEFAULT_AUTH_MODE, type OmniAuthMode, type OmniToolPermissions } from './auth/authTypes';
@@ -73,11 +97,14 @@ export type OmniGatewayRuntimeSnapshot = {
 };
 
 export type OmniGatewayRuntimeDeps = {
-  loadSecurityState: () => Promise<OmniSecurityState>;
+    loadSecurityState: () => Promise<OmniSecurityState>;
+  monitorRootPath?: () => string | undefined;
   oauth: () => OmniOAuthStore;
     buildIdeDeps: () => Omit<IdeServerDeps, 'toolGuard'>;
   /** Main-only optional package connector; absent in standalone rescue sidecar. */
-  buildBlenderBridge?: () => OmniBlenderBridge;
+    buildBlenderBridge?: () => OmniBlenderBridge;
+  buildStorageBridge?: () => OmniStorageBridge;
+  buildCapabilityBridge?: () => OmniCapabilityBridge;
   emitProgress?: (
     phase: OmniGatewayProgressPhase,
     detail?: { message?: string; tunnelUrl?: string; error?: string }
@@ -105,6 +132,8 @@ export const createOmniGatewayRuntime = (deps: OmniGatewayRuntimeDeps): OmniGate
   let currentAuthMode: OmniAuthMode = OMNI_DEFAULT_AUTH_MODE;
   let currentToolPermissions: OmniToolPermissions = {};
   let stopMonitor: (() => Promise<void>) | undefined;
+    let capabilityBridge: OmniCapabilityBridge | undefined;
+  let capabilityAuthEpoch = 0;
 
   const now = deps.now ?? (() => Date.now());
   const newToken = deps.newToken ?? (() => randomBytes(OMNI_GATEWAY_TOKEN_BYTES).toString('hex'));
@@ -119,7 +148,8 @@ export const createOmniGatewayRuntime = (deps: OmniGatewayRuntimeDeps): OmniGate
     stopOmniTunnel();
     live?.tokenStore.revokeExternalToken();
     live?.tokenStore.revokeAllDebugTokens();
-    liveExternal = undefined;
+        liveExternal = undefined;
+    capabilityAuthEpoch++;
   };
 
   const stop = async (): Promise<void> => {
@@ -131,6 +161,9 @@ export const createOmniGatewayRuntime = (deps: OmniGatewayRuntimeDeps): OmniGate
       }
       liveExternal = undefined;
     }
+        const oldCapabilityBridge = capabilityBridge;
+    capabilityBridge = undefined;
+    await oldCapabilityBridge?.close();
     if (!live) return;
     try {
       await live.host.close();
@@ -171,7 +204,11 @@ export const createOmniGatewayRuntime = (deps: OmniGatewayRuntimeDeps): OmniGate
       throw new Error('No workspace folder configured. Pick one in External MCP Gateway settings.');
     }
 
-    await stop();
+        const previous = live?.host.port === cfg.port ? live : undefined;
+    const quickEnabled = cfg.externalMode?.enabled === true && cfg.remote?.mode !== 'setup';
+    // Keep the listener bound and the tunnel's identity unchanged across same-port settings changes.
+    if (!previous) await stop();
+    else if (!quickEnabled || !liveExternal || getOmniTunnelUrl() !== liveExternal.tunnelUrl) disableExternalAccess();
 
     const securityState = await deps.loadSecurityState();
     const sessionTtlMs = securityState.sessionTtlMs;
@@ -179,10 +216,15 @@ export const createOmniGatewayRuntime = (deps: OmniGatewayRuntimeDeps): OmniGate
     currentToolPermissions = securityState.toolPermissions;
 
     const state = createOmniGatewayState({ now, newId, sessionTtlMs });
-    const tokenStore = createOmniGatewayTokenStore({ now, newToken });
+        const tokenStore = previous?.tokenStore ?? createOmniGatewayTokenStore({ now, newToken });
     const ideDeps = deps.buildIdeDeps();
+    const oldCapabilityBridge = capabilityBridge;
+    capabilityBridge = undefined;
+    await oldCapabilityBridge?.close();
+    const nextCapabilityBridge = deps.buildCapabilityBridge?.();
+    capabilityBridge = nextCapabilityBridge;
 
-    const debugBridge = cfg.externalMode?.enabled
+        const debugBridge = quickEnabled
       ? createOmniDebugBridge({
           tokenStore,
           state,
@@ -193,14 +235,12 @@ export const createOmniGatewayRuntime = (deps: OmniGatewayRuntimeDeps): OmniGate
         })
       : undefined;
 
-    const resolvePublicOrigin = (): string | undefined =>
-      liveExternal?.tunnelUrl ??
-      (cfg.remote?.mode === 'setup' ? cfg.remote.stableMcpBaseUrl : undefined) ??
-      cfg.remote?.stableMcpBaseUrl ??
+        const resolvePublicOrigin = (): string | undefined =>
+      (cfg.remote?.mode === 'setup' ? cfg.remote.stableMcpBaseUrl : liveExternal?.tunnelUrl) ??
       process.env.OMNI_PUBLIC_ORIGIN;
 
     oauthHandler =
-      cfg.externalMode?.enabled ||
+            quickEnabled ||
       cfg.remote?.mode === 'setup' ||
       Boolean(cfg.remote?.stableMcpBaseUrl) ||
       currentAuthMode === 'oauth' ||
@@ -211,12 +251,16 @@ export const createOmniGatewayRuntime = (deps: OmniGatewayRuntimeDeps): OmniGate
           })
         : undefined;
 
-    const host = await startOmniGatewayHost({
+        const hostInput: StartOmniGatewayHostInput = {
       port: cfg.port,
       localBearerToken,
       isExternalBearerValid: (presented) => tokenStore.isExternalTokenValid(presented),
       getAuthMode: () => currentAuthMode,
-      isOAuthTokenValid: async (presented) => (await deps.oauth().validateAccessToken(presented)) !== undefined,
+            isOAuthTokenValid: async (presented) => (await deps.oauth().validateAccessToken(presented)) !== undefined,
+      resolveOAuthClientId: async (presented) => {
+        const validated = await deps.oauth().validateAccessToken(presented);
+        return validated && await deps.oauth().getClient(validated.clientId) ? validated.clientId : undefined;
+      },
       oauthHandler: oauthHandler ? (req, res) => (oauthHandler as OmniOAuthHandler).tryHandle(req, res) : undefined,
       isOriginAllowed: (origin, req) => {
         try {
@@ -299,26 +343,54 @@ export const createOmniGatewayRuntime = (deps: OmniGatewayRuntimeDeps): OmniGate
           return false;
         }
       },
-      buildIdeServer: (mode) =>
-        buildOmniIdeServer({
-          state,
+                        buildIdeServer: (mode, oauthClientId) => {
+        const issuedAuthEpoch = capabilityAuthEpoch;
+                const authenticatedAtIssue = mode === 'local' || currentAuthMode !== 'none';
+        const scopeKey = mode === 'local' ? 'local' : oauthClientId ? 'external:oauth:' + oauthClientId : 'external:' + currentAuthMode;
+        const scopedState = scopeGatewaySessionState(state, oauthClientId, scopeKey);
+        return buildOmniIdeServer({
+          state: scopedState,
           rootPath: cfg.rootPath as string,
           allowDangerous: cfg.allowDangerous,
           sessionTtlMs,
                      ideDeps,
-           blenderBridge: deps.buildBlenderBridge?.(),
+                      blenderBridge: deps.buildBlenderBridge?.(),
+           storageBridge: deps.buildStorageBridge?.(),
+            capabilityBridge: nextCapabilityBridge,
+            capabilityOAuthClientId: oauthClientId,
+            capabilityAuthenticated: () => capabilityBridge === nextCapabilityBridge && authenticatedAtIssue &&
+              (mode === 'local' || (issuedAuthEpoch === capabilityAuthEpoch && currentAuthMode !== 'none')),
            getToolPermission: (tool) => currentToolPermissions[tool],
           mode,
-          toolPermissions: currentToolPermissions,
-        }),
-      debugBridge: debugBridge?.handle,
-    });
+                    toolPermissions: currentToolPermissions,
+        });
+      },
+            debugBridge: debugBridge?.handle,
+    };
 
+    let host: OmniGatewayHost;
+    try {
+      if (previous) {
+        // Do not carry debug access to a newly configured workspace or session policy.
+        previous.tokenStore.revokeAllDebugTokens();
+        await previous.host.reconfigure(hostInput);
+        previous.state.clear();
+        await closeOmniWorkflowContexts(previous.state);
+        await stopMonitor?.();
+        stopMonitor = undefined;
+        host = previous.host;
+      } else {
+        host = await startOmniGatewayHost(hostInput);
+      }
+    } catch (error) {
+      await stop();
+      throw error;
+    }
     live = { host, state, tokenStore };
-    stopMonitor = publishOmniSessionMonitor(state, cfg.rootPath);
+        stopMonitor = publishOmniSessionMonitor(state, deps.monitorRootPath?.() ?? cfg.rootPath);
     lastError = undefined;
 
-    if (cfg.externalMode?.enabled) {
+        if (quickEnabled && !liveExternal) {
       try {
         await startExternalAccess();
       } catch (error) {
@@ -336,12 +408,13 @@ export const createOmniGatewayRuntime = (deps: OmniGatewayRuntimeDeps): OmniGate
     disableExternalAccess,
     snapshot: () => ({
       live,
-      liveExternal,
+            liveExternal: liveExternal && getOmniTunnelUrl() === liveExternal.tunnelUrl ? liveExternal : undefined,
       lastError,
       authMode: currentAuthMode,
       toolPermissions: currentToolPermissions,
     }),
-    setAuthMode: (mode) => {
+        setAuthMode: (mode) => {
+      if (mode !== currentAuthMode) capabilityAuthEpoch++;
       currentAuthMode = mode;
     },
     setToolPermissions: (permissions) => {

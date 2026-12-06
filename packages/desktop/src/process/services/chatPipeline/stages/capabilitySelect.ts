@@ -218,7 +218,7 @@ export const selectCapabilities = async (input: {
   );
   const take = (kind: CapabilityKind, max: number): string[] =>
     ordered
-      .filter(({ candidate }) => candidate.kind === kind && !pinned.has(candidate.id))
+              .filter(({ candidate }) => candidate.kind === kind && !pinned.has(candidate.id))
       .slice(0, max)
       .map(({ candidate }) => candidate.id);
   const keywordPicks = [
@@ -258,7 +258,9 @@ export const renderCapabilityHint = (input: {
   skillCatalog?: readonly Readonly<{ name: string; description: string }>[];
 }): string => {
   const catalog = input.skillCatalog ?? input.skills.map((name) => ({ name, description: '' }));
-  const attached = input.attachedPlugins ?? [];
+      const attached = (input.attachedPlugins ?? []).filter(name=>!name.startsWith('connector-'));
+  const connectors=input.plugins.filter(name=>name.startsWith('connector-'));
+  const otherPlugins=input.plugins.filter(name=>!name.startsWith('connector-'));
   const skillLines =
     catalog.length > 0
       ? [
@@ -273,9 +275,11 @@ export const renderCapabilityHint = (input: {
     attached.length > 0
       ? `- attached, already loaded (their tools are in your tool list; use them directly, do not search): ${attached.join(', ')}`
       : '- attached: none',
-    `- plugins: ${input.plugins.length > 0 ? input.plugins.join(', ') : 'none'}`,
+    `- plugins: ${otherPlugins.length > 0 ? otherPlugins.join(', ') : 'none'}`,
+    ...(connectors.length?['- selected connectors (deferred schemas; see Guide Map): '+connectors.join(', ')]:[]),
     ...skillLines,
     `- hooks relevant to this prompt: ${input.hooks}`,
+        connectors.length?'For selected connectors, reuse loaded schemas or use one ToolSearch for missing exact names. The plugin discovery protocol below is only for other capabilities.':'',
     attached.length > 0 ? ATTACHED_PROTOCOL_LINE : PROTOCOL_LINE,
   ].join('\n');
 };
@@ -295,9 +299,10 @@ export const snapshotHoldsChatAttachments = (extra: Record<string, unknown>): bo
  * their tools are already in the tool list and the model calls them directly. Empty names give no line.
  */
 export const renderAttachedMcpHint = (serverNames: readonly string[]): string | undefined => {
-  if (serverNames.length === 0) return undefined;
+    const eagerNames=serverNames.filter(name=>!name.startsWith('connector-'));
+  if (eagerNames.length === 0) return undefined;
   return [
-    `Attached MCP servers of this conversation are already loaded: ${serverNames.map((name) => clipText(name, 80)).join(', ')}.`,
+    `Attached MCP servers of this conversation are already loaded: ${eagerNames.map((name) => clipText(name, 80)).join(', ')}.`,
     'Their tools are in your tool list: call them directly, and do not call tools_search or the plugin tool to find them.',
     'Only for a capability not listed here, climb this ladder in order: 1) tools_search with a short query; 2) the plugin tool with action "map" to list every skill, plugin and hook with its id; 3) the plugin tool with action "connect" and that id for a plugin or hook, or skills_read with the skill name for a skill. Use the exact id or name from the map.',
   ].join('\n');
@@ -348,7 +353,7 @@ export type PackageAttachmentTurn = Readonly<{
   hint: string;
 }>;
 
-type PackagePluginSkip = Readonly<{ entry: PackagePluginEntry; reason: 'failing' | 'limit' }>;
+type PackagePluginSkip = Readonly<{ entry: PackagePluginEntry; reason: 'failing' | 'not-selected' }>;
 
 const PLUGIN_STATUS: Readonly<Record<PackagePluginHealth, string>> = {
   connected: 'enabled and connected',
@@ -365,7 +370,7 @@ const pluginLines = (entry: PackagePluginEntry): string[] => {
     listed.length > 0
       ? `${listed.join(', ')}${hidden > 0 ? ` and ${hidden} more` : ''}`
       : `mcp__${entry.serverName}__<tool> (names are known at run start)`;
-  const skills = entry.skills.map((skill) =>
+  const skills = entry.skills.slice(0, MAX_PACKAGE_SKILLS_PER_TURN).map((skill) =>
     skill.description.trim() ? `    - ${skill.name}: ${clipText(skill.description, 120)}` : `    - ${skill.name}`
   );
   return [
@@ -384,13 +389,13 @@ const renderPackagePluginHint = (
 ): string =>
   [
     attached.length > 0
-      ? 'Enabled plugins are attached to this conversation in every capability mode. Their tools are in your tool list: call them directly.'
-      : 'Enabled plugins of this conversation are not attached this turn.',
+      ? 'Selected package connectors are attached to this turn. Their tools are in your tool list: call them directly.'
+      : 'No package connector was selected for this turn.',
     ...attached.flatMap(pluginLines),
-    ...skipped.map(({ entry, reason }) =>
+    ...skipped.slice(0, 8).map(({ entry, reason }) =>
       reason === 'failing'
         ? `- ${clipText(entry.title, 80)} (package ${entry.packageId}): enabled but not connected and not attached this turn (its last connection test failed; reconnect it in Settings).`
-        : `- ${clipText(entry.title, 80)} (package ${entry.packageId}): enabled, not attached this turn (the limit is ${PACKAGE_PLUGIN_ATTACH_LIMIT} package plugins per turn).`
+        : `- ${clipText(entry.title, 80)} (package ${entry.packageId}): enabled, not selected for this turn.`
     ),
     'Do not call tools_search or the plugin map to find an attached plugin. Its hooks run by themselves; do not call them.',
   ].join('\n');
@@ -411,8 +416,8 @@ export const buildPackageAttachmentTurn = (input: {
   requestedIds?: readonly string[];
   limit?: number;
 }): PackageAttachmentTurn | undefined => {
-  if (input.entries.length === 0) return undefined;
-  const limit = input.limit ?? PACKAGE_PLUGIN_ATTACH_LIMIT;
+    if (input.entries.length === 0) return undefined;
+
   const already = new Set(input.alreadyAttachedIds ?? []);
       const explicit = new Set(input.explicitIds ?? []);
   const requested = new Set(input.requestedIds ?? []);
@@ -424,13 +429,15 @@ export const buildPackageAttachmentTurn = (input: {
   const isChosen = (entry: PackagePluginEntry): boolean =>
     explicit.has(entry.serverId) || requested.has(entry.serverId) || already.has(entry.serverId);
   const kept = usable.filter(isChosen);
-  const room = Math.max(0, limit - kept.length);
-  const fresh = usable.filter((entry) => !isChosen(entry)).slice(0, room);
-  const picked = new Set([...kept, ...fresh].map((entry) => entry.serverId));
+    // Enabled means eligible, not selected. Never fill unused slots with unrelated servers.
+  const pinned = kept.filter((entry) => explicit.has(entry.serverId) || already.has(entry.serverId));
+  const room = Math.max(0, (input.limit ?? PACKAGE_PLUGIN_ATTACH_LIMIT) - pinned.length);
+  const named = kept.filter((entry) => !explicit.has(entry.serverId) && !already.has(entry.serverId)).slice(0, room);
+  const picked = new Set([...pinned, ...named].map((entry) => entry.serverId));
   const attached = newest.filter((entry) => picked.has(entry.serverId));
   const skipped = newest
     .filter((entry) => !picked.has(entry.serverId))
-    .map((entry): PackagePluginSkip => ({ entry, reason: entry.health === 'failing' ? 'failing' : 'limit' }));
+    .map((entry): PackagePluginSkip => ({ entry, reason: entry.health === 'failing' ? 'failing' : 'not-selected' }));
   return {
     mcpServers: attached.map((entry) => entry.session),
     attachedServerIds: attached.map((entry) => entry.serverId),
@@ -485,7 +492,8 @@ export const resolveCapabilityTurn = async (input: {
   const plugins = chosen.filter((candidate) => candidate.kind === 'plugin');
   const servers = plugins.filter((candidate) => candidate.members === undefined);
   // A chosen package brings its skills in as a unit; the skill names are only added, never a server id.
-  const packageSkills = plugins.flatMap((candidate) => (candidate.members ?? []).slice(0, MAX_PACKAGE_SKILLS_PER_TURN));
+  const usableSkillNames = new Set(input.candidates.filter((candidate) => candidate.kind === 'skill' && candidate.enabled && candidate.approved).map((candidate) => candidate.name));
+  const packageSkills = plugins.flatMap((candidate) => (candidate.members ?? []).filter((name) => usableSkillNames.has(name)).slice(0, MAX_PACKAGE_SKILLS_PER_TURN));
   const skills = [...new Set([...chosenSkills, ...packageSkills])];
   const hooks = chosen.filter((candidate) => candidate.kind === 'hook');
   const serverById = new Map((input.servers ?? []).map((server) => [server.id, server] as const));

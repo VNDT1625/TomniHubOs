@@ -128,6 +128,7 @@
   "scene3dResetView": "Đặt lại góc nhìn",
   "scene3dLoading": "Đang tải cảnh 3D…",
   "scene3dLoadFailed": "Không tải được cảnh 3D.",
+  "scene3dNarrationSync": "Đang thuyết minh…",
   "richUiExportHtml": "Xuất HTML",
   "richUiExporting": "Đang xuất…",
   "richUiExportFailed": "Không thể xuất tệp.",
@@ -160,5 +161,6 @@
   "contextMenu.remember": "Ghi nhớ lâu dài",
   "contextMenu.terminal": "Làm bằng lệnh terminal",
   "contextMenu.lookup": "Tra cứu nhanh",
-  "contextMenu.hub": "Hub Agent OS"
+  "contextMenu.hub": "Hub Agent OS",
+  "richUiSchemaScene3d": "Cảnh 3D mẫu"
 }

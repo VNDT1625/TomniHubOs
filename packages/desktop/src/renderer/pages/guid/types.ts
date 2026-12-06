@@ -19,7 +19,8 @@ export type AvailableAgent = {
    * `agent_type` / `backend`. Canonical field for agent selection going
    * forward — prefer `id` over `custom_agent_id`.
    */
-  id?: string;
+    id?: string;
+  harness?: import('@/common/types/harness').HarnessSelection;
   agent_type: string;
   agent_source?: AgentSource;
   backend?: string;

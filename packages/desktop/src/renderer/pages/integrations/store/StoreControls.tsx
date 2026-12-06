@@ -7,6 +7,8 @@ import { LocalKeyRevokeControl } from './LocalKeyRevokeControl';
 
 export type StoreFilter = 'all' | 'installed' | 'updates';
 export type StoreControlsProps = Readonly<{
+        sourceOnly?: boolean;
+  hideFilters?: boolean;
   filter: StoreFilter;
   onFilter: (value: StoreFilter) => void;
   onImported: (packageId: string) => Promise<void> | void;
@@ -17,6 +19,8 @@ export type StoreControlsProps = Readonly<{
 const K = 'guid.hubHome.storeImport.';
 
 export const StoreControls: React.FC<StoreControlsProps> = ({
+        sourceOnly = false,
+  hideFilters = false,
   filter,
   onFilter,
   onImported,
@@ -40,7 +44,8 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
       activeId.current = undefined;
     };
   }, []);
-  const invoke = async (kind: 'github' | 'folder' | 'extension-file' | 'chrome-web-store') => {
+    const invoke = async (kind: 'github' | 'folder' | 'extension-file' | 'chrome-web-store') => {
+    if (activeId.current) return;
     const api = window.electronAPI?.repoStore;
     if (!api) {
       setError(t(K + 'unavailable'));
@@ -72,25 +77,29 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
     try {
       const typed = kind === 'github' ? url.trim() : kind === 'chrome-web-store' ? webStore.trim() : undefined;
       const response = await api.import({ requestId, kind, ...(typed === undefined ? {} : { url: typed }) });
+            if (activeId.current !== requestId) return;
       if (response.ok === true) {
         setResult(response);
-        await onImported(response.packageId);
+        try {
+          await onImported(response.packageId);
+        } catch {
+          if (activeId.current === requestId) setError(t(K + 'refreshAfterImportFailed'));
+        }
       } else if (response.ok === false && response.error === 'DISABLED') {
         setError(t(K + 'webStoreDisabled'));
       } else if (response.ok === false && response.error !== 'CANCELLED') {
         setError(t(K + 'failed', { code: response.error }));
         if (response.report) setProgress({ requestId, phase: 'finished', progress: 100, text: response.report });
       }
-    } catch {
-      setError(t(K + 'unavailable'));
+        } catch {
+      if (activeId.current === requestId) setError(t(K + 'unavailable'));
     } finally {
-      if (activeId.current === requestId) activeId.current = undefined;
-      setBusy(false);
+      if (activeId.current === requestId) { activeId.current = undefined; setBusy(false); }
     }
   };
   return (
     <section className='hub-store-controls' data-testid='store-source-controls'>
-      <nav className='hub-store-filters' aria-label={t(K + 'filters')}>
+            {!sourceOnly && !hideFilters && <nav className='hub-store-filters' aria-label={t(K + 'filters')}>
         {(['all', 'installed', 'updates'] as const).map((value) => (
           <Button
             key={value}
@@ -103,7 +112,7 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
             {t(K + 'filter.' + value)}
           </Button>
         ))}
-      </nav>
+            </nav>}
       <div className='hub-store-import'>
         <h3>{t(K + 'title')}</h3>
         <p>{t(K + 'hint')}</p>
@@ -125,11 +134,11 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
           <Button type='secondary' disabled={busy} onClick={() => void invoke('folder')}>
             {t(K + 'chooseFolder')}
           </Button>
-          <Button type='secondary' disabled={busy} onClick={() => void invoke('extension-file')}>
-            {t(K + 'chooseExtensionFile')}
-          </Button>
+                    {!sourceOnly && <Button type='secondary' disabled={busy} onClick={() => void invoke('extension-file')}>
+                        {t(K + 'chooseExtensionFile')}
+          </Button>}
         </div>
-        <div className='hub-store-import-entry' data-testid='store-webstore-entry'>
+                {!sourceOnly && <div className='hub-store-import-entry' data-testid='store-webstore-entry'>
           <Input
             aria-label={t(K + 'webStoreInput')}
             placeholder={t(K + 'webStoreInput')}
@@ -144,8 +153,8 @@ export const StoreControls: React.FC<StoreControlsProps> = ({
           <Button type='secondary' disabled={busy || !webStore.trim()} onClick={() => void invoke('chrome-web-store')}>
             {t(K + 'importWebStore')}
           </Button>
-        </div>
-        <LocalKeyRevokeControl onRevoked={onKeyRevoked} />
+                </div>}
+        {!sourceOnly && <LocalKeyRevokeControl onRevoked={onKeyRevoked} />}
         {error && <Alert type='error' content={error} closable onClose={() => setError(undefined)} />}
         {progress && (
           <div className='hub-store-import-progress' role='status' data-testid='store-import-progress'>

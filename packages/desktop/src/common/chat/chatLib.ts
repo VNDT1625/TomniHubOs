@@ -118,8 +118,9 @@ export type IMessageText = IMessage<
   {
     content: string;
     /** Backend explicitly replaced the accumulated text for this msg_id. */
-    replace?: boolean;
+        replace?: boolean;
     cronMeta?: CronMessageMeta;
+    followUps?: string[];
     teammateMessage?: boolean;
     senderName?: string;
     senderAgentType?: string;
@@ -332,7 +333,8 @@ export const mergeAcpToolCallContent = (
 type ResponseTextData = {
   content: string;
   replace?: boolean;
-  cronMeta?: CronMessageMeta;
+    cronMeta?: CronMessageMeta;
+  followUps?: string[];
   teammate_message?: boolean;
   sender_name?: string;
   sender_backend?: string;
@@ -643,7 +645,8 @@ export const transformMessage = (message: IResponseMessage): TMessage | undefine
         content: isRichData
           ? {
               content,
-              cronMeta: data.cronMeta,
+                            cronMeta: data.cronMeta,
+              ...(Array.isArray(data.followUps) ? { followUps: data.followUps.filter((value): value is string => typeof value === 'string').slice(0, 3) } : {}),
               ...(shouldReplace ? { replace: true } : {}),
               ...(data.teammate_message ? { teammateMessage: true } : {}),
               ...(data.sender_name ? { senderName: data.sender_name } : {}),

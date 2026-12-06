@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { buildPluginDraftPrompt, parsePluginDraftText } from '@/common/types/platform/pluginDraft';
 import { REPO_STORE_CHANNELS } from '@/common/types/platform/repoStore';
 import { registerRepoStoreBridge } from '@process/integrations/connections/ipc/repoStoreBridge';
 
-const setup = () => {
+const setup = (authoring: Partial<Pick<Parameters<typeof registerRepoStoreBridge>[0], 'draftChat' | 'draftModels' | 'draftTimeoutMs'>> = {}) => {
   const handlers = new Map<string, (event: unknown, data: unknown) => Promise<unknown>>();
   const sender = { send: vi.fn() };
   const event = { sender };
@@ -42,7 +45,8 @@ const setup = () => {
     selectExtensionFile,
     installExtensionFile,
     installChromeWebStore,
-    chromeWebStoreEnabled,
+        chromeWebStoreEnabled,
+    ...authoring,
   });
   const invoke = (request: unknown, from = event): Promise<unknown> =>
     handlers.get(REPO_STORE_CHANNELS.import)!(from, request);
@@ -116,6 +120,83 @@ describe('native RepoStore import bridge T2.7', () => {
     expect(state.build).toHaveBeenCalledWith('.', 'C:/test-folder', expect.any(Function));
     state.dispose();
     expect(state.handlers.size).toBe(0);
+  });
+    it('builds a user-authored plugin through the normal signed importer and cleans up its source', async () => {
+    const state = setup();
+    let sourceRoot = '';
+    state.build.mockImplementationOnce(async (source, workspace) => {
+      expect(source).toBe('.');
+      sourceRoot = workspace!;
+      const metadata = JSON.parse(await readFile(path.join(sourceRoot, '.claude-plugin/plugin.json'), 'utf8'));
+      expect(metadata.name).toBe('example-plugin');
+      expect(await readFile(path.join(sourceRoot, 'skills/example/SKILL.md'), 'utf8')).toContain('Read this first');
+      return { ok: true, artifactPath: 'MAIN_GENERATED_ARTIFACT', text: 'Signed safely' };
+    });
+    const draft = { name: 'example-plugin', description: 'Use for example tasks', components: [{ kind: 'skill', id: 'example', description: 'Example tasks', body: 'Read this first' }] };
+    expect(await state.invoke({ requestId, kind: 'plugin-draft', draft })).toMatchObject({ ok: true });
+    expect(state.install).toHaveBeenCalledWith('MAIN_GENERATED_ARTIFACT');
+    expect(state.pick).not.toHaveBeenCalled();
+    await expect(stat(sourceRoot)).rejects.toThrow();
+    expect(await state.invoke({ requestId, kind: 'plugin-draft', draft: { ...draft, name: '../escape' } })).toEqual({ ok: false, error: 'INVALID_REQUEST' });
+    expect(await state.invoke({ requestId, kind: 'plugin-draft', draft }, { sender: state.sender })).toEqual({ ok: false, error: 'DENIED' });
+    state.dispose();
+  });
+    it('round-trips editable draft JSON and validates AI output without installing', async () => {
+    const state=setup();
+    const draft={name:'personal-review',description:'Review work',components:[{kind:'skill',id:'review',description:'Review changes',body:'Check the changed files.'}]};
+    const json=JSON.stringify(draft);
+    expect(parsePluginDraftText(json)).toMatchObject({success:true,data:draft});
+    expect(parsePluginDraftText('\x60\x60\x60json\n'+json+'\n\x60\x60\x60')).toMatchObject({success:true,data:draft});
+    expect(parsePluginDraftText(JSON.stringify({...draft,components:[{kind:'mcp',id:'bad',description:'Invalid',url:'not-a-url'}]})).success).toBe(false);
+    expect(parsePluginDraftText(JSON.stringify({...draft,components:[{kind:'mcp',id:'bad',description:'Invalid',url:'https://user:password@example.com/mcp'}]})).success).toBe(false);
+    expect(()=>parsePluginDraftText('x'.repeat(270001))).toThrow('PLUGIN_DRAFT_TOO_LARGE');
+    expect(buildPluginDraftPrompt('Review work')).toContain('Do not install or run anything');
+    expect(state.install).not.toHaveBeenCalled();
+    expect(await state.invoke({requestId,kind:'plugin-draft',draft:{...draft,components:[{kind:'mcp',id:'bad',description:'Bad URL',url:'not-a-url'}]}})).toEqual({ok:false,error:'INVALID_REQUEST'});
+    state.dispose();
+  });
+    it('generates and revises a draft with an exact selected model, without installing',async()=>{
+    const model='tomny-provider:fixture/model';
+    const draft={name:'react-helper',description:'React assistance',components:[{kind:'skill',id:'review',description:'Review React',body:'Review changes.'}]};
+    const draftChat=vi.fn(async()=>JSON.stringify(draft));
+    const state=setup({draftChat,draftModels:async()=>[{id:model,label:'Fixture model'}]});
+    const generate=(request:unknown,event:unknown=state.event)=>state.handlers.get(REPO_STORE_CHANNELS.generateDraft)!(event,request);
+    const list=state.handlers.get(REPO_STORE_CHANNELS.draftModels)!;
+    expect(await list(state.event,undefined)).toEqual({ok:true,models:[{id:model,label:'Fixture model'}]});
+    expect(await list({},undefined)).toEqual({ok:false,error:'DENIED'});
+    expect(await generate({requestId,model,requirements:'Build a React plugin'})).toEqual({ok:true,draft});
+    expect(draftChat).toHaveBeenCalledWith(expect.objectContaining({model,messages:[expect.objectContaining({content:expect.stringContaining('Build a React plugin')})],signal:expect.any(AbortSignal)}));
+    expect(await generate({requestId,model,requirements:'Add review instructions',current:draft})).toEqual({ok:true,draft});
+    expect(draftChat).toHaveBeenLastCalledWith(expect.objectContaining({messages:[expect.objectContaining({content:expect.stringContaining('Existing draft')})]}));
+    expect(await generate({requestId,model:'tomny-provider:other/model',requirements:'test'})).toEqual({ok:false,error:'MODEL_UNAVAILABLE'});
+    expect(await generate({requestId,model:'cli:codex',requirements:'test'})).toEqual({ok:false,error:'INVALID_REQUEST'});
+    expect(await generate({requestId,model,requirements:'test'},{})).toEqual({ok:false,error:'DENIED'});
+    draftChat.mockResolvedValueOnce('not JSON');
+    expect(await generate({requestId,model,requirements:'test'})).toEqual({ok:false,error:'INVALID_DRAFT'});
+    expect(state.install).not.toHaveBeenCalled();
+    expect(state.build).not.toHaveBeenCalled();
+    state.dispose();
+  });
+  it('bounds concurrent draft requests and cancels only the owner request',async()=>{
+    const model='tomny-provider:fixture/model';
+    let started!:()=>void;
+    const ready=new Promise<void>(resolve=>{started=resolve;});
+    const draftChat=vi.fn(({signal}:Parameters<NonNullable<Parameters<typeof registerRepoStoreBridge>[0]['draftChat']>>[0])=>new Promise<string>((_,reject)=>{
+      started();signal!.addEventListener('abort',()=>reject(new Error('aborted')),{once:true});
+    }));
+    const state=setup({draftChat,draftModels:async()=>[{id:model,label:'Fixture model'}]});
+    const generate=state.handlers.get(REPO_STORE_CHANNELS.generateDraft)!;
+    const cancel=state.handlers.get(REPO_STORE_CHANNELS.cancelDraft)!;
+    const request={requestId,model,requirements:'Create plugin'};
+    const pending=generate(state.event,request);
+    await ready;
+    expect(await generate(state.event,request)).toEqual({ok:false,error:'BUSY'});
+    expect(await cancel({}, {requestId})).toEqual({ok:false});
+    expect(await cancel(state.event,{requestId:'00000000-0000-4000-8000-000000000000'})).toEqual({ok:false});
+    expect(await cancel(state.event,{requestId})).toEqual({ok:true});
+    expect(await pending).toEqual({ok:false,error:'CANCELLED'});
+    expect(state.install).not.toHaveBeenCalled();
+    state.dispose();
   });
   it('serializes concurrent import requests', async () => {
     const state = setup();

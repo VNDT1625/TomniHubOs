@@ -35,6 +35,7 @@ import {
 import React, { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import styles from '../index.module.css';
+import controls from '@/renderer/components/chat/composerControls.module.css';
 
 type GuidActionRowProps = {
   // File handling
@@ -42,7 +43,11 @@ type GuidActionRowProps = {
   onFilesUploaded: (paths: string[], selections?: ReadonlyArray<{ attachmentId: string; path: string }>) => void;
 
   // Model selector node (rendered by parent)
-  modelSelectorNode: React.ReactNode;
+    modelSelectorNode: React.ReactNode;
+    harnessSelectorNode?: React.ReactNode;
+    executionTargetNode?: React.ReactNode;
+  /** Hub Home already exposes the folder picker in its lower context strip. */
+  workspacePickerInFooter?: boolean;
 
   // Agent mode
   selectedAgent: string | 'custom';
@@ -71,7 +76,9 @@ type GuidActionRowProps = {
   allSkills: Array<{ name: string; description: string; isAuto: boolean }>;
   disabledBuiltinSkills: string[];
   enabledSkills: string[];
-  onToggleSkill: (name: string, isAuto: boolean) => void;
+    onToggleSkill: (name: string, isAuto: boolean) => void;
+  appliedPluginScopes?: string[];
+  onTogglePluginScope?: (scope: string, enabled: boolean) => void;
   mcpServers: IMcpServer[];
   selectedMcpServerIds: string[];
   onToggleMcpServer: (serverId: string) => void;
@@ -100,7 +107,11 @@ type GuidActionRowProps = {
 const GuidActionRow: React.FC<GuidActionRowProps> = ({
   files,
   onFilesUploaded,
-  modelSelectorNode,
+    modelSelectorNode,
+    harnessSelectorNode,
+    executionTargetNode,
+  workspacePickerInFooter = false,
+
   selectedAgent,
   effectiveModeAgent,
   selectedMode,
@@ -113,7 +124,13 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
   onClosePresetTag,
   agentLogo,
   agentSwitcherItems,
-  onAgentSwitch,
+    onAgentSwitch,
+  allSkills,
+  enabledSkills,
+  disabledBuiltinSkills,
+    onToggleSkill,
+  appliedPluginScopes,
+  onTogglePluginScope,
   mcpServers,
   selectedMcpServerIds,
   onToggleMcpServer,
@@ -139,7 +156,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
       const [isPlusDropdownOpen, setIsPlusDropdownOpen] = useState(false);
   const modeBackend = effectiveModeAgent || selectedAgent;
   const showModeSwitch = supportsModeSwitch(modeBackend);
-  const configOptionCount = (modelSelectorNode ? 1 : 0) + (showModeSwitch ? 1 : 0);
+    const configOptionCount = (modelSelectorNode ? 1 : 0) + (harnessSelectorNode ? 1 : 0) + (showModeSwitch ? 1 : 0);
 
   const getModeDisplayLabel = (mode: AgentModeOption): string =>
     t(`agentMode.${mode.value}`, { defaultValue: mode.label });
@@ -160,7 +177,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
 
   const combinedAgentModelMenu =
     currentAgentItem && agentSwitcherItems && agentSwitcherItems.length > 0 && onAgentSwitch ? (
-      <div className={styles.actionHubAgentModelPopover}>
+      <div className={[styles.actionHubAgentModelPopover, controls.composerToolbar].join(' ')}>
         <section className={styles.actionHubAgentModelSection}>
           <span className={styles.actionHubAgentModelHeading}>{t('guid.agentSwitcherLabel')}</span>
           <Menu
@@ -188,7 +205,13 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
             <div className={styles.actionHubAgentModelControl}>{modelSelectorNode}</div>
           </section>
         )}
-                {modelSelectorNode && (
+                        {harnessSelectorNode && (
+          <section className={styles.actionHubAgentModelSection} data-testid='guid-agent-harness-section'>
+            <span className={styles.actionHubAgentModelHeading}>{t('settings.harnessCenter.selector')}</span>
+            <div className={styles.actionHubAgentModelControl}>{harnessSelectorNode}</div>
+          </section>
+        )}
+        {modelSelectorNode && (
           <section className={styles.actionHubAgentModelSection} data-testid='guid-effort-section'>
             <div className={styles.actionHubEffortHeader}>
               <span className={styles.actionHubAgentModelHeading}>{t('settings.router9.reasoningLabel')}</span>
@@ -268,7 +291,8 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
               </>
             )}
           </section>
-        )}
+                )}
+        
       </div>
     ) : null;
 
@@ -310,6 +334,12 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
   const homeAttachProps = {
     openFileSelector: handleAddFiles,
     onLocalFilesAdded: (picked: FileMetadata[]) => onFilesUploaded(picked.map((file) => file.path)),
+        allSkills,
+    enabledSkills,
+    disabledBuiltinSkills,
+        onToggleSkill,
+    appliedPluginScopes,
+    onTogglePluginScope,
     mcpServers,
     selectedMcpServerIds,
     onToggleMcpServer,
@@ -320,8 +350,9 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
 
   if (variant === 'hub') {
     return (
-      <div className={[styles.actionRow, styles.actionRowHub].join(' ')}>
+      <div className={[styles.actionRow, styles.actionRowHub, controls.composerToolbar].join(' ')}>
                 <div className={styles.actionHubPrimary}>
+          {executionTargetNode}
           {currentAgentItem && combinedAgentModelMenu ? (
             <Tooltip content={t('guid.agentSwitcherLabel')}>
               <span className='inline-flex min-w-0' data-agent-switcher-tooltip-target>
@@ -329,7 +360,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
                   <Button
                     type='secondary'
                     size='small'
-                    className={styles.actionHubAgent}
+                    className={[styles.actionHubAgent, controls.selectorControl].join(' ')}
                     aria-label={t('guid.agentSwitcherLabel')}
                   >
                     <span className={styles.actionHubAgentContent}>
@@ -347,8 +378,8 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
             </Tooltip>
           ) : (
                         modelSelectorNode && <span className={styles.actionConfigItem}>{modelSelectorNode}</span>
-          )}
-
+                    )}
+                    {!combinedAgentModelMenu && harnessSelectorNode}
           {showModeSwitch && (
             <span
               className={[styles.actionConfigItem, styles.actionConfigMode].join(' ')}
@@ -372,17 +403,18 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
                     {assistantPicker && <AssistantPickerButton {...assistantPicker} />}
 
 
-          <Tooltip content={t('guid.workspace.specifyWorkspace')}>
+                    {!workspacePickerInFooter && <Tooltip content={t('guid.workspace.specifyWorkspace')}>
+
             <Button
               type='text'
               shape='circle'
               size='small'
-              className={styles.actionHubIcon}
+              className={[styles.actionHubIcon, controls.iconControl].join(' ')}
               icon={<FolderOpen theme='outline' size='15' fill='currentColor' />}
               onClick={handleWorkspaceSelect}
-              aria-label={t('guid.workspace.specifyWorkspace')}
+                            aria-label={t('guid.workspace.specifyWorkspace')}
             />
-          </Tooltip>
+          </Tooltip>}
                     {attachmentCount > 0 && onToggleAttachments && (
             <button
               type='button'
@@ -409,7 +441,7 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
                 type='text'
                 shape='circle'
                 size='small'
-                className={styles.actionHubIcon}
+                className={[styles.actionHubIcon, controls.iconControl].join(' ')}
                 icon={<More theme='outline' size='15' fill='currentColor' />}
                 aria-label={t('guid.hubHome.shell.more')}
               />
@@ -421,8 +453,8 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
             type='primary'
             loading={loading}
             disabled={isButtonDisabled}
-            className='send-button-custom'
-            icon={<ArrowUp theme='filled' size='14' fill='white' strokeWidth={5} />}
+            className={'send-button-custom '+controls.sendControl}
+            icon={<ArrowUp theme='outline' size='18' fill='currentColor' strokeWidth={2.5} />}
             onClick={onSend}
             data-testid='guid-send-btn'
             aria-label={t('common.send')}
@@ -433,8 +465,9 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
   }
 
   return (
-    <div className={styles.actionRow}>
+    <div className={[styles.actionRow, controls.composerToolbar].join(' ')}>
       <div className={styles.actionTools}>
+        {executionTargetNode}
         <div className={styles.actionEntry}>
           <FileAttachButton
             {...homeAttachProps}
@@ -464,7 +497,8 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
             <div className={styles.actionSubmit}>
         {configOptionCount > 0 && (
           <div className={styles.actionConfigGroup} data-mobile={isMobile ? 'true' : undefined}>
-            {modelSelectorNode}
+                        {modelSelectorNode}
+            {harnessSelectorNode}
 
             {showModeSwitch && (
               <AgentModeSelector
@@ -502,8 +536,8 @@ const GuidActionRow: React.FC<GuidActionRowProps> = ({
           type='primary'
           loading={loading}
           disabled={isButtonDisabled}
-          className='send-button-custom'
-          icon={<ArrowUp theme='filled' size='14' fill='white' strokeWidth={5} />}
+          className={'send-button-custom '+controls.sendControl}
+          icon={<ArrowUp theme='outline' size='18' fill='currentColor' strokeWidth={2.5} />}
           onClick={onSend}
           data-testid='guid-send-btn'
         />

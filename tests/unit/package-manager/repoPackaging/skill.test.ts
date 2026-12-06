@@ -75,7 +75,7 @@ describe('classifying an agent skill repository', () => {
 });
 
 describe('ordering skill folders for import', () => {
-  it('puts the outermost copy of a skill first so a duplicate shipped per host plugin loses', () => {
+  it('orders skill roots deterministically without merging distinct paths', () => {
     expect(
       orderSkillRoots([
         'source/plugins/cursor/context7/skills/context7-mcp',
@@ -93,6 +93,22 @@ describe('ordering skill folders for import', () => {
 });
 
 describe('packaging an agent skill repository', () => {
+  it('uses different stable package identities for same-named repositories', async () => {
+    await withTemp(async (parent) => {
+      const a = path.join(parent, 'a', 'same');
+      const b = path.join(parent, 'b', 'same');
+      await writeTree(a, { 'skills/demo/SKILL.md': SKILL });
+      await writeTree(b, { 'skills/demo/SKILL.md': SKILL + '\nDifferent source' });
+      const build = (repo: string) => buildTomnyPackageFromRepo({
+        source: '', workspaceRoot: repo, outputDirectory: path.join(parent, 'out'), signing: testSigning(),
+      });
+      const first = await build(a);
+      const second = await build(b);
+      const repeat = await build(a);
+      expect(first.manifest.id).not.toBe(second.manifest.id);
+      expect(repeat.manifest.id).toBe(first.manifest.id);
+    });
+  });
   it('keeps the whole repository under source/ and lists the skill in adapter/adapter.json', async () => {
     await withTemp(async (parent) => {
       const repo = path.join(parent, 'demo-design');

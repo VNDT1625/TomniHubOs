@@ -49,6 +49,17 @@ describe('Router9ConfigSession', () => {
     expect(files.has(JOURNAL_PATH)).toBe(false);
   });
 
+    it('restores an active session without preventing a later apply', async () => {
+    const files = new Map([[CONFIG_PATH, 'before']]);
+    const session = createSession(files);
+    await applyConfig(session, files, 'tomni-v1');
+    await session.restoreActive();
+    expect(files.get(CONFIG_PATH)).toBe('before');
+    await applyConfig(session, files, 'tomni-v2');
+    expect(files.get(CONFIG_PATH)).toBe('tomni-v2');
+    await session.restore();
+    expect(files.get(CONFIG_PATH)).toBe('before');
+  });
   it('removes a config created by Tomny only while its content still matches', async () => {
     const files = new Map<string, string>();
     const session = createSession(files);

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const source = (): string =>
-  readFileSync(path.join(process.cwd(), 'packages/package-apps/browser/src/process/browserControlWiring.ts'), 'utf8');
+  readFileSync(path.join(process.cwd(), 'packages/desktop/src/process/browser/browserControlWiring.ts'), 'utf8');
 
 describe('Browser-Control filesystem mutation containment', () => {
   it('does not compose screenshot persistence and rejects editor writes before NativeFileGateway mutation', () => {

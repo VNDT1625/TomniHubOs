@@ -175,18 +175,25 @@ describe('fixture multi-host-plugin (upstash/context7 layout)', () => {
     expect(raw.claimed).not.toContain('gemini-extension.json');
   });
 
-  it('after the merge keeps one copy of the skill and groups the MCP servers that really differ', () => {
+  it('after the merge preserves the independent skill and MCP members of each plugin', () => {
     const merged = detectWith(inventory, [agentPlugins]);
-    expect(connectionsOf(merged, 'skill')).toHaveLength(1);
-    const mcp = connectionsOf(merged, 'mcp');
-    expect(mcp.map((connection) => 'id' in connection && connection.id)).toEqual(['context7-http', 'context7-npx']);
-    expect(mcp.every((connection) => connection.group === 'mcp-context7')).toBe(true);
-    expect(mcp[0]).toMatchObject({ transport: 'http', origin: 'claude-plugin' });
-    expect(mcp[1]).toMatchObject({ command: 'npx', args: ['-y', '@upstash/context7-mcp'], origin: 'codex-plugin' });
-    expect(items(merged, 'choose')).toEqual([
-      expect.objectContaining({ connections: ['context7-http', 'context7-npx'] }),
+    expect(connectionsOf(merged, 'skill').map(skill => skill.plugin)).toEqual([
+      'source/plugins/agent-plugins/context7',
+      'source/plugins/antigravity/context7',
+      'source/plugins/codex/context7',
+      'source/plugins/copilot/context7',
     ]);
-    expect(merged.reasons).toContain('preferred: context7-http (nhóm context7)');
+    const mcp = connectionsOf(merged, 'mcp');
+        expect(mcp).toHaveLength(5);
+    expect(new Set(mcp.map(connection => connection.plugin)).size).toBe(5);
+    expect(new Set(mcp.map(connection => 'id' in connection && connection.id)).size).toBe(5);
+    expect(mcp.every(connection => !connection.group)).toBe(true);
+    expect(mcp).toEqual(expect.arrayContaining([
+      expect.objectContaining({ transport: 'http', origin: 'claude-plugin', plugin: 'source/plugins/claude/context7' }),
+      expect.objectContaining({ command: 'npx', args: ['-y', '@upstash/context7-mcp'], origin: 'codex-plugin', plugin: 'source/plugins/codex/context7' }),
+    ]));
+    expect(items(merged, 'choose')).toEqual([]);
+    expect(items(merged, 'env-value')).toContainEqual(expect.objectContaining({ connection: 'context7-2', name: 'CONTEXT7_API_KEY' }));
   });
 
   it('leaves the Gemini extension file to the merge, which reports it as unclaimed (C2)', () => {

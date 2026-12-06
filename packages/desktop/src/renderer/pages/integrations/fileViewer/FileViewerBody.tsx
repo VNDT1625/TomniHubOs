@@ -60,6 +60,19 @@ export const FileViewerBody: React.FC<FileViewerBodyProps> = ({ name, content })
           />
         </div>
       );
+        case 'office':
+      return <div className='hub-fv-office' data-testid='file-viewer-office'>
+        <p className='hub-fv-notice'>{t('guid.hubHome.fileViewer.officeReadOnly', { defaultValue: 'Read-only content preview. Original formatting, images and formulas may not be shown.' })}</p>
+        {content.truncated && <p className='hub-fv-notice' role='status'>{t('guid.hubHome.fileViewer.truncated')}</p>}
+        {content.sections.map((section, index) => <section key={index} className='hub-fv-office-section'>
+          <h2>{content.format === 'xlsx' ? t('guid.hubHome.fileViewer.sheet', { defaultValue: 'Sheet {{number}}', number: section.title }) : content.format === 'pptx' ? t('guid.hubHome.fileViewer.slide', { defaultValue: 'Slide {{number}}', number: section.title }) : t('guid.hubHome.fileViewer.section', { defaultValue: 'Section {{number}}', number: section.title })}</h2>
+          <pre>{section.text || t('guid.hubHome.fileViewer.noText', { defaultValue: 'No readable text in this section.' })}</pre>
+        </section>)}
+      </div>;
+    case 'media':
+      return <div className='hub-fv-media'>
+        {content.media === 'video' ? <video src={content.streamUrl} controls preload='metadata' playsInline aria-label={name} /> : <audio src={content.streamUrl} controls preload='metadata' aria-label={name} />}
+      </div>;
     case 'pdf':
       return pdfUrl ? (
         <embed

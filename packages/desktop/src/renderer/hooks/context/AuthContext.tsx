@@ -47,6 +47,7 @@ export type AuthErrorSource = 'supabase' | 'local' | 'network' | 'validation';
 
 export interface LoginResult {
   success: boolean;
+  confirmationPending?: boolean;
   message?: string;
   code?: LoginErrorCode;
   shouldClearCache?: boolean;
@@ -427,7 +428,8 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
 
           if (!sbResult.session) {
             return {
-              success: false,
+              success: true,
+              confirmationPending: true,
               message: 'Tài khoản đã tạo thành công trên Supabase nhưng đang chờ xác nhận email.',
               source: 'supabase',
               endpoint: `${getSupabaseConfig()?.url}/auth/v1/signup`,

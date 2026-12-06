@@ -15,7 +15,7 @@
  *   with Chrome's message, and none of that write is stored.
  * - Values must be JSON. The key `__proto__` is refused. Calls are serialized per extension.
  * - Every call needs the manifest `storage` permission, as in Chrome.
- * - `onChanged` for the sync area is not replaced; Electron's event is left as it is.
+  * - Area-specific onChanged events are delivered to the owning extension after a successful write.
  */
 
 import { z } from 'zod';
@@ -77,10 +77,17 @@ const checkQuota = (items: ReadonlyMap<string, unknown>, written: readonly strin
   if (total > SYNC_QUOTA_BYTES) throw new ApiError('REJECTED', 'QUOTA_BYTES quota exceeded');
 };
 
-export const createStorageSyncApi = (context: GroupContext, port: SyncStoragePort | undefined): ApiGroup => {
+export const SESSION_QUOTA_BYTES=10*1024*1024;
+// Session uses a separate memory-only area and is reset by its lifecycle owner.
+export const createStorageSyncApi = (context: GroupContext, port: SyncStoragePort | undefined,area:'sync'|'session'='sync'): ApiGroup & {reset:(extensionId:string)=>void} => {
   const both = ['service-worker', 'frame'] as const;
   const cache = new Map<string, Map<string, unknown>>();
-  const queues = new Map<string, Promise<unknown>>();
+    const queues = new Map<string, Promise<unknown>>();
+  const generations=new Map<string,object>();
+  const memory=area==='session';
+  const current=(id:string)=>{let generation=generations.get(id);if(!generation){generation={};generations.set(id,generation);}return generation;};
+  const reset=(id:string)=>{cache.delete(id);generations.delete(id);};
+  const verify=(id:string,generation:object)=>{if(memory&&generations.get(id)!==generation)throw new ApiError('REJECTED','Storage session ended.');};
 
   const need = (): SyncStoragePort => {
     if (port === undefined) {
@@ -91,34 +98,52 @@ export const createStorageSyncApi = (context: GroupContext, port: SyncStoragePor
   const load = async (extensionId: string): Promise<Map<string, unknown>> => {
     const known = cache.get(extensionId);
     if (known !== undefined) return known;
-    const stored = await need().read(extensionId);
+        const stored = memory?undefined:await need().read(extensionId);
     const items = new Map<string, unknown>(Object.entries(stored ?? {}));
     cache.set(extensionId, items);
     return items;
   };
-  const commit = async (extensionId: string, next: Map<string, unknown>): Promise<void> => {
-    await need().write(extensionId, Object.fromEntries(next));
+  const commit = async (extensionId: string, next: Map<string, unknown>,generation?:object): Promise<void> => {
+        const previous = await load(extensionId);
+        if(!memory)await need().write(extensionId, Object.fromEntries(next));
+        if(generation)verify(extensionId,generation);
+    if(memory){
+      let total=0;
+      for(const [id,items] of cache)if(id!==extensionId)for(const [key,value] of items)total+=itemSize(key,value);
+      for(const [key,value] of next)total+=itemSize(key,value);
+      if(total>64*1024*1024)throw new ApiError('REJECTED','Session storage memory limit exceeded');
+    }
     cache.set(extensionId, next);
+    const changes = Object.fromEntries([...new Set([...previous.keys(), ...next.keys()])].flatMap(key => {
+      if (previous.has(key) === next.has(key) && serialize(previous.get(key)) === serialize(next.get(key))) return [];
+      return [[key, {...(previous.has(key)?{oldValue:previous.get(key)}:{}), ...(next.has(key)?{newValue:next.get(key)}:{})}]];
+    }));
+    if (Object.keys(changes).length && context.grants.has(extensionId)) {
+      context.events.emit({extensionId,name:'storage.'+area+'.onChanged',payload:changes});
+    }
   };
   /** One operation of an extension at a time, so two writes never interleave with a read. */
-  const exclusive = (extensionId: string, task: () => Promise<unknown>): Promise<unknown> => {
-    const run = (queues.get(extensionId) ?? Promise.resolve()).then(task);
+  const exclusive = (extensionId: string, task: (generation?:object) => Promise<unknown>): Promise<unknown> => {
+        const generation=memory?current(extensionId):undefined;
+    const run=(queues.get(extensionId)??Promise.resolve()).then(()=>{
+      if(generation)verify(extensionId,generation);
+      return task(generation).then(value=>{if(generation)verify(extensionId,generation);return value;});
+    });
     // A failed operation must not block the next one of the same extension.
-    queues.set(
-      extensionId,
-      run.catch((): undefined => undefined)
-    );
+        const tail=run.catch((): undefined => undefined);
+    queues.set(extensionId,tail);
+    void tail.then(()=>{if(queues.get(extensionId)===tail)queues.delete(extensionId);});
     return run;
   };
 
   const methods = [
     defineApiMethod({
-      name: 'storage.sync.get',
+      name: 'storage.'+area+'.get',
       callers: both,
       requires: STORAGE,
       args: z.union([z.tuple([]), z.tuple([z.null()]), z.tuple([keysSchema]), z.tuple([itemsSchema])]),
       handle: (call, args) =>
-        exclusive(call.extensionId, async () => {
+        exclusive(call.extensionId, async (generation) => {
           const items = await load(call.extensionId);
           const request = (args as readonly unknown[])[0];
           if (request === undefined || request === null) return Object.fromEntries(items);
@@ -140,19 +165,19 @@ export const createStorageSyncApi = (context: GroupContext, port: SyncStoragePor
         }),
     }),
     defineApiMethod({
-      name: 'storage.sync.getKeys',
+      name: 'storage.'+area+'.getKeys',
       callers: both,
       requires: STORAGE,
       args: z.tuple([]),
       handle: (call) => exclusive(call.extensionId, async () => [...(await load(call.extensionId)).keys()]),
     }),
     defineApiMethod({
-      name: 'storage.sync.set',
+      name: 'storage.'+area+'.set',
       callers: both,
       requires: STORAGE,
       args: z.tuple([itemsSchema]),
       handle: (call, [changes]) =>
-        exclusive(call.extensionId, async () => {
+        exclusive(call.extensionId, async (generation) => {
           for (const [key, value] of Object.entries(changes)) {
             if (serialize(value) === undefined) {
               throw new ApiError('INVALID_ARGUMENTS', `The value of "${key}" is not JSON.`);
@@ -160,42 +185,45 @@ export const createStorageSyncApi = (context: GroupContext, port: SyncStoragePor
           }
           const next = new Map(await load(call.extensionId));
           for (const [key, value] of Object.entries(changes)) next.set(key, value);
-          checkQuota(next, Object.keys(changes));
-          await commit(call.extensionId, next);
+                    if(memory){
+            const total=[...next].reduce((sum,[key,value])=>sum+itemSize(key,value),0);
+            if(total>SESSION_QUOTA_BYTES||next.size>10_000)throw new ApiError('REJECTED','QUOTA_BYTES quota exceeded');
+          }else checkQuota(next,Object.keys(changes));
+          await commit(call.extensionId, next,generation);
           return null;
         }),
     }),
     defineApiMethod({
-      name: 'storage.sync.remove',
+      name: 'storage.'+area+'.remove',
       callers: both,
       requires: STORAGE,
       args: z.tuple([keysSchema]),
       handle: (call, [keys]) =>
-        exclusive(call.extensionId, async () => {
+        exclusive(call.extensionId, async (generation) => {
           const next = new Map(await load(call.extensionId));
           for (const key of typeof keys === 'string' ? [keys] : keys) next.delete(key);
-          await commit(call.extensionId, next);
+          await commit(call.extensionId, next,generation);
           return null;
         }),
     }),
     defineApiMethod({
-      name: 'storage.sync.clear',
+      name: 'storage.'+area+'.clear',
       callers: both,
       requires: STORAGE,
       args: z.tuple([]),
       handle: (call) =>
-        exclusive(call.extensionId, async () => {
-          await commit(call.extensionId, new Map());
+        exclusive(call.extensionId, async (generation) => {
+          await commit(call.extensionId, new Map(),generation);
           return null;
         }),
     }),
     defineApiMethod({
-      name: 'storage.sync.getBytesInUse',
+      name: 'storage.'+area+'.getBytesInUse',
       callers: both,
       requires: STORAGE,
       args: z.union([z.tuple([]), z.tuple([z.union([z.null(), keysSchema])])]),
       handle: (call, args) =>
-        exclusive(call.extensionId, async () => {
+        exclusive(call.extensionId, async (generation) => {
           const items = await load(call.extensionId);
           const request = (args as readonly unknown[])[0];
           const keys: readonly string[] =
@@ -213,5 +241,5 @@ export const createStorageSyncApi = (context: GroupContext, port: SyncStoragePor
     }),
   ];
 
-  return { methods };
+    return { methods,reset,dispose:()=>{cache.clear();generations.clear();queues.clear();} };
 };

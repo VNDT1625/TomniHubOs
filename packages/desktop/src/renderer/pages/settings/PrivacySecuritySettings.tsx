@@ -11,6 +11,7 @@ import { ipcBridge } from '@/common';
 import { getApprovedWorkspaces, revokeApprovedWorkspace } from '@/renderer/components/workspace';
 import NotActiveNotice from './components/NotActiveNotice';
 import SettingsPageWrapper from './components/SettingsPageWrapper';
+import { FolderOpen } from 'lucide-react';
 
 /**
  * 3.5 Privacy & Security (Bảo mật Hệ thống):
@@ -35,11 +36,49 @@ const PrivacySecuritySettings: React.FC = () => {
 
   return (
     <SettingsPageWrapper contentClassName='max-w-960px'>
-      <div className='flex flex-col gap-20px'>
+      <div className='settings-security-layout'>
+        <Card
+          title={t('settings.privacySecuritySettings.workspaceAccessTitle')}
+          bordered={false}
+          className='settings-flat-section settings-security-access'
+        >
+          <div className='flex flex-col gap-10px'>
+            <p className='text-12px text-t-tertiary m-0'>{t('settings.privacySecuritySettings.workspaceAccessDesc')}</p>
+            {approvedWorkspaces.length === 0 ? (
+              <span className='text-12px text-t-tertiary'>
+                {t('settings.privacySecuritySettings.workspaceAccessEmpty')}
+              </span>
+            ) : (
+              <div
+                className='settings-list-scroll'
+                role='region'
+                tabIndex={0}
+                aria-label={t('settings.privacySecuritySettings.workspaceAccessTitle')}
+              >
+                {approvedWorkspaces.map((workspace) => (
+                  <div key={workspace.path} className='settings-access-row'>
+                    <FolderOpen size={17} aria-hidden='true' />
+                    <code className='min-w-0 flex-1 truncate text-12px' title={workspace.path}>
+                      {workspace.path}
+                    </code>
+                    <Button size='small' type='secondary' onClick={() => revokeWorkspace(workspace.path)}>
+                      {t('settings.revoke')}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </Card>
+
         <NotActiveNotice detail={t('settings.notActive.privacy')} />
-        <Card title={t('settings.privacySecuritySettings.sandboxTitle')} bordered className='rd-12px'>
+        <Card
+          title={t('settings.privacySecuritySettings.sandboxTitle')}
+          bordered={false}
+          className='settings-flat-section'
+        >
           <div className='flex flex-col gap-12px'>
-            <div className='flex items-center justify-between'>
+            <div className='settings-preference-row'>
               <div>
                 <strong className='text-13px text-t-primary'>
                   {t('settings.privacySecuritySettings.yoloModeTitle')}
@@ -53,8 +92,8 @@ const PrivacySecuritySettings: React.FC = () => {
               </div>
               <Switch disabled checked={yoloMode} onChange={setYoloMode} />
             </div>
-            <Divider className='my-6px' />
-            <div className='flex items-center justify-between'>
+            <Divider className='!my-0' />
+            <div className='settings-preference-row'>
               <div>
                 <strong className='text-13px text-t-primary'>
                   {t('settings.privacySecuritySettings.secretMaskingTitle')}
@@ -68,29 +107,13 @@ const PrivacySecuritySettings: React.FC = () => {
           </div>
         </Card>
 
-        <Card title={t('settings.privacySecuritySettings.workspaceAccessTitle')} bordered className='rd-12px'>
-          <div className='flex flex-col gap-10px'>
-            <p className='text-12px text-t-tertiary m-0'>{t('settings.privacySecuritySettings.workspaceAccessDesc')}</p>
-            {approvedWorkspaces.length === 0 ? (
-              <span className='text-12px text-t-tertiary'>
-                {t('settings.privacySecuritySettings.workspaceAccessEmpty')}
-              </span>
-            ) : (
-              approvedWorkspaces.map((workspace) => (
-                <div key={workspace.path} className='flex items-center gap-10px p-8px rd-8px bg-fill-2'>
-                  <code className='min-w-0 flex-1 truncate text-12px'>{workspace.path}</code>
-                  <Button size='mini' type='secondary' onClick={() => revokeWorkspace(workspace.path)}>
-                    {t('settings.revoke')}
-                  </Button>
-                </div>
-              ))
-            )}
-          </div>
-        </Card>
-
-        <Card title={t('settings.privacySecuritySettings.egressTitle')} bordered className='rd-12px'>
+        <Card
+          title={t('settings.privacySecuritySettings.egressTitle')}
+          bordered={false}
+          className='settings-flat-section'
+        >
           <div className='flex flex-col gap-12px'>
-            <div className='flex items-center justify-between'>
+            <div className='settings-preference-row'>
               <div>
                 <strong className='text-13px text-t-primary'>
                   {t('settings.privacySecuritySettings.egressStrictTitle')}
@@ -101,7 +124,7 @@ const PrivacySecuritySettings: React.FC = () => {
               </div>
               <Switch disabled checked={egressStrict} onChange={setEgressStrict} />
             </div>
-            <div className='p-12px rd-8px bg-fill-2 mt-4px'>
+            <div className='settings-inset-panel mt-4px'>
               <span className='text-12px font-bold text-t-secondary block mb-8px'>
                 {t('settings.privacySecuritySettings.allowedDomains')}
               </span>
@@ -117,8 +140,12 @@ const PrivacySecuritySettings: React.FC = () => {
           </div>
         </Card>
 
-        <Card title={t('settings.privacySecuritySettings.auditTitle')} bordered className='rd-12px'>
-          <div className='flex items-center justify-between'>
+        <Card
+          title={t('settings.privacySecuritySettings.auditTitle')}
+          bordered={false}
+          className='settings-flat-section'
+        >
+          <div className='settings-preference-row'>
             <p className='text-12px text-t-tertiary m-0'>{t('settings.privacySecuritySettings.auditDesc')}</p>
             <Button type='secondary' disabled>
               {t('settings.privacySecuritySettings.viewAuditLog')}

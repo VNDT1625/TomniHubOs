@@ -8,7 +8,6 @@ protocols:
     schemes:
       - tomny
       - tomni
-      - tomny
 
 asar:
   smartUnpack: true
@@ -35,8 +34,13 @@ files:
   - node_modules/prebuild-install/**/*
   - node_modules/node-gyp-build/**/*
   - node_modules/bindings/**/*
-  # onnxruntime-node native binaries for the optional narration voice worker
+    # onnxruntime-node native binaries for the optional narration voice worker
   - node_modules/onnxruntime-node/**/*
+  # Copilot SDK resolves its platform runtime and native FFI from installed dependencies.
+  - node_modules/@github/copilot-sdk/**/*
+  - node_modules/@github/copilot-sdk-*/**/*
+  - node_modules/koffi/**/*
+
   # sharp resolves this optional native binary at runtime on Windows x64. Bun stores
   # optional packages in node_modules/.bun, so copy it to Node's normal resolver path.
   - from: node_modules/.bun/@img+sharp-win32-x64@0.34.5/node_modules/@img/sharp-win32-x64
@@ -130,8 +134,7 @@ files:
     to: static
 
 extraResources:
-
-      # Optional Package App payloads are downloaded from the signed remote Store, never bundled with Core.
+  # Optional Package App payloads are downloaded from the signed remote Store, never bundled with Core.
 
   - from: public
     to: .
@@ -158,6 +161,15 @@ extraResources:
 
   - from: resources/hub
     to: hub
+
+  # Optional Python setup scripts only; model weights and environments stay out of the installer.
+  - from: scripts
+    to: scripts
+    filter:
+      - laya_sidecar.py
+      - whisper_sidecar.py
+      - whisper_bilingual_sidecar.py
+      - setup-optional-ai.py
 win:
   target:
     - nsis
@@ -241,8 +253,13 @@ asarUnpack:
   - '**/node_modules/prebuild-install/**/*'
   - '**/node_modules/node-gyp-build/**/*'
   - '**/node_modules/bindings/**/*'
-  # onnxruntime-node loads native .node/.dll files from real filesystem paths
+    # onnxruntime-node loads native .node/.dll files from real filesystem paths
   - '**/node_modules/onnxruntime-node/**/*'
+  # Native Copilot SDK executables and FFI cannot execute inside ASAR.
+  - '**/node_modules/@github/copilot-sdk/**/*'
+  - '**/node_modules/@github/copilot-sdk-*/**/*'
+  - '**/node_modules/koffi/**/*'
+
   # Keep sharp and its DLLs outside ASAR so the native loader has filesystem paths.
   - '**/node_modules/sharp/**/*'
   - '**/node_modules/@img/sharp-win32-x64/**/*'
@@ -277,6 +294,6 @@ electronDownload:
 publish:
   provider: github
   owner: VNDT1625
-  repo: OmniAgent
+  repo: Tomny
   publishAutoUpdate: true
   releaseType: release

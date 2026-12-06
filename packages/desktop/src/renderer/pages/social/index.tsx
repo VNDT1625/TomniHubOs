@@ -7,7 +7,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SocialHubHeader, type SocialTabId } from './SocialHubHeader';
-import type { SocialAccount } from '@/common/types/social';
+import { socialWebSections, type SocialAccount, type SocialWebSection } from '@/common/types/social';
 import { social as socialApi } from '@/common/adapter/ipcBridge';
 import styles from './SocialHub.module.css';
 
@@ -39,7 +39,7 @@ export const SocialHubPage: React.FC = () => {
       if (!Array.isArray(list)) throw new Error('SOCIAL_ACCOUNT_RESPONSE_INVALID');
       setAccounts(list);
       setActiveTab((current) =>
-        current === 'feed' && list.some((item) => item.platform === 'facebook' && item.status !== 'connected')
+        current === 'feed' && list.length > 0 && !list.some((item) => item.status === 'connected' && item.permissions.canSyncFeed)
           ? 'web'
           : current
       );
@@ -58,9 +58,16 @@ export const SocialHubPage: React.FC = () => {
     };
   }, [loadAccounts]);
 
-  const handleRefresh = useCallback(() => {
+    const handleRefresh = useCallback(() => {
     setRefreshTick((value) => value + 1);
   }, []);
+  const scoped = selectedAccountId ? accounts.filter((account) => account.id === selectedAccountId) : accounts;
+  const section: SocialWebSection | undefined = activeTab === 'feed' || activeTab === 'reels' || activeTab === 'messages' ? activeTab : undefined;
+  const permission = section === 'feed' ? 'canSyncFeed' : section === 'reels' ? 'canSyncReels' : 'canReadMessages';
+  const needsWeb = Boolean(section && scoped.length && !scoped.some((account) => account.status === 'connected' && account.permissions[permission]));
+  const webAccount = needsWeb && section ? scoped.find((account) => socialWebSections(account.platform).includes(section)) : undefined;
+  const showWebFallback = needsWeb && Boolean(webAccount);
+  const unsupportedSection = needsWeb && !webAccount;
 
   return (
     <div className={styles.container}>
@@ -89,18 +96,25 @@ export const SocialHubPage: React.FC = () => {
           <React.Suspense
             fallback={<div style={{ padding: '24px', textAlign: 'center', opacity: 0.5 }}>Đang tải...</div>}
           >
-            {activeTab === 'feed' && (
+                        {unsupportedSection && <div role='status' className={styles.contentArea}>
+              <p>{t('guid.hubHome.socialWeb.sectionUnavailable')}</p>
+              <button type='button' onClick={() => setActiveTab('web')}>{t('guid.hubHome.socialWeb.browserNav')}</button>
+              <button type='button' onClick={() => setActiveTab('settings')}>{t('guid.hubHome.shell.nav.settings')}</button>
+            </div>}
+            {showWebFallback && webAccount && section && <SocialWebView key={webAccount.id + ':' + section} accounts={accounts} selectedAccountId={webAccount.id} initialSection={section} refreshKey={refreshTick} onOpenSettings={() => setActiveTab('settings')} />}
+            {activeTab === 'feed' && !needsWeb && (
               <UnifiedFeedView
                 selectedAccountId={selectedAccountId}
                 refreshKey={refreshTick}
                 accounts={accounts}
-                onOpenSettings={() => setActiveTab('settings')}
+                                onOpenSettings={() => setActiveTab('settings')}
+                onOpenWeb={(accountId) => { setSelectedAccountId(accountId); setActiveTab('web'); }}
               />
             )}
-            {activeTab === 'reels' && (
+            {activeTab === 'reels' && !needsWeb && (
               <ReelsPlayerView selectedAccountId={selectedAccountId} refreshKey={refreshTick} />
             )}
-            {activeTab === 'messages' && (
+            {activeTab === 'messages' && !needsWeb && (
               <UnifiedMessengerView selectedAccountId={selectedAccountId} refreshKey={refreshTick} />
             )}
             {activeTab === 'web' && (

@@ -63,14 +63,25 @@ import {
   createPackageCommandService,
   type PackageCommandService,
 } from '@process/integrations/connections/commands/packageCommandService';
-import { createPipelineDefinitionStore, sanitizePipelineDefinition } from './pipelineDefinitionStore';
+import { clearAutoPluginScopes, effectivePluginScopes } from '@process/integrations/pluginScopes';
+import { createPipelineDefinitionStore, sanitizePipelineDefinition, withRequiredStages } from './pipelineDefinitionStore';
+import { createHarnessProfileStore, selectHarnessAutomatically, validateHarnessDraft } from './harnessProfileStore';
+import { createHash } from 'node:crypto';
+import { materializeHarnessPipeline, type HarnessSelection } from '@/common/types/harness';
+import { configureHarnessConversationSource, listHarnessPackageCatalog, resolvePackageHarness, syncHarnessStages, configureHarnessStageReads, configureHarnessExecutionReads, createHarnessCapabilityRank, composeHarnessDataContext } from '@process/agentRuntime/harness/packageHarnessRuntime';
+import { callHarnessRead } from '@process/agentRuntime/harness/harnessConnectorRead';
+import { getConnectorToolGate } from '@process/connectors/gate';
+import { testHarnessPackage } from '@process/agentRuntime/harness/harnessDevKit';
 import { parseRepoToPackageSlash, startRepoToPackageTurn } from './repoPackagingTurn';
 import { NativeConversationRepository } from './repository';
 import { readMessagePage } from '@process/services/database/conversationPage/messagePage';
 import {
   configureCapabilityConversationSource,
-  resolveConversationCapabilityTurn,
-  resolvePackageAttachmentTurn,
+        resolveConversationCapabilityTurn,
+      selectAutoPluginScopes,
+  resolveManualSkillGuide,
+    resolvePackageAttachmentTurn,
+  resolveConnectedConnectorTurn,
 } from '@process/toolselect/wiring';
 import type { LiveImageOutputStore } from '@process/services/liveImageOutputStore';
 import { renderAttachedMcpHint } from '@process/services/chatPipeline/stages/capabilitySelect';
@@ -152,7 +163,8 @@ export const registerNativeConversationBridge = (input: {
   filePath: string;
   legacyDatabasePath?: string | readonly string[];
   runtime: NativeConversationRuntime;
-  workspaceProvisioner?: NativeConversationWorkspaceProvisioner;
+    workspaceProvisioner?: NativeConversationWorkspaceProvisioner;
+  projectPlans?: import('@process/resources/plan/projectPlanStore').ProjectPlanStore;
   subscribeCore: (listener: (event: ExperimentalCoreEvent) => void) => () => void;
   requireAuthenticatedAccount?: RequireAuthenticatedAccount;
   /** Main-owned account identity for protected live-image reads. */
@@ -176,6 +188,32 @@ export const registerNativeConversationBridge = (input: {
   // Chains saved in the pipeline editor (per conversation, or the app default from Settings) survive a restart.
   const pipelineStore = createPipelineDefinitionStore(path.join(path.dirname(input.filePath), 'chat-pipelines.json'), {
     defaultDefinition: () => getChatStageRegistry().createDefaultDefinition(),
+  });
+    const harnessStores = new Map<string, ReturnType<typeof createHarnessProfileStore>>();
+  const harnessStore = () => {
+    const account = input.accountId?.() ?? 'local';
+    const key = createHash('sha256').update(account).digest('hex');
+    let store = harnessStores.get(key);
+    if (!store) {
+      store = createHarnessProfileStore(path.join(path.dirname(input.filePath), 'harnesses', key + '.json'));
+      harnessStores.set(key, store);
+    }
+    return store;
+  };
+    const resolveHarness = async (selection: HarnessSelection | undefined) => {
+    if (!selection) return undefined;
+    const profile = harnessStore().resolve(selection, true);
+            await resolvePackageHarness(profile);
+            await syncHarnessStages(getChatStageRegistry());
+    validateHarnessDraft(profile, await listHarnessPackageCatalog(), id => getChatStageRegistry().getStage(id)?.phase);
+    return profile;
+  };
+  configureHarnessConversationSource(async (id) => {
+    const conversation = await repository.getConversation(id);
+    if (!conversation?.extra.tomny_harness) return undefined;
+    input.requireAuthenticatedAccount?.();
+    if (conversation.type !== 'tomnyagentic' || (conversation.extra.tomny_core_target_id && conversation.extra.tomny_core_target_id !== 'tomny') || (conversation.extra.surface && conversation.extra.surface !== 'chat')) throw new Error('HARNESS_CHAT_ONLY');
+    return harnessStore().resolve(conversation.extra.tomny_harness, true);
   });
   // Session placeholders live in the vault's session scope: one store per conversation, shared with the Tomny gate.
   const placeholders = input.placeholderStores ?? createSessionPlaceholderStores(input.sessionSecretVault);
@@ -209,7 +247,8 @@ export const registerNativeConversationBridge = (input: {
     // Turns worth remembering become session notes; Laya helps judge, a heuristic decides without it.
     createProductionTurnNotePolicy(createLayaPipelinePredictor()),
     input.e2eCapture,
-    handleSessionEnded
+        handleSessionEnded,
+    input.projectPlans
   );
   void service.initialize().catch((error) => console.error('[NativeConversation] Initialization failed:', error));
   input.subscribeCore((event) => service.handleCoreEvent(event));
@@ -217,7 +256,43 @@ export const registerNativeConversationBridge = (input: {
   const authenticated = <Input, Result>(operation: (input: Input) => Result) =>
     guardAccountExecution(input.requireAuthenticatedAccount, operation);
 
-  ipcBridge.conversation.create.provider(authenticated((params) => service.create(params)));
+      ipcBridge.conversation.create.provider(authenticated(async (params) => {
+    const { harnessAuto, ...createParams } = params;
+    let selection = params.extra?.tomny_harness;
+    if (harnessAuto !== undefined && harnessAuto !== true) throw new Error('HARNESS_INVALID_SELECTION');
+    if (selection || harnessAuto) {
+      const target = (params.extra as Record<string, unknown>).tomny_core_target_id;
+      if (params.type !== 'tomnyagentic' || (target && target !== 'tomny') || (params.extra.surface && params.extra.surface !== 'chat')) throw new Error('HARNESS_CHAT_ONLY');
+      if (selection && harnessAuto) throw new Error('HARNESS_INVALID_SELECTION');
+      const account = input.accountId?.();
+      if (harnessAuto && typeof params.name === 'string' && await getSharedLayaSidecarClient().whenReady(0)) {
+        try {
+          await syncHarnessStages(getChatStageRegistry());
+          selection = await selectHarnessAutomatically({
+            request: params.name,
+            profiles: harnessStore().list(),
+            catalog: await listHarnessPackageCatalog(),
+            predictor: createLayaPipelinePredictor(),
+            stageAvailable: id => Boolean(getChatStageRegistry().getStage(id)),
+          });
+        } catch { /* local Laya or catalog unavailable: use the ordinary default */ }
+      }
+      input.requireAuthenticatedAccount?.();
+      if (input.accountId?.() !== account) throw new Error('HARNESS_ACCOUNT_CHANGED');
+      if (selection) {
+        const current = harnessStore().get(selection.id);
+        try {
+          if (!current || current.revision !== selection.revision) throw new Error('HARNESS_REVISION_CONFLICT');
+          await resolveHarness(selection);
+        } catch (error) {
+          if (!harnessAuto) throw error;
+          selection = undefined;
+        }
+      }
+      if (input.accountId?.() !== account) throw new Error('HARNESS_ACCOUNT_CHANGED');
+    }
+    return service.create({ ...createParams, extra: { ...params.extra, ...(selection ? { tomny_harness: selection } : {}) } });
+  }));
   ipcBridge.conversation.createWithConversation.provider(
     authenticated(({ conversation }) => service.cloneConversation(conversation))
   );
@@ -292,7 +367,15 @@ export const registerNativeConversationBridge = (input: {
       console.warn('[LayaSidecarClient] Eager warm-up failed:', err);
     });
 
-  const pipelineRegistry = getChatStageRegistry();
+    const pipelineRegistry = getChatStageRegistry();
+    const harnessReads = {
+    conversation: (id: string) => repository.getConversation(id),
+    servers: async () => { input.requireAuthenticatedAccount?.(); return (await import('@process/resources/mcpRegistry/mcpRegistryBridge')).getMcpRegistry().list(); },
+    gate: getConnectorToolGate,
+    call: callHarnessRead,
+  };
+  configureHarnessStageReads(pipelineRegistry, harnessReads);
+  configureHarnessExecutionReads(harnessReads);
   if (!pipelineRegistry.getStage('builtin:laya-security')) {
     pipelineRegistry.registerBuiltin(
       new LayaSecurityStage({
@@ -318,7 +401,10 @@ export const registerNativeConversationBridge = (input: {
   // Pipelines saved before the router became the tool-schema stage keep working.
   pipelineRegistry.registerAlias('builtin:tool-router', 'builtin:tool-schema');
   if (!pipelineRegistry.getStage('builtin:rtk-knowledge')) {
-    pipelineRegistry.registerBuiltin(new RtkKnowledgeStage());
+    pipelineRegistry.registerBuiltin(new RtkKnowledgeStage(async () => {
+      const { getRtkService } = await import('@process/knowledge/rtkWiring');
+      return getRtkService();
+    }));
   }
   if (!pipelineRegistry.getStage('builtin:model-router')) {
     pipelineRegistry.registerBuiltin(new ModelRoutingStage(layaPredictor));
@@ -385,7 +471,7 @@ export const registerNativeConversationBridge = (input: {
     const candidate = pipelineResult.grounding?.modelRouting;
     const recommendation =
       candidate && typeof candidate === 'object' && !Array.isArray(candidate)
-        ? (candidate as Record<string, unknown>).recommendedModel
+        ? (candidate as Record<string, unknown>).selectedModel
         : undefined;
     const proposedModel =
       autoAdvisorEnabled &&
@@ -402,21 +488,35 @@ export const registerNativeConversationBridge = (input: {
     // Auto select: only a conversation in `auto` mode gets a turn choice, so manual sends are unchanged.
     // The query is the pipeline's redacted one. The hint joins the pipeline context, so it is inspected with it.
     const turnConversation = await repository.getConversation(params.conversation_id);
-    const capabilityTurn = await resolveConversationCapabilityTurn(turnConversation, pipelineResult.finalQuery);
-    // Enabled package plugins attach in every capability mode. Their block joins the context like the auto hint.
-        const packageAttachment = await resolvePackageAttachmentTurn(turnConversation, capabilityTurn, pipelineResult.finalQuery);
+    const selectedHarness = await resolveHarness(turnConversation?.extra?.tomny_harness);
+    const customModules = selectedHarness ? await resolvePackageHarness(selectedHarness) : undefined;
+        
+    const mechanismRank = createHarnessCapabilityRank(selectedHarness, sendSignal);
+    const capabilityTurn = await resolveConversationCapabilityTurn(turnConversation, pipelineResult.finalQuery, mechanismRank);
+    const manualSkillGuide = await resolveManualSkillGuide(turnConversation, pipelineResult.finalQuery, customModules?.execution ? 'wasm-harness' : customModules?.toolset ? 'native-harness' : 'default', mechanismRank);
+    // Only selected package connectors attach. Their block joins the inspected context.
+            const packageTurn = await resolvePackageAttachmentTurn(turnConversation, capabilityTurn, pipelineResult.finalQuery);
+    // Explicit service names in the user input can select an existing verified connector for this turn.
+    // Custom toolsets retain their own authority; do not broaden them.
+    const connectorTurn=await resolveConnectedConnectorTurn(turnConversation,params.input,capabilityTurn,!customModules?.toolset&&!customModules?.execution);
+    const packageAttachment=packageTurn||connectorTurn?{
+      mcpServers:[...(packageTurn?.mcpServers??[]),...(connectorTurn?.mcpServers??[])],
+      attachedServerIds:[...new Set([...(packageTurn?.attachedServerIds??[]),...(connectorTurn?.attachedServerIds??[])])],
+            hint:packageTurn?.hint??'',
+    }:undefined;
     // A manual chat's (+) servers load eagerly, so they get a hint; package servers are already named by their block.
-    const attachedHint = renderAttachedMcpHint(
+    const attachedHint = customModules?.toolset ? '' : renderAttachedMcpHint(
       manualAttachedServerNames(turnConversation, packageAttachment?.mcpServers.map((server) => server.name) ?? [])
     );
         // Explicit gallery requests get actual, bounded Commons image candidates before model dispatch.
     // No external fetch is performed for ordinary conversation turns.
     const sourcedGallery = await gallerySourceContext(params.input);
     sendSignal.throwIfAborted();
+        const dataContext = await composeHarnessDataContext(selectedHarness, pipelineResult.finalContext, sendSignal);
     const parts = buildOutboundParts(
       {
         finalQuery: pipelineResult.finalQuery,
-        finalContext: [pipelineResult.finalContext, capabilityTurn?.hint, attachedHint, packageAttachment?.hint, sourcedGallery]
+        finalContext: [dataContext, manualSkillGuide, capabilityTurn?.hint, attachedHint, packageAttachment?.hint, sourcedGallery]
           .filter(Boolean)
           .join('\n\n'),
       },
@@ -558,19 +658,52 @@ export const registerNativeConversationBridge = (input: {
   };
 
   ipcBridge.conversation.getPipelineAvailableStages.provider(
-    authenticated(async () => [...pipelineRegistry.listMetadata()])
+    authenticated(async () => { await syncHarnessStages(pipelineRegistry); return [...pipelineRegistry.listMetadata()]; })
   );
-  ipcBridge.conversation.getPipelineDefinition.provider(
-    authenticated(
-      async ({ conversation_id }) =>
-        pipelineStore.resolve(conversation_id) ?? pipelineRegistry.createDefaultDefinition()
-    )
-  );
+    const resolveConversationPipeline = async (conversationId?: string): Promise<ChatPipelineDefinition> => {
+    await syncHarnessStages(pipelineRegistry);
+    const conversation = conversationId ? await repository.getConversation(conversationId) : undefined;
+        const profile = await resolveHarness(conversation?.extra?.tomny_harness);
+        if (profile) {
+      if (conversation?.type !== 'tomnyagentic' || (conversation.extra.tomny_core_target_id && conversation.extra.tomny_core_target_id !== 'tomny') || (conversation.extra.surface && conversation.extra.surface !== 'chat')) throw new Error('HARNESS_CHAT_ONLY');
+      return withRequiredStages(materializeHarnessPipeline(profile, await listHarnessPackageCatalog()), pipelineRegistry.createDefaultDefinition());
+    }
+    return pipelineStore.resolve(conversationId) ?? pipelineRegistry.createDefaultDefinition();
+  };
+    ipcBridge.conversation.listHarnessCatalog.provider(authenticated(() => listHarnessPackageCatalog()));
+  ipcBridge.conversation.testHarnessPackage.provider(authenticated((request) => testHarnessPackage(request, () => input.requireAuthenticatedAccount?.())));
+  ipcBridge.conversation.listHarnessProfiles.provider(authenticated(async () => harnessStore().list()));
+    const validateSavedHarness = async (draft: unknown) => {
+    const account = input.accountId?.();
+    await syncHarnessStages(pipelineRegistry);
+    const catalog = await listHarnessPackageCatalog();
+    input.requireAuthenticatedAccount?.();
+    if (input.accountId?.() !== account) throw new Error('HARNESS_ACCOUNT_CHANGED');
+    return validateHarnessDraft(draft, catalog, id => pipelineRegistry.getStage(id)?.phase);
+  };
+  ipcBridge.conversation.createHarnessProfile.provider(authenticated(async (draft) => {
+    const store = harnessStore();
+    return store.create(await validateSavedHarness(draft));
+  }));
+  ipcBridge.conversation.updateHarnessProfile.provider(authenticated(async ({ id, revision, draft }) => {
+    const store = harnessStore();
+    return store.update(id, revision, await validateSavedHarness(draft));
+  }));
+  ipcBridge.conversation.archiveHarnessProfile.provider(authenticated(async ({ id }) => harnessStore().archive(id)));
+  ipcBridge.conversation.getPipelineDefinition.provider(authenticated(async ({ conversation_id, harness_id }) => {
+    if (!harness_id) return resolveConversationPipeline(conversation_id);
+    const profile = harnessStore().get(harness_id);
+    if (!profile) throw new Error('HARNESS_NOT_FOUND');
+    return withRequiredStages(profile.pipeline, pipelineRegistry.createDefaultDefinition());
+  }));
   ipcBridge.conversation.updatePipelineDefinition.provider(
-    authenticated(async ({ conversation_id, definition }) => {
-      // Without a conversation the chain becomes the default for every conversation that has none of its own.
+        authenticated(async ({ conversation_id, harness_id, definition }) => {
       const sanitized = sanitizePipelineDefinition(definition);
       if (!sanitized) return false;
+            // Named profiles must be committed atomically through updateHarnessProfile.
+      if (harness_id) return false;
+      // Harness revisions are immutable within an existing conversation; edit them in Settings instead.
+      if (conversation_id && (await repository.getConversation(conversation_id))?.extra?.tomny_harness) return false;
       pipelineStore.save(conversation_id, sanitized);
       return true;
     })
@@ -578,6 +711,7 @@ export const registerNativeConversationBridge = (input: {
 
   ipcBridge.conversation.simulatePipeline.provider(
     authenticated(async ({ definition, probe_query, initial_context }) => {
+      await syncHarnessStages(pipelineRegistry);
       return pipelineExecutor.simulate({
         definition,
         probeQuery: probe_query,
@@ -613,7 +747,19 @@ export const registerNativeConversationBridge = (input: {
 
 
     ipcBridge.conversation.activeCount.provider(authenticated(() => Promise.resolve({ count: service.activeCount() })));
-  ipcBridge.conversation.getPlan.provider(authenticated(({ conversation_id }) => service.getPlan(conversation_id)));
+    ipcBridge.conversation.getPlan.provider(authenticated(({ conversation_id }) => service.getPlan(conversation_id)));
+    ipcBridge.conversation.listProjectPlans.provider(authenticated(({ conversation_id }) => service.listProjectPlans(conversation_id)));
+    ipcBridge.conversation.answerPlanningQuestion.provider(authenticated(({conversation_id,task_id,question_id,answer})=>{
+    if (preflightControllers.has(conversation_id)) throw new Error('PLAN_TURN_RUNNING');
+    return service.answerPlanningQuestion(conversation_id,task_id,question_id,answer);
+  }));
+    ipcBridge.conversation.manageProjectPlan.provider(authenticated(({conversation_id,revision,action,target,note})=>{
+    if(preflightControllers.has(conversation_id))throw new Error('PLAN_TURN_RUNNING');
+    return service.manageProjectPlan(conversation_id,revision,action,target,note);
+  }));
+  ipcBridge.conversation.listPlanningStrategies.provider(authenticated(({ conversation_id }) => service.listPlanningStrategies(conversation_id)));
+  ipcBridge.conversation.savePlanningStrategy.provider(authenticated(({ conversation_id, strategy }) => service.savePlanningStrategy(conversation_id,strategy)));
+  ipcBridge.conversation.adoptProjectPlan.provider(authenticated(({ conversation_id, plan_id }) => service.adoptProjectPlan(conversation_id, plan_id)));
   ipcBridge.conversation.decidePlan.provider(authenticated(({ conversation_id, revision, approved }) => service.decidePlan(conversation_id, revision, approved)));
   ipcBridge.conversation.sendMessage.provider(
     authenticated(async (params) => {
@@ -626,7 +772,9 @@ export const registerNativeConversationBridge = (input: {
         preflight.signal.throwIfAborted();
         // Provider-advertised commands MUST reach ACP as the exact one-block prompt.
         // Unknown commands are refused instead of silently becoming an ordinary model question.
-        const conversation = await repository.getConversation(conversationId);
+                const conversation = await repository.getConversation(conversationId);
+        if (conversation?.status !== 'running') await selectAutoPluginScopes(conversation, params.input);
+        preflight.signal.throwIfAborted();
                 if (conversation?.type === 'acp' && parseSlashCommandName(params.input) && !['plan', 'plan-run'].includes(parseSlashCommandName(params.input) ?? '')) {
           // /clear is a Tomni-owned host action; it works even while CLI discovery/auth is unavailable.
           // It is never forwarded as a natural-language or shell command.
@@ -712,7 +860,7 @@ export const registerNativeConversationBridge = (input: {
             if (decision.reason === 'requires-session' || decision.reason === 'requires-ui') {
               throw new Error(`CLI_COMMAND_UNSUPPORTED:${decision.name}:${decision.reason}`);
             }
-            const packageMatch = await packageCommands.expand(params.input);
+            const packageMatch = await packageCommands.expand(params.input, effectivePluginScopes(conversationId, (conversation?.extra ?? {}) as Record<string, unknown>));
             if (packageMatch === undefined) {
               throw new Error(`CLI_COMMAND_UNSUPPORTED:${decision.name}:${decision.reason}`);
             }
@@ -731,7 +879,7 @@ export const registerNativeConversationBridge = (input: {
 
         // A command of an enabled package (/name args): the bubble keeps the typed line, the agent gets the filled
         // template. Shell syntax in the template is never run (see common/integrations/commands/commandTemplate.ts).
-        const packageCommand = await packageCommands.expand(params.input);
+        const packageCommand = await packageCommands.expand(params.input, effectivePluginScopes(conversationId, (conversation?.extra ?? {}) as Record<string, unknown>));
         preflight.signal.throwIfAborted();
         if (packageCommand !== undefined) {
           params = {
@@ -750,7 +898,7 @@ export const registerNativeConversationBridge = (input: {
           ? await repository.pageMessages(params.conversation_id, 0, 12, true)
             .then((page) => page.items
               .filter((message) => message.position === 'right' && message.type === 'text')
-              .map((message) => message.content.content)
+              .map((message) => 'content' in message.content ? message.content.content : undefined)
               .filter((content): content is string => typeof content === 'string'))
             .catch((): string[] => [])
           : [];
@@ -762,7 +910,7 @@ export const registerNativeConversationBridge = (input: {
           console.info(`[Tomny:send] ${label} +${Math.round(performance.now() - sendStartedAt)}ms`);
         preflight.signal.throwIfAborted();
         const activeDefinition = structuredClone(
-          pipelineStore.resolve(params.conversation_id) ?? pipelineRegistry.createDefaultDefinition()
+                    await resolveConversationPipeline(params.conversation_id)
         );
         const outputRefs = activeDefinition.enabled
           ? activeDefinition.stages.filter((ref) => ref.enabled && ref.phase === 'post_model')
@@ -828,7 +976,7 @@ export const registerNativeConversationBridge = (input: {
           throw new Error(`CHAT_PIPELINE_BLOCKED_${pipelineResult.blockedReasonCode ?? 'REJECTED'}`);
         }
 
-        return completeSend(
+                return await completeSend(
           params,
           pipelineResult,
           activeDefinition,
@@ -838,7 +986,9 @@ export const registerNativeConversationBridge = (input: {
           sendMark
         );
       } finally {
-        if (preflightControllers.get(conversationId) === preflight) preflightControllers.delete(conversationId);
+                if (preflightControllers.get(conversationId) === preflight) preflightControllers.delete(conversationId);
+        const live = await repository.getConversation(conversationId).catch((): undefined => undefined);
+        if (live?.status !== 'running' && !securityHolds.isHeld(conversationId)) clearAutoPluginScopes(conversationId);
       }
     })
   );

@@ -114,7 +114,8 @@ export const useSuperSearch = ({
     const controller = new AbortController();
     const timer = setTimeout(() => {
       void runSearch(providersRef.current, text, {
-        signal: controller.signal,
+                signal: controller.signal,
+        scope,
         onState: (sourceId, state) => setStates((prev) => ({ ...prev, [sourceId]: state })),
       });
     }, debounceMs);
@@ -122,7 +123,7 @@ export const useSuperSearch = ({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [text, providerKey, debounceMs]);
+    }, [text, providerKey, debounceMs, scope]);
 
   const rows = useMemo<AggregatedRow[]>(
     () =>

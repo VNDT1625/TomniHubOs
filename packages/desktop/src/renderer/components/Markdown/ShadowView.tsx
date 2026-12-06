@@ -10,6 +10,8 @@ import ReactDOM from 'react-dom';
 import { addImportantToAll } from '@renderer/utils/theme/customCssProcessor';
 import { configService } from '@/common/config/configService';
 import { useLayoutContext } from '@/renderer/hooks/context/LayoutContext';
+import katexCss from 'katex/dist/katex.min.css?inline';
+import sceneStageCss from './richUi/scene3d/sceneStagePolish.css?inline';
 
 /**
  * Create the base style element for Shadow DOM with CSS variables, theme styles, and optional custom CSS.
@@ -37,13 +39,16 @@ const createInitStyle = (
     ${cssVarsDeclaration}
   }
 
-  * {
+    :host {
     line-height:${lineHeight};
     font-size:${fontSize};
     color: inherit;
   }
 
-  .markdown-shadow-body {
+    .markdown-shadow-body {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
     word-break: break-word;
     overflow-wrap: anywhere;
     color: var(--text-primary);
@@ -203,10 +208,10 @@ const createInitStyle = (
     max-width: 100%;
   }
   /* Allow KaTeX to use its own line-height for proper fraction/superscript rendering */
-  .katex,
-  .katex * {
-    line-height: normal;
-  }
+      .markdown-shadow-body .katex { font-size: 1.12em; }
+  .markdown-shadow-body .katex-display > .katex { font-size: 1.2em; }
+  .katex .katex-mathml { position:absolute; clip:rect(1px,1px,1px,1px); clip-path:inset(50%); width:1px; height:1px; overflow:hidden; white-space:nowrap; }
+  .katex-display { margin-block: 1em; }
 
   /* Display math: only scroll horizontally when formula exceeds container width */
   .katex-display {
@@ -230,8 +235,7 @@ const createInitStyle = (
   }
 
   /* Dense rendering for constrained surfaces such as Hub activity tiles. */
-   .markdown-shadow-body--compact,
-   .markdown-shadow-body--compact * {
+      .markdown-shadow-body--compact {
      font-size: 14px;
      line-height: 21px;
    }
@@ -281,7 +285,7 @@ const getRichUiCssText = (): string => {
   for (const sheet of document.styleSheets) {
     try {
       for (const rule of sheet.cssRules) {
-        if (/^\.tomni-(?:rich-ui|adaptive|markdown-table|scene|knowledge|html-live|md-|mermaid-)|^@keyframes tomni-rich-ui-|^@media \(prefers-reduced-motion: reduce\)|^@container tomni-chat /.test(rule.cssText.trimStart())) rules.push(rule.cssText);
+        if (/^\.tomni-(?:rich-ui|interactive|tool-result|adaptive|markdown-table|scene|knowledge|html-live|md-|mermaid-)|^@keyframes tomni-rich-ui-|^@media \(prefers-reduced-motion: reduce\)|^@container tomni-(?:chat|scene-editor) /.test(rule.cssText.trimStart())) rules.push(rule.cssText);
       }
     } catch {
       // Ignore cross-origin stylesheets; only local trusted app CSS may be copied.
@@ -292,54 +296,19 @@ const getRichUiCssText = (): string => {
   return css;
 };
 
-// Cache for KaTeX stylesheet to share across Shadow DOM instances
-let katexStyleSheet: CSSStyleSheet | null = null;
 
-/**
- * Get or create a shared KaTeX CSSStyleSheet for Shadow DOM adoption.
- * This extracts KaTeX styles from the document and creates a constructable stylesheet.
- */
-const getKatexStyleSheet = (): CSSStyleSheet | null => {
-  if (katexStyleSheet) return katexStyleSheet;
 
-  try {
-    // Find the KaTeX stylesheet in the document
-    const katexSheet = [...document.styleSheets].find(
-      (sheet) => sheet.href?.includes('katex') || (sheet.ownerNode as HTMLElement)?.dataset?.katex
-    );
-
-    if (katexSheet) {
-      const cssRules = [...katexSheet.cssRules].map((rule) => rule.cssText).join('\n');
-      katexStyleSheet = new CSSStyleSheet();
-      katexStyleSheet.replaceSync(cssRules);
-      return katexStyleSheet;
-    }
-
-    // Fallback: try to find KaTeX styles by checking style tags
-    const styleSheets = [...document.styleSheets];
-    for (const sheet of styleSheets) {
-      try {
-        const rules = [...sheet.cssRules];
-        // Check if this stylesheet contains KaTeX rules
-        const hasKatexRules = rules.some((rule) => rule.cssText.includes('.katex'));
-        if (hasKatexRules) {
-          const cssRules = rules.map((rule) => rule.cssText).join('\n');
-          katexStyleSheet = new CSSStyleSheet();
-          katexStyleSheet.replaceSync(cssRules);
-          return katexStyleSheet;
-        }
-      } catch {
-        // CORS may block access to cssRules for external stylesheets
-        continue;
-      }
-    }
-  } catch (error) {
-    console.warn('Failed to create KaTeX stylesheet for Shadow DOM:', error);
-  }
-
-  return null;
+// Share the bundled KaTeX sheet across chat messages; inline fallback covers
+// environments without constructable stylesheet support.
+let bundledKatexSheet:CSSStyleSheet|undefined;
+const adoptBundledKatex = (root:ShadowRoot):boolean=>{
+ try{
+  if(!Array.isArray(root.adoptedStyleSheets)||!katexCss)return false;
+  if(!bundledKatexSheet){const sheet=new CSSStyleSheet();sheet.replaceSync(katexCss);bundledKatexSheet=sheet;}
+  if(!root.adoptedStyleSheets.includes(bundledKatexSheet))root.adoptedStyleSheets=[...root.adoptedStyleSheets,bundledKatexSheet];
+  return true;
+ }catch{return false;}
 };
-
 type ShadowDivElement = HTMLDivElement & { __init__shadow?: boolean };
 
 const ShadowView = ({ children }: { children: React.ReactNode }) => {
@@ -395,17 +364,18 @@ const ShadowView = ({ children }: { children: React.ReactNode }) => {
         styleRef.current.remove();
       }
                   const newStyle = createInitStyle(currentTheme, cssVars, customCss, isMobile);
+      // Vite resolves the bundled font URLs; never rely on stylesheet discovery.
+      if(!adoptBundledKatex(shadowRoot))newStyle.textContent=katexCss+'\n'+newStyle.textContent;
       const richUiCss = getRichUiCssText();
-      if (richUiCss) newStyle.textContent += '\n' + richUiCss;
+            if (richUiCss) newStyle.textContent += '\n' + richUiCss;
+      newStyle.textContent += '\n' + sceneStageCss;
       styleRef.current = newStyle;
       shadowRoot.appendChild(newStyle);
 
       // Inject KaTeX styles into Shadow DOM using adoptedStyleSheets
       // This allows math expressions to render correctly
-      const katexSheet = getKatexStyleSheet();
-      if (katexSheet && !shadowRoot.adoptedStyleSheets.includes(katexSheet)) {
-        shadowRoot.adoptedStyleSheets = [...shadowRoot.adoptedStyleSheets, katexSheet];
-      }
+            // KaTeX is bundled in the same trusted style element, including when
+      // the global CSS is merged/minified or adoptedStyleSheets is unavailable.
     },
     [customCss, isMobile]
   );

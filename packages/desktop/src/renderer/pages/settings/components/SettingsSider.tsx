@@ -1,5 +1,5 @@
-import FlexFullContainer from '@/renderer/components/layout/FlexFullContainer';
-import { useLayoutContext } from '@/renderer/hooks/context/LayoutContext';
+import { ArrowLeft, Search, X } from 'lucide-react';
+import './settings.css';
 import { isElectronDesktop, resolveExtensionAssetUrl } from '@/renderer/utils/platform';
 import { type IExtensionSettingsTab } from '@/common/adapter/ipcBridge';
 import { useExtI18n } from '@/renderer/hooks/system/useExtI18n';
@@ -90,11 +90,30 @@ type SiderItem = {
   path: string;
 };
 
-const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean }> = ({
+export function matchesSettingsQuery(label: string, query: string): boolean {
+  const normalize = (value: string) =>
+    value
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/đ/g, 'd')
+      .trim();
+  return normalize(query)
+    .split(/\s+/)
+    .every((word) => normalize(label).includes(word));
+}
+
+export function isSettingsPathActive(pathname: string, path: string): boolean {
+  const target = '/settings/' + path;
+  return pathname === target || pathname.startsWith(target + '/');
+}
+
+const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean; onBack?: () => void }> = ({
   collapsed = false,
   tooltipEnabled = false,
+  onBack,
 }) => {
-  const layout = useLayoutContext();
+  const [query, setQuery] = React.useState('');
   const navigate = useNavigate();
   const { t } = useTranslation();
   const { pathname } = useLocation();
@@ -128,7 +147,7 @@ const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean }>
       // 2. AI
       model: {
         id: 'model',
-        label: t('settings.tabAiCore', { defaultValue: 'AI Core' }),
+        label: t('settings.tabAiCore', { defaultValue: 'Models & Agents' }),
         icon: <Brain theme='outline' size={16} />,
         path: 'model',
       },
@@ -140,7 +159,7 @@ const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean }>
       },
       pipeline: {
         id: 'pipeline',
-        label: t('settings.tabPipeline', { defaultValue: 'Pipeline Chat' }),
+        label: t('settings.tabPipeline'),
         icon: <Shield theme='outline' size={16} />,
         path: 'pipeline',
       },
@@ -271,7 +290,11 @@ const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean }>
         'settings-sider--collapsed': collapsed,
       })}
     >
-      <Tooltip {...siderTooltipProps} content={t('common.home', { defaultValue: 'Trang chủ' })} position='right'>
+      <Tooltip
+        {...siderTooltipProps}
+        content={onBack ? t('common.back', { defaultValue: 'Back' }) : t('common.home', { defaultValue: 'Trang chủ' })}
+        position='right'
+      >
         <button
           type='button'
           className={classNames(
@@ -282,23 +305,59 @@ const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean }>
               'px-12px': !collapsed,
             }
           )}
+          aria-label={
+            onBack ? t('common.back', { defaultValue: 'Back' }) : t('common.home', { defaultValue: 'Trang chủ' })
+          }
+          data-testid={onBack ? 'hub-settings-sidebar-back' : undefined}
           onClick={() => {
-            void navigate('/guid');
+            if (onBack) onBack();
+            else void navigate('/guid');
           }}
         >
           <span className='w-16px h-16px shrink-0 flex items-center justify-center text-t-secondary'>
-            <Home theme='outline' size={16} />
+            {onBack ? <ArrowLeft size={16} aria-hidden='true' /> : <Home theme='outline' size={16} />}
           </span>
           {!collapsed && (
             <span className='text-13px overflow-hidden text-ellipsis whitespace-nowrap leading-20px text-t-primary'>
-              {t('common.home', { defaultValue: 'Trang chủ' })}
+              {onBack
+                ? t('common.settings', { defaultValue: 'Settings' })
+                : t('common.home', { defaultValue: 'Trang chủ' })}
             </span>
           )}
         </button>
       </Tooltip>
+      {!collapsed && (
+        <div className='settings-page-nav__search'>
+          <Search size={15} aria-hidden='true' />
+          <input
+            type='search'
+            aria-label={t('common.search', { defaultValue: 'Search' })}
+            placeholder={t('common.search', { defaultValue: 'Search' })}
+            value={query}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+          />
+          {query && (
+            <button
+              type='button'
+              aria-label={t('common.clear', { defaultValue: 'Clear' })}
+              onClick={() => setQuery('')}
+            >
+              <X size={14} aria-hidden='true' />
+            </button>
+          )}
+        </div>
+      )}
+      {query.trim() && !menus.some((item) => matchesSettingsQuery(item.label, query)) && (
+        <p className='settings-page-nav__empty' role='status'>
+          {t('common.noResults', { defaultValue: 'No results' })}
+        </p>
+      )}
       {menus.map((item, index) => {
-        const isSelected = pathname.includes(item.path);
-        const groupHeaderKey = groupHeaderAt.get(index);
+        if (!matchesSettingsQuery(item.label, query)) return null;
+        const isSelected =
+          isSettingsPathActive(pathname, item.path) ||
+          (item.id === LEGACY_ANCHOR_REMAP[pathname.split('/')[2]] && !pathname.startsWith('/settings/ext/'));
+        const groupHeaderKey = query.trim() ? undefined : groupHeaderAt.get(index);
         const groupHeader =
           groupHeaderKey && !collapsed ? (
             <div className='settings-sider__group-header px-12px mt-12px mb-4px h-20px flex items-center text-11px font-[700] tracking-wider text-t-tertiary select-none uppercase opacity-80'>
@@ -309,7 +368,10 @@ const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean }>
           <React.Fragment key={item.id}>
             {groupHeader}
             <Tooltip {...siderTooltipProps} content={item.label} position='right'>
-              <div
+              <button
+                type='button'
+                aria-current={isSelected ? 'page' : undefined}
+                aria-label={item.label}
                 data-settings-id={item.id}
                 data-settings-path={item.path}
                 className={classNames(
@@ -322,6 +384,7 @@ const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean }>
                   }
                 )}
                 onClick={() => {
+                  setQuery('');
                   void navigate(`/settings/${item.path}`);
                 }}
               >
@@ -349,7 +412,7 @@ const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean }>
                     </span>
                   </div>
                 )}
-              </div>
+              </button>
             </Tooltip>
           </React.Fragment>
         );

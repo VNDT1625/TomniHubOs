@@ -51,7 +51,8 @@ export const previewOmniToolInput = (args: unknown): OmniToolPreview => {
       continue;
     }
     if (typeof value === 'string') result[key] = excerpt(value, key === 'command' ? 160 : 210);
-    else if (typeof value === 'number' || typeof value === 'boolean' || value === null) result[key] = value;
+    else if (typeof value === 'number' || typeof value === 'boolean') result[key] = value;
+    else if (value === null) result[key] = null;
     else omitted.push(key);
   }
   const view = stringify(result, 1800);

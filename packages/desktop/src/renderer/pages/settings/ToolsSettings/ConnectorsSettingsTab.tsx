@@ -10,7 +10,7 @@
  * and the exact package tool approval remain owned by Main.
  */
 import { Button, Modal } from '@arco-design/web-react';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { PackageListing } from '@/common/packages';
 import type { PackageConnectionView } from '@/common/types/platform/packageConnections';
@@ -25,6 +25,9 @@ const BLENDER_PACKAGE = 'com.tomni.connector.blender';
 const BLENDER_CONNECTION = 'blender-mcp';
 const BLENDER_KEY = `mcp:${BLENDER_CONNECTION}`;
 const K = 'settings.capabilitiesTab.';
+const RemoteConnectorCatalog = React.lazy(() =>
+  import('./RemoteConnectorCatalog').then((module) => ({ default: module.RemoteConnectorCatalog }))
+);
 
 type InstalledConnector = Readonly<{
   packageId: string;
@@ -42,10 +45,12 @@ const ConnectorsSettingsTab: React.FC = () => {
   const [connecting, setConnecting] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
 
+  const generation = useRef(0);
   const load = useCallback(async (): Promise<void> => {
+    const current = ++generation.current;
+    setLoading(true);
     try {
-      // An uninstalled Blender is still an available *app card*. Catalog metadata is needed
-      // only if the person chooses to install its signed optional support package.
+      // Connector identity remains visible even when its signed Store artifact is unavailable.
       const listings = await packageClient.list();
       const blender = listings.find((item) => item.manifest.id === BLENDER_PACKAGE);
       const api = window.electronAPI?.packageConnections;
@@ -65,13 +70,14 @@ const ConnectorsSettingsTab: React.FC = () => {
                 return { packageId: manifest.id, name: manifest.name, connections };
               })
             );
+      if (current !== generation.current) return;
       setCatalogBlender(blender);
       setConnectors(results.filter((item): item is InstalledConnector => item !== undefined));
       setError(undefined);
     } catch {
-      setError(t(K + 'connectorsUnavailable'));
+      if (current === generation.current) setError(t(K + 'connectorsUnavailable'));
     } finally {
-      setLoading(false);
+      if (current === generation.current) setLoading(false);
     }
   }, [t]);
 
@@ -80,10 +86,11 @@ const ConnectorsSettingsTab: React.FC = () => {
     const refresh = (): void => {
       void load();
     };
-    window.addEventListener('focus', refresh);
+
     window.addEventListener('tomni-packages-changed', refresh);
     return () => {
-      window.removeEventListener('focus', refresh);
+      generation.current++;
+
       window.removeEventListener('tomni-packages-changed', refresh);
     };
   }, [load]);
@@ -221,27 +228,36 @@ const ConnectorsSettingsTab: React.FC = () => {
 
   return (
     <div className='flex flex-col gap-20px min-h-0' data-testid='connectors-settings-tab'>
-      <header className='flex flex-col gap-4px'>
-        <h2 className='text-14px font-medium text-t-primary'>{t(K + 'connectors')}</h2>
+      <header className='settings-panel settings-capability-header'>
+        <h2 className='settings-panel__heading'>{t(K + 'connectors')}</h2>
         <p className='text-12px text-t-secondary'>{t(K + 'connectorsDescription')}</p>
       </header>
 
-      <section className='plugin-hub flex flex-col gap-12px' data-testid='connector-apps'>
-        <div className='plugin-hub-row flex items-center justify-between gap-12px' data-testid='connector-blender'>
+      <section
+        className='settings-stack settings-list-scroll'
+        tabIndex={0}
+        aria-label={t(K + 'connectors')}
+        data-testid='connector-apps'
+      >
+        <div className='settings-panel settings-action-strip' data-testid='connector-blender'>
           <div className='flex flex-col gap-4px min-w-0'>
             <strong className='text-14px text-t-primary'>Blender</strong>
             <span className='text-12px text-t-secondary'>
-              {blenderReady
-                ? t(K + 'connectorsEnabled')
-                : installedBlender
-                  ? t(K + 'connectorsNeedsSetup')
-                  : t(K + 'connectorsAvailable')}
+              {loading && !catalogBlender
+                ? t('common.loading')
+                : !catalogBlender
+                  ? t(K + 'connectorsNotPublished')
+                  : blenderReady
+                    ? t(K + 'connectorsEnabled')
+                    : installedBlender
+                      ? t(K + 'connectorsNeedsSetup')
+                      : t(K + 'connectorsAvailable')}
             </span>
           </div>
           <Button
             type='primary'
             size='small'
-            disabled={busy || loading}
+            disabled={busy || loading || !catalogBlender}
             loading={busy}
             data-testid='connector-blender-connect'
             onClick={() => void connectBlender()}
@@ -255,10 +271,10 @@ const ConnectorsSettingsTab: React.FC = () => {
           .map((item) => (
             <div
               key={item.packageId}
-              className='plugin-hub-row flex flex-col gap-8px'
+              className='settings-panel flex flex-col gap-8px'
               data-testid={`connector-package-${item.packageId}`}
             >
-              <div className='flex justify-between items-center gap-8px'>
+              <div className='settings-action-strip'>
                 <strong className='text-13px text-t-primary'>{item.name}</strong>
                 <Button
                   size='small'
@@ -272,6 +288,9 @@ const ConnectorsSettingsTab: React.FC = () => {
           ))}
       </section>
 
+      <React.Suspense fallback={<p role='status'>{t('common.loading')}</p>}>
+        <RemoteConnectorCatalog />
+      </React.Suspense>
       {error ? (
         <p role='alert' className='text-13px text-t-secondary' data-testid='connectors-error'>
           {error}

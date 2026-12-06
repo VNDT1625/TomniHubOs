@@ -26,7 +26,8 @@ export type SearchHit = {
   subtitle?: string;
   score: number;
   action: SearchAction;
-  icon?: SearchIconKey;
+    icon?: SearchIconKey;
+  video?: import('@/common/adapter/ipcBridge').YoutubeVideoPreview;
 };
 
 /** `local` = in-app content, `web` = address-bar style suggestions, `site` = one named website/engine, `connected` = a bound capability. */
@@ -49,12 +50,16 @@ export type SearchContext = {
   /** Upper bound on hits the provider should return. */
   limit: number;
   /** Aborted when the query changes or the panel closes; providers must stop work. */
-  signal: AbortSignal;
+    signal: AbortSignal;
+    scope?: string;
+  /** Optional immediate usable results while a remote preview is pending. */
+  onPartial?: (hits: SearchHit[]) => void;
 };
 
 export type SearchProvider = {
   source: SearchSource;
-  search: (context: SearchContext) => Promise<SearchHit[]>;
+    search: (context: SearchContext) => Promise<SearchHit[]>;
+  timeoutMs?: number;
 };
 
 /** Thrown by a provider that is configured but cannot run (for example a missing execution bridge). */

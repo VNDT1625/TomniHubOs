@@ -11,7 +11,7 @@ import type { FetchModelsAnonymousRequest, FetchModelsResponse } from '@/common/
 import {
   getProtocolDisplayName,
   getRecommendedPlatform,
-  guessProtocolFromKey,
+  
   guessProtocolFromUrl,
   type ProtocolDetectionRequest,
   type ProtocolDetectionResponse,
@@ -51,7 +51,8 @@ export const fetchProviderModelList = async (
 };
 
 /**
- * Protocol verification uses pattern matching over URL and API key format.
+  * Protocol suggestions use only public URL metadata, not credentials.
+ * A guessed protocol is not evidence of a working connection.
  * An explicit preferredProtocol is retained as display-only metadata without network use.
  */
 export const detectProviderProtocol = async (
@@ -95,31 +96,18 @@ export const detectProviderProtocol = async (
     // endpoint trap in containment tests
   }
 
-  if (detectedProtocol === 'unknown') {
-    try {
-      if (typeof request.api_key === 'string' && request.api_key.trim()) {
-        const guessedKey = guessProtocolFromKey(request.api_key);
-        if (guessedKey) {
-          detectedProtocol = guessedKey;
-          confidence = 80;
-          suggestedPlatform = getRecommendedPlatform(guessedKey) ?? undefined;
-        }
-      }
-    } catch {
-      // credential trap in containment tests
-    }
-  }
+  
 
   if (detectedProtocol !== 'unknown') {
     return {
-      success: true,
+            success: false,
       protocol: detectedProtocol,
       confidence,
+      error: PROVIDER_MODEL_DISCOVERY_REMOTE_DISABLED,
       suggestion: {
         type: suggestedPlatform ? 'switch_platform' : 'none',
-        message: `Đã nhận diện giao thức ${getProtocolDisplayName(detectedProtocol)} qua định dạng địa chỉ.`,
+                message: `Suggested ${getProtocolDisplayName(detectedProtocol)} from URL format only; remote verification is unavailable.`,
         suggestedPlatform,
-        i18nKey: 'settings.protocolDetectedSuccess',
       },
     };
   }

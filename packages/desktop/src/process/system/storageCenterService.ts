@@ -1,4 +1,4 @@
-import { lstat, readdir, unlink } from 'node:fs/promises';
+import { lstat, readdir, realpath, unlink } from 'node:fs/promises';
 // oxlint-disable no-await-in-loop -- bounded sequential traversal and revalidation prevent cleanup races.
 import path from 'node:path';
 import type {
@@ -35,7 +35,9 @@ export type StorageCenterRoot = Readonly<{
   label: string;
   path: string;
   management: StorageCenterManagement;
-  retentionDays?: number;
+    retentionDays?: number;
+  /** Trusted Main-only path filter, evaluated before traversal and again before deletion. */
+  allowPath?: (relativePath: string, directory: boolean) => boolean;
 }>;
 
 export type StorageCenterCleanupPlan = StorageCenterCleanupPreview &
@@ -62,11 +64,12 @@ export type StorageCenterServiceOptions = Readonly<{
   roots: readonly StorageCenterRoot[];
   maxFilesPerRoot?: number;
   now?: () => Date;
-  planId?: () => string;
+    planId?: () => string;
+  isActive?: () => boolean;
 }>;
 
 type RootScan = Readonly<{ bytes: number; files: number; state: 'ready' | 'unavailable' | 'error' }>;
-type ExpiredFile = Readonly<{ root: StorageCenterRoot; relativePath: string; bytes: number; modifiedAt: number }>;
+type ExpiredFile = Readonly<{ root: StorageCenterRoot; relativePath: string; bytes: number; modifiedAt: number; ino: number; dev: number }>;
 
 const NEVER_AUTOMATICALLY_CLEAN: ReadonlySet<StorageCenterCategoryId> = new Set(['userData', 'worktrees']);
 
@@ -154,7 +157,8 @@ const visitRootFiles = async (
       for (const entry of await readdir(directory, { withFileTypes: true })) {
         if (files >= maxFiles) return { scan: { bytes, files, state: 'error' }, files: found };
         const candidate = path.join(directory, entry.name);
-        if (entry.isSymbolicLink()) continue;
+                if (entry.isSymbolicLink()) continue;
+        if (root.allowPath && !root.allowPath(path.relative(root.path, candidate), entry.isDirectory())) continue;
         if (entry.isDirectory()) {
           pending.push(candidate);
           continue;
@@ -166,7 +170,7 @@ const visitRootFiles = async (
         if (!relativePath || path.isAbsolute(relativePath) || relativePath.split(path.sep).includes('..')) continue;
         bytes += details.size;
         files += 1;
-        found.push({ root, relativePath, bytes: details.size, modifiedAt: details.mtimeMs });
+        found.push({ root, relativePath, bytes: details.size, modifiedAt: details.mtimeMs, ino: details.ino, dev: details.dev });
       }
     }
     return { scan: { bytes, files, state: 'ready' }, files: found };
@@ -179,7 +183,8 @@ export const createStorageCenterService = ({
   roots,
   maxFilesPerRoot = 100_000,
   now = () => new Date(),
-  planId = () => crypto.randomUUID(),
+    planId = () => crypto.randomUUID(),
+  isActive = () => true,
 }: StorageCenterServiceOptions): StorageCenterService => {
   if (!Number.isSafeInteger(maxFilesPerRoot) || maxFilesPerRoot < 1 || maxFilesPerRoot > 1_000_000) {
     throw new Error('STORAGE_CENTER_INVALID_SCAN_BOUND');
@@ -187,7 +192,7 @@ export const createStorageCenterService = ({
   if (roots.some((root) => !isRootSafe(root))) throw new Error('STORAGE_CENTER_INVALID_ROOT');
   if (new Set(roots.map((root) => root.id)).size !== roots.length) throw new Error('STORAGE_CENTER_DUPLICATE_ROOT');
 
-  let activePlan: { id: string; candidates: readonly ExpiredFile[] } | undefined;
+  let activePlan: { id: string; createdAt: number; candidates: readonly ExpiredFile[] } | undefined;
 
   const scanAll = async (): Promise<ReadonlyMap<string, Awaited<ReturnType<typeof visitRootFiles>>>> => {
     const scanned = await Promise.all(
@@ -234,7 +239,7 @@ export const createStorageCenterService = ({
         })
       );
       const id = planId();
-      activePlan = { id, candidates };
+      activePlan = { id, createdAt: nowMs, candidates };
       return {
         planId: id,
         candidates: candidates.map((file) => ({
@@ -252,24 +257,33 @@ export const createStorageCenterService = ({
     async runCleanup({ planId: requestedPlanId }): Promise<StorageCenterCleanupResult> {
       const plan = activePlan;
       activePlan = undefined;
-      if (!plan || plan.id !== requestedPlanId) throw new Error('STORAGE_CLEANUP_PLAN_INVALID');
+      if (!plan || plan.id !== requestedPlanId || now().getTime() - plan.createdAt > 5 * 60_000) throw new Error('STORAGE_CLEANUP_PLAN_INVALID');
 
       let reclaimedBytes = 0;
       let removedFiles = 0;
       let skippedFiles = 0;
       for (const candidate of plan.candidates) {
         const filePath = path.resolve(candidate.root.path, candidate.relativePath);
-        if (!isContained(candidate.root.path, filePath)) {
+                if (!isActive() || !isContained(candidate.root.path, filePath) || (candidate.root.allowPath && !candidate.root.allowPath(candidate.relativePath, false))) {
           skippedFiles += 1;
           continue;
         }
         try {
+                    // Reject redirected ancestors (junctions/symlinks) as well as redirected files.
+          const rootReal = await realpath(candidate.root.path);
+          const fileReal = await realpath(filePath);
+          if (normalizedForContainment(rootReal) !== normalizedForContainment(candidate.root.path) ||
+              normalizedForContainment(fileReal) !== normalizedForContainment(filePath) ||
+              !isContained(rootReal, fileReal)) {
+            skippedFiles += 1;
+            continue;
+          }
           const current = await lstat(filePath);
           if (
             current.isSymbolicLink() ||
             !current.isFile() ||
             current.size !== candidate.bytes ||
-            current.mtimeMs !== candidate.modifiedAt
+                        current.mtimeMs !== candidate.modifiedAt || current.ino !== candidate.ino || current.dev !== candidate.dev || current.nlink !== 1 || !isActive()
           ) {
             skippedFiles += 1;
             continue;

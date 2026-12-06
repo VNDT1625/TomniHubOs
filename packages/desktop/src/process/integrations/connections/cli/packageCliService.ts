@@ -21,6 +21,8 @@
 
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
+import { permitsPluginMember } from '@/common/integrations/pluginScope';
+import { resolveHookConversation } from '@process/integrations/hookRuntime/hookDispatcher';
 import {
   cliCommandLine,
   findCliArgumentProblem,
@@ -56,6 +58,8 @@ export type PackageCliEntry = Readonly<{
 }>;
 
 export type PackageCliRunRequest = Readonly<{
+    /** Main-owned plugin selection, never taken from tool arguments. */
+  pluginScopes?: readonly string[];
   /** Absolute folder of the workspace the agent was granted; the program runs there. */
   workspace: string;
   packageId: string;
@@ -113,7 +117,7 @@ export type PackageCliServiceDeps = Readonly<{
 
 export type PackageCliService = Readonly<{
   /** Every CLI and tool that is turned on. */
-  list: () => Promise<readonly PackageCliEntry[]>;
+  list: (scopes?: readonly string[]) => Promise<readonly PackageCliEntry[]>;
   /** The Terminal menu: only ids come in. Never rejects. */
   terminalLaunch: (request: unknown) => Promise<TerminalLaunchResult>;
   run: (request: PackageCliRunRequest) => Promise<PackageCliRunOutcome>;
@@ -216,10 +220,11 @@ export const createPackageCliService = (deps: PackageCliServiceDeps): PackageCli
     }
   };
 
-  const list = async (): Promise<readonly PackageCliEntry[]> => {
+  const list = async (scopes: readonly string[] = []): Promise<readonly PackageCliEntry[]> => {
     try {
       const entries: PackageCliEntry[] = [];
       for (const { entry, cli } of await enabled()) {
+        if (!permitsPluginMember(entry.packageId, entry.connection, scopes)) continue;
         entries.push({
           packageId: entry.packageId,
           connectionId: cli.id,
@@ -251,7 +256,7 @@ export const createPackageCliService = (deps: PackageCliServiceDeps): PackageCli
         ({ entry, cli }) =>
           cli.kind === 'cli' && entry.packageId === request['packageId'] && cli.id === request['connectionId']
       );
-      if (found === undefined) return { ok: false, error: 'NOT_ENABLED' };
+      if (found === undefined || !permitsPluginMember(found.entry.packageId, found.entry.connection)) return { ok: false, error: 'NOT_ENABLED' };
       const commandLine = cliCommandLine(found.cli.command, found.cli.args);
       if (!isTypeableCommandLine(commandLine)) return { ok: false, error: 'UNAVAILABLE' };
       return { ok: true, title: found.cli.title, commandLine };
@@ -279,7 +284,7 @@ export const createPackageCliService = (deps: PackageCliServiceDeps): PackageCli
     const found = (await enabled().catch((): readonly EnabledCli[] => [])).find(
       ({ entry, cli }) => entry.packageId === request.packageId && cli.id === request.connectionId
     );
-    if (found === undefined) {
+        if (found === undefined || !permitsPluginMember(found.entry.packageId, found.entry.connection, request.pluginScopes)) {
       return refuse(
         'NOT_ENABLED',
         'That package CLI is not turned on. Ask the person to turn it on in the package connections.'
@@ -350,6 +355,7 @@ export const createPackageCliService = (deps: PackageCliServiceDeps): PackageCli
 };
 
 export type CorePackageCliInput = Readonly<{
+  conversationId?: string;
   workspace: string;
   packageId?: string;
   connectionId?: string;
@@ -367,9 +373,10 @@ const seconds = (milliseconds: number): string => `${Math.max(0.1, Math.round(mi
 
 /** Turns the service into the tool's port: a listing when no CLI is named, otherwise a run rendered for the model. */
 export const createCorePackageCliPort = (service: PackageCliService): CorePackageCliPortLike => ({
-  run: async (input) => {
+    run: async (input) => {
+    const scopes = input.conversationId ? (await resolveHookConversation(input.conversationId))?.appliedPluginScopes ?? [] : [];
     if (input.packageId === undefined || input.connectionId === undefined) {
-      const entries = await service.list();
+      const entries = await service.list(scopes);
       if (entries.length === 0) return { ok: true, message: 'No package CLI or tool is turned on.' };
       return {
         ok: true,
@@ -382,7 +389,8 @@ export const createCorePackageCliPort = (service: PackageCliService): CorePackag
       };
     }
     const outcome = await service.run({
-      workspace: input.workspace,
+            workspace: input.workspace,
+      pluginScopes: scopes,
       packageId: input.packageId,
       connectionId: input.connectionId,
       args: input.args,

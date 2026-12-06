@@ -119,9 +119,10 @@ describe('package-owned data hosts T2.1/T2.4', () => {
     expect((await run.registry.syncPackage(PACKAGE)).map((item) => item.state.status)).toEqual(['off', 'off']);
     expect(await run.skillCatalog.list()).toEqual([]);
     expect(await run.assistants.list()).toEqual([]);
-    expect((await run.turnOn(SKILL_KEY)).installed).toEqual(['demo-skill']);
+        const skillResult = await run.turnOn(SKILL_KEY);
+    expect(skillResult.installed).toEqual([expect.stringMatching(/^pkg-/u)]);
     expect((await run.turnOn(AGENT_KEY)).installed).toEqual([`package:${PACKAGE}:reviewer`]);
-    const imported = (await run.skillCatalog.list()).find((item) => item.name === 'demo-skill');
+        const imported = (await run.skillCatalog.list()).find((item) => item.displayName === 'demo-skill');
     expect(imported).toMatchObject({ source: 'package', packageId: PACKAGE });
     const assistant = (await run.assistants.list()).find((item) => item.source === 'package');
     expect(assistant).toMatchObject({
@@ -140,16 +141,34 @@ describe('package-owned data hosts T2.1/T2.4', () => {
     expect((await run.assistants.list()).map((row) => row.id)).toEqual([clone.id]);
   });
 
-  it('reports a name collision as needs-input, never overwriting a user skill', async () => {
+    it('keeps a user skill and package skill with the same name without overwriting either', async () => {
     const run = await setup({ userSkill: true });
-    const result = await run.registry.syncPackage(PACKAGE);
-    expect(result.find((entry) => entry.key === SKILL_KEY)?.state).toMatchObject({
-      enabled: false,
-      status: 'needs-input',
-    });
-    await expect(run.turnOn(SKILL_KEY)).rejects.toThrow();
+    await run.registry.syncPackage(PACKAGE);
+    await run.turnOn(SKILL_KEY);
     expect(await readFile(path.join(run.userDir, 'my-skill', 'SKILL.md'), 'utf8')).toBe(SKILL);
-    expect((await run.skillCatalog.list()).filter((item) => item.source === 'package')).toEqual([]);
+    const rows = await run.skillCatalog.list();
+    expect(rows).toHaveLength(2);
+    const member = rows.find((item) => item.source === 'package')!;
+    expect(member.displayName).toBe('demo-skill');
+    expect((await run.skillCatalog.read(member.name)).content).toBe(SKILL);
+        expect((await run.skillCatalog.read('demo-skill')).name).toBe('demo-skill');
+    await run.registry.disable(PACKAGE, SKILL_KEY);
+    expect((await run.skillCatalog.list()).map((item) => item.name)).toEqual(['demo-skill']);
+  });
+
+  it('preserves distinct plugin collections and stable member identities through restart and removal', async () => {
+    const run = await setup();
+    const source = path.join(run.pkgDir, 'source', 'skills', 'demo');
+    const a = await run.skillCatalog.importPackage(PACKAGE, 'skill:source/plugin-a/demo', source, 'source/plugin-a');
+    const b = await run.skillCatalog.importPackage(PACKAGE, 'skill:source/plugin-b/demo', source, 'source/plugin-b');
+    const c = await run.skillCatalog.importPackage('com.community.other', 'skill:source/plugin-a/demo', source);
+        expect(new Set([a.skill_name, b.skill_name, c.skill_name]).size).toBe(3);
+    await expect(run.skillCatalog.read('demo-skill')).rejects.toThrow();
+    const again = new NativeSkillCatalog(run.userDir, [], path.join(run.root, 'materialized'));
+    expect((await again.listCollections()).map((group) => group.id).sort()).toEqual([`${PACKAGE}:source/plugin-a`, `${PACKAGE}:source/plugin-b`, 'com.community.other'].sort());
+    expect((await again.materialize('session', [a.skill_name, b.skill_name, c.skill_name])).skills).toHaveLength(3);
+    await again.removePackageSkill(PACKAGE, 'skill:source/plugin-a/demo');
+    expect((await again.list()).map((row) => row.name).sort()).toEqual([b.skill_name, c.skill_name].sort());
   });
 
   it('reconciles orphaned Skill and Assistant when a package is removed', async () => {

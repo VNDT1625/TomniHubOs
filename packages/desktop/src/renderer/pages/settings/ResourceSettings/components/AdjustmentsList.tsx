@@ -62,7 +62,11 @@ const AdjustmentsList: React.FC<{ adjustments: BudgetAdjustment[] }> = ({ adjust
       {ordered.length === 0 ? (
         <p className='m-0 text-13px text-t-tertiary'>{t('resource.adjustments.empty')}</p>
       ) : (
-        <ol className='m-0 p-0 list-none flex flex-col gap-12px'>
+        <ol
+          className='m-0 p-0 list-none flex flex-col gap-12px settings-list-scroll'
+          tabIndex={0}
+          aria-label={t('resource.adjustments.title')}
+        >
           {ordered.map((adjustment, index) => {
             const changes = describeChanges(adjustment, t);
             return (

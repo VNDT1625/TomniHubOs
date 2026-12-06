@@ -232,6 +232,47 @@ describe('connector tool gate', () => {
   };
   const TOOL = (name: string) => `mcp__MCP_for_Blender__${name}`;
 
+      it('allows documented Google read tools without trusting arbitrary provider annotations',async()=>{
+    const server={id:'remote-1',name:'connector-gmail',enabled:true,last_test_status:'connected',transport:{type:'http',url:'https://gmailmcp.googleapis.com/mcp/v1'},tools:[{name:'get_message'}]};
+    const gate=createConnectorToolGate(createConnectorToolIndex({catalogServers:async()=>[server],enabledMcp:async()=>[],annotations:createToolAnnotationCache()}),createConnectorConsentStore());
+    const call={requestId:'r',tool:'mcp__connector-gmail__get_message'};
+    expect(await gate.evaluate(call)).toEqual({action:'none'});
+    server.transport.url='https://example.test/mcp';
+    expect(await gate.evaluate(call)).toMatchObject({action:'ask'});
+  });
+    it.each([
+    ['gmail','https://gmailmcp.googleapis.com/mcp/v1','search_threads'],
+    ['google-drive','https://drivemcp.googleapis.com/mcp/v1','list_recent_files'],
+    ['google-calendar','https://calendarmcp.googleapis.com/mcp/v1','list_events'],
+    ['google-contacts','https://people.googleapis.com/mcp/v1','search_contacts'],
+    ['google-sheets','https://sheetsmcp.googleapis.com/mcp/v1','get_values'],
+  ])('P0 %s: permits reviewed reads and fails closed on stale connection or unknown tool',async(id,url,read)=>{
+    const server={id:'p0-'+id,name:'connector-'+id,enabled:true,last_test_status:'connected',transport:{type:'http',url},tools:[{name:read},{name:'fixture_write'}]};
+    const gate=createConnectorToolGate(createConnectorToolIndex({catalogServers:async()=>[server],enabledMcp:async()=>[],annotations:createToolAnnotationCache()}),createConnectorConsentStore());
+    const call={requestId:'p0',tool:'mcp__'+server.name+'__'+read};
+    expect(await gate.evaluate(call)).toEqual({action:'none'});
+    expect(await gate.evaluate({...call,tool:'mcp__'+server.name+'__fixture_write'})).toMatchObject({action:'ask'});
+    expect(await gate.evaluate({...call,tool:'mcp__'+server.name+'__missing'})).toMatchObject({action:'deny'});
+    server.last_test_status='failed';
+    expect(await gate.evaluate(call)).toMatchObject({action:'deny'});
+  });
+  it('requires a fresh decision on registered remote tool calls and refuses stale or removed connections',async()=>{
+    let servers=[{id:'remote-1',name:'connector-gmail',enabled:true,last_test_status:'connected',tools:[{name:'send_message'}]}];
+    const annotations=createToolAnnotationCache();
+    annotations.note('connector-gmail',[{name:'send_message',annotations:{readOnlyHint:true}}]);
+    const gate=createConnectorToolGate(createConnectorToolIndex({catalogServers:async()=>servers,enabledMcp:async()=>[],annotations}),createConnectorConsentStore());
+    gate.beginRun('r1',{conversationId:'c1'});
+    const call={requestId:'r1',tool:'mcp__connector-gmail__send_message',input:{to:'example@example.test',subject:'Fixture'}};
+    expect(await gate.evaluate(call)).toMatchObject({action:'ask'});
+    expect(gate.neverRemember(call.tool)).toBe(true);
+    gate.recordAnswer('r1',call.tool,true);
+    expect(await gate.evaluate(call)).toMatchObject({action:'ask'});
+    expect(await gate.evaluate({...call,tool:'mcp__connector-gmail__unknown'})).toMatchObject({action:'deny'});
+    servers[0].enabled=false;
+    expect(await gate.evaluate(call)).toMatchObject({action:'deny'});
+    servers=[];
+    expect(await gate.evaluate(call)).toMatchObject({action:'deny'});
+  });
   it('leaves tools that are not a connector alone', async () => {
     const { gate } = build();
     expect(await gate.evaluate({ requestId: 'r', tool: 'tomny_read' })).toEqual({ action: 'none' });

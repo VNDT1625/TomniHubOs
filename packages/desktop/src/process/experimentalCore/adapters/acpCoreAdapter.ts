@@ -228,9 +228,64 @@ export class AcpCoreAdapter implements CoreAdapter {
     private readonly commandGenerations = new Map<string, number>();
   /** A discovery-only ACP session is not reusable for a chat run because it lacks the run's MCP grants. */
     private readonly runSessions = new Set<string>();
-  private disposing = false;
+    private disposing = false;
+  private readonly readyProcesses = new Map<string, AcpProcess>();
+  private readonly operations = new Map<string, number>();
+  private readonly lastUsed = new Map<string, number>();
+
+  public constructor(private readonly now = Date.now) {}
+
+  private async withOperation<T>(targetId: string, work: () => Promise<T>): Promise<T> {
+    if (this.disposing) throw new Error('ACP adapter is disposed.');
+    this.operations.set(targetId, (this.operations.get(targetId) ?? 0) + 1);
+    try {
+      return await work();
+    } finally {
+      const remaining = (this.operations.get(targetId) ?? 1) - 1;
+      if (remaining > 0) this.operations.set(targetId, remaining);
+      else this.operations.delete(targetId);
+      if (!this.disposing && this.processes.has(targetId)) this.lastUsed.set(targetId, this.now());
+    }
+  }
+
+  public reclaimIdleResources(pressure: 'constrained' | 'critical'): void {
+    if (this.disposing) return;
+    for (const [targetId, runtime] of this.readyProcesses) {
+      const belongsToTarget = (key: string) => JSON.parse(key)[0] === targetId;
+      if (this.operations.has(targetId) || runtime.permissions.size ||
+          [...this.runSessions].some(belongsToTarget) ||
+          [...this.commandListeners.keys()].some(belongsToTarget) ||
+          [...this.pendingCommandDiscovery.keys()].some(belongsToTarget) ||
+          this.now() - (this.lastUsed.get(targetId) ?? this.now()) < (pressure === 'critical' ? 15_000 : 60_000)) continue;
+      this.forgetProcess(targetId);
+      runtime.child.kill();
+    }
+  }
+
+  private forgetProcess(targetId: string): void {
+    this.processes.delete(targetId);
+    this.readyProcesses.delete(targetId);
+    this.lastUsed.delete(targetId);
+    for (const [key, session] of this.commandSessions) {
+      if (session.targetId !== targetId) continue;
+      const providerKey = JSON.stringify([targetId, session.providerSessionId]);
+      this.commandSessions.delete(key);
+      this.runSessions.delete(key);
+      this.commandSessionsByProvider.delete(providerKey);
+      this.modelConfigBySession.delete(providerKey);
+      this.notifyCommands(key, { status: 'unavailable', commands: [] });
+      this.commandListeners.delete(key);
+    }
+    for (const key of this.pendingCommandUpdates.keys()) {
+      if (JSON.parse(key)[0] === targetId) this.pendingCommandUpdates.delete(key);
+    }
+  }
 
     public async listModels(target: DetectedCoreTarget, workspace?: string, forceRefresh = false): Promise<ExperimentalCoreModel[]> {
+    return this.withOperation(target.id, () => this.discoverModels(target, workspace, forceRefresh));
+  }
+
+  private async discoverModels(target: DetectedCoreTarget, workspace?: string, forceRefresh = false): Promise<ExperimentalCoreModel[]> {
     const cacheKey = JSON.stringify([target.id, workspace?.trim() ?? '']);
     const cached = this.modelCache.get(cacheKey);
         if (!forceRefresh && cached && cached.expiresAt > Date.now()) return cached.models;
@@ -251,6 +306,13 @@ export class AcpCoreAdapter implements CoreAdapter {
     target: DetectedCoreTarget,
     workspace: string,
     logicalSessionId = '',
+    onUpdate?: (value: CliCommandDiscovery) => void
+  ): Promise<CliCommandDiscovery> {
+        return this.withOperation(target.id, () => this.discoverCommands(target, workspace, logicalSessionId, onUpdate));
+  }
+
+  private async discoverCommands(
+    target: DetectedCoreTarget, workspace: string, logicalSessionId: string,
     onUpdate?: (value: CliCommandDiscovery) => void
   ): Promise<CliCommandDiscovery> {
     if (!workspace.trim()) return { status: 'unsupported', commands: [] };
@@ -392,7 +454,7 @@ export class AcpCoreAdapter implements CoreAdapter {
   private readonly emitters = new Map<string, (event: CoreAdapterEvent) => void>();
 
   public async run(input: CoreRunInput): Promise<void> {
-    await runAcpWithRetry(input, () => this.runAttempt(input));
+        await this.withOperation(input.target.id, () => runAcpWithRetry(input, () => this.runAttempt(input)));
   }
 
     private async runAttempt(input: CoreRunInput): Promise<void> {
@@ -486,7 +548,15 @@ export class AcpCoreAdapter implements CoreAdapter {
     const models = state?.availableModels?.length
       ? mapAcpSessionModels(state)
       : readAcpConfigModelOption(configOptions)?.models ?? [];
-    if (models.length) this.modelCache.set(cacheKey, { models, expiresAt: Date.now() + 5 * 60_000 });
+        if (models.length) {
+      this.modelCache.delete(cacheKey);
+      this.modelCache.set(cacheKey, { models, expiresAt: Date.now() + 5 * 60_000 });
+      while (this.modelCache.size > MAX_ACP_COMMAND_SESSIONS) {
+        const oldest = this.modelCache.keys().next().value;
+        if (oldest === undefined) break;
+        this.modelCache.delete(oldest);
+      }
+    }
     return models.length ? models : this.modelCache.get(cacheKey)?.models ?? [];
   }
 
@@ -513,27 +583,26 @@ export class AcpCoreAdapter implements CoreAdapter {
         this.commandGenerations.clear();
     this.runSessions.clear();
     this.modelConfigBySession.clear();
-    this.modelCache.clear();
+        this.modelCache.clear();
+    this.readyProcesses.clear();
+    this.lastUsed.clear();
+    this.operations.clear();
   }
 
   private getProcess(target: DetectedCoreTarget): Promise<AcpProcess> {
+        if (this.disposing) return Promise.reject(new Error('ACP adapter is disposed.'));
     const existing = this.processes.get(target.id);
     if (existing) return existing;
     const created = this.startProcess(target);
     this.processes.set(target.id, created);
     void created.then(
-      (runtime) => {
-                        runtime.child.once('exit', () => {
+            (runtime) => {
+        if (this.processes.get(target.id) !== created) return;
+        this.readyProcesses.set(target.id, runtime);
+        this.lastUsed.set(target.id, this.now());
+        runtime.child.once('exit', () => {
           if (this.processes.get(target.id) !== created) return;
-          this.processes.delete(target.id);
-          for (const [key, session] of this.commandSessions) {
-            if (session.targetId !== target.id) continue;
-                        this.commandSessions.delete(key);
-            this.runSessions.delete(key);
-            this.commandSessionsByProvider.delete(JSON.stringify([session.targetId, session.providerSessionId]));
-                        this.notifyCommands(key, { status: 'unavailable', commands: [] });
-            this.commandListeners.delete(key);
-          }
+                    this.forgetProcess(target.id);
         });
       },
       () => {
@@ -562,6 +631,7 @@ export class AcpCoreAdapter implements CoreAdapter {
     const client: Client = {
       requestPermission: async (params) => resolveAcpPermission(params, runtime.permissions.get(params.sessionId)),
                   sessionUpdate: async (params) => {
+                if (this.disposing || this.readyProcesses.get(target.id) !== runtime) return;
         // ACP may announce commands before session/new returns or while no turn is active.
         if (params.update.sessionUpdate === 'available_commands_update') {
                     this.updateCommandSession(target.id, params.sessionId, params.update.availableCommands);

@@ -106,7 +106,7 @@ const withoutRepeatedLaunch = (
   return connections.filter((connection) => {
     const signature = launchSignature(connection);
     const owner = signature === undefined ? undefined : owned.get(signature);
-    return owner === undefined || !('id' in connection) || connection.id === owner;
+    return owner === undefined || !('id' in connection) || connection.id === owner || connection.group !== undefined || connection.plugin !== undefined;
   });
 };
 

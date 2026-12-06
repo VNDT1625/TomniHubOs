@@ -29,7 +29,11 @@ import { createBrowserViewManager } from '@process/browser/browserViewManager';
 /** Build a fake WebContents whose `loadURL` is controlled per test. */
 const makeFakeView = (loadURL: (url: string) => Promise<void>) => {
   const webContents = {
-    loadURL: vi.fn(loadURL),
+        loadURL: vi.fn(loadURL),
+    id:1,
+    session:{},
+    once:vi.fn(),
+    removeListener:vi.fn(),
     isDestroyed: () => false,
     getURL: () => 'https://www.example.com/',
     getTitle: () => 'Example',
@@ -53,10 +57,46 @@ const makeFakeView = (loadURL: (url: string) => Promise<void>) => {
 
 /** A minimal live main window stub. */
 const fakeWindow = () => ({
-  isDestroyed: () => false,
+    isDestroyed: () => false,
+  isFocused:()=>true,
   contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
 });
 
+describe('extension panel lifecycle',()=>{
+  const id='a'.repeat(32),url='chrome-extension://'+id+'/panel.html';
+  const setup=()=>{
+    const page=makeFakeView(async()=>{}),panel=makeFakeView(async()=>{});
+    panel.webContents.session=page.webContents.session;
+    const win=fakeWindow();
+    const manager=createBrowserViewManager({getWindow:()=>win as never,createView:vi.fn().mockReturnValueOnce(page).mockReturnValue(panel)});
+    const tab=manager.createTab({bounds:{x:10,y:20,width:1000,height:600}});
+    return {page,panel,win,manager,tab};
+  };
+  it('resizes the visible tab, keeps panel out of the tab registry, and closes/restores on hide',async()=>{
+    const {manager,tab,page,panel,win}=setup();
+    expect(await manager.openExtensionPanel?.(id,1,url,true)).toBe(true);
+    expect(page.setBounds).toHaveBeenLastCalledWith({x:10,y:20,width:660,height:600});
+    expect(panel.setBounds).toHaveBeenLastCalledWith({x:670,y:20,width:340,height:600});
+    expect(panel.setVisible).toHaveBeenLastCalledWith(true);
+    expect(manager.listTabs()).toHaveLength(1);
+    manager.setBounds(tab,{x:0,y:0,width:900,height:500});
+    expect(page.setBounds).toHaveBeenLastCalledWith({x:0,y:0,width:594,height:500});
+    manager.hideAll();
+    expect(win.contentView.removeChildView).toHaveBeenCalledWith(panel);
+    expect(panel.webContents.close).toHaveBeenCalledOnce();
+    expect(page.setBounds).toHaveBeenLastCalledWith({x:0,y:0,width:900,height:500});
+  });
+  it('rejects foreign origin and closes when toggled by the owner',async()=>{
+    const {manager,panel}=setup();
+    expect(await manager.openExtensionPanel?.(id,1,'https://example.com/',true)).toBe(false);
+    expect(await manager.openExtensionPanel?.(id,1,'chrome-extension://'+'b'.repeat(32)+'/panel.html',true)).toBe(false);
+    expect(await manager.openExtensionPanel?.(id,1,url,true)).toBe(true);
+    manager.closeExtensionPanel?.('b'.repeat(32));
+    expect(panel.webContents.close).not.toHaveBeenCalled();
+    expect(await manager.openExtensionPanel?.(id,1,url,true)).toBe(true);
+    expect(panel.webContents.close).toHaveBeenCalledOnce();
+  });
+});
 describe('browserViewManager loadURL abort handling', () => {
   it('swallows ERR_ABORTED (code) raised by a redirect so the open succeeds', async () => {
     const view = makeFakeView(() =>

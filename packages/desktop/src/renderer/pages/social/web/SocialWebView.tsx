@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { SocialAccount } from '@/common/types/social';
+import { socialWebSections, type SocialAccount } from '@/common/types/social';
 import { social as socialApi } from '@/common/adapter/ipcBridge';
 type SocialWebSection = 'feed' | 'reels' | 'messages';
 import styles from './SocialWebView.module.css';
@@ -8,22 +8,22 @@ import styles from './SocialWebView.module.css';
 type Props = {
   accounts: SocialAccount[];
   selectedAccountId: string | null;
-  refreshKey?: number;
+    refreshKey?: number;
+  initialSection?: SocialWebSection;
   onOpenSettings: () => void;
 };
 
 /** The website is painted by Electron Main, not embedded in an HTML iframe. */
-export const SocialWebView: React.FC<Props> = ({ accounts, selectedAccountId, refreshKey, onOpenSettings }) => {
+export const SocialWebView: React.FC<Props> = ({ accounts, selectedAccountId, refreshKey, initialSection = 'feed', onOpenSettings }) => {
   const { t } = useTranslation();
-  const facebookAccounts = accounts.filter((account) => account.platform === 'facebook');
-  const account = selectedAccountId
-    ? facebookAccounts.find((item) => item.id === selectedAccountId)
-    : facebookAccounts[0];
+    const account = selectedAccountId ? accounts.find((item) => item.id === selectedAccountId) : accounts[0];
+  const sections = account ? socialWebSections(account.platform) : [];
   const viewport = useRef<HTMLDivElement>(null);
-  const [section, setSection] = useState<SocialWebSection>('feed');
+  const [section, setSection] = useState<SocialWebSection>(initialSection);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
-  const accountId = account?.id;
+    const accountId = account?.id;
+  const activeSection = sections.includes(section) ? section : 'feed';
 
   const positionView = useCallback(async (): Promise<boolean> => {
     const node = viewport.current;
@@ -32,11 +32,11 @@ export const SocialWebView: React.FC<Props> = ({ accounts, selectedAccountId, re
     if (rect.width < 1 || rect.height < 1) return false;
     await socialApi.showWeb.invoke({
       accountId,
-      section,
+            section: activeSection,
       bounds: { x: Math.max(0, rect.left), y: Math.max(0, rect.top), width: rect.width, height: rect.height },
     });
     return true;
-  }, [accountId, section]);
+    }, [accountId, activeSection]);
 
   useEffect(() => {
     if (!accountId) return;
@@ -80,7 +80,7 @@ export const SocialWebView: React.FC<Props> = ({ accounts, selectedAccountId, re
       window.removeEventListener('resize', update);
       window.removeEventListener('scroll', update, true);
     };
-  }, [accountId, section, positionView, t]);
+    }, [accountId, activeSection, positionView, t]);
 
   useEffect(() => {
     if (refreshKey && accountId) {
@@ -117,13 +117,13 @@ export const SocialWebView: React.FC<Props> = ({ accounts, selectedAccountId, re
         <strong>{account.displayName}</strong>
         <span className={styles.hint}>{t('guid.hubHome.socialWeb.browserHint')}</span>
         <div className={styles.actions}>
-          {(['feed', 'reels', 'messages'] as const).map((item) => (
+                    {sections.map((item) => (
             <button
               key={item}
               type='button'
-              aria-pressed={section === item}
+              aria-pressed={activeSection === item}
               onClick={() => setSection(item)}
-              className={section === item ? styles.selected : ''}
+              className={activeSection === item ? styles.selected : ''}
             >
               {item === 'feed'
                 ? t('guid.hubHome.socialWeb.browserFeed')

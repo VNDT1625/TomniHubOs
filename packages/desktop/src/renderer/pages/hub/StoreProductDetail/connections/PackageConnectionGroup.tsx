@@ -46,7 +46,8 @@ const isInstalledApp = (item: PackageConnectionView): boolean => item.kind === '
 export const PackageConnectionGroup: React.FC<Props> = ({ packageId, group, open, onToggle, actions }) => {
   const { t } = useTranslation();
   const anyBusy = actions.busy !== undefined;
-  const bodyId = `package-group-${group.kind}-body`;
+  const groupId = group.id ?? group.kind;
+  const bodyId = `package-group-${groupId}-body`;
   const openSkill = actions.onOpenSkill;
 
   const renderDataRow = (item: PackageConnectionView) => (
@@ -154,7 +155,7 @@ export const PackageConnectionGroup: React.FC<Props> = ({ packageId, group, open
   };
 
   return (
-    <section className='hub-package-connection-group' data-testid={`package-group-${group.kind}`}>
+    <section className='hub-package-connection-group' data-testid={`package-group-${groupId}`}>
       <button
         type='button'
         className='hub-package-connection-group-toggle'
@@ -162,7 +163,7 @@ export const PackageConnectionGroup: React.FC<Props> = ({ packageId, group, open
         aria-controls={bodyId}
         onClick={onToggle}
       >
-        <strong>{kindLabel(group.kind)}</strong>
+        <strong>{group.label ?? kindLabel(group.kind)}</strong>
         <span>{group.items.length}</span>
         <small>{t(K + 'groupCount', { on: group.enabledCount, total: group.items.length })}</small>
         <span aria-hidden='true'>{open ? '▾' : '▸'}</span>

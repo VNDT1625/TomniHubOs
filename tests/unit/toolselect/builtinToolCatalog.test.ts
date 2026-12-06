@@ -35,6 +35,19 @@ describe('composed per-toolset guide map', () => {
     expect(guide).not.toContain('fetch_2');
   });
 
+    it('includes all authorized connector tools in the same Guide Map without full schemas or long descriptions',()=>{
+    const guide=renderComposedToolGuide({mode:'surface',patterns:['mcp__connector-gmail__*']},[{name:'connector-gmail',registryId:'gmail',url:'https://gmailmcp.googleapis.com/mcp/v1',toolGuide:Array.from({length:20},(_,i)=>({name:'get_'+i,description:'very long description '.repeat(50)}))}]);
+        for(let i=0;i<20;i++)expect(guide).toMatch(new RegExp('mcp__connector-gmail__get_'+i+'\\b'));
+    expect(guide).not.toContain('+16 more');
+    expect(guide).not.toContain('very long description '.repeat(3));
+    expect(guide).not.toContain('inputSchema');
+    expect(guide.length).toBeLessThan(1800);
+  });
+    it('filters Connector tools with the same Guide Map authority as built-in tools',()=>{
+    const guide=renderComposedToolGuide({mode:'surface',patterns:['mcp__connector-gmail__get_message']},[{name:'connector-gmail',registryId:'gmail',url:'https://gmailmcp.googleapis.com/mcp/v1',toolGuide:[{name:'get_message',description:'Read a message'},{name:'send_message',description:'Send a message'}]}]);
+    expect(guide).toContain('mcp__connector-gmail__get_message');
+    expect(guide).not.toContain('send_message');
+  });
   it('does not advertise unregistered or out-of-scope toolsets', () => {
     expect(renderComposedToolGuide({ mode: 'surface', patterns: [] }, servers)).toBe('');
   });
@@ -83,6 +96,14 @@ describe('built-in MCP tool catalog', () => {
       const names = keywordFilter(query, listBuiltinMcpToolCatalog(), { limit: 5 }).map((match) => match.entry.name);
       expect(names, query).toContain('ide_research');
     }
+  });
+
+    it('uses the shared canonical cleanup definition in discovery, not its transport alias', () => {
+    const entries = listBuiltinMcpToolCatalog();
+    expect(entries.filter(entry => entry.name === 'storage_cleanup')).toHaveLength(1);
+    expect(entries.some(entry => entry.name === 'omni_storage_cleanup')).toBe(false);
+    expect(renderComposedToolGuide({ mode: 'surface', patterns: ['storage_cleanup'] }, [])).toContain('storage_cleanup');
+    expect(renderComposedToolGuide({ mode: 'surface', patterns: ['tomny_read'] }, [])).not.toContain('storage_cleanup');
   });
 
   it('keeps compatibility aliases out of public tool discovery', () => {

@@ -59,14 +59,21 @@ export type TabsPortEvent =
 export type TabsPort = Readonly<{
   list: () => readonly PortTab[];
   create: (input: Readonly<{ url?: string; active: boolean }>) => Promise<PortTab>;
-  navigate: (tabId: number, url: string) => Promise<void>;
+    navigate: (tabId: number, url: string) => Promise<void>;
+  reload?: (tabId:number, url:string, bypassCache:boolean)=>void;
   activate: (tabId: number) => void;
   setMuted: (tabId: number, muted: boolean) => void;
-  remove: (tabId: number) => void;
+    remove: (tabId: number) => void;
+  /** Capture only the current visible web tab; reject if it changes during capture. */
+  captureVisible?: (tabId:number,url:string,options:{format:'png'|'jpeg';quality:number})=>Promise<string>;
+
   /** Returns the unsubscribe function. */
   subscribe: (listener: (event: TabsPortEvent) => void) => () => void;
 }>;
 
+const captureOptions=z.object({format:z.enum(['png','jpeg']).optional(),quality:z.number().int().min(0).max(100).optional()}).strict();
+const captureWindow=z.union([z.number().int().min(-2).max(2147483647),z.null(),z.undefined()]);
+const MAX_CAPTURE_BYTES=16*1024*1024;
 const MAX_TABS = 100;
 const MAX_REMOVE = 50;
 const CREATE_WINDOW_MS = 10_000;
@@ -191,7 +198,7 @@ export const createTabsApi = (
   const visibleTabs = (call: CallContext): PortTab[] => {
     const tabs = need()
       .list()
-      .filter((tab) => canSeeTab(call.grants, tab));
+      .filter((tab) => canSeeTab(call.grants, tab)||context.hasActiveTabGrant?.(call.extensionId,tab)===true);
     for (const tab of tabs) markSeen(call.extensionId, tab.id);
     return tabs;
   };
@@ -212,7 +219,47 @@ export const createTabsApi = (
     created.set(extensionId, [...recent, stamp]);
   };
 
+    let lastCapture=-Infinity;
+  let captureBusy=false;
   const methods = [
+    defineApiMethod({
+      name:'tabs.captureVisibleTab',callers:both,audit:true,
+      args:z.union([z.tuple([]),z.tuple([captureOptions]),z.tuple([captureWindow]),z.tuple([captureWindow,captureOptions])]),
+      handle:async(call,args)=>{
+        const host=need();
+        if(!host.captureVisible)throw new ApiError('UNSUPPORTED','Visible tab capture is not wired.');
+        const windowId=typeof args[0]==='number'?args[0]:WINDOW_ID_CURRENT;
+        if(windowId!==WINDOW_ID_CURRENT&&windowId!==BROWSER_WINDOW_ID)throw new ApiError('REJECTED','Unknown Browser window.');
+        const options=captureOptions.parse((typeof args[0]==='number'||args[0]==null?args[1]:args[0]) ?? {});
+                const tab=host.list().find(tab=>tab.active&&tab.windowId===BROWSER_WINDOW_ID);
+        const permitted=()=>context.grants.get(call.extensionId)===call.grants&&(call.grants.granted().origins.includes('<all_urls>')||(tab!==undefined&&context.hasActiveTabGrant?.(call.extensionId,tab)===true));
+        if(!permitted())throw new ApiError('PERMISSION_DENIED','Visible tab capture requires approved all-sites access or a user action grant.');
+        if(!tab||tab.loading||!/^https?:\/\//u.test(tab.url))throw new ApiError('REJECTED','No stable active web tab.');
+        const stamp=now();
+        if(captureBusy||stamp-lastCapture<500)throw new ApiError('BUSY','Capture is limited to two calls per second.');
+        captureBusy=true;lastCapture=stamp;
+        try{
+          const image=await host.captureVisible(tab.id,tab.url,{format:options?.format??'jpeg',quality:options?.quality??90});
+          const current=host.list().find(item=>item.active&&item.windowId===BROWSER_WINDOW_ID);
+          if(!permitted()||current?.id!==tab.id||current.url!==tab.url||current.loading)throw new ApiError('REJECTED','Tab or access changed during capture.');
+          if(image.length>MAX_CAPTURE_BYTES||!/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+$/u.test(image))throw new ApiError('FAILED','Invalid capture result.');
+          return image;
+        }finally{captureBusy=false;}
+      },
+    }),
+        defineApiMethod({
+      name:'tabs.reload',callers:both,audit:true,
+      args:z.union([z.tuple([]),z.tuple([tabId]),z.tuple([z.object({bypassCache:z.boolean().optional()}).strict()]),z.tuple([tabId,z.object({bypassCache:z.boolean().optional()}).strict()])]),
+      handle:(call,args)=>{
+        const host=need();
+        if(!host.reload)throw new ApiError('UNSUPPORTED','Tab reload is not wired.');
+        const target=typeof args[0]==='number'?visibleTab(call,args[0]):visibleTabs(call).find(tab=>tab.active);
+        if(!target||!isNavigableUrl(call.grants,target.url))throw new ApiError('REJECTED','No permitted tab to reload.');
+        const options=(typeof args[0]==='number'?args[1]:args[0]) as {bypassCache?:boolean}|undefined;
+        host.reload(target.id,target.url,options?.bypassCache===true);
+        return null;
+      },
+    }),
     defineApiMethod({
       name: 'tabs.get',
       callers: both,

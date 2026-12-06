@@ -1,4 +1,5 @@
 {
+    "executionTarget": {"label":"Môi trường thực thi","localHint":"Máy tính cá nhân · Không tốn Cloud Compute","workspaceHint":"Cloud Workspace · Báo giá Credit trước khi cấp Compute","unavailable":"Cloud Workspace chưa sẵn sàng. Bản nháp được giữ nguyên; không chạy Local hoặc tính phí."},
   "cliCommands": {
         "clearComplete": "Đã xóa lịch sử hội thoại và đặt lại phiên CLI",
     "clearDescription": "Xóa hội thoại này và khởi tạo lại phiên CLI"
@@ -405,13 +406,14 @@
   "skills": {
     "loaded": "Kỹ năng đã tải"
   },
-  "attachMenu": {
+    "attachMenu": {
+    "capabilities": "Năng lực",
 
     "hookLabel": "Hook",
     "hookCount": "{{count}} hook",
     "hookNote": "Hook chạy theo sự kiện, bật/tắt trong Cài đặt",
     "hookEmpty": "Chưa có hook nào đang bật",
-    "autoSelectOffHint": "Bật để Laya tự chọn plugin, skill, hook phù hợp",
+    "autoSelectOffHint": "Để Laya chọn năng lực phù hợp",
     "mcpCount": "{{count}} MCP",
     "skillCount": "{{count}} kỹ năng",
     "viewSkill": "Xem",
@@ -428,6 +430,10 @@
     "connectors": "Kết nối",
     "connectorsEmpty": "Chưa có kết nối nào",
     "manageConnectors": "Quản lý kết nối",
+    "internalMcpTools": "Công cụ MCP",
+    "manageMcpTools": "Quản lý công cụ MCP",
+    "selectedForChat": "Đã chọn cho chat",
+    "notSelectedForChat": "Chưa chọn cho chat",
     "managePlugins": "Quản lý plugin",
     "pluginNoItems": "Plugin này chưa có kỹ năng, hook hay kết nối",
     "pluginSwitch": "Bật hoặc tắt plugin",
@@ -443,8 +449,8 @@
     "pluginLabel": "Plugin",
     "pluginCount": "{{count}} plugin",
     "mcpTag": "MCP",
-    "autoSelect": "Tự chọn (Auto)",
-    "autoSelectHint": "Laya sẽ chọn plugin, skill, hook phù hợp"
+    "autoSelect": "AI tự chọn",
+    "autoSelectHint": "Laya tự chọn năng lực phù hợp"
   },
 
   "mcp": {

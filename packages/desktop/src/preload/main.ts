@@ -22,6 +22,7 @@ import {
   HUB_GOAL_SURFACE_PLANNING_NATIVE_CHANNELS,
   HUB_MODEL_SELECTION_NATIVE_CHANNELS,
   PROVIDER_DISCOVERY_NATIVE_CHANNELS,
+  PROVIDER_MODEL_TEST_NATIVE_CHANNEL,
   CREATOR_PREVIEW_NATIVE_CHANNELS,
   PACKAGE_CAPABILITY_NATIVE_CHANNELS,
   PACKAGE_MODEL_INVOKE_NATIVE_CHANNELS,
@@ -32,7 +33,7 @@ import {
   PACKAGE_RUNTIME_NATIVE_CHANNELS,
   PACKAGE_SURFACE_AI_ACCESS_NATIVE_CHANNELS,
   PACKAGE_SURFACE_AI_RUNTIME_NATIVE_CHANNELS,
-    DESIGN_VIU_NATIVE_CHANNELS,
+  DESIGN_VIU_NATIVE_CHANNELS,
   CLIPBOARD_IMAGE_STAGE_CHANNEL,
   type ClipboardImageAttachment,
   type PackageSurfaceAiRuntimePortBinding,
@@ -72,12 +73,18 @@ import { EXTENSION_STRIP_CHANNELS } from '../common/integrations/extensions/stri
 import {
   REPO_STORE_CHANNELS,
   type RepoStoreImportRequest,
+  type PluginDraftGenerateRequest,
   type RepoStoreProgress,
 } from '../common/types/platform/repoStore';
 import { LAUNCHER_CHANNELS } from '../common/types/platform/launcher';
 import { CONNECTOR_CHANNELS } from '../common/packages/adapter/connectorSetup';
 import { BLENDER_DATA_FOLDER_CHANNELS } from '../common/integrations/connectors/blenderDataFolder';
-import { REALTIME_CONTENT_CHANNEL, REALTIME_ARTICLE_CHANNEL, REALTIME_DISCOVER_CHANNEL, type RealtimeContentNativeAPI } from '../common/types/platform/realtimeContent';
+import {
+  REALTIME_CONTENT_CHANNEL,
+  REALTIME_ARTICLE_CHANNEL,
+  REALTIME_DISCOVER_CHANNEL,
+  type RealtimeContentNativeAPI,
+} from '../common/types/platform/realtimeContent';
 import { HOOK_SETTINGS_CHANNELS } from '../common/integrations/hooks/hookSettings';
 import { LIBRARY_SYNC_CHANNELS, type AccountLibraryNativeAPI } from '../common/packages/libraryContract';
 
@@ -182,7 +189,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     };
   },
   // 获取拖拽文件/目录的绝对路径 / Get absolute path for dragged file/directory
-    getPathForFile: (file: File) => webUtils.getPathForFile(file),
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
+    desktopMonitor: {
+    snapshot: (conversationId: string) => ipcRenderer.invoke('desktop-monitor.snapshot', conversationId),
+    frame: (payload: { conversationId: string; sessionId: string }) => ipcRenderer.invoke('desktop-monitor.frame', payload),
+    stop: (payload: { conversationId: string; sessionId: string }) => ipcRenderer.invoke('desktop-monitor.stop', payload),
+  },
   // Only Main can choose the path and normalize user-pasted images.
   clipboardImage: {
     stage: (bytes?: Uint8Array): Promise<ClipboardImageAttachment | null> =>
@@ -245,9 +257,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke(CONNECTOR_CHANNELS.status, request),
     revealAddon: (request: { packageId: string; connectionId: string }) =>
       ipcRenderer.invoke(CONNECTOR_CHANNELS.revealAddon, request),
-    setSessionScripts: (request: { conversationId: string; packageId: string; connectionId: string; allowed: boolean }) =>
-      ipcRenderer.invoke(CONNECTOR_CHANNELS.setSessionScripts, request),
-        getSessionScripts: (request: { conversationId: string; packageId: string; connectionId: string }) =>
+    setSessionScripts: (request: {
+      conversationId: string;
+      packageId: string;
+      connectionId: string;
+      allowed: boolean;
+    }) => ipcRenderer.invoke(CONNECTOR_CHANNELS.setSessionScripts, request),
+    getSessionScripts: (request: { conversationId: string; packageId: string; connectionId: string }) =>
       ipcRenderer.invoke(CONNECTOR_CHANNELS.getSessionScripts, request),
     // Connect flow: read the environment, then run a plan the person confirmed. Ids only; Main derives the rest.
     connectCheck: (request: { packageId: string; connectionId: string }) =>
@@ -263,6 +279,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     set: (request: { path: string | null }) => ipcRenderer.invoke(BLENDER_DATA_FOLDER_CHANNELS.set, request),
   },
   repoStore: {
+    draftModels: () => ipcRenderer.invoke(REPO_STORE_CHANNELS.draftModels),
+    generateDraft: (request: PluginDraftGenerateRequest) =>
+      ipcRenderer.invoke(REPO_STORE_CHANNELS.generateDraft, request),
+    cancelDraft: (request: { requestId: string }) =>
+      ipcRenderer.invoke(REPO_STORE_CHANNELS.cancelDraft, { requestId: request.requestId }),
     import: (request: RepoStoreImportRequest) => ipcRenderer.invoke(REPO_STORE_CHANNELS.import, request),
     checkUpdate: (request: { packageId: string }) =>
       ipcRenderer.invoke(REPO_STORE_CHANNELS.checkUpdate, { packageId: request.packageId }),
@@ -281,6 +302,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     setSiteAccess: (payload: { id: string; mode: string }) =>
       ipcRenderer.invoke(EXTENSION_STRIP_CHANNELS.setSiteAccess, { id: payload.id, mode: payload.mode }),
     allowSite: (payload: { id: string }) => ipcRenderer.invoke(EXTENSION_STRIP_CHANNELS.allowSite, { id: payload.id }),
+    invokeAction: (payload: { id: string }) =>
+      ipcRenderer.invoke(EXTENSION_STRIP_CHANNELS.invokeAction, { id: payload.id }),
     uninstall: (payload: { packageId: string }) =>
       ipcRenderer.invoke(EXTENSION_STRIP_CHANNELS.uninstall, { packageId: payload.packageId }),
   },
@@ -409,12 +432,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke(HOOK_SETTINGS_CHANNELS.audit, payload?.limit === undefined ? {} : { limit: payload.limit }),
     coverage: () => ipcRenderer.invoke(HOOK_SETTINGS_CHANNELS.coverage, {}),
   },
-    realtimeContent: {
+  realtimeContent: {
     read: (payload) => ipcRenderer.invoke(REALTIME_CONTENT_CHANNEL, payload),
-        readArticle: (payload) => ipcRenderer.invoke(REALTIME_ARTICLE_CHANNEL, payload),
+    readArticle: (payload) => ipcRenderer.invoke(REALTIME_ARTICLE_CHANNEL, payload),
     discoverWebsite: (payload) => ipcRenderer.invoke(REALTIME_DISCOVER_CHANNEL, payload),
   } satisfies RealtimeContentNativeAPI,
   explorer: {
+    permissions: () => ipcRenderer.invoke(EXPLORER_CHANNELS.permissions),
+
+    revokePermission: (payload: { root: string }) => ipcRenderer.invoke(EXPLORER_CHANNELS.revokePermission, payload),
+    unblockPath: (payload: { root: string }) => ipcRenderer.invoke(EXPLORER_CHANNELS.unblockPath, payload),
+
     open: (payload: { path?: string; pick?: boolean }) => ipcRenderer.invoke(EXPLORER_CHANNELS.open, payload),
     list: (payload: { sessionId: string; relativePath: string }) => ipcRenderer.invoke(EXPLORER_CHANNELS.list, payload),
     action: (payload: ExplorerActionRequest) => ipcRenderer.invoke(EXPLORER_CHANNELS.action, payload),
@@ -430,20 +458,29 @@ contextBridge.exposeInMainWorld('electronAPI', {
         relativePath: payload.relativePath,
       }),
     read: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.read, { ref: payload.ref }),
-        openExternal: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.openExternal, { ref: payload.ref }),
-    prepareEditor: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.prepareEditor, {
-      ref: payload.ref, packageId: payload.packageId, moduleId: payload.moduleId,
-    }),
-        consumeEditor: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.consumeEditor, {
-      launchId: payload.launchId, packageId: payload.packageId, moduleId: payload.moduleId,
-    }),
-    sessionOpen: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionOpen, {
-      launchId: payload.launchId, packageId: payload.packageId, moduleId: payload.moduleId,
-    }),
+    openExternal: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.openExternal, { ref: payload.ref }),
+    prepareEditor: (payload) =>
+      ipcRenderer.invoke(FILE_VIEWER_CHANNELS.prepareEditor, {
+        ref: payload.ref,
+        packageId: payload.packageId,
+        moduleId: payload.moduleId,
+      }),
+    consumeEditor: (payload) =>
+      ipcRenderer.invoke(FILE_VIEWER_CHANNELS.consumeEditor, {
+        launchId: payload.launchId,
+        packageId: payload.packageId,
+        moduleId: payload.moduleId,
+      }),
+    sessionOpen: (payload) =>
+      ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionOpen, {
+        launchId: payload.launchId,
+        packageId: payload.packageId,
+        moduleId: payload.moduleId,
+      }),
     sessionRead: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionRead, payload),
     sessionStage: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionStage, payload),
     sessionCommit: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionCommit, payload),
-        sessionClose: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionClose, payload),
+    sessionClose: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionClose, payload),
     sessionAbort: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionAbort, payload),
     sessionStatus: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionStatus, payload),
     sessionRenew: (payload) => ipcRenderer.invoke(FILE_VIEWER_CHANNELS.sessionRenew, payload),
@@ -454,6 +491,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
     addFromView: (payload) => ipcRenderer.invoke(LIBRARY_CHANNELS.addFromView, { viewId: payload.viewId }),
     repick: (payload) => ipcRenderer.invoke(LIBRARY_CHANNELS.repick, { entryId: payload.entryId }),
     remove: (payload) => ipcRenderer.invoke(LIBRARY_CHANNELS.remove, { entryId: payload.entryId }),
+    setTags: (payload: { entryId: string; tags: string[] }) =>
+      ipcRenderer.invoke(LIBRARY_CHANNELS.setTags, { entryId: payload.entryId, tags: payload.tags }),
+    replaceTag: (payload: { from: string; to: string | null }) =>
+      ipcRenderer.invoke(LIBRARY_CHANNELS.replaceTag, { from: payload.from, to: payload.to }),
+    buildContentIndex: (payload: { entryId: string }) =>
+      ipcRenderer.invoke(LIBRARY_CHANNELS.buildContentIndex, { entryId: payload.entryId }),
+    searchContentIndex: (payload: { query: string; refreshChanged?: boolean }) =>
+      ipcRenderer.invoke(LIBRARY_CHANNELS.searchContentIndex, {
+        query: payload.query,
+        refreshChanged: payload.refreshChanged,
+      }),
+    clearContentIndex: (payload: { entryId?: string }) =>
+      ipcRenderer.invoke(LIBRARY_CHANNELS.clearContentIndex, { entryId: payload.entryId }),
   } satisfies LibraryNativeAPI,
   // Account app library sync (T7). Requests carry ids only; Main validates the sender and each payload.
   accountLibrary: {
@@ -482,7 +532,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke(SESSION_PLACEHOLDER_CHANNELS.forget, { conversationId: payload.conversationId, n: payload.n }),
   } satisfies SessionPlaceholderNativeAPI,
 
-  accountSession: {
+    accountSession: {
+    brokerConnectors: (input: unknown) => ipcRenderer.invoke(ACCOUNT_SESSION_NATIVE_CHANNELS.brokerConnectors,input),
+                cloudHeadless: (input: unknown) => ipcRenderer.invoke(ACCOUNT_SESSION_NATIVE_CHANNELS.cloudHeadless,input),
+    cloudWorkspaceList: (kind: unknown) => ipcRenderer.invoke(ACCOUNT_SESSION_NATIVE_CHANNELS.cloudWorkspaceList,kind),
+    cloudWorkspaceSave: (input: unknown) => ipcRenderer.invoke(ACCOUNT_SESSION_NATIVE_CHANNELS.cloudWorkspaceSave,input),
+    cloudWorkspaceDelete: (input: unknown) => ipcRenderer.invoke(ACCOUNT_SESSION_NATIVE_CHANNELS.cloudWorkspaceDelete,input),
+        localAgentEnable: () => ipcRenderer.invoke(ACCOUNT_SESSION_NATIVE_CHANNELS.localAgentEnable),
+    localAgentDisable: () => ipcRenderer.invoke(ACCOUNT_SESSION_NATIVE_CHANNELS.localAgentDisable),
+    cloudDeviceInbox: () => ipcRenderer.invoke(ACCOUNT_SESSION_NATIVE_CHANNELS.cloudDeviceInbox),
+    cloudDeviceDecide: (input: unknown) => ipcRenderer.invoke(ACCOUNT_SESSION_NATIVE_CHANNELS.cloudDeviceDecide,input),
+    cloudDeviceStatus: () => ipcRenderer.invoke(ACCOUNT_SESSION_NATIVE_CHANNELS.cloudDeviceStatus),
+    cloudDeviceEnable: () => ipcRenderer.invoke(ACCOUNT_SESSION_NATIVE_CHANNELS.cloudDeviceEnable),
+    cloudDeviceDisable: () => ipcRenderer.invoke(ACCOUNT_SESSION_NATIVE_CHANNELS.cloudDeviceDisable),
     getStatus: () => ipcRenderer.invoke(ACCOUNT_SESSION_NATIVE_CHANNELS.getStatus),
     beginSignIn: () => ipcRenderer.invoke(ACCOUNT_SESSION_NATIVE_CHANNELS.beginSignIn),
     admitSupabaseSession: (payload: { accessToken: string; refreshToken?: string }) =>
@@ -498,6 +560,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     set: (payload: unknown) => ipcRenderer.invoke(HUB_MODEL_SELECTION_NATIVE_CHANNELS.set, payload),
   },
   providerDiscovery: {
+    testModel: (payload: unknown) => ipcRenderer.invoke(PROVIDER_MODEL_TEST_NATIVE_CHANNEL, payload),
     fetchModels: (payload: unknown) => ipcRenderer.invoke(PROVIDER_DISCOVERY_NATIVE_CHANNELS.fetchModels, payload),
   },
   hubGoalSurfacePlanning: {

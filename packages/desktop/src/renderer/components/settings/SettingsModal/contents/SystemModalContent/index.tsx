@@ -21,6 +21,7 @@ import { useSettingsViewMode } from '../../settingsViewContext';
 import DevSettings from './DevSettings';
 import BackgroundServicesPanel from './BackgroundServicesPanel';
 import LocalVoicePanel from './LocalVoicePanel';
+import { ComponentCenter } from '@/renderer/components/settings/ComponentSetup';
 import BlenderDataFolderPanel from './BlenderDataFolderPanel';
 import DefaultWorkspacePanel from './DefaultWorkspacePanel';
 import DirInputItem from './DirInputItem';
@@ -98,6 +99,11 @@ const SystemModalContent: React.FC = () => {
       })
       .catch(() => {});
   }, [isDesktop]);
+
+  useEffect(()=>{
+    if(!isDesktop)return;
+    return ipcBridge.systemSettings.closeToTrayChanged.on(setCloseToTray);
+  },[isDesktop]);
 
   const handleCloseToTrayChange = useCallback((checked: boolean) => {
     setCloseToTray(checked);
@@ -239,7 +245,7 @@ const SystemModalContent: React.FC = () => {
     {
       key: 'closeToTray',
       label: t('settings.closeToTray'),
-      component: <Switch checked={closeToTray} onChange={handleCloseToTrayChange} />,
+      component: <span data-tomny-guide='settings.close_to_tray'><Switch checked={closeToTray} onChange={handleCloseToTrayChange} /></span>,
     },
     ...(isDesktop && gpuStatus
       ? [
@@ -349,7 +355,7 @@ const SystemModalContent: React.FC = () => {
 
       <TomnyScrollArea className='flex-1 min-h-0 pb-16px' disableOverflow={isPageMode}>
         <div className='space-y-16px'>
-          <div className='px-[12px] md:px-[32px] py-16px bg-2 rd-16px space-y-12px'>
+          <div className='settings-panel space-y-12px'>
             <div className='w-full flex flex-col divide-y divide-border-2'>
               {preferenceItems.map((item) => (
                 <PreferenceRow key={item.key} label={item.label} description={item.description}>
@@ -357,7 +363,9 @@ const SystemModalContent: React.FC = () => {
                 </PreferenceRow>
               ))}
             </div>
-            <Form form={form} layout='vertical' className='!mt-32px space-y-16px' onValuesChange={handleValuesChange}>
+          </div>
+          <div className='settings-panel'>
+            <Form form={form} layout='vertical' className='space-y-12px' onValuesChange={handleValuesChange}>
               <DirInputItem label={t('settings.workDir')} field='workDir' />
               {/* Log directory (read-only, click to open in file manager) */}
               <div>
@@ -396,9 +404,13 @@ const SystemModalContent: React.FC = () => {
           {isDesktop && <DefaultWorkspacePanel />}
           {isDesktop && <BlenderDataFolderPanel />}
           {isDesktop && <BackgroundServicesPanel />}
-          {isDesktop && <LocalVoicePanel />}
+          {isDesktop && <ComponentCenter />}
+          {isDesktop && (
+            <div id='component-voice-models'>
+              <LocalVoicePanel />
+            </div>
+          )}
           <StorageCenter isDesktop={isDesktop} />
-
 
           {/* Developer settings: DevTools + CDP (only visible in dev mode) */}
           <DevSettings />

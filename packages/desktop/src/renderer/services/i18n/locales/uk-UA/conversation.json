@@ -658,7 +658,8 @@
   "skills": {
     "loaded": "Завантажені навички"
   },
-  "attachMenu": {
+    "attachMenu": {
+    "capabilities": "Можливості",
 
     "hookLabel": "Хуки",
     "hookCount": "{{count}} хук",

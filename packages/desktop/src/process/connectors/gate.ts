@@ -87,8 +87,11 @@ export const createConnectorToolGate = (
     if (!call.tool.startsWith('mcp__')) return { action: 'none' };
     try {
       const resolved = await index.resolve(call.tool);
-      if (resolved === undefined) return { action: 'none' };
-      const risk = riskEvaluator ? await riskEvaluator(call, resolved) : undefined;
+            if (resolved === undefined) return { action: 'none' };
+      if(resolved.remotePreset && !resolved.available)return {action:'deny',reason:'CONNECTOR_NOT_ENABLED_OR_TOOL_NOT_VERIFIED'};
+            const evaluated = riskEvaluator ? await riskEvaluator(call, resolved) : undefined;
+      // Remote tool annotations cannot grant write access or suppress a fresh user decision.
+      const risk = evaluated?.action==='deny'||evaluated?.action==='ask'?evaluated:resolved.remotePreset&&resolved.toolClass!=='read'?{action:'ask' as const,reason:'Confirm the remote connector action.',minClass:evaluated?.minClass}:evaluated;
       if (risk?.action === 'deny') return { action: 'deny', reason: risk.reason };
       const toolClass =
         risk?.minClass && toolClassRank(risk.minClass) > toolClassRank(resolved.toolClass)
@@ -175,7 +178,7 @@ export const workflowBlocksConnectorTool = async (serverName: string, tool: stri
   if (installed === undefined) return false;
   try {
     const resolved = await installed.index.resolve(`mcp__${serverName}__${tool}`);
-    return resolved !== undefined && (resolved.toolClass === 'code-execution' || resolved.toolClass === 'destructive');
+    return resolved !== undefined && ((resolved.remotePreset === true && (!resolved.available || resolved.toolClass!=='read')) || resolved.toolClass === 'code-execution' || resolved.toolClass === 'destructive');
   } catch {
     return true;
   }

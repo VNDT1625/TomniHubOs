@@ -61,8 +61,8 @@ const ResourceDashboard: React.FC = () => {
 
   return (
     <div className='flex flex-col h-full w-full'>
-      <header className='mb-16px'>
-        <h2 className='m-0 text-20px font-700 text-t-primary'>{t('resource.title')}</h2>
+      <header className='settings-resource-intro'>
+        <h2 className='settings-panel__heading'>{t('resource.title')}</h2>
         <p className='m-0 mt-4px text-13px text-t-secondary'>{t('resource.subtitle')}</p>
       </header>
 
@@ -96,7 +96,7 @@ const ResourceDashboard: React.FC = () => {
             {status === 'ready' && state && (
               <div className='flex flex-col gap-16px'>
                 <MachineProfileCard machine={state.machine} />
-                <div className='grid grid-cols-1 lg:grid-cols-2 gap-16px'>
+                <div className='settings-detail-grid'>
                   <ModeSelector mode={state.mode} onChange={handleModeChange} />
                   <PresetButtons
                     current={state.preset}

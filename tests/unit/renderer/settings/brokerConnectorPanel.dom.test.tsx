@@ -1,0 +1,41 @@
+import React from 'react';
+import {render,screen,fireEvent,within,waitFor,cleanup} from '@testing-library/react';
+import {describe,it,expect,vi,afterEach} from 'vitest';
+import type {BrokerConnectorId,BrokerConnectorStatus} from '@/common/types/platform/electron';
+vi.mock('react-i18next',()=>({useTranslation:()=>({i18n:{language:'en-US'}})}));
+import {BrokerConnectorPanel} from '@/renderer/pages/settings/ToolsSettings/BrokerConnectorPanel';
+const ids:BrokerConnectorId[]=['asana','asana-api','slack','hubspot-mcp'];
+const state=(id?:BrokerConnectorId,ready=false):BrokerConnectorStatus[]=>ids.map(p=>({id:p,configured:true,connected:p===id,ready:p===id&&ready,expiresAt:null}));
+afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+describe('broker connector panel',()=>{
+ it('shows all four providers and connects only after explicit browser confirmation',async()=>{
+  const invoke=vi.fn().mockResolvedValueOnce({items:state()}).mockResolvedValueOnce({items:state()}).mockResolvedValueOnce({items:state('asana-api',true)}).mockResolvedValueOnce({items:state()});
+  vi.stubGlobal('electronAPI',{accountSession:{brokerConnectors:invoke}});
+  const changed=vi.fn();render(<BrokerConnectorPanel onChanged={changed}/>);
+  for(const id of ids)expect(screen.getByTestId('broker-'+id)).toBeInTheDocument();
+  expect(invoke).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Refresh status'}));await waitFor(()=>expect(invoke).toHaveBeenCalledWith({action:'status'}));
+  const row=screen.getByTestId('broker-asana-api');
+  fireEvent.click(within(row).getByRole('button',{name:'Connect'}));
+  expect(invoke).toHaveBeenCalledTimes(1);
+  fireEvent.click(await screen.findByRole('button',{name:'Open browser'}));
+  await waitFor(()=>expect(row).toHaveTextContent('Awaiting authorization'));
+  expect(invoke).toHaveBeenLastCalledWith({action:'start',id:'asana-api'});
+  fireEvent.click(within(row).getByRole('button',{name:'Verify connection'}));
+  await waitFor(()=>expect(row).toHaveTextContent('Ready in Agent'));expect(changed).toHaveBeenCalledOnce();
+  fireEvent.click(within(row).getByRole('button',{name:'Disconnect'}));
+  const modal=await screen.findByRole('dialog');
+  fireEvent.click(within(modal).getByRole('button',{name:'Disconnect'}));
+  await waitFor(()=>expect(row).toHaveTextContent('Not connected'));
+  expect(invoke).toHaveBeenLastCalledWith({action:'disconnect',id:'asana-api'});
+ });
+ it('displays pending error without reporting Ready',async()=>{
+  const invoke=vi.fn().mockResolvedValueOnce({items:state()}).mockResolvedValueOnce({items:[],error:'BROKER_AUTHORIZATION_PENDING'});
+  vi.stubGlobal('electronAPI',{accountSession:{brokerConnectors:invoke}});
+  render(<BrokerConnectorPanel/>);const row=screen.getByTestId('broker-slack');
+  fireEvent.click(within(row).getByRole('button',{name:'Connect'}));fireEvent.click(await screen.findByRole('button',{name:'Open browser'}));
+  await waitFor(()=>expect(row).toHaveTextContent('Awaiting authorization'));
+  fireEvent.click(within(row).getByRole('button',{name:'Verify connection'}));
+  await screen.findByText(/BROKER_AUTHORIZATION_PENDING/);expect(row).not.toHaveTextContent('Ready in Agent');
+ });
+});

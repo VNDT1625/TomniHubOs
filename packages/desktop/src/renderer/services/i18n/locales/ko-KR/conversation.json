@@ -659,7 +659,8 @@
   "skills": {
     "loaded": "로드된 스킬"
   },
-  "attachMenu": {
+    "attachMenu": {
+    "capabilities": "기능",
 
     "hookLabel": "훅",
     "hookCount": "훅 {{count}}개",

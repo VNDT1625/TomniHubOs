@@ -137,6 +137,15 @@ export const BUILTIN_SLASH_ITEMS: PaletteItem[] = [
     insertText: '/repotopackage ',
     category: 'builtin',
   },
+    {
+    key: 'build-plugin',
+    label: '/build-plugin',
+    prefix: '/',
+    description: 'Open Plugin Builder with a prompt; review and install explicitly',
+    badge: 'Workflow',
+    insertText: '/build-plugin ',
+    category: 'builtin',
+  },
   {
     key: 'guide',
     label: '/guide',

@@ -16,7 +16,9 @@ import { usePipelineEditor } from './usePipelineEditor';
 export type ChatPipelineModalProps = {
   visible: boolean;
   onClose: () => void;
-  conversationId?: string;
+    conversationId?: string;
+  harnessId?: string;
+  harnessRevision?: number;
   onPipelineUpdated?: (activeCount: number) => void;
 };
 
@@ -27,11 +29,13 @@ export type ChatPipelineModalProps = {
 export const ChatPipelineModal: React.FC<ChatPipelineModalProps> = ({
   visible,
   onClose,
-  conversationId,
+    conversationId,
+  harnessId,
+  harnessRevision,
   onPipelineUpdated,
 }) => {
   const { t } = useTranslation();
-  const editor = usePipelineEditor({ visible, conversationId, onPipelineUpdated });
+  const editor = usePipelineEditor({ visible, conversationId, harnessId, harnessRevision, onPipelineUpdated });
 
   const handleSave = async (): Promise<void> => {
     if (await editor.save()) onClose();

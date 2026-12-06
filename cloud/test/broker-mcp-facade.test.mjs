@@ -1,0 +1,60 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {randomBytes,createHash} from 'node:crypto';
+import {brokerMcpFacade,brokerMcpProvider} from '../src/broker-mcp-facade.mjs';
+import {oauthMcpConfig,seal} from '../src/oauth-mcp.mjs';
+const common={clientId:'fixture-id',clientSecret:'fixture-secret',authorize:'https://app.asana.com/-/oauth_authorize',token:'https://app.asana.com/-/oauth_token'};
+const rows=[
+ {...common,id:'asana',resource:'https://mcp.asana.com/v2/mcp',scopes:[],tools:['get_projects']},
+ {...common,id:'asana-api',clientId:'fixture-api',resource:'https://app.asana.com/api/1.0/',scopes:['projects:read'],tools:['list_projects']},
+ {...common,id:'slack',clientId:'fixture-slack',authorize:'https://slack.com/oauth/v2_user/authorize',token:'https://slack.com/api/oauth.v2.user.access',resource:'https://slack.com/api/',scopes:['channels:read'],tools:['list_channels']}
+];
+test('HTTP MCP facade: all three routes, authenticated owner isolation, rejects writes',async()=>{
+ const cfg=oauthMcpConfig({TOMNY_OAUTH_MCP_ENABLED:'true',TOMNY_OAUTH_MCP_ENCRYPTION_KEY:randomBytes(32).toString('base64'),TOMNY_CLOUD_ORIGIN:'https://local.invalid',TOMNY_OAUTH_MCP_PROVIDERS:JSON.stringify(rows)});
+ let calls=0;
+ const transaction=fn=>fn({query:async(sql,params)=>{
+  if(sql.includes('SELECT token_box')){
+   const [owner,id]=params;if(owner!=='fixture-owner')return {rowCount:0,rows:[]};
+   const p=cfg.providers.get(id),scope='tomny-oauth-mcp:v1:'+owner+':'+id+':'+createHash('sha256').update(JSON.stringify([p.clientId,p.authorize,p.token,p.resource,p.scopes,p.tools])).digest('hex');
+   return {rowCount:1,rows:[{token_box:seal(cfg.key,scope,{access:'fixture-grant-'+id,expiresAt:new Date(Date.now()+600000).toISOString()})}]};
+  }
+  return {rowCount:1,rows:[]};
+ }});
+ const request=async(url,opts)=>{
+  calls++;
+  assert.equal(opts.redirect,'error');
+  if(url.startsWith('https://mcp.asana.com/')){
+   assert.equal(opts.headers.authorization,'Bearer fixture-grant-asana');
+   const m=JSON.parse(opts.body);
+   if(m.method==='notifications/initialized')return new Response(null,{status:202});
+   const result=m.method==='initialize'?{protocolVersion:'2025-03-26',capabilities:{tools:{}}}:m.method==='tools/list'?{tools:[{name:'get_projects',inputSchema:{type:'object'}}]}:{content:[{type:'text',text:'fixture-project'}]};
+   return Response.json({jsonrpc:'2.0',id:m.id,result});
+  }
+  if(url.startsWith('https://app.asana.com/api/1.0/')){assert.equal(opts.headers.authorization,'Bearer fixture-grant-asana-api');return Response.json({data:[{gid:'1',name:'fixture-project'}]});}
+  assert.equal(opts.headers.authorization,'Bearer fixture-grant-slack');return Response.json({ok:true,channels:[{id:'C1',name:'fixture-channel'}]});
+ };
+ const host=createServer(async(req,res)=>{
+  const send=(_,status,value)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value));};
+  const owner=req.headers.authorization==='Bearer fixture-session'?'fixture-owner':req.headers.authorization==='Bearer other-session'?'other':null;
+  if(!owner){send(res,401,{error:'Unauthorized'});return;}
+  try{const body=async()=>{let raw='';for await(const c of req)raw+=c;return JSON.parse(raw);};
+   if(!await brokerMcpFacade({path:req.url,method:req.method,owner,cfg,transaction,req,res,body,send,request}))send(res,404,{});
+  }catch{send(res,500,{});}
+ });
+ await new Promise(resolve=>host.listen(0,'127.0.0.1',resolve));
+ try{
+  const base='http://127.0.0.1:'+host.address().port;
+  const rpc=async(provider,method,params={},token='fixture-session')=>{const response=await fetch(base+'/v1/oauth-mcp/'+provider+'/mcp',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});return {status:response.status,body:await response.json()};};
+  for(const [provider,name,args] of [['asana','get_projects',{}],['asana-api','list_projects',{workspace_gid:'123'}],['slack','list_channels',{}]]){
+   assert.equal((await rpc(provider,'initialize',{protocolVersion:'2025-03-26'})).body.result.capabilities.tools!==undefined,true);
+   assert.deepEqual((await rpc(provider,'tools/list')).body.result.tools.map(t=>t.name),[name]);
+   assert.equal((await rpc(provider,'tools/call',{name,arguments:args})).body.result.content[0].type,'text');
+  }
+  const before=calls;
+  assert.equal((await rpc('slack','tools/call',{name:'chat.postMessage',arguments:{}})).body.error.code,-32602);
+  assert.equal((await rpc('slack','tools/list',{},'other-session')).body.error.code,-32000);
+  assert.equal((await rpc('slack','tools/list',{},'unknown')).status,401);
+  assert.equal(calls,before);assert.equal(brokerMcpProvider('/v1/oauth-mcp/hubspot/mcp'),undefined);
+ }finally{await new Promise(resolve=>host.close(resolve));}
+});

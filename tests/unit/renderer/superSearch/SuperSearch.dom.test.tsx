@@ -3,13 +3,15 @@ import React from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import SuperSearch from '@/renderer/components/layout/SuperSearch';
-import { addEventListener, consumeRequestedBrowserUrl } from '@/renderer/utils/emitter';
+import { addEventListener, consumeRequestedBrowserUrl, emitter } from '@/renderer/utils/emitter';
 
+const youtubeSearch = vi.hoisted(() => vi.fn());
 vi.mock('@/common', () => ({
   ipcBridge: {
     database: { getUserConversations: { invoke: vi.fn().mockResolvedValue({ items: [] }) } },
     mcpService: { listServers: { invoke: vi.fn().mockResolvedValue([]) } },
-    windowControls: { restart: { invoke: vi.fn() } },
+        windowControls: { restart: { invoke: vi.fn() } },
+    systemSettings: { searchYoutubeVideos: { invoke: youtubeSearch } },
   },
 }));
 
@@ -32,11 +34,34 @@ const renderAt = (path: string) =>
 const input = () => screen.getByRole('combobox', { name: 'common.superSearch.ariaLabel' });
 
 afterEach(() => {
-  consumeRequestedBrowserUrl();
+    consumeRequestedBrowserUrl();
+  youtubeSearch.mockReset();
 });
 
 describe('SuperSearch (header)', () => {
-  it('opens a centre listbox with per-source rank badges and runs the selected hit with Enter', async () => {
+    it('anchors the result dropdown to the header field and follows its size', () => {
+    renderAt('/guid');
+    const bar = input().closest('.super-search-bar') as HTMLElement;
+    const rect = (left: number, width: number) => ({left,top:6,bottom:38,right:left+width,width,height:32,x:left,y:6,toJSON:()=>({})});
+    const measure = vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue(rect(240, 480));
+    fireEvent.focus(input());
+    const panel = screen.getByRole('dialog');
+    expect(panel).toHaveClass('super-search-panel--anchored');
+    expect(panel.style.getPropertyValue('--search-anchor-left')).toBe('240px');
+    expect(panel.style.getPropertyValue('--search-anchor-top')).toBe('37px');
+    expect(panel.style.getPropertyValue('--search-anchor-width')).toBe('480px');
+    expect(bar).toHaveAttribute('data-expanded','true');
+    measure.mockReturnValue(rect(160, 360));
+    fireEvent(window, new Event('resize'));
+    expect(panel.style.getPropertyValue('--search-anchor-left')).toBe('160px');
+    expect(panel.style.getPropertyValue('--search-anchor-width')).toBe('360px');
+    fireEvent.keyDown(input(), {key:'Escape'});
+    expect(bar).toHaveAttribute('data-expanded','false');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    measure.mockRestore();
+  });
+
+  it('opens an anchored listbox with per-source rank badges and runs the selected hit with Enter', async () => {
     renderAt('/guid');
     fireEvent.focus(input());
     fireEvent.change(input(), { target: { value: 'store' } });
@@ -95,6 +120,48 @@ describe('SuperSearch (header)', () => {
     off();
     expect(opened).toEqual(['https://search.yahoo.com/search?p=abcxyz']);
     expect(screen.getByTestId('where')).toHaveTextContent('/browser');
+  });
+
+    it('opens a typed address immediately, before debounced suggestions arrive', () => {
+    renderAt('/browser');
+    fireEvent.change(input(), { target: { value: 'example.com/path' } });
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(consumeRequestedBrowserUrl()).toBe('https://example.com/path');
+  });
+
+  it('edits the current address and restores it on Escape; Ctrl+L focuses it', () => {
+    renderAt('/browser');
+    act(() => { emitter.emit('browser.url', 'https://example.com/current'); });
+    expect(input()).toHaveValue('https://example.com/current');
+    fireEvent.keyDown(window, { key: 'l', ctrlKey: true });
+    expect(input()).toHaveFocus();
+    expect(input()).toHaveValue('https://example.com/current');
+    fireEvent.change(input(), { target: { value: 'other.com' } });
+    fireEvent.keyDown(input(), { key: 'Escape' });
+    expect(input()).toHaveValue('https://example.com/current');
+  });
+
+    it('renders a YouTube video thumbnail, channel and duration, then opens the video itself', async () => {
+    const thumbnail = 'data:image/jpeg;base64,/9j/2Q==';
+    youtubeSearch.mockResolvedValue([{id:'abcdefghijk',title:'React video fixture',channel:'Fixture channel',duration:'12:34',thumbnail}]);
+    renderAt('/browser');
+    fireEvent.change(input(), {target:{value:'yt: react tutorial'}});
+    const option = await screen.findByRole('option',{name:/React video fixture/});
+    expect(youtubeSearch).toHaveBeenCalledWith({query:'react tutorial'});
+    expect(option.querySelector('img')).toHaveAttribute('src',thumbnail);
+    expect(option).toHaveTextContent('Fixture channel');
+    expect(option).toHaveTextContent('12:34');
+    fireEvent.click(option);
+    expect(consumeRequestedBrowserUrl()).toBe('https://www.youtube.com/watch?v=abcdefghijk');
+  });
+
+  it('falls back to a YouTube search link when previews are unavailable', async () => {
+    youtubeSearch.mockRejectedValue(new Error('offline'));
+    renderAt('/browser');
+    fireEvent.change(input(), {target:{value:'yt: react tutorial'}});
+    await waitFor(() => expect(screen.getAllByRole('option').length).toBeGreaterThan(0));
+    fireEvent.keyDown(input(), {key:'Enter'});
+    expect(consumeRequestedBrowserUrl()).toBe('https://www.youtube.com/results?search_query=react%20tutorial');
   });
 
   it('announces the panel to the Browser app so its native view steps aside', async () => {

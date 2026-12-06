@@ -20,7 +20,7 @@ export type AttachmentQuickView =
     | Readonly<{ kind: 'image'; dataUrl: string; width: number; height: number }>
   /** An admitted bounded file snapshot, never a native path or fetch URL. */
       | Readonly<{ kind: 'document'; format: 'pdf' | 'docx' | 'pptx'; base64?: string; streamUrl?: string }>
-    | Readonly<{ kind: 'office-page'; format: 'docx' | 'pptx'; page: number; pageCount: number; content: string }>
+    | Readonly<{ kind: 'office-page'; format: 'docx' | 'pptx' | 'xlsx'; page: number; pageCount: number; content: string; truncated?: boolean }>
     | Readonly<{ kind: 'search-results'; query: string; matches: readonly Readonly<{offset: number; excerpt: string}>[]; complete: boolean; scannedBytes: number }>
   /** Successful copy happens in Main; no full text body crosses IPC. */
   | Readonly<{ kind: 'copy-result'; copiedBytes: number }>

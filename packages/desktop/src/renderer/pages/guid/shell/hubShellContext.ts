@@ -10,7 +10,9 @@ import type { HubActivityControls } from '../HubHome/useHubActivity';
 
 /** What the right rail shows; the centre page that owns a workspace publishes it. */
 export type HubRailTarget = {
-  workspaceName?: string;
+    workspaceName?: string;
+  /** Explicit agent selection identity, independent of live activity updates. */
+  explorerContext?: string;
   agentName: string;
   /** Workspace explicitly selected by the active agent tile. */
   workspace?: string;
@@ -27,6 +29,9 @@ export type HubRailTarget = {
  * mounting its own chrome.
  */
 export type HubShellContextValue = {
+    settingsNavigationInSidebar?: boolean;
+  settingsSidebarActive?: boolean;
+  sidebarCollapsed?: boolean;
   activity: HubActivityControls;
   /** Base apps whose package (if any) is installed. */
   availableApps: readonly HubAppDefinition[];

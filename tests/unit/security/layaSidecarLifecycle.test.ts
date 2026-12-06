@@ -117,6 +117,24 @@ describe('warm-up does not block app startup', () => {
   });
 });
 
+describe('optional model not installed', () => {
+  it('degrades immediately without spawning or retrying, even on warmup and prediction', async () => {
+    const fake = fakeSidecar(ANSWER_EVERYTHING);
+    const client = clientFor(fake.scriptPath, { available: false });
+    startLayaWarmup(WARMUP, client);
+    await expect(client.whenReady(30_000)).resolves.toBe(false);
+    expect(client.state).toBe('failed');
+    await expect(client.start()).rejects.toThrow('LAYA_SETUP_REQUIRED');
+    await expect(client.predict({ body: 'ordinary input' }, {})).rejects.toThrow('LAYA_SETUP_REQUIRED');
+    await expect(
+      createLayaPipelinePredictor(client, { readyBudgetMs: 30_000 })({ body: 'ordinary input' }, {})
+    ).rejects.toThrow('LAYA_UNAVAILABLE');
+    client.stop();
+    await expect(client.whenReady(30_000)).resolves.toBe(false);
+    expect(fake.spawns()).toBe(0);
+  });
+});
+
 describe('whenReady budget', () => {
   it('answers false when the budget runs out while the model is loading, and true once it is ready', async () => {
     const fake = fakeSidecar(`setTimeout(() => reply({ status: 'ready' }), 800); ${ANSWER_EVERYTHING}`);
@@ -154,6 +172,45 @@ describe('whenReady budget', () => {
 });
 
 describe('startup retries are bounded and reported', () => {
+  it('recovers on later demand after a cooldown without restarting Tomny', async () => {
+    const fake = fakeSidecar('process.exit(3);');
+    const client = clientFor(fake.scriptPath, { recoveryCooldownMs: 1000 });
+    await expect(client.start()).rejects.toThrow(/after 3 attempts/u);
+    expect(client.diagnostics).toMatchObject({reason:'retry_cooldown',lastFailure:'process_exit'});
+    await expect(client.whenReady(0)).resolves.toBe(false);
+    expect(fake.spawns()).toBe(3);
+    writeFileSync(fake.scriptPath, HELPERS + "reply({status:'ready'});" + ANSWER_EVERYTHING);
+    await sleep(1050);
+    await expect(client.whenReady(5000)).resolves.toBe(true);
+    expect(fake.spawns()).toBe(4);
+    expect(client.diagnostics.reason).toBe('ready');
+  }, 10000);
+
+  it('recognizes verified setup completed during the current app session', async () => {
+    const fake = fakeSidecar("reply({status:'ready'});" + ANSWER_EVERYTHING);
+    let installed = false;
+    const client = clientFor(fake.scriptPath, {available:()=>installed});
+    await expect(client.whenReady(5000)).resolves.toBe(false);
+    expect(client.diagnostics.reason).toBe('setup_required');
+    expect(fake.spawns()).toBe(0);
+    installed = true;
+    await expect(client.whenReady(5000)).resolves.toBe(true);
+    expect(fake.spawns()).toBe(1);
+  });
+
+  it('recycles an unresponsive ready process after repeated request timeouts', async () => {
+    const fake = fakeSidecar("reply({status:'ready'}); onRequest(()=>undefined);");
+    const client = clientFor(fake.scriptPath,{requestTimeoutMs:100});
+    await client.start();
+    await expect(client.predict({body:'first'},{})).rejects.toThrow(/timed out/u);
+    expect(fake.spawns()).toBe(1);
+    writeFileSync(fake.scriptPath, HELPERS + "reply({status:'ready'});" + ANSWER_EVERYTHING);
+    await expect(client.predict({body:'second'},{})).rejects.toThrow(/timed out/u);
+    await expect(client.whenReady(5000)).resolves.toBe(true);
+    await expect(client.predict({body:'recovered'},{})).resolves.toEqual({answers:{}});
+    expect(fake.spawns()).toBe(2);
+  });
+
   it('gives up after three attempts and never spawns again on its own', async () => {
     const fake = fakeSidecar('process.exit(3);');
     const client = clientFor(fake.scriptPath);

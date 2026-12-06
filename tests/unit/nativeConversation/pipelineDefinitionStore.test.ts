@@ -106,6 +106,25 @@ describe('pipeline definition store', () => {
     expect(open().resolve('c1')).toBeUndefined();
   });
 
+    it('reports failed writes and restores the previous live configuration', () => {
+    const store = open();
+    store.save(undefined, chain('before'));
+    fs.mkdirSync(file + '.blocked');
+    fs.renameSync(file, file + '.backup');
+    fs.renameSync(file + '.blocked', file);
+    expect(() => store.save(undefined, chain('after'))).toThrow('CHAT_PIPELINE_PERSISTENCE_FAILED');
+    expect(store.resolve()?.id).toBe('before');
+  });
+
+  it('does not allow callers to mutate a saved definition by reference', () => {
+    const store = open();
+    const definition = chain('original');
+    store.save(undefined, definition);
+    definition.name = 'edited outside the store';
+    store.resolve()!.name = 'edited from a read';
+    expect(store.resolve()?.name).toBe('Chain original');
+  });
+
   it('drops the least recently saved conversation over the cap', () => {
     const store = open(2);
     store.save('c1', chain('one'));

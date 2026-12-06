@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import {publicProviderFailure} from '@/common/models/providerExecutionError';
 import type { ChatMessageInput } from '@process/services/agentChat/types';
 import type { ProviderExecutionBroker } from '@process/services/security/providerExecution/providerExecutionBroker';
 
@@ -7,6 +8,7 @@ import type { ModelQuotaSnapshotStore } from './modelQuotaSnapshots';
 import type { ModelReplayStore } from './modelReplayStore';
 
 import type { TomniGatewayModelService, TomniGatewayQuotaSnapshot } from './types';
+import { isInternalCoreModelConsumer } from './internalCoreModelLease';
 
 export type TomniGatewayModelConsumer = Readonly<{ consumerId: string; allowedModels?: readonly string[] }>;
 
@@ -50,7 +52,7 @@ const usageFrom = (
 
 const errorCode = (error: unknown, signal: AbortSignal): string => {
   if (signal.aborted) return 'MODEL_REQUEST_CANCELLED';
-  return error instanceof Error && /^[A-Z0-9_]{3,120}$/u.test(error.message) ? error.message : 'MODEL_EXECUTION_FAILED';
+  return publicProviderFailure(error);
 };
 
 /** Adapts the Main-only provider broker to isolated HTTP model ingress. */
@@ -69,9 +71,21 @@ export const createBrokerBackedTomniModelService = (input: {
   const now = input.now ?? Date.now;
   const newId = input.newId ?? randomUUID;
   return {
-    authorize: async ({ credential }) => {
+    supportsTextStreaming: true,
+    authorize: async ({ credential, path }) => {
       const consumer = await input.resolveCredential(credential);
+      if (
+        consumer &&
+        isInternalCoreModelConsumer(consumer.consumerId) &&
+        !['/v1/models', '/v1/chat/completions', '/v1/responses'].includes(path)
+      )
+        return undefined;
       return consumer && consumer.consumerId.trim() ? { consumerId: consumer.consumerId } : undefined;
+    },
+    listModels: async ({ consumerId }) => {
+      const consumer = await input.getConsumer(consumerId);
+      if (!consumer || consumer.consumerId !== consumerId) return undefined;
+      return Array.from(new Set(consumer.allowedModels ?? []));
     },
     listRequestHistory: async (query = {}) => {
       const records = await input.history.list({ ...query, actorId: input.actorId() });
@@ -120,7 +134,7 @@ export const createBrokerBackedTomniModelService = (input: {
           deleteReplay: async (sampleId?: string) => await input.replay.delete(input.actorId(), sampleId),
         }
       : {}),
-    chatCompletions: async ({ consumerId, model, messages, signal, requestId, sessionId }) => {
+    chatCompletions: async ({ consumerId, model, messages, signal, requestId, sessionId, onTextDelta, onThinkingDelta }) => {
       const consumer = await input.getConsumer(consumerId);
       if (!consumer || consumer.consumerId !== consumerId) throw new Error('MODEL_CONSUMER_REVOKED');
       if (consumer.allowedModels && !consumer.allowedModels.includes(model)) throw new Error('MODEL_NOT_ALLOWED');
@@ -138,7 +152,14 @@ export const createBrokerBackedTomniModelService = (input: {
         startedAt,
       });
       try {
-        const result = await input.broker.execute({ model, messages: messages as ChatMessageInput[], signal });
+        const result = await input.broker.execute({
+          model,
+          messages: messages as ChatMessageInput[],
+          signal,
+          requireExactModel: true,
+                    ...(onTextDelta ? { onTextDelta } : {}),
+          ...(onThinkingDelta ? { onThinkingDelta } : {}),
+        });
         const usage = usageFrom(messages, result.content, result);
         await input.history.complete({
           requestId: durableRequestId,

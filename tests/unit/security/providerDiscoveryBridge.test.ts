@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import http from 'node:http';
 import {
   assertProviderDiscoveryDestination,
   registerProviderDiscoveryBridge,
+  createPinnedProviderDiscoveryFetch,
 } from '@/process/services/security/providerDiscovery/providerDiscoveryBridge';
 
 type Handler = (event: unknown, payload: unknown) => Promise<unknown>;
@@ -36,6 +38,34 @@ const registeredBridge = (options?: {
 };
 
 describe('native provider discovery bridge', () => {
+  it('sends a bounded POST body over the pinned connection without following redirects', async () => {
+    const seen: string[] = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(Buffer.from(c)));
+      req.on('end', () => {
+        seen.push(Buffer.concat(chunks).toString());
+        res.writeHead(302, { location: '/unexpected' });
+        res.end();
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') throw new Error('no port');
+      const url = 'http://127.0.0.1:' + addr.port + '/direct';
+      const fetch = createPinnedProviderDiscoveryFetch();
+      expect((await fetch(url, { method: 'POST', body: '{}' })).status).toBe(302);
+      expect(seen).toEqual(['{}']);
+      await expect(fetch(url, { method: 'POST', body: 'x'.repeat(131073) })).rejects.toThrow(
+        'PROVIDER_DISCOVERY_REQUEST_REJECTED'
+      );
+      await expect(fetch(url, { method: 'GET', body: '{}' })).rejects.toThrow('PROVIDER_DISCOVERY_REQUEST_REJECTED');
+      expect(seen).toHaveLength(1);
+    } finally {
+      await new Promise<void>((r, j) => server.close((e) => (e ? j(e) : r())));
+    }
+  });
   it('denies untrusted, pre-authenticated, and malformed requests before provider access or egress', async () => {
     const untrusted = registeredBridge({ trusted: false });
     await expect(untrusted.handler({}, { providerId: 'provider-1' })).resolves.toEqual({
@@ -70,6 +100,17 @@ describe('native provider discovery bridge', () => {
     expect(result).toEqual({ ok: true, models: ['gpt-5.6'] });
     expect(bridge.fetchModels).toHaveBeenCalledWith(expect.objectContaining({ id: 'provider-1' }));
     expect(JSON.stringify(result)).not.toContain('stored-secret-must-not-leak');
+  });
+
+  it('pins the exact localhost alias to loopback without DNS and rejects aliases to other hosts', async () => {
+    const resolve = vi.fn(async () => ['203.0.113.10']);
+    await expect(
+      assertProviderDiscoveryDestination('http://localhost:20128/v1/models', resolve)
+    ).resolves.toMatchObject({ addresses: ['127.0.0.1'] });
+    expect(resolve).not.toHaveBeenCalled();
+    await expect(
+      assertProviderDiscoveryDestination('http://localhost.example.test:20128/v1/models', resolve)
+    ).rejects.toThrow('PROVIDER_DISCOVERY_DESTINATION_REJECTED');
   });
 
   it('rejects credentialed URLs, private/DNS-rebound destinations, and non-loopback HTTP before egress', async () => {

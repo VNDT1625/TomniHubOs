@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { RealtimeNewsFeed } from './RealtimeNewsFeed';
 import { RealtimeSourceManager } from './RealtimeSourceManager';
-import { enabledNewsSources, readFollowedNewsSources, NEWS_SOURCES_CHANGED } from './services/newsSourceSettings';
+import { enabledNewsSources, readFollowedNewsSources, saveFollowedNewsSources, moveFollowedNewsSource, type FollowedNewsSource, NEWS_SOURCES_CHANGED } from './services/newsSourceSettings';
 import { RealtimeArticleView } from './article/RealtimeArticleView';
 import { ArticleChatThread } from './article/ArticleChatThread';
 import { RealtimeSourceFocusView } from './focus/RealtimeSourceFocusView';
@@ -32,7 +32,29 @@ const RealtimePage: React.FC = () => {
   }, [source]);
   const [article, setArticle] = useState<NewsArticle | null>(null);
   const [initialQuestion, setInitialQuestion] = useState('');
-  const [trackedSources, setTrackedSources] = useState(readFollowedNewsSources);
+    const [trackedSources, setTrackedSources] = useState(readFollowedNewsSources);
+  const [layout,setLayout] = useState<'latest'|'sources'>(()=>{
+    try {
+      const saved=window.localStorage.getItem('tomni.realtime.newsLayout.v1');
+      if(saved==='latest'||saved==='sources') return saved;
+    } catch { /* storage optional */ }
+    return trackedSources.some(item=>!item.preset)?'sources':'latest';
+  });
+  const changeLayout = (next:'latest'|'sources')=>{
+    setLayout(next);
+    try { window.localStorage.setItem('tomni.realtime.newsLayout.v1',next); } catch { /* storage optional */ }
+  };
+  const changeSources = (next:FollowedNewsSource[])=>{
+    const priorIds=trackedSources.map(item=>item.source.id);
+    const nextIds=next.map(item=>item.source.id);
+    if(nextIds.some(id=>!priorIds.includes(id)) || (priorIds.length===nextIds.length && priorIds.some((id,index)=>id!==nextIds[index]))) changeLayout('sources');
+    setTrackedSources(next);
+  };
+  const reorderSources = (fromId:string,toId:string)=>{
+    const next=moveFollowedNewsSource(trackedSources,fromId,toId);
+    saveFollowedNewsSources(next);
+    setTrackedSources(next);
+  };
   useEffect(() => {
     const changed = (): void => setTrackedSources(readFollowedNewsSources());
     window.addEventListener(NEWS_SOURCES_CHANGED, changed);
@@ -87,7 +109,8 @@ const RealtimePage: React.FC = () => {
     title: item.title,
     excerpt: item.description,
     body: [] as string[],
-    category: item.sourceLabel ?? 'RSS',
+        category: item.sourceLabel ?? 'RSS',
+    sourceId: item.sourceId,
     publishedAt: item.publishedAt,
     sources: item.sources?.length
       ? item.sources.map((citation) => ({ label: citation.label, url: citation.url }))
@@ -98,7 +121,11 @@ const RealtimePage: React.FC = () => {
   }));
   return (
     <RealtimeNewsFeed
-      sourceManager={<RealtimeSourceManager sources={trackedSources} onChange={setTrackedSources} />}
+      sourceManager={<RealtimeSourceManager sources={trackedSources} onChange={changeSources} />}
+      followedSources={trackedSources}
+      layout={layout}
+      onLayoutChange={changeLayout}
+      onSourceMove={reorderSources}
       noSourcesEnabled={newsSources.length === 0}
       articles={articles}
       status={news.status}

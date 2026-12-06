@@ -45,6 +45,18 @@ describe('Store update check, extension sources and Extensions tab (S1, S2, S3 U
     expect(await screen.findByText('guid.hubHome.storeImport.checkUpdateCurrent')).toBeInTheDocument();
   });
 
+    it('automatically checks a Chrome package but imports only after the person presses Update',async()=>{
+    const packageId='com.community.chrome.'+'a'.repeat(32);
+    api.checkUpdate.mockResolvedValue({ok:true,status:'update-available',installedVersion:'1.2.3',latestVersion:'1.2.4'});
+    api.import.mockResolvedValue({ok:true,packageId,version:'1.2.262144',report:''});
+    const onUpdated=vi.fn();
+    render(<LocalBuiltUpdateCheck packageId={packageId} autoCheck onUpdated={onUpdated}/>);
+    expect(await screen.findByText(/1\.2\.3 → 1\.2\.4/)).toBeInTheDocument();
+    expect(api.import).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:'guid.extensionCompatibility.updateNow'}));
+    await waitFor(()=>expect(api.import).toHaveBeenCalledWith({requestId:expect.any(String),kind:'chrome-web-store',url:'a'.repeat(32)}));
+    expect(onUpdated).toHaveBeenCalledOnce();
+  });
   it('shows the stable failure code when the check is refused', async () => {
     api.checkUpdate.mockResolvedValueOnce({ ok: false, error: 'NOT_LOCAL_BUILT' });
     render(<LocalBuiltUpdateCheck packageId={PKG} />);
@@ -84,6 +96,17 @@ describe('Store update check, extension sources and Extensions tab (S1, S2, S3 U
     expect(api.describe).toHaveBeenCalledBefore(api.enable);
   });
 
+    it('distinguishes untested, loaded, partially supported and unsupported extensions without certifying their features',async()=>{
+    api.list.mockResolvedValueOnce({ok:true,data:[
+      view({title:'Not tested',key:'extension:one'}),
+      view({title:'Loaded',key:'extension:two',enabled:true,status:'on'}),
+      view({title:'Limited',key:'extension:three',enabled:true,status:'on',unsupportedApis:['sidePanel']}),
+      view({title:'Blocked',key:'extension:four',status:'unsupported'}),
+    ]});
+    render(<ExtensionsTab packageIds={[PKG]}/>);
+    for(const status of ['unchecked','loaded','partial','unsupported'])expect(await screen.findByText('guid.extensionCompatibility.'+status)).toBeInTheDocument();
+    expect(screen.getByText(/sidePanel/)).toBeInTheDocument();
+  });
   it('shows the exact reason and last error text of a connection that failed to load', async () => {
     api.list.mockResolvedValueOnce({
       ok: true,

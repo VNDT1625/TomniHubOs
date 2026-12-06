@@ -22,7 +22,8 @@ export type RunSearchOptions = {
   onState: (sourceId: string, state: SourceState) => void;
   /** Per-provider hit limit. Defaults to 30 so top-percent stays meaningful. */
   limit?: number;
-  timeoutMs?: number;
+    timeoutMs?: number;
+  scope?: string;
 };
 
 /** In-app paths only; protocol-relative and backslash forms are rejected. */
@@ -53,9 +54,16 @@ export const sanitizeHits = (sourceId: string, hits: readonly SearchHit[], limit
     if (clean.length >= limit) break;
     const title = typeof hit.title === 'string' ? hit.title.trim().slice(0, MAX_TITLE_LENGTH) : '';
     if (title.length === 0 || typeof hit.id !== 'string' || !isSafeAction(hit.action)) continue;
+        const video = hit.video;
+    const validVideo = sourceId === 'youtube' && video && /^[A-Za-z0-9_-]{11}$/u.test(video.id) && hit.action.kind === 'url' && hit.action.url === 'https://www.youtube.com/watch?v=' + video.id ? {
+      id: video.id, title, channel: typeof video.channel === 'string' ? video.channel.slice(0,100) : '',
+      duration: typeof video.duration === 'string' && /^\d{1,3}:\d{2}(?::\d{2})?$/u.test(video.duration) ? video.duration : undefined,
+      thumbnail: typeof video.thumbnail === 'string' && video.thumbnail.length <= 132000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/u.test(video.thumbnail) ? video.thumbnail : undefined,
+    } : undefined;
     clean.push({
       ...hit,
-      sourceId,
+            sourceId,
+      video: validVideo,
       title,
       subtitle: typeof hit.subtitle === 'string' ? hit.subtitle.slice(0, MAX_SUBTITLE_LENGTH) : undefined,
       score: Number.isFinite(hit.score) ? Math.min(1, Math.max(0, hit.score)) : 0,
@@ -67,7 +75,9 @@ export const sanitizeHits = (sourceId: string, hits: readonly SearchHit[], limit
 type Settled = { done: true; state: SourceState } | { done: false };
 
 const runProvider = async (provider: SearchProvider, query: string, options: RunSearchOptions): Promise<Settled> => {
-  const { signal, limit = 30, timeoutMs = DEFAULT_PROVIDER_TIMEOUT_MS } = options;
+  const { signal, limit = 30 } = options;
+  const timeoutMs = options.timeoutMs ?? provider.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
+  let partial: SearchHit[] = [];
   const child = new AbortController();
   const forwardAbort = () => child.abort();
   signal.addEventListener('abort', forwardAbort, { once: true });
@@ -80,22 +90,28 @@ const runProvider = async (provider: SearchProvider, query: string, options: Run
       if (signal.aborted) resolve('aborted');
       signal.addEventListener('abort', () => resolve('aborted'), { once: true });
     });
-    const outcome = await Promise.race([provider.search({ query, limit, signal: child.signal }), timeout, aborted]);
+    const outcome = await Promise.race([provider.search({ query, limit, signal: child.signal, scope: options.scope, onPartial: hits => {
+      if (child.signal.aborted || signal.aborted) return;
+      partial = sanitizeHits(provider.source.id, hits, limit);
+      if (partial.length) options.onState(provider.source.id, {status:'ok',hits:partial});
+    } }), timeout, aborted]);
     if (outcome === 'aborted') return { done: false };
     if (outcome === 'timeout') {
       child.abort();
-      return { done: true, state: { status: 'error', message: 'timeout' } };
+      return { done: true, state: partial.length ? {status:'ok',hits:partial} : { status: 'error', message: 'timeout' } };
     }
     return { done: true, state: { status: 'ok', hits: sanitizeHits(provider.source.id, outcome, limit) } };
   } catch (error) {
-    if (signal.aborted) return { done: false };
+        if (signal.aborted) return { done: false };
+    if (partial.length) return {done:true,state:{status:'ok',hits:partial}};
     // Raw error text can carry tokens or URLs from the provider, so only our own message is shown.
     if (error instanceof ProviderUnavailableError) {
       return { done: true, state: { status: 'unavailable', message: error.message } };
     }
     return { done: true, state: { status: 'error', message: 'failed' } };
   } finally {
-    clearTimeout(timer);
+        clearTimeout(timer);
+    child.abort();
     signal.removeEventListener('abort', forwardAbort);
   }
 };

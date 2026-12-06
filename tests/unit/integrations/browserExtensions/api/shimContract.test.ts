@@ -52,7 +52,17 @@ describe('preload spec and router agree', () => {
         'webNavigation.onCompleted',
         'downloads.onCreated',
         'downloads.onChanged',
-        'commands.onCommand',
+                'commands.onCommand',
+                'storage.sync.onChanged',
+                'storage.session.onChanged',
+        'history.onVisited',
+                'history.onVisitRemoved',
+        'bookmarks.onCreated',
+        'bookmarks.onChanged',
+                'bookmarks.onRemoved',
+        'webRequest.onCompleted',
+                'webRequest.onErrorOccurred',
+        'debugger.onDetach',
       ].toSorted()
     );
   });
@@ -66,7 +76,7 @@ describe('preload spec and router agree', () => {
 
   it('never installs a member for an API the design leaves out of v1', () => {
     const paths = SHIM_NAMESPACES.map((namespace) => namespace.path);
-    for (const left of ['webRequest', 'history', 'bookmarks', 'identity', 'sidePanel', 'offscreen', 'debugger']) {
+    for (const left of ['nativeMessaging']) {
       expect(paths).not.toContain(left);
     }
   });

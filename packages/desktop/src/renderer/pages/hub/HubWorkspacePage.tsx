@@ -1,5 +1,5 @@
 import { HUB_APPS, parseRecentHubApps, type HubAppDefinition } from '@/renderer/pages/guid/HubHome/catalog';
-import { DEFAULT_ONBOARDING_APPS } from '@/renderer/pages/guid/HubHome/sidebarPins';
+
 import { useManagerStore } from '@/renderer/pages/manager/useManagerStore';
 import type { PackageListing } from '@/common/packages';
 import type { PublisherSubmissionNativeReceipt } from '@/common/types/platform/electron';
@@ -7,13 +7,16 @@ import {
   createStudioCompatibilityLegacyFallbackDestination,
   isStudioPackageGateNavigationState,
 } from '@/common/packages/studioCompatibility';
-import { Alert, Button, Card, Input, Message, Modal, Tag } from '@arco-design/web-react';
+import { Alert, Button, Card, Input, Message, Modal, Select, Tag } from '@arco-design/web-react';
+import { EXTENSION_CATEGORIES, EXTENSION_FORMATS, extensionTags, storeCategories, type StoreCategory } from '@/common/integrations/extensions/compatibility';
 import { AllApplication, Calendar, DashboardOne, Notes, Plus, Refresh, Right, Search, Time } from '@icon-park/react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { isElectronDesktop } from '@/renderer/utils/platform';
 import styles from './HubWorkspacePage.module.css';
+import storeStyles from './StoreExperience.module.css';
+import { STORE_CATEGORY_INFO, describePackage, packageMatchesQuery, listingStatus } from './storePresentation';
 import { getFirstRunnablePackageModule, PackageAppHost } from './PackageAppHost';
 import { isPackageListingInstalled } from './installedPackageApps';
 import { packageClient } from './packageClient';
@@ -44,14 +47,16 @@ export const orderStorePackageListings = (listings: PackageListing[]): PackageLi
     return left.manifest.id < right.manifest.id ? -1 : left.manifest.id > right.manifest.id ? 1 : 0;
   });
 
-/** Store cards use the signed offer only to prevent a misleading pre-checkout install action. */
-/** Keep downloaded Store apps visible, but remove obsolete never-installed Tomny demo surfaces.
- * Installed older apps and local Repo-to-Package imports remain manageable and uninstallable. */
+/** First-party legacy/internal entries are not discovery products. Keep existing installations manageable. */
+const NON_DISCOVERY_PACKAGE_IDS = new Set(['com.tomni.company', 'com.tomni.studio', 'com.tomni.runtime-pilot']);
+
+/** Browse the service's catalog, not the onboarding recommendations. */
 export const isVisibleStorePackage = (listing: PackageListing): boolean => {
   if (listing.trust === 'local-built' || listing.installedTrust === 'local-built') return isPackageListingInstalled(listing);
-  if (listing.manifest.publisherId !== 'com.tomni' || listing.manifest.type !== 'app') return true;
-  const defaults = new Set<string>(DEFAULT_ONBOARDING_APPS.map((item) => item.id));
-  return defaults.has(listing.manifest.id) || isPackageListingInstalled(listing);
+      if (listing.manifest.publisherId === 'com.tomni' && NON_DISCOVERY_PACKAGE_IDS.has(listing.manifest.id)) {
+    return listing.installedManifest !== undefined;
+  }
+  return listing.delivery === 'downloaded-package';
 };
 
 export const requiresPaidStoreActivation = (listing: PackageListing): boolean =>
@@ -175,16 +180,31 @@ const HubWorkspacePage: React.FC<HubWorkspacePageProps> = ({ kind, packageId, mo
 };
 
 const StoreContent: React.FC = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const vi = (i18n?.language ?? 'en').startsWith('vi');
+  const tr = (vn:string,en:string)=>vi?vn:en;
+  const [developerView,setDeveloperView]=useState(false);
+  const [loaded,setLoaded]=useState(false);
   const navigate = useNavigate();
   const [packages, setPackages] = useState<PackageListing[]>([]);
   const [storeFilter, setStoreFilter] = useState<StoreFilter>('all');
   // `/store/extensions` (the header's Manage extensions) opens the Extensions tab; the tab buttons keep working.
   const location = useLocation();
-  const [storeView, setStoreView] = useState<'packages' | 'extensions'>(() => storeViewForPath(location.pathname));
+    const [category,setCategory] = useState<StoreCategory|'all'>(() => storeViewForPath(location.pathname)==='extensions'?'extensions':'all');
+  const [storeQuery,setStoreQuery] = useState('');
+  const [target,setTarget] = useState('all');
+  const [format,setFormat] = useState('all');
+  const [manageExtensions,setManageExtensions] = useState(storeViewForPath(location.pathname)==='extensions');
   useEffect(() => {
-    setStoreView(storeViewForPath(location.pathname));
+    const extensions=storeViewForPath(location.pathname)==='extensions';
+    setCategory(extensions?'extensions':'all');
+    setManageExtensions(extensions);
+    setDeveloperView(false);
   }, [location.pathname]);
+  const chooseCategory=(value:StoreCategory|'all'):void=>{
+    setCategory(value);setTarget('all');setFormat('all');setManageExtensions(false);setDeveloperView(false);
+  };
+  const surfaceOptions=useMemo(()=>[...new Set(packages.flatMap(item=>extensionTags(item.manifest.tags).map(ext=>ext.targetHost).filter((value):value is string=>Boolean(value))))].sort(),[packages]);
   const installedPackageIds = useMemo(
     () => packages.filter(isPackageListingInstalled).map((item) => item.manifest.id),
     [packages]
@@ -193,11 +213,15 @@ const StoreContent: React.FC = () => {
     () =>
             packages.filter(
         (item) =>
-          isVisibleStorePackage(item) && (storeFilter === 'all' ||
+          isVisibleStorePackage(item) &&
+          (category==='all'||storeCategories(item.manifest).includes(category)) &&
+          packageMatchesQuery(item.manifest,storeQuery) &&
+          (category!=='extensions'||(target==='all'&&format==='all')||extensionTags(item.manifest.tags).some(ext=>(target==='all'||ext.targetHost===target)&&(format==='all'||ext.format===format))) &&
+          (storeFilter === 'all' ||
           (storeFilter === 'installed' && isPackageListingInstalled(item)) ||
                     (storeFilter === 'updates' && item.updateAvailable))
       ),
-    [packages, storeFilter]
+        [packages, storeFilter, category, storeQuery, target, format]
   );
   const [busyId, setBusyId] = useState<string>();
 
@@ -214,6 +238,7 @@ const StoreContent: React.FC = () => {
             const listings = await packageClient.list();
       if (epoch !== loadEpoch.current) return;
       setPackages(orderStorePackageListings(listings.filter((item) => item.delivery === 'downloaded-package')));
+      setLoaded(true);
     } catch (loadError) {
       if (epoch !== loadEpoch.current) return;
       setError(loadError instanceof Error ? loadError.message : String(loadError));
@@ -340,11 +365,22 @@ const StoreContent: React.FC = () => {
     });
   };
 
+    const allVisible = packages.filter(isVisibleStorePackage);
+  const installedCount = allVisible.filter(isPackageListingInstalled).length;
+  const updateCount = allVisible.filter(item=>item.updateAvailable).length;
+  const chooseView = (value:StoreFilter|'developer')=>{
+    setDeveloperView(value==='developer');
+    setManageExtensions(false);
+    setCategory('all');setTarget('all');setFormat('all');setStoreQuery('');
+    if(value!=='developer')setStoreFilter(value);
+  };
   return (
-    <>
-      <header className='hub-page-heading'>
+    <div className={storeStyles.store}>
+      <header className={storeStyles.hero}>
         <div>
-          <h1>{t('guid.hubHome.shell.store')}</h1>
+          <span className={storeStyles.kicker}>TOMNY / STORE</span>
+          <h1>{tr('Mở rộng không gian làm việc','Extend your workspace')}</h1>
+          <p>{tr('Khám phá ứng dụng, công cụ và năng lực mới cho AI của bạn.','Discover apps, tools and new capabilities for your AI.')}</p>
         </div>
         <div className='flex items-center gap-8px'>
           <Button
@@ -391,27 +427,43 @@ const StoreContent: React.FC = () => {
           className='mb-12px'
         />
       ) : null}
-      <nav className='hub-store-views' data-testid='store-views'>
-        {(['packages', 'extensions'] as const).map((view) => (
-          <Button
-            key={view}
-            type={storeView === view ? 'primary' : 'secondary'}
-            size='small'
-            aria-pressed={storeView === view}
-            onClick={() => setStoreView(view)}
-            data-testid={`store-view-${view}`}
-          >
-            {t(
-              view === 'packages'
-                ? 'guid.hubHome.storeImport.ext.tabPackages'
-                : 'guid.hubHome.storeImport.ext.tabExtensions'
-            )}
-          </Button>
+            <nav className={storeStyles.mainNav} aria-label={tr('Khu vực Store','Store sections')}>
+        {([
+          ['all',tr('Khám phá','Discover'),allVisible.length],
+          ['installed',tr('Thư viện','Library'),installedCount],
+          ['updates',tr('Cập nhật','Updates'),updateCount],
+          ['developer',tr('Nhà phát triển','Developer'),null],
+        ] as const).map(([value,label,count])=><button type='button' key={value} data-testid={'store-section-'+value} aria-pressed={value==='developer'?developerView:!developerView&&storeFilter===value} onClick={()=>chooseView(value)}>{label}{count!==null&&<span>{count}</span>}</button>)}
+      </nav>
+      <div hidden={developerView}>
+      <nav className={storeStyles.categories} data-testid='store-views' aria-label={tr('Loại package','Package categories')}>
+                {(['all',...EXTENSION_CATEGORIES] as const).map(value=>(
+                    <button type='button' key={value} aria-pressed={category===value} onClick={()=>chooseCategory(value)} data-testid={'store-view-'+(value==='all'?'packages':value)} className={storeStyles.category}>
+            <span className={storeStyles.categoryMark} style={{background:value==='all'?'#64748b':STORE_CATEGORY_INFO[value].color}}>{value==='all'?'ALL':STORE_CATEGORY_INFO[value].mark}</span>
+            <span className={storeStyles.categoryCopy}><strong>{value==='all'?tr('Tất cả','All'):vi?STORE_CATEGORY_INFO[value].vi:STORE_CATEGORY_INFO[value].en}</strong><small>{value==='all'?tr('Mọi package','All packages'):vi?STORE_CATEGORY_INFO[value].viDescription:STORE_CATEGORY_INFO[value].enDescription}</small></span>
+          </button>
         ))}
       </nav>
-      {storeView === 'extensions' && <ExtensionsTab packageIds={installedPackageIds} />}
-      {storeView === 'packages' && (
-        <StoreControls
+      {category==='extensions'&&<nav className='hub-store-views'>
+        <Button type={!manageExtensions?'primary':'secondary'} onClick={()=>setManageExtensions(false)}>{t('guid.storeCatalog.discover')}</Button>
+        <Button type={manageExtensions?'primary':'secondary'} onClick={()=>setManageExtensions(true)}>{t('guid.storeCatalog.manage')}</Button>
+      </nav>}
+      {category==='extensions'&&manageExtensions?<ExtensionsTab packageIds={installedPackageIds}/>:<>
+                <div className={storeStyles.searchBar}>
+          <Input aria-label={tr('Tìm package','Search packages')} allowClear value={storeQuery} onChange={setStoreQuery} placeholder={t('guid.hubHome.shell.searchPlaceholder')}/>
+          {category==='extensions'&&<>
+            <Select aria-label={t('guid.storeCatalog.surface')} value={target} onChange={setTarget}
+              options={[{value:'all',label:t('guid.storeCatalog.allSurfaces')},...surfaceOptions.map(value=>({value,label:value}))]}/>
+            <Select aria-label={t('guid.storeCatalog.format')} value={format} onChange={setFormat}
+              options={[{value:'all',label:t('guid.storeCatalog.allFormats')},...EXTENSION_FORMATS.map(value=>({value,label:value}))]}/>
+          </>}
+        </div>
+              </>}
+      </div>
+      <div hidden={!developerView} className={storeStyles.developerPanel}>
+        <h2>{tr('Công cụ nhà phát triển','Developer tools')}</h2>
+        <p>{tr('Nhập mã nguồn, tiện ích và quản lý chữ ký cục bộ. Các package tạo trên máy không tự động được phát hành lên Store.','Import source code, extensions and manage local signing. Local packages are not automatically published to the Store.')}</p>
+        <StoreControls hideFilters
           filter={storeFilter}
           onFilter={setStoreFilter}
           onImported={async () => {
@@ -423,10 +475,10 @@ const StoreContent: React.FC = () => {
             window.dispatchEvent(new CustomEvent('tomni-packages-changed'));
           }}
           onOpenDetails={(id) => navigate(`/store/package/${encodeURIComponent(id)}`)}
-        />
-      )}
+                />
+            </div>
       {error && <Alert type='error' content={error} closable onClose={() => setError(undefined)} />}
-      {storeView === 'extensions' ? null : visiblePackages.length === 0 ? (
+      {developerView || (category==='extensions'&&manageExtensions) ? null : !loaded&&!error ? <div role='status' className={styles.emptyState}>{tr('Đang tải danh mục…','Loading catalog…')}</div> : visiblePackages.length === 0 ? (
         <div className={styles.emptyState}>
           <span>{t(packages.length ? 'guid.hubHome.storeImport.noMatches' : 'guid.hubHome.storeDetail.empty')}</span>
           {error && (
@@ -436,11 +488,16 @@ const StoreContent: React.FC = () => {
           )}
         </div>
       ) : (
-        <div className={styles.packageGrid}>
+                <section aria-label={tr('Kết quả package','Package results')}>
+        <div className={storeStyles.resultHeading}><h2>{storeFilter==='installed'?tr('Thư viện của bạn','Your library'):storeFilter==='updates'?tr('Bản cập nhật','Updates'):tr('Khám phá package','Discover packages')}</h2><span>{visiblePackages.length} package</span></div>
+        <div className={storeStyles.grid}>
           {visiblePackages.map((item) => {
             const installed = isPackageListingInstalled(item);
             const runnableModule = getFirstRunnablePackageModule(item);
-            const requiresPayment = requiresPaidStoreActivation(item);
+                        const requiresPayment = requiresPaidStoreActivation(item);
+            const presentation=describePackage(item.manifest);
+            const info=STORE_CATEGORY_INFO[presentation.category];
+            const status=listingStatus(item);
             const stateKey = item.updateAvailable
               ? 'guid.hubHome.storeDetail.updateAvailable'
               : !item.compatible
@@ -457,7 +514,7 @@ const StoreContent: React.FC = () => {
             return (
               <Card
                 key={item.manifest.id}
-                className={styles.packageCard}
+                className={storeStyles.productCard}
                 bordered
                 hoverable
                 role='link'
@@ -465,20 +522,18 @@ const StoreContent: React.FC = () => {
                 aria-label={t('guid.hubHome.storeDetail.viewDetails', { name: item.manifest.name })}
                 onClick={() => navigate(`/store/package/${encodeURIComponent(item.manifest.id)}`)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
+                  if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
                     event.preventDefault();
                     navigate(`/store/package/${encodeURIComponent(item.manifest.id)}`);
                   }
                 }}
               >
                 <div className={styles.packageHeader}>
-                  <span className={styles.packageGlyph}>
-                    <AllApplication theme='outline' size={20} fill='currentColor' />
-                  </span>
+                                    <span className={storeStyles.productMark} style={{background:info.color}} aria-hidden='true'>{info.mark}</span>
                   <Tag
-                    color={item.updateAvailable ? 'orange' : installed ? 'green' : item.compatible ? 'arcoblue' : 'red'}
+                    color={status==='blocked'?'red':status==='repair'||status==='update'?'orange':status==='ready'?'green':status==='disabled'?'gray':'arcoblue'}
                   >
-                    {t(stateKey)}
+                    {status==='disabled'?tr('Đã tắt','Disabled'):status==='blocked'&&(item.revoked||item.installedTrust==='unsigned-revoked')?tr('Đã thu hồi','Revoked'):status==='working'?tr('Đang xử lý','Working'):t(stateKey)}
                   </Tag>
                   {item.installedTrust === 'local-built' && (
                     <Tag color='purple' data-testid={`store-local-built-${item.manifest.id}`}>
@@ -492,6 +547,7 @@ const StoreContent: React.FC = () => {
                   )}
                 </div>
                 <strong className={styles.packageName}>{item.manifest.name}</strong>
+                <span className={storeStyles.publisher}>{item.manifest.publisherId} · v{item.manifest.version}</span>
                 <p className={styles.packageDescription}>{item.manifest.description}</p>
                 {item.installedTrust === 'unsigned-revoked' && (
                   <p className={styles.packageDescription} role='status'>
@@ -502,12 +558,19 @@ const StoreContent: React.FC = () => {
                   <LocalBuiltUpdateCheck packageId={item.manifest.id} />
                 )}
                 <div className={styles.packageMeta}>
-                  <span>{item.manifest.type}</span>
+                                    <span>{item.manifest.type}</span>
+                  {storeCategories(item.manifest).map(value=><Tag key={value}>{vi?STORE_CATEGORY_INFO[value].vi:STORE_CATEGORY_INFO[value].en}</Tag>)}
+                  {extensionTags(item.manifest.tags).map(ext=><Tag key={ext.targetHost+':'+ext.format}>{ext.targetHost} · {ext.format}</Tag>)}
                   <span>v{item.manifest.version}</span>
                   <span>{t('guid.hubHome.storeDetail.moduleCount', { count: item.manifest.modules.length })}</span>
                 </div>
+                                <div className={storeStyles.capabilities}>
+                  <span><b>{tr('Nơi dùng','Use in')}</b>{presentation.targets.join(', ')||presentation.moduleTitles.slice(0,2).join(', ')|| (presentation.category==='themes'?tr('Giao diện Tomny','Tomny appearance'):tr('Xem chi tiết','See details'))}</span>
+                  <span><b>AI</b>{presentation.operations.length?tr('Có khai báo quyền AI','AI access declared'):tr('Chưa khai báo AI trực tiếp','No direct AI declaration')}</span>
+                  <span><b>{tr('Quyền','Permissions')}</b>{presentation.permissions} · {presentation.dependencies} {tr('phụ thuộc','dependencies')}</span>
+                </div>
                 <div className={styles.packageActions}>
-                  {installed && item.enabled && runnableModule && (
+                  {installed && item.enabled && item.compatible && !item.revoked && item.installedTrust!=='unsigned-revoked' && runnableModule && (
                     <Button
                       type={item.updateAvailable ? 'secondary' : 'primary'}
                       long
@@ -529,7 +592,7 @@ const StoreContent: React.FC = () => {
                     loading={busyId === item.manifest.id}
                     disabled={
                       (busyId !== undefined && busyId !== item.manifest.id) ||
-                      (!installed && (!item.compatible || requiresPayment))
+                      (!installed && (!item.compatible || requiresPayment || item.revoked || item.state==='quarantined')) || (item.updateAvailable && (item.revoked || !item.compatible))
                     }
                     onClick={(event) => {
                       event.stopPropagation();
@@ -551,9 +614,10 @@ const StoreContent: React.FC = () => {
               </Card>
             );
           })}
-        </div>
+                </div>
+        </section>
       )}
-    </>
+    </div>
   );
 };
 

@@ -9,6 +9,9 @@ import { Card, InputNumber } from '@arco-design/web-react';
 import { useTranslation } from 'react-i18next';
 import NotActiveNotice from './components/NotActiveNotice';
 import SettingsPageWrapper from './components/SettingsPageWrapper';
+import { useNavigate } from 'react-router-dom';
+import { ArrowUpRight, Activity } from 'lucide-react';
+import { Button } from '@arco-design/web-react';
 
 /**
  * Billing & usage: Tomny does not count tokens or cost yet, so this page shows what is planned without
@@ -16,6 +19,7 @@ import SettingsPageWrapper from './components/SettingsPageWrapper';
  */
 const BillingSettings: React.FC = () => {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const tiles = [
     { label: 'settings.billingSettings.promptTokens', hint: 'settings.billingSettings.promptTokensDesc' },
     { label: 'settings.billingSettings.completionTokens', hint: 'settings.billingSettings.completionTokensDesc' },
@@ -24,23 +28,33 @@ const BillingSettings: React.FC = () => {
 
   return (
     <SettingsPageWrapper contentClassName='max-w-960px'>
-      <div className='flex flex-col gap-20px'>
+      <div className='settings-stack'>
+        <div className='settings-panel settings-action-strip'>
+          <Activity size={22} aria-hidden='true' />
+          <div className='settings-action-strip__copy'>
+            <h2 className='settings-panel__heading'>Usage &amp; Quota</h2>
+            <p>{t('settings.modelsProvidersTab', { defaultValue: 'Models & Providers' })}</p>
+          </div>
+          <Button icon={<ArrowUpRight size={16} />} onClick={() => navigate('/settings/model')}>
+            {t('settings.gatewayViewMore', { defaultValue: 'View details' })}
+          </Button>
+        </div>
         <NotActiveNotice detail={t('settings.notActive.billing')} />
 
-        <Card title={t('settings.billingSettings.usageTitle')} bordered className='rd-12px'>
-          <div className='grid grid-cols-1 md:grid-cols-3 gap-12px'>
+        <Card title={t('settings.billingSettings.usageTitle')} bordered={false} className='settings-flat-section'>
+          <div className='settings-summary-strip'>
             {tiles.map((tile) => (
-              <div key={tile.label} className='p-12px rd-8px bg-fill-2 flex flex-col'>
+              <div key={tile.label} className='settings-metric-card'>
                 <span className='text-11px text-t-tertiary'>{t(tile.label)}</span>
-                <strong className='text-16px text-t-tertiary mt-4px'>—</strong>
+                <strong className='text-26px text-t-tertiary tabular-nums'>—</strong>
                 <small className='text-10px text-t-tertiary'>{t(tile.hint)}</small>
               </div>
             ))}
           </div>
         </Card>
 
-        <Card title={t('settings.billingSettings.spendingCapTitle')} bordered className='rd-12px'>
-          <div className='flex flex-wrap items-center justify-between gap-12px'>
+        <Card title={t('settings.billingSettings.spendingCapTitle')} bordered={false} className='settings-flat-section'>
+          <div className='settings-preference-row'>
             <div>
               <strong className='text-14px text-t-primary'>{t('settings.billingSettings.spendingCapHeading')}</strong>
               <p className='text-12px text-t-tertiary m-0 mt-2px'>{t('settings.billingSettings.spendingCapDesc')}</p>

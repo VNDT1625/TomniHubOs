@@ -5,9 +5,19 @@
  */
 
 import { ipcBridge } from '@/common';
+import { isRunnableHarness, type HarnessSelection, type HarnessProfile } from '@/common/types/harness';
 
 /** SWR key for agent metadata rows (from `/api/agents`). */
 export const DETECTED_AGENTS_SWR_KEY = 'agents.detected';
+export const HARNESS_PROFILES_SWR_KEY = 'harness.profiles';
+/** Harnesses are Tomny's configuration catalog, not extra agents. */
+export async function fetchRunnableHarnesses(): Promise<HarnessProfile[]> {
+  const [profiles, catalog] = await Promise.all([
+    ipcBridge.conversation.listHarnessProfiles.invoke(),
+    ipcBridge.conversation.listHarnessCatalog.invoke(),
+  ]);
+  return profiles.filter(profile => isRunnableHarness(profile, catalog));
+}
 
 /** Type of an agent. */
 export type AgentType = 'acp' | 'remote' | 'tomnyagentic' | 'openclaw-gateway' | 'nanobot';
@@ -75,7 +85,8 @@ export type AgentMetadata = {
   /** Vendor label (e.g. "claude"). Absent for agents without vendor grouping. */
   backend?: string;
   /** Top-level runtime discriminant: "acp" | "remote" | "nanobot" | "tomnyagentic" | … */
-  agent_type: AgentType;
+    agent_type: AgentType;
+  harness?: HarnessSelection;
   agent_source: AgentSource;
   agent_source_info?: AgentSourceInfo;
 
@@ -156,7 +167,7 @@ function hasBootstrapCliAgent(agents: AgentMetadata[], entry: BootstrapCliAgent)
 }
 
 function normalizeAgentDisplayName(agent: AgentMetadata): AgentMetadata {
-  if (agent.agent_type === 'tomnyagentic' || agent.backend === 'tomnyagentic') {
+    if (!agent.harness && (agent.agent_type === 'tomnyagentic' || agent.backend === 'tomnyagentic')) {
     return { ...agent, name: 'Tomny Agentic' };
   }
   return agent;
@@ -232,7 +243,7 @@ export async function fetchDetectedAgents(): Promise<AgentMetadata[]> {
       const detectedAgents = agents as AgentMetadata[];
       // Run bootstrap in background so UI displays detected agents immediately
       void ensureBootstrapCliAgents(detectedAgents);
-      return normalizeAgentDisplayNames(detectedAgents);
+                  return normalizeAgentDisplayNames(detectedAgents);
     }
   } catch (error) {
     console.error('[fetchDetectedAgents] Failed to fetch detected agents:', error);

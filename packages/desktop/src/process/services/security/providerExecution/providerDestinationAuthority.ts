@@ -29,19 +29,58 @@ export type ProviderDestinationAdmission = Readonly<{
   destination: string;
   hostname: string;
   version: number;
-  expiresAt: number;
+    expiresAt: number;
+  purpose: 'chat' | 'discovery';
 }>;
 
 const authorityKey = (accountId: string, providerId: string): string => `${accountId}\u0000${providerId}`;
 
-const resolveChatDestination = (binding: ProviderDestinationBinding): string => {
+export const resolveChatDestination = (binding: Pick<ProviderDestinationBinding,'endpoint'|'isFullUrl'|'platform'>): string => {
   if (binding.isFullUrl) return binding.endpoint;
-  const base = binding.endpoint.replace(/\/+$/u, '');
+    let base = binding.endpoint.replace(/\/+$/u, '');
   const platform = binding.platform?.toLowerCase();
+  // Match model discovery: a bare OpenAI-compatible origin uses /v1.
+  const endpoint=new URL(base);
+  if((!platform||platform==='openai'||platform==='custom')&&endpoint.pathname==='/'&&!endpoint.search&&!endpoint.hash&&!endpoint.username&&!endpoint.password)base=endpoint.origin+'/v1';
   if (platform === 'anthropic') return `${base}/v1/messages`;
   if (platform === 'gemini' || platform === 'gemini-vertex-ai') return `${base}/v1beta/models`;
   return `${base}/chat/completions`;
 };
+
+/** Derive discovery from the saved endpoint, never from renderer-supplied URLs. */
+export const resolveProviderModelListDestination = (binding: ProviderDestinationBinding): string => {
+  const url = new URL(binding.endpoint);
+  if (url.username || url.password || url.hash || url.search) throw new ProviderDestinationAuthorityError();
+  const platform = binding.platform?.toLowerCase() ?? 'openai';
+  if (platform === 'bedrock' || platform === 'aws-bedrock' || platform === 'gemini-vertex-ai') {
+    throw new ProviderDestinationAuthorityError();
+  }
+    if (!binding.isFullUrl && url.href.replace(/\/+$/u,'')==='https://api.cline.bot/api/v1') return 'https://api.cline.bot/api/v1/ai/cline/recommended-models';
+
+  if (
+    platform === 'codex' &&
+    binding.isFullUrl &&
+    url.href.replace(/\/+$/u, '') === 'https://chatgpt.com/backend-api/codex/responses'
+  ) {
+    return 'https://chatgpt.com/backend-api/codex/models?client_version=0.104.0';
+  }
+  const gemini = platform === 'gemini';
+  let base = url.pathname.replace(/\/+$/u, '');
+  if (binding.isFullUrl) {
+    if (base.endsWith('/models')) return url.href.replace(/\/+$/u, '');
+    const suffix = /\/(?:chat\/completions|responses|messages|models\/[^/]+:generateContent)$/u;
+    if (!suffix.test(base)) throw new ProviderDestinationAuthorityError();
+    base = base.replace(suffix, '');
+  }
+  if (!base && (gemini || platform === 'anthropic' || platform === 'openai'||platform==='custom')) {
+    base = gemini ? '/v1beta' : '/v1';
+  }
+  url.pathname = `${base}/models`;
+  return url.href;
+};
+
+const admissionKey = (accountId: string, providerId: string, purpose: 'chat' | 'discovery'): string =>
+  `${authorityKey(accountId, providerId)}\u0000${purpose}`;
 
 const requireActor = (actorId: () => string): string => {
   const resolved = actorId().trim();
@@ -65,8 +104,8 @@ export const createProviderDestinationAuthority = (options: ProviderDestinationA
   }
 
   const isActive = (admission: ProviderDestinationAdmission): boolean => {
-    const key = authorityKey(admission.accountId, admission.providerId);
-    const current = active.get(key);
+        const key = authorityKey(admission.accountId, admission.providerId);
+    const current = active.get(admissionKey(admission.accountId, admission.providerId, admission.purpose));
     return (
       !revoked.has(key) &&
       current !== undefined &&
@@ -91,15 +130,18 @@ export const createProviderDestinationAuthority = (options: ProviderDestinationA
     return binding;
   };
 
-  const admit = async (providerId: string): Promise<ProviderDestinationAdmission> => {
+    const admit = async (providerId: string, purpose: 'chat' | 'discovery' = 'chat'): Promise<ProviderDestinationAdmission> => {
     const accountId = requireActor(options.actorId);
     if (revoked.has(authorityKey(accountId, providerId))) throw new ProviderDestinationAuthorityError();
     const existingOwner = accountOwners.get(providerId);
     if (existingOwner !== undefined && existingOwner !== accountId) throw new ProviderDestinationAuthorityError();
     const binding = await readBinding(providerId);
     let validated: Awaited<ReturnType<typeof assertProviderDiscoveryDestination>>;
-    try {
-      validated = await assertProviderDiscoveryDestination(resolveChatDestination(binding), options.dnsLookup);
+        try {
+      validated = await assertProviderDiscoveryDestination(
+        purpose === 'discovery' ? resolveProviderModelListDestination(binding) : resolveChatDestination(binding),
+        options.dnsLookup
+      );
     } catch {
       throw new ProviderDestinationAuthorityError();
     }
@@ -109,10 +151,11 @@ export const createProviderDestinationAuthority = (options: ProviderDestinationA
       destination: validated.url.href,
       hostname: validated.url.hostname,
       version: binding.version,
-      expiresAt: now() + evidenceTtlMs,
+            expiresAt: now() + evidenceTtlMs,
+      purpose,
     };
     accountOwners.set(providerId, accountId);
-    active.set(authorityKey(accountId, providerId), admission);
+        active.set(admissionKey(accountId, providerId, purpose), admission);
     return admission;
   };
 
@@ -125,29 +168,35 @@ export const createProviderDestinationAuthority = (options: ProviderDestinationA
       }
       const binding = await readBinding(admission.providerId);
       if (binding.version !== admission.version) {
-        active.delete(authorityKey(accountId, admission.providerId));
+                active.delete(admissionKey(accountId, admission.providerId, admission.purpose));
         throw new ProviderDestinationAuthorityError();
       }
       let validated: Awaited<ReturnType<typeof assertProviderDiscoveryDestination>>;
       try {
-        validated = await assertProviderDiscoveryDestination(resolveChatDestination(binding), options.dnsLookup);
+                validated = await assertProviderDiscoveryDestination(
+          admission.purpose === 'discovery' ? resolveProviderModelListDestination(binding) : resolveChatDestination(binding),
+          options.dnsLookup
+        );
       } catch {
         throw new ProviderDestinationAuthorityError();
       }
       if (validated.url.href !== admission.destination || validated.url.hostname !== admission.hostname) {
-        active.delete(authorityKey(accountId, admission.providerId));
+                active.delete(admissionKey(accountId, admission.providerId, admission.purpose));
         throw new ProviderDestinationAuthorityError();
       }
     },
     /** Sync-only predicate consumed by the Main TrustBroker at secret-lease time. */
     allowsProviderExecution(request: Readonly<{ accountId: string; providerId: string; hostname: string }>): boolean {
-      const admission = active.get(authorityKey(request.accountId, request.providerId));
-      return admission !== undefined && admission.hostname === request.hostname && isActive(admission);
+            return (['chat', 'discovery'] as const).some((purpose) => {
+        const admission = active.get(admissionKey(request.accountId, request.providerId, purpose));
+        return admission !== undefined && admission.hostname === request.hostname && isActive(admission);
+      });
     },
     revoke(admission: Pick<ProviderDestinationAdmission, 'accountId' | 'providerId'>): void {
       const key = authorityKey(admission.accountId, admission.providerId);
       revoked.add(key);
-      active.delete(key);
+            active.delete(admissionKey(admission.accountId, admission.providerId, 'chat'));
+      active.delete(admissionKey(admission.accountId, admission.providerId, 'discovery'));
     },
   };
 };

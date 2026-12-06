@@ -43,7 +43,7 @@ const ExternalImageProviderSettings: React.FC = () => {
   };
 
   return (
-    <Card title={t('settings.externalImageProvider.title')} bordered className='rd-12px'>
+    <Card title={t('settings.externalImageProvider.title')} bordered={false} className='settings-flat-section'>
       <div className='flex flex-col gap-12px'>
         <p className='m-0 text-12px text-t-secondary'>{t('settings.externalImageProvider.description')}</p>
         <div className='flex items-center justify-between gap-12px'>

@@ -287,7 +287,10 @@ export const createSourceMcpRuntime = (deps: SourceMcpRuntimeDeps): SourceMcpRun
   const prepare = async (context: HostContext, connection: SourceMcp): Promise<IMcpServerTransportStdio> => {
     if (!PACKAGE_ID_SEGMENT.test(context.packageId)) throw new Error('The MCP source package id is not safe.');
     // A connector's whole sealed folder is hashed first; the digest names the copy and is checked again after copying.
-    const sealedTree = isConnector(connection) ? await verifiedConnectorTree(context, connection) : undefined;
+        const connectorTree = isConnector(connection) ? await verifiedConnectorTree(context, connection) : undefined;
+    const sourceTree = connectorTree === undefined ? await hashPackageDirectory(context.packageDirectory, connection.cwd ?? 'source') : undefined;
+        if (sourceTree?.ok === false) throw new Error(sourceTree.reason.replace('contains a link:', 'contains a symbolic link:'));
+    const sealedTree = connectorTree ?? (sourceTree?.ok ? sourceTree.digest : undefined);
     // `source` is the sealed folder, checked by resolveEntry; the server runs only from the copy made below.
     const { cwd: sealedCwd, args: sealedArgs } = await resolveEntry(context, connection);
     const recipe = JSON.stringify({
@@ -302,7 +305,7 @@ export const createSourceMcpRuntime = (deps: SourceMcpRuntimeDeps): SourceMcpRun
     const digest = createHash('sha256').update(recipe).digest('hex');
     const root = path.join(deps.runtimeDirectory, context.packageId, digest);
     const marker = path.join(deps.markerDirectory, digest + '.done');
-    await ensureRuntime(root, marker, digest, sealedCwd, connection, sealedTree);
+        await ensureRuntime(root, marker, digest, sealedCwd, connection, connectorTree);
     const index = entryArgIndex(connection);
     const args = [...sealedArgs];
     if (index !== undefined) {

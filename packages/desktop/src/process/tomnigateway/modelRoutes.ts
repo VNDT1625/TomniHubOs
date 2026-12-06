@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import {describeProviderFailure} from '@/common/models/providerExecutionError';
+import { once } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import type { TomniGatewayModelService } from './types';
 
 const MODEL_ROUTE = '/v1/chat/completions';
+const MODEL_CATALOG_ROUTE = '/v1/models';
 const RESPONSES_ROUTE = '/v1/responses';
 const MODEL_HISTORY_ROUTE = '/v1/model-requests';
 const MODEL_QUOTA_ROUTE = '/v1/model-quota';
@@ -140,7 +143,8 @@ export const handleModelRoute = async (input: {
   const { request, response, url, service, origin } = input;
 
   if (
-    url.pathname !== MODEL_ROUTE &&
+        url.pathname !== MODEL_ROUTE &&
+    url.pathname !== MODEL_CATALOG_ROUTE &&
     url.pathname !== RESPONSES_ROUTE &&
     url.pathname !== MODEL_HISTORY_ROUTE &&
     url.pathname !== MODEL_QUOTA_ROUTE &&
@@ -149,7 +153,8 @@ export const handleModelRoute = async (input: {
   )
     return false;
   if (
-    (url.pathname === MODEL_HISTORY_ROUTE ||
+        (url.pathname === MODEL_CATALOG_ROUTE ||
+      url.pathname === MODEL_HISTORY_ROUTE ||
       url.pathname === MODEL_QUOTA_ROUTE ||
       url.pathname === MODEL_REPLAY_ROUTE ||
       url.pathname === MODEL_REPLAY_EXPORT_ROUTE) &&
@@ -173,6 +178,19 @@ export const handleModelRoute = async (input: {
     .catch((): undefined => undefined);
   if (!admission) {
     fail(response, 401, 'MODEL_CREDENTIAL_DENIED', origin);
+    return true;
+  }
+    if (url.pathname === MODEL_CATALOG_ROUTE) {
+    if (!service.listModels) {
+      fail(response, 404, 'MODEL_CATALOG_UNAVAILABLE', origin);
+      return true;
+    }
+    const models = await service.listModels({ consumerId: admission.consumerId });
+    if (!models) {
+      fail(response, 401, 'MODEL_CREDENTIAL_DENIED', origin);
+      return true;
+    }
+    writeJson(response, 200, { object: 'list', data: models.map((id) => ({ id, object: 'model', owned_by: 'tomny' })) }, origin);
     return true;
   }
   if (url.pathname === MODEL_QUOTA_ROUTE) {
@@ -255,7 +273,7 @@ export const handleModelRoute = async (input: {
     return true;
   }
 
-  if (requestModel.stream === true) {
+    if (requestModel.stream === true && !service.supportsTextStreaming) {
     // Never fake SSE from a non-streaming broker. Streaming remains disabled
     // until cancellation, backpressure, usage, and terminal receipts share one contract.
     fail(response, 400, 'MODEL_STREAMING_UNSUPPORTED', origin);
@@ -268,6 +286,43 @@ export const handleModelRoute = async (input: {
   response.once('close', () => {
     if (!response.writableEnded) abort();
   });
+    const streaming = requestModel.stream === true;
+  const responses = url.pathname === RESPONSES_ROUTE;
+  const streamId = (responses ? 'resp-' : 'chatcmpl-') + randomUUID();
+  const itemId = 'msg-' + randomUUID();
+  const created = Math.floor(Date.now() / 1000);
+  let streamOpened = false;
+  let seq = 0;
+  let streamedText = '';
+  const send = async (value: unknown) => {
+    if (controller.signal.aborted || response.destroyed) throw new Error('MODEL_REQUEST_CANCELLED');
+    const line = typeof value === 'string' ? value : JSON.stringify(value);
+    if (!response.write('data: ' + line + '\n\n')) await once(response, 'drain', { signal: controller.signal });
+  };
+  const responseEnvelope = (status: string, output: unknown[], usage?: unknown) => ({ id: streamId, object: 'response', created_at: created, status, model: requestModel.model, output, ...(usage ? { usage } : {}) });
+  const event = (type: string, fields: Record<string, unknown>) => send({ type, sequence_number: seq++, ...fields });
+  const chunk = (delta: Record<string, unknown>, finish_reason: string | null = null) => ({ id: streamId, object: 'chat.completion.chunk', created, model: requestModel.model, choices: [{ index: 0, delta, finish_reason }] });
+  const openStream = async () => {
+    if (streamOpened) return;
+    streamOpened = true;
+    response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...(origin ? { 'access-control-allow-origin': origin, vary: 'Origin' } : {}) });
+    if (responses) {
+      await event('response.created', { response: responseEnvelope('in_progress', []) });
+      await event('response.output_item.added', { output_index: 0, item: { id: itemId, type: 'message', role: 'assistant', status: 'in_progress', content: [] } });
+      await event('response.content_part.added', { item_id: itemId, output_index: 0, content_index: 0, part: { type: 'output_text', text: '', annotations: [] } });
+    } else await send(chunk({ role: 'assistant', content: '' }));
+  };
+  const onTextDelta = async (text: string) => {
+    await openStream();
+    streamedText += text;
+    if (responses) await event('response.output_text.delta', { item_id: itemId, output_index: 0, content_index: 0, delta: text });
+    else await send(chunk({ content: text }));
+  };
+    const onThinkingDelta = async (text: string) => {
+    if (!text) return;
+    await openStream();
+    await send(chunk({ reasoning_content: text }));
+  };
   try {
     const result = await service.chatCompletions({
       consumerId: admission.consumerId,
@@ -275,9 +330,29 @@ export const handleModelRoute = async (input: {
       messages: requestModel.messages,
       signal: controller.signal,
       requestId: `model-request-${randomUUID()}`,
-      sessionId: `model-consumer-${admission.consumerId}`,
+            sessionId: `model-consumer-${admission.consumerId}`,
+            ...(streaming ? { onTextDelta, ...(!responses ? { onThinkingDelta } : {}) } : {}),
     });
     if (controller.signal.aborted || response.writableEnded) return true;
+        if (streaming) {
+      if (streamedText !== result.content) throw new Error('MODEL_STREAM_INCOMPLETE');
+      await openStream();
+      if (responses) {
+        const part = { type: 'output_text', text: result.content, annotations: [] as unknown[] };
+        const item = { id: itemId, type: 'message', role: 'assistant', status: 'completed', content: [part] };
+        await event('response.output_text.done', { item_id: itemId, output_index: 0, content_index: 0, text: result.content });
+        await event('response.content_part.done', { item_id: itemId, output_index: 0, content_index: 0, part });
+        await event('response.output_item.done', { output_index: 0, item });
+        const usage = result.usage ? { input_tokens: result.usage.prompt_tokens, output_tokens: result.usage.completion_tokens, total_tokens: result.usage.total_tokens } : undefined;
+        await event('response.completed', { response: responseEnvelope('completed', [item], usage) });
+      } else {
+        await send(chunk({}, 'stop'));
+        if (result.usage) await send({ ...chunk({}), choices: [], usage: result.usage });
+        await send('[DONE]');
+      }
+      response.end();
+      return true;
+    }
     writeJson(
       response,
       200,
@@ -333,8 +408,15 @@ export const handleModelRoute = async (input: {
 
       origin
     );
-  } catch {
-    if (!controller.signal.aborted && !response.writableEnded) fail(response, 502, 'MODEL_EXECUTION_FAILED', origin);
+    } catch (error) {
+        if (!controller.signal.aborted && !response.writableEnded) {
+      const failure=describeProviderFailure(error);
+      // Upstream authentication errors must not be mistaken for Gateway consumer authentication.
+      if (streamOpened) {
+        try { await send({ error: failure }); } catch { /* disconnected */ }
+        response.end();
+      } else writeJson(response,502,{error:failure},origin);
+    }
   } finally {
     request.removeListener('aborted', abort);
   }

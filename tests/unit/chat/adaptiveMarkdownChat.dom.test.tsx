@@ -42,5 +42,7 @@ describe('Chat Markdown table adaptive integration', () => {
     expect(container.querySelector('.tomni-adaptive')).toBeNull();
     expect(container.querySelector('.tomni-markdown-table-scroll table a')?.textContent).toBe('SpaceX');
     expect(container.querySelector('a')?.getAttribute('href')).toBe('https://www.spacex.com/');
+    // An inline cell border would override the shared 2px table grid and show only the outer frame.
+    expect((container.querySelector('.tomni-markdown-table-scroll table td') as HTMLTableCellElement).style.border).toBe('');
   });
 });

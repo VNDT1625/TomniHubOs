@@ -66,6 +66,35 @@ const makeAdapter = (): CoreAdapter => ({
 });
 
 describe('experimental direct core runtime', () => {
+  it('forwards new resource pressure samples to idle-capable adapters and unsubscribes on disposal', async () => {
+    type State = import('@process/resource/leaseTypes').ResourceState;
+    let listener: ((state: State) => void) | undefined;
+    const unsubscribe = vi.fn();
+    const reclaimIdleResources = vi.fn();
+    const adapter = { ...makeAdapter(), reclaimIdleResources };
+    const runtime = new ExperimentalCoreRuntime(() => undefined, {
+      adapters: [adapter],
+      coordinator: {
+        requestLease: vi.fn(),
+        releaseLease: vi.fn(),
+        onStateChange: (callback) => {
+          listener = callback;
+          return unsubscribe;
+        },
+      },
+    });
+    const sample = (pressure: State['pressure'], at: number) =>
+      listener?.({ pressure, lastSample: { at, freeMemMB: 100, cpuLoad: 0.9 } } as State);
+    sample('healthy', 1);
+    sample('constrained', 2);
+    sample('constrained', 2);
+    sample('critical', 3);
+    sample('critical', 4);
+    expect(reclaimIdleResources.mock.calls).toEqual([['constrained'], ['critical'], ['critical']]);
+    await runtime.dispose();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
   it('limits ToolMap to the active surface until Super is explicitly attached', () => {
     const surface = {
       capabilities: [
@@ -279,11 +308,48 @@ describe('experimental direct core runtime', () => {
     });
   });
 
+      it('dispatches explicitly selected Plan workers through Agent Mesh before the lead and merges scoped checkpoints',async()=>{
+    const {draftPlan,parseProposedPlan}=await import('@/common/chat/slash/planCommand');
+    const {PlanRun,bindPlanRun,releasePlanRun}=await import('@process/resources/plan/planRun');
+    const workers=await import('@process/resources/plan/planMeshWorker');
+    const plan={...parseProposedPlan(JSON.stringify({steps:['A','B'].map((title,i)=>({id:String(i+1),title,dependsOn:[],criteria:['Reviewed'],execution:{resources:[{key:'workspace:output'+i,access:'write'}],capabilities:['drafting'],deliverables:[title],effort:'medium'}})),successCriteria:['Reviewed']}),draftPlan('Parallel work')),status:'approved' as const};
+    const run=new PlanRun(plan,async()=>{},{mode:'all',parallel:true});
+    const requestId='parallel-plan-runtime';
+    bindPlanRun(requestId,run);
+    let live=0,peak=0;
+    const spy=vi.spyOn(workers,'executePlanMeshWorker').mockImplementation(async(_adapter,_input,child,id)=>{
+      live++;peak=Math.max(peak,live);
+      await new Promise(resolve=>setTimeout(resolve,20));
+      await child.call({operation:'checkpoint',summary:'Reviewed',remaining:'',steps:[{id,status:'completed',evidence:'Scoped worker result'}]});
+      live--;
+      return 'Worker checkpoint';
+    });
+    const nativeTarget={...target,id:'tomny',protocol:'tomny-json-stream' as const};
+    const nativeAdapter={...adapter,protocol:'tomny-json-stream' as const};
+    const nativeRuntime=new ExperimentalCoreRuntime(event=>events.push(event),{detectTargets:async()=>[nativeTarget],adapters:[nativeAdapter],coordinator,agentMeshService:meshService,surfaceRegistry:createSurfaceRegistry({manifests:createBuiltinSurfaceManifests(),defaultSurfaceId:'ide'})});
+    try{
+      vi.mocked(nativeAdapter.run).mockImplementation(async input=>{
+        expect(input.prompt).toContain('Main-owned Plan Mesh receipt');
+        expect(run.snapshot().steps.every(step=>step.status==='completed')).toBe(true);
+        await run.call({operation:'checkpoint',summary:'Reviewed',remaining:'',steps:[]});
+        input.emit({type:'delta',text:'Reviewed'});
+      });
+      await nativeRuntime.listTargets();
+      nativeRuntime.start(requestId,'tomny','Approved plan','C:/workspace','app-provider:fixture:model','workspace-write',undefined,undefined,{surface:'ide',permissionScopes:['workspace.read','workspace.write'],capabilityGrants:['surface.ide'],availableCapabilities:['surface.ide']});
+      await vi.waitFor(()=>expect(events.find(e=>e.requestId===requestId&&['completed','error','cancelled'].includes(e.type))).toBeDefined(),{timeout:5000});
+      const terminal=events.find(e=>e.requestId===requestId&&['completed','error','cancelled'].includes(e.type));
+      expect(terminal?.type,JSON.stringify(terminal)).toBe('completed');
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(peak).toBe(2);
+      expect(coordinator.releaseLease).toHaveBeenCalledTimes(3);
+    }finally{spy.mockRestore();releasePlanRun(requestId);}
+  });
+
   it('lists direct targets and models without tomnycore collaborators', async () => {
     await expect(runtime.listTargets()).resolves.toEqual([
       expect.objectContaining({ id: 'codex', available: true, defaultModelKey: 'gpt::medium' }),
     ]);
-    expect(adapter.listModels).toHaveBeenCalledWith(target, undefined);
+    expect(adapter.listModels).toHaveBeenCalledWith(target, undefined, false);
   });
 
   it('resolves a selected model network host through its adapter instead of accepting renderer host input', async () => {
@@ -598,13 +664,69 @@ describe('experimental direct core runtime', () => {
     expect(waiters).toHaveLength(0);
   });
 
+      it('does not let a hung model discovery create repeated provider calls after the deadline', async () => {
+    const hanging = makeAdapter();
+    let finish!: (models: Awaited<ReturnType<CoreAdapter['listModels']>>) => void;
+    vi.mocked(hanging.listModels).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const isolated = new ExperimentalCoreRuntime(() => undefined, {
+      detectTargets: async () => [target],
+      adapters: [hanging],
+      coordinator,
+      modelDiscoveryTimeoutMs: 20,
+    });
+    await isolated.listTargets();
+    await isolated.listTargets();
+    expect(hanging.listModels).toHaveBeenCalledTimes(1);
+    finish([]);
+    await Promise.resolve();
+    await isolated.listTargets();
+    expect(hanging.listModels).toHaveBeenCalledTimes(2);
+    await isolated.dispose();
+  });
+
+  it('keeps delivering run events when a renderer or subscriber throws', async () => {
+    const isolated = new ExperimentalCoreRuntime(() => { throw new Error('renderer unavailable'); }, {
+      detectTargets: async () => [target],
+      adapters: [makeAdapter()],
+      coordinator,
+    });
+    isolated.subscribe(() => { throw new Error('subscriber unavailable'); });
+    const observed = vi.fn();
+    isolated.subscribe(observed);
+    await isolated.listTargets();
+    isolated.start('event-isolation', 'codex', 'hello', 'C:/workspace');
+    await vi.waitFor(() => expect(observed).toHaveBeenCalledWith(expect.objectContaining({
+      requestId: 'event-isolation', type: 'completed',
+    })));
+    await isolated.dispose();
+  });
+
+  it('coalesces simultaneous model discovery without swallowing explicit refresh', async () => {
+    await runtime.listTargets();
+    vi.mocked(adapter.listModels).mockClear();
+    let complete!: (models: Awaited<ReturnType<CoreAdapter['listModels']>>) => void;
+    const oldModels = [{ key: 'old', modelId: 'old', label: 'Old' }];
+    const newModels = [{ key: 'new', modelId: 'new', label: 'New' }];
+    vi.mocked(adapter.listModels).mockImplementationOnce(() => new Promise((resolve) => { complete = resolve; }));
+    vi.mocked(adapter.listModels).mockResolvedValueOnce(newModels);
+    const first = runtime.listModels('codex', 'C:/workspace');
+    const second = runtime.listModels('codex', 'C:/workspace');
+    await vi.waitFor(() => expect(complete).toBeTypeOf('function'));
+    await expect(runtime.listModels('codex', 'C:/workspace', true)).resolves.toEqual(newModels);
+    complete(oldModels);
+    await expect(first).resolves.toEqual(newModels);
+    await expect(second).resolves.toEqual(newModels);
+    expect(adapter.listModels).toHaveBeenCalledTimes(2);
+    expect(adapter.listModels).toHaveBeenLastCalledWith(target, 'C:/workspace', true);
+  });
+
   it('discovers models with the selected workspace instead of guessing globally', async () => {
     await runtime.listTargets();
     const discovered = await runtime.listModels('codex', 'C:/workspace');
     vi.mocked(adapter.listModels).mockRejectedValueOnce(new Error('temporary discovery failure'));
 
     await expect(runtime.listModels('codex', 'C:/workspace')).resolves.toEqual(discovered);
-    expect(adapter.listModels).toHaveBeenLastCalledWith(target, 'C:/workspace');
+    expect(adapter.listModels).toHaveBeenLastCalledWith(target, 'C:/workspace', false);
   });
 
   it('streams and completes consecutive prompts through the same adapter', async () => {

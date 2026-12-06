@@ -310,7 +310,8 @@ describe('Store product detail', () => {
 
     expect(await screen.findByRole('heading', { name: 'Company' })).toBeInTheDocument();
     expect(screen.getByText('workspace.read')).toBeInTheDocument();
-    expect(screen.getAllByText('Company workspace')).toHaveLength(2);
+    expect(screen.getAllByText('Company workspace')).toHaveLength(3);
+    expect(screen.getByTestId('store-product-usage')).toHaveTextContent('Company workspace');
 
     fireEvent.click(screen.getByTestId('store-product-installation'));
 

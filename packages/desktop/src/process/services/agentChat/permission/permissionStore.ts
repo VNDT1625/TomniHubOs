@@ -148,7 +148,7 @@ export class PermissionStore implements DurablePermissionStore {
     });
   }
 
-  public async authorize(request: PermissionRequest): Promise<PermissionDecision> {
+  public async authorize(request: PermissionRequest, options?: { consumeAllow?: boolean }): Promise<PermissionDecision> {
     return this.serial(async () => {
       this.requireInitialized();
       validateRequest(request);
@@ -171,7 +171,7 @@ export class PermissionStore implements DurablePermissionStore {
           }
         : { allowed: false, reason: inactiveReason ?? 'no-matching-grant' };
 
-      if (matched?.remainingUses !== undefined) matched.remainingUses -= 1;
+      if (matched?.remainingUses !== undefined && (matched.effect === 'deny' || options?.consumeAllow !== false)) matched.remainingUses -= 1;
       this.addAudit({
         action: 'request.evaluated',
         timestamp,

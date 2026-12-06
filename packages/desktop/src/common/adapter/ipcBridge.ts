@@ -36,6 +36,8 @@ import type {
   PipelineRunTrace,
   PipelineSimulationResult,
 } from '../types/pipeline';
+import type { HarnessDraft, HarnessProfile, HarnessSelection } from '../types/harness';
+import type { HarnessPackageCatalog } from '../types/harnessPackage';
 import type { PreviewHistoryTarget, PreviewSnapshotInfo } from '../types/office/preview';
 import type { PricingRecommendation } from '../pricing/modelPricingAdvisor';
 import type {
@@ -116,7 +118,9 @@ import type {
 } from '@process/company/companyBridge';
 import type {
   LiveSystemMetrics,
-  ProcessPriorityLevel,
+    ProcessPriorityLevel,
+  ProcessControlRequest,
+  ProcessControlResult,
   SetPriorityResult,
   StaticSystemInfo,
   SystemSnapshot,
@@ -297,7 +301,13 @@ export const conversation = {
   >('conversation.native.live-image.read'),
   activeCount: bridge.buildProvider<{ count: number }, void>('conversation.native.active-count'),
     sendMessage: bridge.buildProvider<ISendMessageResult, ISendMessageParams>('conversation.native.send'),
-  getPlan: bridge.buildProvider<ConversationPlan | null, { conversation_id: string }>('conversation.native.plan.get'),
+    getPlan: bridge.buildProvider<ConversationPlan | null, { conversation_id: string }>('conversation.native.plan.get'),
+    listProjectPlans: bridge.buildProvider<ConversationPlan[], { conversation_id: string }>('conversation.native.plan.list'),
+      manageProjectPlan: bridge.buildProvider<ConversationPlan, {conversation_id:string;revision:number;action:'approve_phase'|'retry'|'review';target:string;note?:string}>('conversation.native.plan.manage'),
+  answerPlanningQuestion: bridge.buildProvider<ConversationPlan, { conversation_id:string; task_id:string; question_id:string; answer:string }>('conversation.native.plan.answer'),
+  listPlanningStrategies: bridge.buildProvider<import('@/common/chat/slash/planStrategy').PlanningStrategy[], { conversation_id: string }>('conversation.native.plan.strategies.list'),
+  savePlanningStrategy: bridge.buildProvider<import('@/common/chat/slash/planStrategy').PlanningStrategy, { conversation_id: string; strategy: import('@/common/chat/slash/planStrategy').PlanningStrategy }>('conversation.native.plan.strategies.save'),
+  adoptProjectPlan: bridge.buildProvider<ConversationPlan, { conversation_id: string; plan_id: string }>('conversation.native.plan.adopt'),
   decidePlan: bridge.buildProvider<ConversationPlan, { conversation_id: string; revision: number; approved: boolean }>('conversation.native.plan.decide'),
   resolveNativePermission: bridge.buildProvider<
     boolean,
@@ -309,12 +319,18 @@ export const conversation = {
   getPipelineAvailableStages: bridge.buildProvider<ChatStageMetadata[], void>(
     'conversation.native.pipeline.available-stages'
   ),
-  getPipelineDefinition: bridge.buildProvider<ChatPipelineDefinition, { conversation_id?: string }>(
+      listHarnessCatalog: bridge.buildProvider<HarnessPackageCatalog, void>('conversation.native.harness.catalog'),
+  testHarnessPackage: bridge.buildProvider<import('@/common/types/harnessPackage').HarnessDevTestResult, import('@/common/types/harnessPackage').HarnessDevTestRequest>('conversation.native.harness.test'),
+  listHarnessProfiles: bridge.buildProvider<HarnessProfile[], void>('conversation.native.harness.list'),
+  createHarnessProfile: bridge.buildProvider<HarnessProfile, HarnessDraft>('conversation.native.harness.create'),
+  updateHarnessProfile: bridge.buildProvider<HarnessProfile, { id: string; revision: number; draft: HarnessDraft }>('conversation.native.harness.update'),
+  archiveHarnessProfile: bridge.buildProvider<void, { id: string }>('conversation.native.harness.archive'),
+  getPipelineDefinition: bridge.buildProvider<ChatPipelineDefinition, { conversation_id?: string; harness_id?: string }>(
     'conversation.native.pipeline.get'
   ),
   updatePipelineDefinition: bridge.buildProvider<
     boolean,
-    { conversation_id?: string; definition: ChatPipelineDefinition }
+        { conversation_id?: string; harness_id?: string; harness_revision?: number; definition: ChatPipelineDefinition }
   >('conversation.native.pipeline.update'),
 
   simulatePipeline: bridge.buildProvider<
@@ -626,7 +642,11 @@ export const fs = {
       relative_location?: string;
       is_custom: boolean;
       source: 'builtin' | 'custom' | 'extension' | 'package';
-      packageId?: string;
+            packageId?: string;
+      displayName?: string;
+      collectionId?: string;
+      pluginPath?: string;
+      connectionKey?: string;
     }>,
     void
   >('native-skills.list'),
@@ -869,6 +889,15 @@ export const personal = {
 // Provider-configured API model lists must never be used for a CLI model picker.
 // ---------------------------------------------------------------------------
 
+export type CodexNativeAccountView = {
+  status: 'unavailable' | 'signed-out' | 'pending' | 'connected' | 'other-account';
+  identity?: string;
+  plan?: string;
+  models?: Array<{key:string; label:string}>;
+  windows?: Array<{kind:string; usedPercent:number; minutes?:number}>;
+};
+export const codexNativeAccount = bridge.buildProvider<CodexNativeAccountView, { action: 'read' | 'connect' | 'cancel' }>('experimental-core.codex-native-account');
+
 export const coreCliModels = {
   listTargets: bridge.buildProvider<Array<{ id: string; available: boolean; kind: string }>, void>(
     'experimental-core.list-targets'
@@ -901,7 +930,7 @@ export const mcpService = {
   listExtensionServers: bridge.buildProvider<IMcpServer[], void>('mcp-registry.extension-list'),
   createServer: bridge.buildProvider<
     IMcpServer,
-    Pick<IMcpServer, 'name' | 'description' | 'transport' | 'original_json' | 'builtin'>
+        Pick<IMcpServer, 'name' | 'description' | 'transport' | 'original_json' | 'builtin'> & { enabled?: boolean }
   >('mcp-registry.create'),
   importServers: bridge.buildProvider<
     IMcpServer[],
@@ -949,9 +978,10 @@ export const mcpService = {
     IMcpServer
   >('native-mcp.test'),
   checkOAuthStatus: bridge.buildProvider<{ authenticated: boolean }, { server_url: string }>('native-mcp.oauth-status'),
-  loginMcpOAuth: bridge.buildProvider<{ success: boolean; error?: string }, { server_url: string }>(
+  loginMcpOAuth: bridge.buildProvider<{ success: boolean; error?: string }, { server_url: string; googleClient?: import('@/common/integrations/connectorCatalog').GoogleWorkspaceClient; googleAccess?:import('@/common/integrations/connectorCatalog').GoogleWorkspaceAccess }>(
     'native-mcp.oauth-login'
   ),
+    cancelMcpOAuth: bridge.buildProvider<{cancelled:boolean}, {server_url:string}>('native-mcp.oauth-cancel'),
   logoutMcpOAuth: bridge.buildProvider<void, { server_url: string }>('native-mcp.oauth-logout'),
   getAuthenticatedServers: bridge.buildProvider<string[], void>('native-mcp.oauth-authenticated'),
 };
@@ -1128,9 +1158,20 @@ export const windowControls = {
 // System Settings — typed Electron IPC backed by ProcessConfig
 // ---------------------------------------------------------------------------
 
+export type YoutubeVideoPreview = { id: string; title: string; channel: string; duration?: string; thumbnail?: string };
 export const systemSettings = {
+  searchYoutubeVideos: bridge.buildProvider<YoutubeVideoPreview[], { query: string }>('system-settings:search-youtube-videos'),
+      getComponentSetup: bridge.buildProvider<import('@/common/types/platform/componentSetup').ComponentSetupSnapshot, void>('system-settings:get-component-setup'),
+    changeOptionalChromium: bridge.buildProvider<void, { action: 'install' | 'remove' }>('system-settings:change-optional-chromium'),
+  startOptionalAiSetup: bridge.buildProvider<void, { component: 'laya' | 'stt' }>('system-settings:start-optional-ai-setup'),
+  pullSetupOllamaModel: bridge.buildProvider<void, { model: import('@/common/types/platform/componentSetup').SetupOllamaModel }>('system-settings:pull-setup-ollama-model'),
+  cancelSetupOllamaPull: bridge.buildProvider<void, void>('system-settings:cancel-setup-ollama-pull'),
+
   getBackgroundSleepMetrics: bridge.buildProvider<import('@/common/types/platform/backgroundSleep').BackgroundSleepMetrics, void>('system-settings:get-background-sleep-metrics'),
   getCloseToTray: bridge.buildProvider<boolean, void>('system-settings:get-close-to-tray'),
+  appGuideChanged: bridge.buildEmitter<{id:string;flow:'close_to_tray'|'sign_out'|'sign_in';expiresAt:number}|null>('system-settings:app-guide-changed'),
+  closeToTrayChanged: bridge.buildEmitter<boolean>('system-settings:close-to-tray-changed'),
+  appGuideReport: bridge.buildProvider<void,{id:string;state:'displayed'|'paused'|'manual'|'skipped'|'completed'|'target_missing'}>('system-settings:app-guide-report'),
   setCloseToTray: bridge.buildProvider<void, { enabled: boolean }>('system-settings:set-close-to-tray'),
   getNotificationEnabled: bridge.buildProvider<boolean, void>('system-settings:get-notification-enabled'),
   setNotificationEnabled: bridge.buildProvider<void, { enabled: boolean }>('system-settings:set-notification-enabled'),
@@ -1221,6 +1262,10 @@ export type RichUiExportFinishParams = {
 };
 
 export const richUiExport = {
+  sceneBegin:bridge.buildProvider<{sessionId:string|null},{settings:import('../scene3d/sceneVideo').SceneVideoSettings;label:string}>('rich-ui-export:scene-begin'),
+  sceneFrame:bridge.buildProvider<{frame:number},{sessionId:string;index:number;png:string}>('rich-ui-export:scene-frame'),
+  sceneFinish:bridge.buildProvider<{saved:boolean;filePath?:string},{sessionId:string}>('rich-ui-export:scene-finish'),
+  sceneCancel:bridge.buildProvider<void,{sessionId:string}>('rich-ui-export:scene-cancel'),
   saveHtml: bridge.buildProvider<{ saved: boolean; filePath?: string }, { html: string; label?: string }>(
     'rich-ui-export:save-html'
   ),
@@ -1234,12 +1279,41 @@ export const richUiExport = {
 // 3D scene assets — Main-verified pack files over an opaque loopback origin
 // ---------------------------------------------------------------------------
 
+export type SceneAssetDownloadProgress = {phase:'loading'|'download'|'verify'|'ready'|'error';loaded:number;total:number|null;completed:number;count:number};
 export type SceneAssetResolveResult = {
-  assets: Array<{ id: string; url: string; bytes: number; triangles: number }>;
+  assets: Array<{ id: string; url: string; bytes: number; triangles: number;reference?:import('@/common/scene3d/catalog').SceneAssetEntry['reference'] }>;
+  error?:string;
+};
+
+export type SceneAssetPackStatusDto = {
+  id: string;
+  version: string;
+  title: string;
+  bytes: number;
+  cached: boolean;
+  cachedAssets: number;
+};
+
+export type SceneAssetStatusResult = {
+  totalBytes: number;
+  entryCount: number;
+  quotaBytes: number;
+  packs: SceneAssetPackStatusDto[];
+};
+
+export type SceneAssetPrefetchResult = {
+  prefetched: string[];
 };
 
 export const sceneAsset = {
-  resolve: bridge.buildProvider<SceneAssetResolveResult, { assetIds: string[] }>('scene-asset:resolve'),
+  hdriResolve:bridge.buildProvider<import('../scene3d/hdriCatalog').HdriResult,{requestId:string;profile:string;resolution:'1k'|'2k'}>('scene-asset:hdri-resolve'),
+  hdriProgress:bridge.buildProvider<import('../scene3d/hdriCatalog').HdriStatus|null,{requestId:string}>('scene-asset:hdri-progress'),
+  hdriRelease:bridge.buildProvider<void,{requestId:string}>('scene-asset:hdri-release'),
+    resolve: bridge.buildProvider<SceneAssetResolveResult, { assetIds: string[];requestId?:string }>('scene-asset:resolve'),
+  progress: bridge.buildProvider<SceneAssetDownloadProgress|null,{requestId:string}>('scene-asset:progress'),
+  release: bridge.buildProvider<void,{requestId:string}>('scene-asset:release'),
+  status: bridge.buildProvider<SceneAssetStatusResult, void>('scene-asset:status'),
+  prefetch: bridge.buildProvider<SceneAssetPrefetchResult, { assetIds: string[] }>('scene-asset:prefetch'),
 };
 // Notification — stays IPC (Electron-native Notification API)
 // ---------------------------------------------------------------------------
@@ -1317,7 +1391,8 @@ export type OmniGatewayConfigPatch = {
 };
 
 export const omniGateway = {
-  getStatus: bridge.buildProvider<OmniGatewayStatusDto, void>('omni-gateway.get-status'),
+    getStatus: bridge.buildProvider<OmniGatewayStatusDto, void>('omni-gateway.get-status'),
+  openMonitor: bridge.buildProvider<void, void>('omni-gateway.open-monitor'),
   applyConfig: bridge.buildProvider<OmniGatewayStatusDto, OmniGatewayConfigPatch>('omni-gateway.apply-config'),
   rotateToken: bridge.buildProvider<{ token: string; status: OmniGatewayStatusDto }, void>('omni-gateway.rotate-token'),
   revealToken: bridge.buildProvider<string | undefined, void>('omni-gateway.reveal-token'),
@@ -1396,6 +1471,13 @@ export type { OmniGatewayProgressEvent, OmniGatewayProgressPhase } from '@proces
 // ---------------------------------------------------------------------------
 
 export const storageCenter = {
+  analyzeDisk: bridge.buildProvider<import('../types/platform/storageCenter').StorageDiskReport | null,{mount:string}>('storage-center.analyze-disk'),
+  measureApp: bridge.buildProvider<import('../types/platform/storageCenter').StorageAppMeasurement | null,{id:string}>('storage-center.measure-app'),
+  uninstallApp: bridge.buildProvider<import('../types/platform/storageCenter').StorageActionResult,{id:string}>('storage-center.uninstall-app'),
+  emptyRecycleBin: bridge.buildProvider<import('../types/platform/storageCenter').StorageActionResult,{mount:string}>('storage-center.empty-recycle-bin'),
+  cleanTemp: bridge.buildProvider<import('../types/platform/storageCenter').StorageActionResult,void>('storage-center.clean-temp'),
+  analyzeFolder: bridge.buildProvider<import('../types/platform/storageCenter').StorageAnalysisReport | null, void>('storage-center.analyze-folder'),
+  openNativePage: bridge.buildProvider<boolean, { page: import('../types/platform/storageCenter').StorageNativePage }>('storage-center.open-native-page'),
   getSummary: bridge.buildProvider<
     import('../types/platform/storageCenter').StorageCenterSummary,
     void
@@ -1451,6 +1533,8 @@ export const systemInfo = {
   setProcessPriority: bridge.buildProvider<SetPriorityResult, { pid: number; level: ProcessPriorityLevel }>(
     'system-info.set-process-priority'
   ),
+    /** Desktop-only process management, with native confirmation in Main. */
+  controlProcess: bridge.buildProvider<ProcessControlResult, ProcessControlRequest>('system-info.control-process'),
   /** Ref-counted: begin fast live streaming while the Quan sát page is mounted. */
   startStream: bridge.buildProvider<void, void>('system-info.start-stream'),
   /** Ref-counted: stop fast live streaming when the page unmounts. */
@@ -1642,7 +1726,8 @@ export interface ICreateCronJobParams {
 interface ISendMessageParams {
   input: string;
   /** Ephemeral text used only for the model; the server persists `input`. */
-  model_input?: string;
+    model_input?: string;
+  chat_intelligence?: import('../chat/chatTurnMetadata').ChatIntelligenceRequest;
   conversation_id: string;
   files?: string[];
   /** Workspace-relative file/folder references resolved only by main process. */
@@ -1673,6 +1758,9 @@ export interface IConfirmMessageParams {
 }
 
 export interface ICreateConversationParams {
+  /** Ask local Laya to choose one saved harness when starting a Tomny chat. Not persisted. */
+  harnessAuto?: true;
+
   type: 'acp' | 'codex' | 'openclaw-gateway' | 'nanobot' | 'remote' | 'tomnyagentic';
   id?: string;
   name?: string;
@@ -1712,7 +1800,8 @@ export interface ICreateConversationParams {
      *  backend catalog (currently built-in MCP servers). */
     selected_session_mcp_servers?: ISessionMcpServer[];
     /** Skill, plugin and hook choice. Only `auto` is stored; a missing value means manual. */
-    capabilityMode?: CapabilityMode;
+        capabilityMode?: CapabilityMode;
+    applied_plugin_scopes?: string[];
     preset_context?: string;
     preset_assistant_id?: string;
     session_mode?: string;
@@ -1734,6 +1823,8 @@ export interface ICreateConversationParams {
     remote_agent_id?: string;
     extra_skill_paths?: string[];
     team_id?: string;
+        /** Main validates and pins the selected version of a chat harness. */
+    tomny_harness?: HarnessSelection;
     /** Product surface that owns the conversation (for example Studio IDE). */
     surface?: string;
     /** Schema version for surface-specific conversation metadata. */
@@ -1743,7 +1834,9 @@ export interface ICreateConversationParams {
     /** Whether the Studio IDE planning workflow is enabled. */
     ide_planning_enabled?: boolean;
     /** Explicitly enables the Super ToolMap for this conversation. */
-    super_mode?: boolean;
+        super_mode?: boolean;
+    telegram_user_id?: string;
+    telegram_user_name?: string;
   };
 }
 

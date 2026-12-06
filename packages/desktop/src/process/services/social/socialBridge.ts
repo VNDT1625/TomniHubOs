@@ -685,8 +685,7 @@ export function registerSocialBridge(options: RegisterSocialBridgeOptions): void
       const accountId = socialId(payload, 'accountId');
       const account = db.getAccounts().find((item) => item.id === accountId);
       if (!account) throw new Error('SOCIAL_ACCOUNT_NOT_FOUND');
-      if (account.platform !== 'facebook') throw new Error('SOCIAL_WEB_PLATFORM_UNAVAILABLE');
-      await webViewer.show(account, params.section, params.bounds);
+            await webViewer.show(account, params.section, params.bounds);
     });
     bridge
     .buildProvider<void, { accountId: string }>(socialChannels.HIDE_WEB)

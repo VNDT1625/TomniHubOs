@@ -6,7 +6,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button, Input, Message, Spin, Tooltip } from '@arco-design/web-react';
+import { Button, Input, Message, Modal, Spin, Tooltip } from '@arco-design/web-react';
 import { Briefcase, CheckOne, Key, Lock, Logout, Save, Shield, User, Wallet } from '@icon-park/react';
 import { useAuth } from '@/renderer/hooks/context/AuthContext';
 import {
@@ -18,6 +18,7 @@ import {
 import { TomCoinIcon } from '@/renderer/components/layout/Titlebar/TomBalanceWidget';
 import TomWalletModal from '@/renderer/components/layout/Titlebar/TomWalletModal';
 import styles from './AccountPage.module.css';
+import type {CloudDeviceNativeStatus,CloudDeviceAssignment,CloudDeviceDecision,CloudRecordKind,CloudWorkspaceRecord} from '@/common/types/platform/electron';
 
 export const AccountPage: React.FC = () => {
   const navigate = useNavigate();
@@ -41,7 +42,15 @@ export const AccountPage: React.FC = () => {
   const [savingPassword, setSavingPassword] = useState(false);
 
   // Wallet modal state
-  const [walletModalVisible, setWalletModalVisible] = useState(false);
+    const [walletModalVisible, setWalletModalVisible] = useState(false);
+  const [cloudDevice,setCloudDevice]=useState<CloudDeviceNativeStatus|null>(null);
+    const [cloudBusy,setCloudBusy]=useState(false);
+  const [cloudInbox,setCloudInbox]=useState<CloudDeviceAssignment[]>([]);
+    const [cloudResult,setCloudResult]=useState<Record<string,string>>({});
+  const [workspaceKind,setWorkspaceKind]=useState<CloudRecordKind>('note');
+  const [cloudRecords,setCloudRecords]=useState<CloudWorkspaceRecord[]>([]);
+  const [workspaceDraft,setWorkspaceDraft]=useState('');
+  const [workspaceEdits,setWorkspaceEdits]=useState<Record<string,string>>({});
 
   const loadData = useCallback(async () => {
     if (!user?.id) {
@@ -159,6 +168,63 @@ export const AccountPage: React.FC = () => {
     }
   };
 
+    useEffect(()=>{
+    let active=true;
+        setCloudDevice(null);setCloudInbox([]);setCloudResult({});setCloudRecords([]);setWorkspaceDraft('');setWorkspaceEdits({});setWorkspaceKind('note');
+    if(user?.id){
+      const refresh=()=>void window.electronAPI?.accountSession?.cloudDeviceStatus?.().then(value=>{if(active)setCloudDevice(value);}).catch(()=>{});
+      refresh();const timer=setInterval(refresh,15000);
+      return ()=>{active=false;clearInterval(timer);};
+    }
+    return ()=>{active=false;};
+  },[user?.id]);
+  const toggleCloudDevice=(enable:boolean)=>{
+    Modal.confirm({
+      title:enable?'Kết nối Desktop với Tomny Cloud?':'Ngắt kết nối Desktop?',
+      content:enable?'Cloud sẽ lưu tên thiết bị và trạng thái online. Không tự tải file hoặc cấp quyền điều khiển máy.':'Thu hồi quyền thiết bị trên Cloud. Kết nối cục bộ không bị ảnh hưởng.',
+      onOk:async()=>{
+        const api=window.electronAPI?.accountSession;
+        setCloudBusy(true);
+        try{const result=enable?await api?.cloudDeviceEnable?.():await api?.cloudDeviceDisable?.();if(!result||result.enabled!==enable)throw Error('Cloud unavailable');setCloudDevice(result);Message.success(enable?'Đã đăng ký thiết bị.':'Đã ngắt kết nối.');}
+        catch{Message.error('Không thể kết nối Cloud. Kiểm tra tài khoản và cấu hình máy chủ.');}
+        finally{setCloudBusy(false);}
+      },
+    });
+  };
+    const refreshInbox=async()=>{
+    const value=await window.electronAPI?.accountSession?.cloudDeviceInbox?.();
+    if(value)setCloudInbox(value);
+  };
+  const decideAssignment=(item:CloudDeviceAssignment,action:CloudDeviceDecision['action'])=>{
+    Modal.confirm({title:action==='accept'?'Nhận nhiệm vụ?':action==='decline'?'Từ chối nhiệm vụ?':'Gửi kết quả về Cloud?',content:action==='accept'?'Chỉ nhận nhiệm vụ thủ công, không tự thực thi lệnh.':action==='complete'?'Nội dung kết quả sẽ được lưu trên Cloud.':'Nhiệm vụ sẽ bị từ chối.',onOk:async()=>{
+      setCloudBusy(true);
+      try{
+        const response=await window.electronAPI?.accountSession?.cloudDeviceDecide?.({id:item.id,action,...(action==='complete'?{result:cloudResult[item.id]||''}:{})});
+        if(!response?.ok)throw Error('Cloud unavailable');
+        setCloudResult({});await refreshInbox();
+      }catch{Message.error('Không thể cập nhật nhiệm vụ Cloud.');}finally{setCloudBusy(false);}
+    }});
+  };
+    const refreshWorkspace=async(kind:CloudRecordKind)=>{
+    const items=await window.electronAPI?.accountSession?.cloudWorkspaceList?.(kind);
+    if(!items)throw Error('Cloud unavailable');
+    setCloudRecords(items);setWorkspaceEdits({});
+  };
+  const saveWorkspace=(record?:CloudWorkspaceRecord)=>{
+    const content=record?(workspaceEdits[record.id]??record.content):workspaceDraft;
+    Modal.confirm({title:'Lưu bản ghi vào Cloud?',content:'Dữ liệu sẽ được chia sẻ với Web và iOS cùng tài khoản. Không đưa khóa API hoặc mật khẩu vào nội dung.',onOk:async()=>{
+      setCloudBusy(true);
+      try{const result=await window.electronAPI?.accountSession?.cloudWorkspaceSave?.({kind:workspaceKind,revision:record?.revision??0,...(record?{id:record.id}:{}),content});if(!result)throw Error('Cloud unavailable');setWorkspaceDraft('');await refreshWorkspace(workspaceKind);}
+      catch{Message.error('Không lưu được. Có thể bản ghi đã thay đổi trên thiết bị khác; hãy tải lại.');}finally{setCloudBusy(false);}
+    }});
+  };
+  const removeWorkspace=(record:CloudWorkspaceRecord)=>{
+    Modal.confirm({title:'Xóa bản ghi Cloud?',content:'Bản ghi sẽ biến mất trên các thiết bị cùng tài khoản sau khi tải lại.',onOk:async()=>{
+      setCloudBusy(true);
+      try{const response=await window.electronAPI?.accountSession?.cloudWorkspaceDelete?.({kind:record.kind,id:record.id,revision:record.revision});if(!response?.ok)throw Error('Cloud unavailable');await refreshWorkspace(workspaceKind);}
+      catch{Message.error('Không xóa được. Hãy tải lại dữ liệu.');}finally{setCloudBusy(false);}
+    }});
+  };
   const handleLogout = async () => {
     await logout();
     void navigate('/login', { replace: true });
@@ -252,6 +318,7 @@ export const AccountPage: React.FC = () => {
             status='danger'
             size='small'
             icon={<Logout theme='outline' size={14} />}
+            data-tomny-guide='account.sign_out'
             onClick={handleLogout}
             style={{ borderRadius: '8px' }}
           >
@@ -262,6 +329,41 @@ export const AccountPage: React.FC = () => {
 
       {/* Grid of Sections */}
       <div className={styles.grid}>
+                <div className={styles.sectionCard}>
+          <h2 className={styles.sectionTitle}><Shield theme='outline' size={18}/><span>Tomny Cloud</span></h2>
+          <p>{!cloudDevice?.configured?'Cloud chưa được cấu hình cho bản này.':cloudDevice.enabled?(cloudDevice.online?'Thiết bị đã kết nối · Online':'Thiết bị đã đăng ký · Offline hoặc đang kết nối'):'Thiết bị chưa đăng ký Cloud.'}</p>
+          <Button type='primary' loading={cloudBusy} disabled={!cloudDevice?.configured} onClick={()=>toggleCloudDevice(!cloudDevice?.enabled)}>{cloudDevice?.enabled?'Ngắt kết nối':'Đăng ký thiết bị'}</Button>
+                    {cloudDevice?.enabled&&<div>
+            <Button loading={cloudBusy} onClick={async()=>{
+              setCloudBusy(true);
+              try {
+                const api=window.electronAPI?.accountSession;
+                const status=cloudDevice.localAgentEnabled?await api?.localAgentDisable?.():await api?.localAgentEnable?.();
+                if(!status)throw Error();
+                setCloudDevice(status);
+              } catch {Message.error('Không cập nhật được kênh Agent Local.');}
+              finally {setCloudBusy(false);}
+            }}>{cloudDevice.localAgentEnabled?'Tắt kênh Agent Local':'Cho phép Agent Local nhận việc (chỉ đọc)'}</Button>
+            <Button loading={cloudBusy} onClick={()=>void refreshInbox().catch(()=>Message.error('Không tải được nhiệm vụ.'))}>Xem nhiệm vụ thủ công cũ</Button>
+            {cloudInbox.map(item=><div key={item.id} style={{padding:'12px 0',borderBottom:'1px solid var(--color-border)'}}>
+              <p>{item.title}</p><p>{item.state==='queued'?'Chờ xác nhận':'Đã nhận'}</p>
+              {item.state==='queued'?<><Button disabled={cloudBusy} onClick={()=>decideAssignment(item,'accept')}>Nhận</Button> <Button disabled={cloudBusy} onClick={()=>decideAssignment(item,'decline')}>Từ chối</Button></>:<><Input.TextArea maxLength={4000} value={cloudResult[item.id]||''} onChange={value=>setCloudResult(prev=>({...prev,[item.id]:value}))} placeholder='Kết quả thực hiện thủ công'/><Button disabled={cloudBusy||!cloudResult[item.id]?.trim()} onClick={()=>decideAssignment(item,'complete')}>Gửi kết quả</Button></>}
+            </div>)}
+          </div>}
+        </div>
+                  {cloudDevice?.configured&&<div style={{marginTop:16}}>
+            <h3>Cloud Workspace</h3><p>Chia sẻ bản ghi chủ động; không tự tải lên dữ liệu cục bộ. Hiển thị tối đa 100 bản ghi mới nhất mỗi loại.</p>
+            <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+              {(['note','memory','knowledge','chat','settings','harness','skill'] as const).map(kind=><Button key={kind} type={kind===workspaceKind?'primary':'secondary'} disabled={cloudBusy} onClick={()=>{setWorkspaceKind(kind);setCloudRecords([]);setWorkspaceDraft('');setWorkspaceEdits({});}}>{kind}</Button>)}
+            </div>
+            <Button disabled={cloudBusy} onClick={()=>{setCloudBusy(true);void refreshWorkspace(workspaceKind).catch(()=>Message.error('Không tải được Cloud Workspace.')).finally(()=>setCloudBusy(false));}}>Tải bản ghi</Button>
+            <Input.TextArea value={workspaceDraft} maxLength={10000} onChange={setWorkspaceDraft} placeholder='Nội dung bản ghi mới'/>
+            <Button disabled={cloudBusy||!workspaceDraft.trim()} onClick={()=>saveWorkspace()}>Lưu bản ghi mới</Button>
+            {cloudRecords.map(record=><div key={record.id} style={{padding:'12px 0'}}>
+              <p>Phiên bản {record.revision}</p><Input.TextArea maxLength={10000} value={workspaceEdits[record.id]??record.content} onChange={value=>setWorkspaceEdits(old=>({...old,[record.id]:value}))}/>
+              <Button disabled={cloudBusy||!workspaceEdits[record.id]?.trim()} onClick={()=>saveWorkspace(record)}>Lưu thay đổi</Button> <Button disabled={cloudBusy} onClick={()=>removeWorkspace(record)}>Xóa</Button>
+            </div>)}
+          </div>}
         {/* Section 1: Edit Profile */}
         <div className={styles.sectionCard}>
           <h2 className={styles.sectionTitle}>

@@ -255,6 +255,14 @@ export class Router9ConfigSession {
     this.#closing = true;
   }
 
+    /** Restore user configuration while keeping the gateway available for another apply. */
+  restoreActive(): Promise<void> {
+    return this.#enqueue(async () => {
+      await this.#recoverUnderLock();
+      await this.#restoreEntries();
+    });
+  }
+
   restore(): Promise<void> {
     this.beginShutdown();
     return this.#enqueue(async () => {

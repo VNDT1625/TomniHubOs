@@ -17,7 +17,8 @@ export type SlashCommandDecision =
     };
 
 export const TOMNI_SLASH_COMMAND_NAMES: ReadonlySet<string> = new Set([
-    'repotopackage',
+        'repotopackage',
+  'build-plugin',
   'plan',
   'guide',
   'schedule',
@@ -87,7 +88,7 @@ export const decideCliSlashCommand = (
     const name = parseSlashCommandName(input);
   if (!name) return { kind: 'ordinary' };
     if (name === 'clear') return { kind: 'host', name: 'clear' };
-  if (name === 'plan') return { kind: 'tomni', name: 'plan' };
+    if (name === 'plan' || name.toLowerCase() === 'build-plugin') return { kind: 'tomni', name: name.toLowerCase() };
   if (catalog.status === 'available' && catalog.commands.some((command) => command.name === name)) {
     const blocked = nativeCommandBlockReason(name);
     if (blocked) return { kind: 'unsupported', name, reason: blocked };

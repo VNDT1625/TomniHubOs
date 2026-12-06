@@ -61,6 +61,7 @@ import Router from './components/layout/Router';
 import Sider from './components/layout/Sider';
 import DevConsoleOverlay from './components/devtools/DevConsoleOverlay';
 import InstallApprovalHost from './pages/integrations/installApproval/InstallApprovalHost';
+import PluginBuilderHost from './pages/settings/ToolsSettings/PluginBuilderHost';
 import { useAuth } from './hooks/context/AuthContext';
 import { ConversationHistoryProvider } from './hooks/context/ConversationHistoryContext';
 import HOC from './utils/ui/HOC';
@@ -111,7 +112,8 @@ const AppProviders: React.FC<PropsWithChildren> = ({ children }) =>
           null,
           children,
           React.createElement(DevConsoleOverlay, null),
-          React.createElement(InstallApprovalHost, null)
+          React.createElement(InstallApprovalHost, null),
+          React.createElement(PluginBuilderHost, null)
         )
       )
     )

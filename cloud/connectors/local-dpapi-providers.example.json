@@ -1,0 +1,53 @@
+[
+  {
+    "id": "asana",
+    "credentialRef": "asana-mcp",
+    "authorize": "https://app.asana.com/-/oauth_authorize",
+    "token": "https://app.asana.com/-/oauth_token",
+    "resource": "https://mcp.asana.com/v2/mcp",
+    "scopes": [],
+    "tools": [
+      "get_me",
+      "get_projects",
+      "get_tasks",
+      "get_my_tasks",
+      "get_project",
+      "get_task"
+    ]
+  },
+  {
+    "id": "asana-api",
+    "credentialRef": "asana-api",
+    "authorize": "https://app.asana.com/-/oauth_authorize",
+    "token": "https://app.asana.com/-/oauth_token",
+    "resource": "https://app.asana.com/api/1.0/",
+    "scopes": [
+      "users:read",
+      "workspaces:read",
+      "projects:read",
+      "tasks:read"
+    ],
+    "tools": [
+      "get_me",
+      "list_projects",
+      "list_tasks",
+      "get_task"
+    ]
+  },
+  {
+    "id": "slack",
+    "credentialRef": "slack",
+    "authorize": "https://slack.com/oauth/v2_user/authorize",
+    "token": "https://slack.com/api/oauth.v2.user.access",
+    "resource": "https://slack.com/api/",
+    "scopes": [
+      "channels:read",
+      "channels:history"
+    ],
+    "tools": [
+      "auth_test",
+      "list_channels",
+      "read_channel_history"
+    ]
+  }
+]

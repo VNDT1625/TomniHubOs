@@ -27,6 +27,8 @@ import AgentPillBar from './components/AgentPillBar';
 import AssistantSelectionArea from './components/AssistantSelectionArea';
 import { AgentPillBarSkeleton } from './components/GuidSkeleton';
 import GuidActionRow from './components/GuidActionRow';
+import ExecutionTargetSwitch from '@/renderer/components/chat/ExecutionTargetSwitch';
+import {readExecutionTarget,writeExecutionTarget,workspaceDraftKey,type ChatExecutionTarget} from '@/renderer/utils/chat/executionTarget';
 import GuidInputCard from './components/GuidInputCard';
 import SentMessageRecallBar from './components/SentMessageRecallBar';
 import GuidModelSelector from './components/GuidModelSelector';
@@ -45,12 +47,13 @@ import { useTypewriterPlaceholder } from './hooks/useTypewriterPlaceholder';
 import { isTomnyAgentBackend } from '@/common/utils/buildAgentConversationParams';
 import { ensureBackendMcpCatalog } from '@/renderer/hooks/mcp/catalog';
 import { resolveAgentLogo } from '@/renderer/utils/model/agentLogo';
-import { Button, ConfigProvider, Dropdown, Menu, Message } from '@arco-design/web-react';
+import { Button, ConfigProvider, Dropdown, Menu, Message, Select } from '@arco-design/web-react';
 import { Down, Left, Robot, Write } from '@icon-park/react';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { mutate as swrMutate } from 'swr';
+import useSWR, { mutate as swrMutate } from 'swr';
+import { fetchRunnableHarnesses, HARNESS_PROFILES_SWR_KEY } from '@/renderer/utils/model/agentTypes';
 import type { Assistant } from '@/common/types/agent/assistantTypes';
 import { useAssistantSessionApply } from '@/renderer/hooks/assistant/useAssistantSessionApply';
 import { dropAppliedPlugins } from '@/common/types/agent/assistant/assistantSessionSelection';
@@ -90,7 +93,8 @@ const GuidPage: React.FC = () => {
   // active assistant declares them in `enabled_skills`).
   const [allSkills, setAllSkills] = useState<Array<{ name: string; description: string; isAuto: boolean }>>([]);
   const [guidDisabledBuiltinSkills, setGuidDisabledBuiltinSkills] = useState<string[] | undefined>(undefined);
-  const [guidEnabledSkills, setGuidEnabledSkills] = useState<string[] | undefined>(undefined);
+    const [guidEnabledSkills, setGuidEnabledSkills] = useState<string[] | undefined>(undefined);
+  const [appliedPluginScopes, setAppliedPluginScopes] = useState<string[]>([]);
   const [availableMcpServers, setAvailableMcpServers] = useState<IMcpServer[]>([]);
   // Readiness flags: an assistant's plugins and skills are planned only after the catalogs have loaded.
   const [skillCatalogReady, setSkillCatalogReady] = useState(false);
@@ -150,8 +154,9 @@ const GuidPage: React.FC = () => {
       loadMcpCatalog();
     };
     window.addEventListener('tomni-packages-changed', refresh);
-    return () => window.removeEventListener('tomni-packages-changed', refresh);
+        return () => window.removeEventListener('tomni-packages-changed', refresh);
     }, [loadSkillCatalog, loadMcpCatalog]);
+  useEffect(()=>{window.addEventListener('tomni-connectors-changed',loadMcpCatalog);return()=>window.removeEventListener('tomni-connectors-changed',loadMcpCatalog);},[loadMcpCatalog]);
 
   const handleToggleSkill = useCallback((skillName: string, isAuto: boolean) => {
     if (isAuto) {
@@ -282,6 +287,16 @@ const GuidPage: React.FC = () => {
     selectedAgentInfo: agentSelection.selectedAgentInfo,
   });
 
+    const [harnessChoice, setHarnessChoice] = useState('default');
+  const { data: harnessProfiles, error: harnessLoadError } = useSWR(HARNESS_PROFILES_SWR_KEY, fetchRunnableHarnesses);
+  useEffect(() => {
+    const refresh = () => { void swrMutate(HARNESS_PROFILES_SWR_KEY); };
+    window.addEventListener('tomni-packages-changed', refresh);
+    return () => window.removeEventListener('tomni-packages-changed', refresh);
+  }, []);
+  const chosenHarness = harnessProfiles?.find(profile => profile.id === harnessChoice);
+  const missingHarness = harnessChoice !== 'auto' && harnessChoice !== 'default' && !chosenHarness;
+  const showHarnessSelector = !replyConversationId && isTomnyAgentBackend(agentSelection.currentEffectiveAgentInfo.agent_type);
   const send = useGuidSend({
     // Input state
     input: guidInput.input,
@@ -299,7 +314,9 @@ const GuidPage: React.FC = () => {
     // Agent state
     selectedAgent: agentSelection.selectedAgent,
     selectedAgentKey: agentSelection.selectedAgentKey,
-    selectedAgentInfo: agentSelection.selectedAgentInfo,
+        selectedAgentInfo: agentSelection.selectedAgentInfo,
+    harnessChoice: showHarnessSelector ? harnessChoice : 'default',
+    harnessSelection: showHarnessSelector && chosenHarness ? { id: chosenHarness.id, revision: chosenHarness.revision } : undefined,
     is_presetAgent: agentSelection.is_presetAgent,
     selectedMode: agentSelection.selectedMode,
     selectedAcpModel: agentSelection.selectedAcpModel,
@@ -313,7 +330,8 @@ const GuidPage: React.FC = () => {
     resolveEnabledSkills: agentSelection.resolveEnabledSkills,
     resolveDisabledBuiltinSkills: agentSelection.resolveDisabledBuiltinSkills,
     guidDisabledBuiltinSkills,
-    guidEnabledSkills,
+        guidEnabledSkills,
+    appliedPluginScopes,
     availableMcpServers,
     selectedMcpServerIds: guidSelectedMcpServerIds,
     assistantDefaultToolIds: guidAssistantToolIds,
@@ -347,7 +365,8 @@ const GuidPage: React.FC = () => {
 
   const executeQueuedHomeMessage = useCallback(
     async (item: { id: string; input: string; model_input?: string; files: string[]; workspace_references?: WorkspaceReferenceRequest[] }) => {
-      if (!replyConversationId) throw new Error('HOME_QUEUE_CONVERSATION_UNAVAILABLE');
+            if (!replyConversationId) throw new Error('HOME_QUEUE_CONVERSATION_UNAVAILABLE');
+      if(readExecutionTarget(window.localStorage,replyConversationId)==='workspace')throw Error('CLOUD_WORKSPACE_LOCAL_QUEUE_BLOCKED');
       const userMessageId = crypto.randomUUID();
       const result = await ipcBridge.conversation.sendMessage.invoke({
         conversation_id: replyConversationId,
@@ -381,7 +400,39 @@ const GuidPage: React.FC = () => {
     onExecute: executeQueuedHomeMessage,
   });
 
+    const [newChatTarget,setNewChatTarget]=useState<ChatExecutionTarget>('local');
+  const [,refreshTarget]=useState(0);
+  const homeTarget=replyConversationId?readExecutionTarget(window.localStorage,replyConversationId):newChatTarget;
+  const workspaceOpening=useRef(false);
+  const homeTargetLocked=guidInput.loading||replyConversationRunning||homeQueue.items.length>0||homeQueue.isInteractionLocked;
+  const changeHomeTarget=(target:ChatExecutionTarget)=>{
+    if(homeTargetLocked||workspaceOpening.current)return;
+    if(replyConversationId){writeExecutionTarget(window.localStorage,replyConversationId,target);refreshTarget(v=>v+1);}
+    else setNewChatTarget(target);
+  };
+  const openWorkspaceFromHome=async()=>{
+    if(homeTargetLocked||workspaceOpening.current)return;
+    if(!isTomnyAgentBackend(agentSelection.currentEffectiveAgentInfo.agent_type)){Message.warning(t('conversation.executionTarget.tomnyOnly',{defaultValue:'Workspace currently supports Tomny Agent only.'}));return;}
+    if(guidInput.files.length||guidInput.attachmentReferences.length||guidInput.workspaceReferences.length||guidInput.dir){Message.warning(t('conversation.executionTarget.noFiles',{defaultValue:'Workspace text pilot does not accept local files or folders.'}));return;}
+    const draft=guidInput.input;
+    if(!draft.trim()||draft.length>4000)return;
+    workspaceOpening.current=true;guidInput.setLoading(true);
+    try{
+      const existing=replyConversationId?await ipcBridge.conversation.get.invoke({id:replyConversationId}):undefined;
+      if(replyConversationId&&(!existing||existing.type!=='tomnyagentic'||existing.status==='running'))throw Error('Conversation not idle');
+      const conversation=existing??await ipcBridge.conversation.create.invoke({type:'tomnyagentic',name:'Cloud Workspace',model:modelSelection.current_model,extra:{workspace:'',custom_workspace:false,default_files:[],selected_mcp_server_ids:[],selected_session_mcp_servers:[],assistant_default_tools:[],applied_plugin_scopes:[]}});
+      if(!conversation?.id)throw Error('Workspace conversation unavailable');
+      writeExecutionTarget(window.localStorage,conversation.id,'workspace');
+      sessionStorage.setItem(workspaceDraftKey(conversation.id),draft);
+      emitter.emit('chat.history.refresh');
+      await navigate('/conversation/'+conversation.id);
+      guidInput.setInput(current=>current===draft?'':current);
+    }catch{Message.error(t('conversation.executionTarget.openFailed',{defaultValue:'Could not open Workspace. Draft retained.'}));}
+    finally{workspaceOpening.current=false;guidInput.setLoading(false);}
+  };
   const sendFromHomeComposer = useCallback(() => {
+    if(homeTarget==='workspace'){void openWorkspaceFromHome();return;}
+    if(replyConversationId&&readExecutionTarget(window.localStorage,replyConversationId)==='workspace'){Message.warning(t('conversation.executionTarget.unavailable'));return;}
     if (!replyConversationId || !replyConversationRunning) {
       send.sendMessageHandler();
       return;
@@ -413,7 +464,10 @@ const GuidPage: React.FC = () => {
     homeQueue,
     replyConversationId,
     replyConversationRunning,
-    send.sendMessageHandler,
+        send.sendMessageHandler,
+    homeTarget,
+    openWorkspaceFromHome,
+    t,
   ]);
 
   // --- Coordinated handlers (depend on multiple hooks) ---
@@ -882,22 +936,7 @@ const GuidPage: React.FC = () => {
     isTomnyAgentBackend(effectiveAgentType) &&
     (!agentSelection.is_presetAgent || agentSelection.currentEffectiveAgentInfo.isAvailable);
 
-  const selectedModelName = useMemo(() => {
-    if (isGeminiMode) return modelSelection.current_model?.use_model;
-    const modelInfo = agentSelection.currentAcpCachedModelInfo;
-    const selectedModelId = agentSelection.selectedAcpModel || modelInfo?.current_model_id;
-    return (
-      modelInfo?.available_models?.find((model) => model.id === selectedModelId)?.label ||
-      modelInfo?.current_model_label ||
-      selectedModelId ||
-      undefined
-    );
-  }, [
-    agentSelection.currentAcpCachedModelInfo,
-    agentSelection.selectedAcpModel,
-    isGeminiMode,
-    modelSelection.current_model?.use_model,
-  ]);
+  
 
   // Build the mention dropdown node
   const mentionDropdownNode = (
@@ -927,8 +966,10 @@ const GuidPage: React.FC = () => {
   // Build the action row
   const actionRowNode = (
     <GuidActionRow
+            executionTargetNode={agentSelection.is_presetAgent ? <ExecutionTargetSwitch value={homeTarget} disabled={homeTargetLocked} onChange={changeHomeTarget}/> : undefined}
       assistantPicker={assistantPickerProps}
             variant={agentSelection.is_presetAgent ? 'default' : 'hub'}
+      workspacePickerInFooter={!agentSelection.is_presetAgent}
       onSelectWorkspace={(dir) => guidInput.setDir(dir)}
             files={guidInput.files}
       attachmentCount={guidInput.attachmentReferences.length}
@@ -940,7 +981,17 @@ const GuidPage: React.FC = () => {
         void modelSelection.setReasoningEffort(effort).catch((error) => console.error('Failed to set reasoning effort:', error));
       }}
       onFilesUploaded={guidInput.handleFilesUploaded}
-      modelSelectorNode={modelSelectorNode}
+            modelSelectorNode={modelSelectorNode}
+      harnessSelectorNode={showHarnessSelector ? <div className='tomny-harness-chat-selector' title={t('settings.harnessCenter.autoSelectionHint')}>
+        <Select size='small' value={harnessChoice} disabled={guidInput.loading} aria-label={t('settings.harnessCenter.selector')} onChange={setHarnessChoice}
+          options={[
+            { label: t('settings.harnessCenter.defaultProfile'), value: 'default' },
+            { label: t('settings.harnessCenter.autoHarness'), value: 'auto' },
+            ...(harnessProfiles ?? []).map(profile => ({ label: profile.name, value: profile.id })),
+            ...(missingHarness ? [{ label: t('settings.harnessCenter.unavailableSelection'), value: harnessChoice }] : []),
+          ]} />
+        {harnessLoadError && <span role='status' className='text-11px text-t-secondary'>{t('settings.harnessCenter.loadFailed')}</span>}
+      </div> : undefined}
       selectedAgent={agentSelection.selectedAgent}
       effectiveModeAgent={agentSelection.currentEffectiveAgentInfo.agent_type}
       selectedMode={agentSelection.selectedMode}
@@ -962,7 +1013,9 @@ const GuidPage: React.FC = () => {
       allSkills={allSkills}
       disabledBuiltinSkills={guidDisabledBuiltinSkills ?? []}
       enabledSkills={guidEnabledSkills ?? []}
-      onToggleSkill={handleToggleSkill}
+            onToggleSkill={handleToggleSkill}
+      appliedPluginScopes={appliedPluginScopes}
+      onTogglePluginScope={(scope, enabled) => setAppliedPluginScopes(current => enabled ? [...new Set([...current, scope])] : current.filter(item => item !== scope))}
       mcpServers={availableMcpServers}
       selectedMcpServerIds={guidSelectedMcpServerIds ?? []}
       onToggleMcpServer={handleToggleMcpServer}
@@ -970,7 +1023,7 @@ const GuidPage: React.FC = () => {
             onToggleAutoSelect={onToggleAutoSelect}
       hidePresetTag
       loading={guidInput.loading}
-      isButtonDisabled={send.isButtonDisabled}
+            isButtonDisabled={homeTarget==='workspace'?(homeTargetLocked||!guidInput.input.trim()):send.isButtonDisabled || (showHarnessSelector && missingHarness)}
        onSend={sendFromHomeComposer}
     />
   );
@@ -1054,7 +1107,7 @@ const GuidPage: React.FC = () => {
             agentCount={agentSelection.availableAgents?.length}
             capabilityCount={activeCapabilityCount}
             selectedAgentName={selectedAgentName}
-            selectedModelName={selectedModelName}
+            executionTargetNode={<ExecutionTargetSwitch value={homeTarget} disabled={homeTargetLocked} onChange={changeHomeTarget}/>}
             workspaceName={guidInput.dir}
             attachmentCount={guidInput.attachmentReferences.length}
             attachmentInventory={attachmentInventoryNode}

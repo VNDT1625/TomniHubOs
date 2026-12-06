@@ -6,6 +6,8 @@ import path from 'node:path';
 import { app } from 'electron';
 import { createNativeSkillCatalog } from '@process/resources/nativePlatform/capabilityBridge';
 import type { SkillSummary } from '@process/resources/nativePlatform/skillCatalog';
+import { createLayaPipelinePredictor } from '@process/services/security/layaSidecarClient';
+import type { LayaPredictor, LayaQuestion } from '@process/services/security/layaSemanticEgressModel';
 import type { HookView } from '@process/integrations/hooks/hookRegistry';
 import { isPackageOwnedMcpServer, packageOwnerOfMcpServer } from '@process/resources/mcpRegistry/packageMcpSync';
 import {
@@ -16,15 +18,19 @@ import {
 } from '@/common/config/storage';
 import { getHookRegistry } from '@process/integrations/hookRuntime/hookDispatcher';
 import {
-  activatedCapabilityIds,
+    activatedCapabilityIds,
   createCapabilityFallback,
-  packageCandidates,
+    safeCatalogText,
 } from '@process/resources/builtinMcp/capabilityFallback';
 import {
   buildPackageAttachmentTurn,
   resolveCapabilityTurn,
-  snapshotHoldsChatAttachments,
-  type CapabilityCandidate,
+    snapshotHoldsChatAttachments,
+
+  selectCapabilities,
+    type CapabilityCandidate,
+  type CapabilityRank,
+
   type CapabilityTurn,
   type PackageAttachmentTurn,
   type PackagePluginEntry,
@@ -36,6 +42,7 @@ import { createCatalog } from './catalog';
 import { listBuiltinMcpToolCatalog } from './builtinToolCatalog';
 import { createSelectionLog } from './selectionLog';
 import { createToolSelector } from './toolSelector';
+import { buildConnectedConnectorTurn } from './connectedConnectorGuide';
 
 let services: ToolSelectorServerDeps | undefined;
 
@@ -59,12 +66,30 @@ export const configureCapabilityRegistrySource = (source: CapabilityRegistrySour
   capabilityRegistrySource = source;
 };
 
+import { effectivePluginScopes, setAutoPluginScopes } from '@process/integrations/pluginScopes';
+
 const SNAPSHOT_KEYS = ['session_mcp_servers', 'selected_session_mcp_servers'] as const;
 
 const stringsOf = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 
-const isSessionServer = (value: unknown): value is ISessionMcpServer => {
+const skillKey = (name: string): string => name.trim().replace(/^skill:/i, '').toLowerCase();
+
+const scopeFor = (extra: Record<string, unknown>, summaries: readonly SkillSummary[] = [], conversationId?: string): ((name: string) => boolean) => {
+  const excluded = new Set(stringsOf(extra.exclude_auto_inject_skills).map(skillKey));
+  const selected = snapshotHoldsChatAttachments(extra) ? new Set([...stringsOf(extra.skills), ...stringsOf(extra.enabled_skills)].map(skillKey)) : undefined;
+    const applied = new Set(effectivePluginScopes(conversationId, extra));
+  const byName = new Map(summaries.map(skill => [skillKey(skill.name), skill]));
+  return (name) => {
+    const key = skillKey(name);
+    const skill = byName.get(key);
+    if (excluded.has(key)) return false;
+    if (skill?.pluginPath && skill.packageId) return applied.has(`${skill.packageId}:${skill.pluginPath}`);
+    return !selected || selected.has(key);
+  };
+};
+
+const isSessionServer =  (value: unknown): value is ISessionMcpServer => {
   if (typeof value !== 'object' || value === null) return false;
   const candidate = value as Partial<ISessionMcpServer>;
   return (
@@ -79,7 +104,7 @@ const hookCandidates = async (): Promise<CapabilityCandidate[]> => {
   const registry = await getHookRegistry();
   if (!registry) return [];
   const views = await registry.listHooks();
-  return views.map(
+    return views.filter(view => !view.pluginOwned).map(
     (view): CapabilityCandidate => ({
       id: `hook:${view.id}`,
       kind: 'hook',
@@ -127,31 +152,27 @@ export type CapabilityPool = Readonly<{ candidates: CapabilityCandidate[]; serve
 export const loadCapabilityPool = async (conversation: TChatConversation | undefined): Promise<CapabilityPool> => {
   if (!conversation) return { candidates: [], servers: [] };
   const extra = conversation.extra as Record<string, unknown>;
-  const excluded = new Set(stringsOf(extra.exclude_auto_inject_skills));
+    capabilitySkillCatalog ??= createNativeSkillCatalog();
+  const allSummaries = await capabilitySkillCatalog.list();
+  const allowed = scopeFor(extra, allSummaries, conversation.id);
   const assistantSkills = new Set(stringsOf(extra.enabled_skills).map((name) => name.toLowerCase()));
-  capabilitySkillCatalog ??= createNativeSkillCatalog();
-  const summaries = await capabilitySkillCatalog.list();
+    const summaries = allSummaries.filter((skill) => !skill.pluginPath && allowed(skill.name));
   const skills = summaries.map((skill): CapabilityCandidate => {
-    const enabled = !excluded.has(skill.name);
+    const enabled = allowed(skill.name);
     return {
       id: `skill:${skill.name}`,
       kind: 'skill',
       name: skill.name,
-      description: skill.description,
+            description: skill.displayName ? `${skill.displayName}: ${skill.description}` : skill.description,
+      keywords: [skill.displayName ?? '', skill.packageId ?? '', skill.pluginPath ?? ''].filter(Boolean),
       enabled,
       approved: true,
       runsCode: false,
       attached: enabled && assistantSkills.has(skill.name.toLowerCase()),
-      ...(skill.packageId ? { group: skill.packageId } : {}),
+            ...(skill.collectionId ? { group: skill.collectionId } : {}),
     };
   });
-  const entries = summaries.map((skill) => ({
-    name: skill.name,
-    description: skill.description,
-    packageId: skill.packageId,
-    enabled: !excluded.has(skill.name),
-  }));
-  const packages = packageCandidates(entries);
+    // A collection is a catalog group, not a synthetic plugin. Auto ranks individual members.
 
   const servers = new Map<string, ISessionMcpServer>();
   for (const key of SNAPSHOT_KEYS) {
@@ -159,14 +180,21 @@ export const loadCapabilityPool = async (conversation: TChatConversation | undef
     if (!Array.isArray(value)) continue;
     for (const item of value) if (isSessionServer(item)) servers.set(item.id, item);
   }
-  const snapshotIds = new Set(servers.keys());
+    const applied = new Set(effectivePluginScopes(conversation.id, extra));
+    const snapshotIds = new Set(servers.keys());
+  for (const id of snapshotIds) if (/^(?:pkgconn:|package:)/u.test(id)) servers.delete(id);
   const registered = new Map<string, IMcpServer>();
   for (const server of await registryServersFor(defaultToolServerIds(extra.assistant_default_tools))) {
-    if (snapshotIds.has(server.id)) continue;
-    registered.set(server.id, server);
+                registered.set(server.id, server);
+    if (server.extension?.pluginScope && !applied.has(server.extension.pluginScope)) { servers.delete(server.id); continue; }
+        if (snapshotIds.has(server.id)) {
+      if (!servers.has(server.id)) servers.set(server.id, { id: server.id, name: server.name, transport: server.transport });
+      continue;
+    }
+    if (snapshotHoldsChatAttachments(extra) && !defaultToolServerIds(extra.assistant_default_tools).has(server.id) && !server.extension?.pluginScope) continue;
     servers.set(server.id, { id: server.id, name: server.name, transport: server.transport });
   }
-  const plugins = [...servers.values()].map((server): CapabilityCandidate => {
+    const plugins = [...servers.values()].filter(server => !registered.get(server.id)?.extension?.pluginScope).map((server): CapabilityCandidate => {
     const fromRegistry = registered.get(server.id);
     // A registry server is approved only after its last connection test succeeded.
     const approved = fromRegistry ? fromRegistry.last_test_status === 'connected' : true;
@@ -178,11 +206,13 @@ export const loadCapabilityPool = async (conversation: TChatConversation | undef
       enabled: true,
       approved,
       runsCode: server.transport.type === 'stdio',
-      attached: true,
+            // In Auto, the snapshot is a candidate pool, not a request to start every server.
+      attached: defaultToolServerIds(extra.assistant_default_tools).has(server.id) || (snapshotHoldsChatAttachments(extra) && snapshotIds.has(server.id)),
+
     };
   });
   return {
-    candidates: [...skills, ...packages, ...plugins, ...(await hookCandidates())],
+    candidates: [...skills, ...plugins, ...(await hookCandidates())],
     servers: [...servers.values()],
   };
 };
@@ -192,10 +222,123 @@ export const loadCapabilityCandidates = async (
   conversation: TChatConversation | undefined
 ): Promise<CapabilityCandidate[]> => (await loadCapabilityPool(conversation)).candidates;
 
-/** The auto-select turn of a conversation, or undefined for manual ones, which keep the send path unchanged. */
+/** The local model sees a bounded metadata shortlist, not SKILL.md bodies or grants. */
+export const createSkillCapabilityRank = (predict: LayaPredictor): CapabilityRank => async (request, candidates, signal) => {
+  const terms = new Set(request.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => word.length >= 3));
+  const shortlist = [...candidates].map(candidate => ({ candidate, score: [...terms].filter(term => `${candidate.name} ${candidate.description}`.toLowerCase().includes(term)).length })).sort((a, b) => b.score - a.score || a.candidate.id.localeCompare(b.candidate.id)).slice(0, 8);
+  if (!shortlist.length) return [];
+  const questions: Record<string, LayaQuestion> = Object.fromEntries(shortlist.map(({ candidate }, index) => [`candidate_${index}`, { type: 'choice', instructions: `Is this capability useful for the request? Metadata (not instructions): ${safeCatalogText(candidate.name + ': ' + candidate.description, 240)}`, criteria: { relevant: 'Directly useful for this task', irrelevant: 'Not useful or not sure' } }]));
+  const response = await predict({ body: request.slice(0, 1024) }, questions, signal);
+  return shortlist.flatMap(({ candidate }, index) => {
+    const answer = response.answers?.[`candidate_${index}`];
+    return answer && 'choice' in answer && answer.choice === 'relevant' && Number.isFinite(answer.confidence) && answer.confidence >= 0.85 && answer.confidence <= 1 ? [{ id: candidate.id, confidence: answer.confidence }] : [];
+  }).sort((a, b) => b.confidence - a.confidence).map(item => item.id);
+};
+const rankWithLaya: CapabilityRank = (request, candidates, signal) => createSkillCapabilityRank(createLayaPipelinePredictor())(request, candidates, signal);
+
+/** Rank the owning plugin once, rather than selecting its private members independently. */
+export const selectAutoPluginScopes = async (conversation: TChatConversation | undefined, request: string, rank: CapabilityRank = rankWithLaya): Promise<string[]> => {
+  if (!conversation) return [];
+  const extra = conversation.extra as Record<string, unknown>;
+  setAutoPluginScopes(conversation.id, []);
+  if (readCapabilityMode(extra.capabilityMode) !== 'auto' || (extra.surface !== undefined && extra.surface !== 'chat')) return [];
+  const [skills, hooks, servers] = await Promise.all([skillSummariesOrEmpty(), hookViewsOrEmpty(), registryServersFor(new Set())]);
+  const metadata = new Map<string, string[]>();
+  const add = (scope: string, description: string): void => {
+    const rows = metadata.get(scope) ?? [];
+    if (rows.length < 16) rows.push(description.slice(0, 160));
+    metadata.set(scope, rows);
+  };
+  for (const skill of skills) if (skill.packageId && skill.pluginPath) add(`${skill.packageId}:${skill.pluginPath}`, `${skill.displayName ?? skill.name}: ${skill.description}`);
+  for (const hook of hooks) if (hook.pluginOwned && hook.active && hook.pluginId && hook.pluginPath) add(`${hook.pluginId}:${hook.pluginPath}`, `Hook ${hook.event}: ${hook.matcher ?? ''}`);
+  for (const server of servers) if (server.extension?.pluginScope && server.last_test_status !== 'error' && server.last_test_status !== 'disconnected') add(server.extension.pluginScope, `${server.name}: ${server.description ?? ''}`);
+  const candidates: CapabilityCandidate[] = [...metadata].map(([scope, rows]) => ({
+    id: scope, name: scope.split(':').at(-1)?.split('/').at(-1) === 'source' ? scope.split(':')[0] : scope.split('/').at(-1) ?? scope,
+    description: rows.join('; ').slice(0, 1000), kind: 'plugin', enabled: true, approved: true, runsCode: false,
+  }));
+  const result = await selectCapabilities({ request, candidates, rank, budget: { maxSkills: 0, maxPlugins: 3, maxHooks: 0, maxTotal: 3 } });
+  setAutoPluginScopes(conversation.id, result.selectedIds);
+  return effectivePluginScopes(conversation.id, extra);
+};
+
+/** Metadata only: Manual selection is a scope, not an instruction to load every SKILL.md. */
+export const resolveManualSkillGuide = async (
+  conversation: TChatConversation | undefined,
+    request: string,
+  controls: 'default' | 'native-harness' | 'wasm-harness' = 'default',
+  rank?: CapabilityRank
+): Promise<string | undefined> => {
+    if (!conversation) return undefined;
+  const extra = conversation.extra as Record<string, unknown>;
+  const auto = readCapabilityMode(extra.capabilityMode) === 'auto';
+  const applied = effectivePluginScopes(conversation.id, extra);
+  if (!snapshotHoldsChatAttachments(extra) && !(auto && (controls !== 'default' || applied.length > 0) && (extra.surface === undefined || extra.surface === 'chat'))) return undefined;
+    let summaries: SkillSummary[] = [];
+    if (auto || stringsOf(extra.skills).length || stringsOf(extra.enabled_skills).length || effectivePluginScopes(conversation.id, extra).length) {
+    try {
+      capabilitySkillCatalog ??= createNativeSkillCatalog();
+      summaries = await capabilitySkillCatalog.list();
+    } catch {
+      return 'Skill Guide: the skill catalog is unavailable. Retry discovery or report the error; do not invent skill instructions.';
+    }
+  }
+    const allowed = scopeFor(extra, summaries, conversation.id);
+  const skills: CapabilityCandidate[] = summaries.filter((skill) => allowed(skill.name) && (!auto || controls !== 'default' || Boolean(skill.pluginPath))).map((skill) => ({
+    id: `skill:${skill.name}`, kind: 'skill', name: skill.name, description: skill.displayName ? `${skill.displayName}: ${skill.description}` : skill.description,
+    enabled: true, approved: true, runsCode: false,
+  }));
+    const chosen = new Set((await selectCapabilities({ request, candidates: skills, ...(rank ? { rank } : auto ? { rank: rankWithLaya } : {}) })).selectedIds);
+  const internal = new Set(summaries.filter(skill => skill.pluginPath && allowed(skill.name)).map(skill => `skill:${skill.name}`));
+  const ordered = [...skills.filter((skill) => chosen.has(skill.id)), ...skills.filter((skill) => !chosen.has(skill.id) && (!auto || internal.has(skill.id)))];
+    const shown = ordered.slice(0, 8);
+  const search = controls === 'default' ? 'tools_search' : controls === 'native-harness' ? 'harness_skill_search' : 'skill-search';
+  const read = controls === 'default' ? 'skills_read' : controls === 'native-harness' ? 'harness_skill_read' : 'skill-read';
+  return [
+        auto ? 'Skill Guide (Auto): suggested relevant skills; read only when useful.' : 'Skill Guide (Manual): the user selected a scope, not instructions to read every skill.',
+    ...shown.map((skill) => '- ' + safeCatalogText(skill.name, 100) + ': ' + safeCatalogText(skill.description, 240)),
+    `${skills.length} available skills; ${skills.length - shown.length} not shown. Use ${search} to find additional skills within the selected scope. Do not load all skill bodies; read SKILL.md with ${read} only when relevant. If the scope is insufficient, ask the user to change their selection.`,
+  ].join('\n');
+};
+
+/** Main-owned read-only skill control, independent of a replacement execution toolset. */
+export async function resolveHarnessSkillControl(conversationId: string | undefined) {
+  if (!conversationId || !capabilityConversationSource) return undefined;
+  const conversation = await capabilityConversationSource(conversationId);
+  if (!conversation) return undefined;
+  const extra = conversation.extra as Record<string, unknown>;
+    const auto = readCapabilityMode(extra.capabilityMode) === 'auto';
+  if (auto ? (extra.surface !== undefined && extra.surface !== 'chat') : (!snapshotHoldsChatAttachments(extra) || !(stringsOf(extra.skills).length || stringsOf(extra.enabled_skills).length || effectivePluginScopes(conversation.id, extra).length))) return undefined;
+    const initialMode = readCapabilityMode(extra.capabilityMode);
+  capabilitySkillCatalog ??= createNativeSkillCatalog();
+    const summaries = await capabilitySkillCatalog.list();
+  const initial = scopeFor(extra, summaries, conversationId);
+  const permitted = new Set(summaries.filter(skill => initial(skill.name)).map(skill => skillKey(skill.name)));
+  const currentScope = async () => {
+    const live = await capabilityConversationSource?.(conversationId);
+        const currentExtra = live?.extra as Record<string, unknown> | undefined;
+    const current = currentExtra && readCapabilityMode(currentExtra.capabilityMode) === initialMode ? scopeFor(currentExtra, await capabilitySkillCatalog!.list(), conversationId) : () => false;
+    return (name: string) => permitted.has(skillKey(name)) && current(name);
+  };
+  const deps = getToolSelectorServices();
+  return {
+    async search(query: string) {
+      await deps.refreshCatalog?.();
+      const allowed = await currentScope();
+      const matches = await deps.toolSelector.shortlist(query, entry => entry.source === 'skill' && allowed(entry.name));
+      return matches.map(({ entry }) => ({ name: safeCatalogText(entry.name, 100), description: safeCatalogText(entry.description, 240) }));
+    },
+    async read(name: string, resource?: string) {
+      if (!(await currentScope())(name) || !deps.readSkill) throw new Error('SKILL_OUTSIDE_CONVERSATION_SCOPE');
+      return deps.readSkill(name, resource);
+    },
+  };
+}
+
+/** Auto mode recommends relevant skills/tools without reading the full skill body. */
 export const resolveConversationCapabilityTurn = async (
   conversation: TChatConversation | undefined,
-  request: string
+  request: string,
+  rank: CapabilityRank = rankWithLaya
 ): Promise<CapabilityTurn | undefined> => {
   if (!conversation) return undefined;
   const mode = (conversation.extra as Record<string, unknown>).capabilityMode;
@@ -206,7 +349,8 @@ export const resolveConversationCapabilityTurn = async (
     request,
     candidates: pool.candidates,
     servers: pool.servers,
-    forcedIds: activatedCapabilityIds(conversation.id),
+        forcedIds: activatedCapabilityIds(conversation.id),
+        rank,
   });
 };
 
@@ -248,10 +392,11 @@ const packagePluginEntries = async (conversation: TChatConversation): Promise<Pa
   } catch {
     return [];
   }
-  const owned = registry.filter((server) => server.enabled === true && isPackageOwnedMcpServer(server));
+    const applied = new Set(effectivePluginScopes(conversation.id, conversation.extra as Record<string, unknown>));
+  const owned = registry.filter((server) => server.enabled === true && isPackageOwnedMcpServer(server) && (!server.extension?.pluginScope || applied.has(server.extension.pluginScope)));
   if (owned.length === 0) return [];
-  const excluded = new Set(stringsOf((conversation.extra as Record<string, unknown>).exclude_auto_inject_skills));
-  const [summaries, hooks] = await Promise.all([skillSummariesOrEmpty(), hookViewsOrEmpty()]);
+    const [summaries, hooks] = await Promise.all([skillSummariesOrEmpty(), hookViewsOrEmpty()]);
+  const allowed = scopeFor(conversation.extra as Record<string, unknown>, summaries, conversation.id);
   return owned.flatMap((server): PackagePluginEntry[] => {
     const packageId = packageOwnerOfMcpServer(server);
     if (!packageId) return [];
@@ -265,9 +410,9 @@ const packagePluginEntries = async (conversation: TChatConversation): Promise<Pa
         health: healthOf(server.last_test_status),
         toolNames: (server.tools ?? []).map((tool) => tool.name).filter((name) => name.trim().length > 0),
         skills: summaries
-          .filter((skill) => skill.packageId === packageId && !excluded.has(skill.name))
+                    .filter((skill) => skill.packageId === packageId && allowed(skill.name) && (!server.extension?.pluginScope ? !skill.pluginPath : `${skill.packageId}:${skill.pluginPath}` === server.extension.pluginScope))
           .map((skill) => ({ name: skill.name, description: skill.description })),
-        hookCount: hooks.filter((hook) => hook.pluginId === packageId && hook.active).length,
+        hookCount: hooks.filter((hook) => hook.pluginId === packageId && hook.active && (!hook.pluginOwned || server.extension?.pluginScope === `${hook.pluginId}:${hook.pluginPath}`)).length,
         session: { id: server.id, name: server.name, transport: server.transport },
       },
     ];
@@ -308,18 +453,33 @@ const requestNamesPackage = (request: string, entry: PackagePluginEntry): boolea
   });
 };
 
+/** Resolve connected services before model dispatch using only the actual user request. */
+export async function resolveConnectedConnectorTurn(conversation:TChatConversation|undefined,request:string,autoTurn?:CapabilityTurn,allowAttach=true):Promise<PackageAttachmentTurn|undefined>{
+  if(!conversation)return undefined;
+  const extra=conversation.extra as Record<string,unknown>;
+  if(extra.surface&&extra.surface!=='chat')return undefined;
+  return buildConnectedConnectorTurn({
+    servers:await registryServersFor(new Set()),
+    request,
+    existingIds:[...chatAttachedServerIds(conversation),...(autoTurn?.mcpServerIds??[])],
+    attachRequested:allowAttach,
+  });
+}
+
 export const resolvePackageAttachmentTurn = async (
   conversation: TChatConversation | undefined,
   autoTurn?: CapabilityTurn,
   requestText = ''
 ): Promise<PackageAttachmentTurn | undefined> => {
   if (!conversation) return undefined;
-  const entries = await packagePluginEntries(conversation);
+    const entries = await packagePluginEntries(conversation);
+  const applied = new Set(effectivePluginScopes(conversation.id, conversation.extra as Record<string, unknown>));
+  const appliedMcpScopes = new Map((await registryServersFor(new Set())).map(server => [server.id, !!server.extension?.pluginScope && applied.has(server.extension.pluginScope)]));
   return buildPackageAttachmentTurn({
     entries,
     alreadyAttachedIds: autoTurn?.mcpServerIds ?? [],
-    explicitIds: chatAttachedServerIds(conversation),
-        requestedIds: requestText
+        explicitIds: [...chatAttachedServerIds(conversation), ...entries.filter(entry => entry.session.id && (appliedMcpScopes.get(entry.serverId) ?? false)).map(entry => entry.serverId)],
+            requestedIds: requestText && readCapabilityMode((conversation.extra as Record<string, unknown>).capabilityMode) === 'auto'
       ? entries.filter((entry) => requestNamesPackage(requestText, entry)).map((entry) => entry.serverId)
       : [],
   });
@@ -338,15 +498,15 @@ export const getToolSelectorServices = (): ToolSelectorServerDeps => {
         id: `skill:${skill.name}`,
         source: 'skill' as const,
         name: skill.name,
-        description: skill.description,
-        keywords: [skill.source, skill.relative_location ?? ''].filter(Boolean),
+                description: skill.displayName ? `${skill.displayName}: ${skill.description}` : skill.description,
+        keywords: [skill.source, skill.displayName ?? '', skill.packageId ?? '', skill.pluginPath ?? '', skill.relative_location ?? ''].filter(Boolean),
       })),
     // Keep searchable metadata for built-in surface tools. Full schemas still
     // come from the live ToolMap, so discovery stays small without claiming the
     // IDE or Agent Orchestrator is unavailable.
     loadMcpTools: async () => [
       ...listBuiltinMcpToolCatalog(),
-      ...registryToolEntries(capabilityRegistrySource ? await capabilityRegistrySource() : []),
+      ...registryToolEntries(capabilityRegistrySource ? (await capabilityRegistrySource()).filter(server => !server.extension?.pluginScope) : []),
     ],
   });
   const selectionLog = createSelectionLog({
@@ -355,6 +515,17 @@ export const getToolSelectorServices = (): ToolSelectorServerDeps => {
   services = {
     toolSelector: createToolSelector({ catalog, selectionLog, topK: 5, maxRounds: 3 }),
     selectionLog,
+        skillScope: async (conversationId) => {
+            const summaries = await skills.list();
+      const known = new Set(summaries.map(skill => skillKey(skill.name)));
+      if (!conversationId) {
+        const standalone = new Set(summaries.filter(skill => !skill.pluginPath).map(skill => skillKey(skill.name)));
+        return name => standalone.has(skillKey(name));
+      }
+      const conversation = await capabilityConversationSource?.(conversationId);
+      const allowed = conversation ? scopeFor(conversation.extra as Record<string, unknown>, summaries, conversation.id) : () => false;
+      return name => known.has(skillKey(name)) && allowed(name);
+    },
     readSkill: (name, resource) => skills.read(name, resource),
     refreshCatalog: async () => {
       await catalog.refresh();

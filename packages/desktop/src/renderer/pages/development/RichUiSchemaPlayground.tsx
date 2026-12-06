@@ -99,6 +99,33 @@ const PASSIVE_HOME_FLOOR_PLAN_SCHEMA = JSON.stringify(
   2
 );
 
+const PROJECTILE_3D_ASSETS_SCHEMA = JSON.stringify(
+  {
+    version: 1,
+    title: 'Ném xiên 3D với asset và Rapier',
+    description: 'Cảnh 3D thật dựng từ GLB catalog dev, chạy vật lý Rapier và camera director.',
+    fallbackText: 'Quả bóng được ném với vận tốc ban đầu, bay theo quỹ đạo parabol và chạm mặt đất.',
+    blocks: [
+      {
+        type: 'scene3d',
+        engine: 'assets',
+        pattern: 'projectile',
+        bindings: {
+          angleDeg: 45,
+          speed: 9,
+        },
+        captions: [
+          { at: 0, text: 'Bóng rời điểm xuất phát ở góc 45°', narration: 'Bóng được phóng ở góc 45 độ.' },
+          { at: 2.2, text: 'Quỹ đạo parabol dưới trọng lực đều' },
+        ],
+        fallbackText: 'Quả bóng được ném với vận tốc ban đầu, bay theo quỹ đạo parabol và chạm mặt đất.',
+      },
+    ],
+  },
+  null,
+  2
+);
+
 const HUB_ARCHITECTURE_DIAGRAM_SCHEMA = JSON.stringify(
   {
     version: 1,
@@ -181,6 +208,9 @@ const RichUiSchemaPlayground: React.FC = () => {
               </button>
               <button type='button' onClick={() => setSource(PASSIVE_HOME_FLOOR_PLAN_SCHEMA)}>
                 {t('messages.richUiSchemaFloorPlan', { defaultValue: 'Mặt bằng mẫu' })}
+              </button>
+              <button type='button' onClick={() => setSource(PROJECTILE_3D_ASSETS_SCHEMA)}>
+                {t('messages.richUiSchemaScene3d', { defaultValue: 'Cảnh 3D mẫu' })}
               </button>
             </div>
           </div>

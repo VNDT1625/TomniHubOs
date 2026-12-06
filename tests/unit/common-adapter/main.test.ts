@@ -244,15 +244,27 @@ const SYSTEM_INFO_PROVIDER_EVENTS = [
   'system-info.get-static',
   'system-info.refresh-static',
   'system-info.get-snapshot',
-  'system-info.set-process-priority',
+    'system-info.set-process-priority',
+  'system-info.control-process',
   'system-info.start-stream',
     'system-info.stop-stream',
-  'system-settings:get-background-sleep-metrics',
+    'system-settings:get-background-sleep-metrics',
+      'system-settings:get-component-setup',
+  'system-settings:start-optional-ai-setup',
+  'system-settings:pull-setup-ollama-model',
+  'system-settings:cancel-setup-ollama-pull',
 
 ] as const;
 
 const STORAGE_CENTER_PROVIDER_EVENTS = [
-  'storage-center.get-summary',
+      'storage-center.get-summary',
+  'storage-center.analyze-disk',
+  'storage-center.measure-app',
+  'storage-center.uninstall-app',
+  'storage-center.empty-recycle-bin',
+  'storage-center.clean-temp',
+  'storage-center.analyze-folder',
+  'storage-center.open-native-page',
   'storage-center.get-policy',
   'storage-center.update-policy',
   'storage-center.run-cleanup',
@@ -260,7 +272,8 @@ const STORAGE_CENTER_PROVIDER_EVENTS = [
 ] as const;
 
 const OMNI_GATEWAY_PROVIDER_EVENTS = [
-  'omni-gateway.get-status',
+    'omni-gateway.get-status',
+  'omni-gateway.open-monitor',
   'omni-gateway.apply-config',
   'omni-gateway.rotate-token',
   'omni-gateway.reveal-token',

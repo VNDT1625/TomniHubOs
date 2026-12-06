@@ -78,7 +78,9 @@ export type PackagingWarningCode =
   | 'OBFUSCATED_CODE'
   | 'ABSOLUTE_ASSET_PATHS'
   | 'MCP_OTHER_PACKAGES'
-  | 'DISK_SPACE_UNKNOWN';
+    | 'DISK_SPACE_UNKNOWN'
+  | 'MCP_REGISTRY_UNAVAILABLE'
+  | 'MCP_VERSION_MISSING';
 
 export type PackagingWarning = Readonly<{ code: PackagingWarningCode; message: string; path?: string }>;
 
@@ -141,7 +143,9 @@ export type RepoToPackageOptions = Readonly<{
   ref?: string;
   /** Package only this folder of the repository. */
   subdirectory?: string;
-  packageId?: string;
+    packageId?: string;
+  /** Main-owned lookup of a previously installed identity from the same source. */
+  resolveInstalledId?: (source: RepoSourceInfo) => Promise<string | undefined>;
   name?: string;
   publisherId?: string;
   version?: string;
@@ -152,7 +156,10 @@ export type RepoToPackageOptions = Readonly<{
    * Internal flag, `true` by default: stream the archive to disk one file at a time. `false` selects the
    * legacy in-memory writer (with the old file-count and size caps) and exists until the wave 1 e2e passes.
    */
-  streamingPackager?: boolean;
+    streamingPackager?: boolean;
+  /** Query fixed public npm/PyPI endpoints for literal pinned MCP recipes. */
+  verifyPublishedMcp?: boolean;
+  registryFetch?: typeof fetch;
   /** Reads the free bytes of the drive holding a folder; replaceable so tests can simulate a full drive. */
   freeSpaceBytes?: (directory: string) => Promise<number>;
   signal?: AbortSignal;
@@ -175,7 +182,8 @@ export type RepoToPackageResult = Readonly<{
   excludedCounts: Readonly<Partial<Record<ExcludeReason, number>>>;
   warnings: readonly PackagingWarning[];
   /** True only after the written archive was re-read and its integrity and signature were checked. */
-  verified: boolean;
+    verified: boolean;
+  registryVerification?: readonly { registry: 'npm' | 'pypi'; name: string; version: string; status: 'available' | 'missing' | 'unverified' }[];
   source: RepoSourceInfo;
   /**
    * Origin of the packaged files. It is also written into adapter.json (`provenance`) when the package has one.

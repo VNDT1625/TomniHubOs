@@ -15,13 +15,63 @@ import type {
   ConversationRecallTurnResult,
 } from '@/common/adapter/ipcBridge';
 import type { TMessage } from '@/common/chat/chatLib';
-import { ASSISTANT_DEFAULT_TOOL_LIMITS, sanitizeDefaultToolIds } from '@/common/types/agent/assistant/assistantDefaultTools';
+import {
+  metadataInstruction,
+  splitChatMetadata,
+  type ChatMetadataContract,
+  type ChatIntelligenceRequest,
+  type ChatTurnMetadata,
+} from '@/common/chat/chatTurnMetadata';
+import { effectivePluginScopes, clearAutoPluginScopes } from '@process/integrations/pluginScopes';
+import {
+  ASSISTANT_DEFAULT_TOOL_LIMITS,
+  sanitizeDefaultToolIds,
+} from '@/common/types/agent/assistant/assistantDefaultTools';
 import type { CliCommandDiscovery } from '@/common/chat/slash/types';
-import { applyPlanProgress, draftPlan, isPlanRun, parsePlanSlash, parseProposedPlan, planFromExtra, renderExecutionPrompt, renderPlanningPrompt, type ConversationPlan } from '@/common/chat/slash/planCommand';
+import {
+  approvePhase,
+  phasesApproved,
+  retryPlanBranch,
+  reviewPlan,
+  recoverInterruptedPlan,
+  forkProjectPlan,
+  planNeedsReview,
+} from '@/common/chat/slash/planLifecycle';
+import { answerPlanQuestion, runnablePlanLeaves } from '@/common/chat/slash/planTree';
+import {
+  BUILTIN_STRATEGIES,
+  parsePlanningRequest,
+  resolveBuiltinStrategy,
+  type PlanningStrategy,
+} from '@/common/chat/slash/planStrategy';
+import {
+  draftPlan,
+  parsePlanRun,
+  parseProposedPlan,
+  planFromExtra,
+  renderExecutionPrompt,
+  renderPlanningPrompt,
+  unmetPlanDependencies,
+  validatePlanDependencies,
+  type ConversationPlan,
+} from '@/common/chat/slash/planCommand';
+import { parallelMeshCandidates } from '@/common/chat/slash/planScheduler';
+import { bindPlanRun, getPlanRun, PlanRun, releasePlanRun } from '@process/resources/plan/planRun';
+import { choosePlanningStrategy } from '@process/resources/plan/planStrategyDecision';
+import { startPlanToolHost } from '@process/resources/plan/planToolHost';
+import type { ProjectPlanStore } from '@process/resources/plan/projectPlanStore';
 import { parseLiveImageOutputUpdate } from '@/common/chat/liveImageOutput';
 import { detectMediaGenerationKind } from '@/common/chat/mediaGeneration';
-import { galleryToolSearchQuery, prohibitsSourcedGallery, resolveGallerySourceRequest, renderSourcedGalleryBlock, searchPublicGalleryImages, stripModelGalleryBlocks } from '@process/services/chatPipeline/gallerySourceSearch';
+import {
+  galleryToolSearchQuery,
+  prohibitsSourcedGallery,
+  resolveGallerySourceRequest,
+  renderSourcedGalleryBlock,
+  searchPublicGalleryImages,
+  stripModelGalleryBlocks,
+} from '@process/services/chatPipeline/gallerySourceSearch';
 import { ProcessConfig } from '@process/utils/initStorage';
+import { customHarnessForConversation } from '@process/agentRuntime/harness/packageHarnessRuntime';
 import { delegateExternalImage, parseExternalImageSettings } from '@process/services/agentChat/externalImageDelegation';
 import type { WorkspaceReferenceRequest } from '@/common/chat/workspaceReference';
 import { projectWorkspaceReferences, type ResolvedWorkspaceReference } from './workspaceReferenceProjection';
@@ -152,6 +202,7 @@ export type NativeConversationWorkspaceProvisioner = (conversation: TChatConvers
 export type NativeSendMessageParams = {
   input: string;
   model_input?: string;
+  chat_intelligence?: ChatIntelligenceRequest;
   conversation_id: string;
   files?: string[];
   /** Untrusted renderer references; resolved against the provisioned workspace only. */
@@ -165,7 +216,6 @@ export type NativeSendMessageParams = {
   /** Main-only: the enabled package plugins attached to this turn, in every capability mode. Never from the renderer. */
   packageAttachment?: PackageAttachmentTurn | null;
 };
-
 
 /** Main-only completion hook; never supplied through renderer send parameters. */
 export type NativeOutputProcessor = (text: string, signal: AbortSignal) => Promise<string>;
@@ -186,16 +236,21 @@ type ActiveTurn = {
   /** A recalled turn must not persist its partial answer or its memory note. */
   recalled?: boolean;
   assistantMessageId: string;
+  chatMetadata?: ChatMetadataContract;
+  metadataRaw?: string;
+  titleIfNamed?: string;
 
-        assistantText: string;
+  assistantText: string;
   /** Sourced Gallery UI is host-owned and appended only on successful completion. */
-    galleryBlock?: string;
+  galleryBlock?: string;
   /** Model-initiated visual research, fetched by Main from an allowlisted source. */
   gallerySearch?: Promise<string>;
   planTurn?: 'draft' | 'execute';
-    planSnapshot?: ConversationPlan;
+  planSnapshot?: ConversationPlan;
   /** Raw streaming text used for progress-marker parsing; markers are hidden in visible chat. */
   planRawText?: string;
+  planWorkspace?: string;
+  closePlanHost?: () => Promise<void>;
   /** When the turn was accepted, to log how long the model takes to start (`[Tomny:send]`). */
   acceptedAt?: number;
   firstOutputLogged?: boolean;
@@ -274,6 +329,8 @@ const modelKeyFor = (conversation: TChatConversation): string | undefined => {
     conversation.type === 'tomnyagentic' && provider?.id?.trim() && appProviderModel?.trim()
       ? `app-provider:${encodeURIComponent(provider.id)}:${encodeURIComponent(appProviderModel)}`
       : undefined;
+  // Explicit OAuth selection takes precedence over a saved CLI model key.
+  if (appProviderKey && provider?.auth_type === 'oauth') return appProviderKey;
   for (const value of [extra.tomny_core_model_key, extra.current_model_id, extra.codexModel, extra.codex_model]) {
     if (typeof value !== 'string' || !value.trim()) continue;
     // A Tomny conversation must carry the provider identity with the model so
@@ -289,7 +346,7 @@ const modelKeyFor = (conversation: TChatConversation): string | undefined => {
     }
     return value;
   }
-    // ACP/CLI agents own their model namespace. A provider configured for
+  // ACP/CLI agents own their model namespace. A provider configured for
   // Tomny must never silently become the modelId sent to OpenCode or other CLIs.
   return appProviderKey;
 };
@@ -341,14 +398,14 @@ const coreMcpServerFromSnapshot = (value: unknown): CoreMcpServer | undefined =>
     server.transport && typeof server.transport === 'object' && !Array.isArray(server.transport)
       ? (server.transport as Record<string, unknown>)
       : {};
-    const type = typeof transport.type === 'string' ? transport.type : '';
+  const type = typeof transport.type === 'string' ? transport.type : '';
   const registryId = typeof server.id === 'string' ? server.id : undefined;
   if (!name) return undefined;
   if (type === 'stdio') {
     const command = typeof transport.command === 'string' ? transport.command.trim() : '';
     if (!command) return undefined;
     return {
-            name,
+      name,
       ...(registryId ? { registryId } : {}),
       transport: 'stdio',
       command,
@@ -361,7 +418,7 @@ const coreMcpServerFromSnapshot = (value: unknown): CoreMcpServer | undefined =>
   const url = typeof transport.url === 'string' ? transport.url.trim() : '';
   if (!url) return undefined;
   return {
-        name,
+    name,
     ...(registryId ? { registryId } : {}),
     transport: type,
     url,
@@ -379,7 +436,7 @@ const snapshotIdOf = (snapshot: unknown): string =>
  * An attached server that this send chose (an auto-select pick, or an enabled package plugin) loads its tools eagerly,
  * so they are already in the model's tool list. Without `deferred: false` the engine hides them behind ToolSearch.
  */
-const eagerAttached = (server: CoreMcpServer): CoreMcpServer => ({ ...server, deferred: false });
+const eagerAttached = (server: CoreMcpServer): CoreMcpServer => ({ ...server, deferred: server.name.startsWith('connector-') });
 
 /**
  * Restore only explicitly selected MCP snapshots; unrelated extra fields remain inaccessible. When an auto-select
@@ -392,7 +449,12 @@ const conversationMcpServersFor = (
   const extra = conversation.extra as Record<string, unknown>;
   const snapshots = [extra.selected_session_mcp_servers, extra.session_mcp_servers]
     .flatMap((value) => (Array.isArray(value) ? value : []))
-    .filter((snapshot) => !allowedIds || allowedIds.has(snapshotIdOf(snapshot)));
+    .filter((snapshot) => !allowedIds || allowedIds.has(snapshotIdOf(snapshot)))
+    // Package connections in chat must come from the live selected attachment, never a stale launch snapshot.
+    .filter((snapshot) => {
+      const id = snapshotIdOf(snapshot);
+      return (extra.surface && extra.surface !== 'chat') || !/^(?:pkgconn:|package:)/u.test(id ?? '');
+    });
   // A plain chat's (+) attachments load eagerly in manual mode too; an auto turn's chosen servers do (allowedIds).
   const eager = allowedIds !== undefined || snapshotHoldsChatAttachments(extra);
   const byName = new Map<string, CoreMcpServer>();
@@ -451,7 +513,7 @@ export const contextIdentityFor = (
   const availableCapabilities = stringList(extra.available_capabilities);
   const conversationContext = conversationContextFor(conversation);
   // Auto select restores only its chosen snapshot servers, plus the registry servers it attached for this turn.
-  // Enabled package plugins are merged last, in every mode; the snapshot keeps priority on a name clash.
+  // Selected package connectors are merged last; the snapshot keeps priority on a name clash.
   const mcpServers = mergeTurnMcpServers(
     mergeTurnMcpServers(
       conversationMcpServersFor(
@@ -623,8 +685,9 @@ const extractStartActionToolMap = (output: string): StartActionToolMap | undefin
   }
   if (!Array.isArray(rawEntries)) return undefined;
 
-  const entries = rawEntries.flatMap((value): Array<Record<string, unknown>> =>
-    value && typeof value === 'object' && !Array.isArray(value) ? [value as Record<string, unknown>] : []
+  const entries = rawEntries.flatMap(
+    (value): Array<Record<string, unknown>> =>
+      value && typeof value === 'object' && !Array.isArray(value) ? [value as Record<string, unknown>] : []
   );
   const tools = entries.flatMap((entry) => {
     const name = stringValue(entry.name)?.trim();
@@ -728,6 +791,7 @@ const textFromMessage = (message: TMessage): string => {
 /** Owns the normal chat lifecycle without any the legacy core HTTP/WebSocket dependency. */
 export class NativeConversationService {
   private readonly activeByConversation = new Map<string, ActiveTurn>();
+  private readonly answeringPlan = new Set<string>();
   private readonly activeByRequest = new Map<string, ActiveTurn>();
   private readonly orchestrationProposalMessages = new Map<string, { conversationId: string; messageId: string }>();
 
@@ -750,7 +814,8 @@ export class NativeConversationService {
       prompt: string;
     }) => void,
     /** Called with the Core session id when a conversation is deleted or reset, so session-scoped secrets are wiped. */
-    private readonly onSessionEnded?: (sessionId: string) => void
+    private readonly onSessionEnded?: (sessionId: string) => void,
+    private readonly projectPlans?: ProjectPlanStore
   ) {
     // The UserPromptSubmit pipeline stage only knows the conversation id; it asks here for workspace and mode.
     // Load the hook registry (store and base verification) off the send path; the first send would otherwise wait for it.
@@ -769,6 +834,7 @@ export class NativeConversationService {
     return {
       sessionId: coreSession || conversation.id,
       conversationId: conversation.id,
+      appliedPluginScopes: effectivePluginScopes(conversation.id, extra),
       permissionMode: permissionFor(conversation),
       surface: 'chat',
       agent: targetFor(conversation),
@@ -851,7 +917,7 @@ export class NativeConversationService {
       status: 'pending',
       source: 'tomny',
     } as TChatConversation;
-        // Plan approval is never accepted from conversation creation parameters.
+    // Plan approval is never accepted from conversation creation parameters.
     delete (conversation.extra as Record<string, unknown>).tomny_plan;
     const preparedConversation = await this.provisionWorkspaceIfNeeded(conversation);
     (preparedConversation.extra as Record<string, unknown>).tomny_core_session_id = preparedConversation.id;
@@ -871,7 +937,7 @@ export class NativeConversationService {
   }
 
   public async cloneConversation(conversation: TChatConversation): Promise<TChatConversation> {
-        const copy = clone(conversation);
+    const copy = clone(conversation);
     delete (copy.extra as Record<string, unknown>).tomny_plan;
     (copy.extra as Record<string, unknown>).tomny_core_session_id = copy.id;
     if (typeof (copy.extra as Record<string, unknown>).ide_memory_id === 'string') {
@@ -1142,7 +1208,7 @@ export class NativeConversationService {
     const sessionId =
       (typeof extra.tomny_core_session_id === 'string' && extra.tomny_core_session_id) || conversation.id;
     const checkpoint = await this.runtime.getSession(sessionId);
-        const resolved = await this.provisionWorkspaceIfNeeded(conversation);
+    const resolved = await this.provisionWorkspaceIfNeeded(conversation);
     const models = await this.runtime
       .listModels(targetFor(resolved), workspaceFor(resolved))
       .catch((): ExperimentalCoreModel[] => []);
@@ -1150,8 +1216,7 @@ export class NativeConversationService {
     // the installed CLI had advertised it.
     if (models.length === 0) return { model_info: null };
     const requested = checkpoint?.modelKey ?? modelKeyFor(resolved);
-    const current = models.find((model) => model.modelId === requested) ??
-      models.find((model) => model.isDefault);
+    const current = models.find((model) => model.modelId === requested) ?? models.find((model) => model.isDefault);
     return {
       model_info: {
         current_model_id: current?.modelId ?? null,
@@ -1164,7 +1229,7 @@ export class NativeConversationService {
   public async setSessionModel(conversationId: string, modelId: string): Promise<void> {
     const conversation = await this.repository.getConversation(conversationId);
     if (!conversation) throw new Error(`Conversation not found: ${conversationId}`);
-        const normalized = modelId.trim();
+    const normalized = modelId.trim();
     if (!normalized || normalized.length > 180) throw new Error('INVALID_CLI_MODEL_ID');
     const resolved = await this.provisionWorkspaceIfNeeded(conversation);
     const available = await this.runtime.listModels(targetFor(resolved), workspaceFor(resolved));
@@ -1235,10 +1300,22 @@ export class NativeConversationService {
     return { items: all.slice(start, start + size), total: all.length, has_more: start + size < all.length };
   }
 
-    public async update(id: string, updates: Partial<TChatConversation>, mergeExtra = false, internalPlanWrite = false): Promise<boolean> {
+  public async update(
+    id: string,
+    updates: Partial<TChatConversation>,
+    mergeExtra = false,
+    internalPlanWrite = false
+  ): Promise<boolean> {
     const current = await this.repository.getConversation(id);
     if (!current) return false;
     const copied = clone(updates);
+    // A harness binding belongs to the session, not an editable renderer field.
+    if (copied.extra) {
+      delete copied.extra.tomny_harness;
+      if (current.extra.tomny_harness) copied.extra.tomny_harness = clone(current.extra.tomny_harness);
+    }
+    if (current.extra.tomny_harness && copied.type && copied.type !== current.type)
+      throw new Error('HARNESS_CHAT_ONLY');
     // All normal callers (including renderer IPC) are forbidden from forging approval in extra.
     // Only the service's own plan lifecycle passes internalPlanWrite=true.
     if (copied.extra && !internalPlanWrite) {
@@ -1283,6 +1360,7 @@ export class NativeConversationService {
 
   /** The Core session id is what hosts see; forget everything that was scoped to it or to the conversation id. */
   private endSession(conversationId: string, extra: Record<string, unknown> | undefined): void {
+    clearAutoPluginScopes(conversationId);
     const coreSession = typeof extra?.tomny_core_session_id === 'string' ? extra.tomny_core_session_id.trim() : '';
     for (const id of new Set([conversationId, coreSession].filter(Boolean))) {
       this.runtime.releaseCommands?.(id);
@@ -1299,10 +1377,15 @@ export class NativeConversationService {
     // The reset starts a new Core session: the old one ends and the next message starts a new one for hooks.
     this.sessionStarts.delete(id);
     void dispatchSessionEnd(this.hookTurnOf(conversation)).catch((): undefined => undefined);
-    await this.update(id, {
-      status: 'pending',
-            extra: { ...conversation.extra, tomny_plan: undefined, tomny_core_session_id: crypto.randomUUID() },
-    } as Partial<TChatConversation>, false, true);
+    await this.update(
+      id,
+      {
+        status: 'pending',
+        extra: { ...conversation.extra, tomny_plan: undefined, tomny_core_session_id: crypto.randomUUID() },
+      } as Partial<TChatConversation>,
+      false,
+      true
+    );
   }
 
   public async history(
@@ -1332,11 +1415,159 @@ export class NativeConversationService {
     return this.activeByRequest.size;
   }
 
-    /** The plan lives in the persisted conversation, not renderer-local storage. */
+  /** The plan lives in the persisted conversation, not renderer-local storage. */
   public async getPlan(conversationId: string): Promise<ConversationPlan | null> {
     const conversation = await this.repository.getConversation(conversationId);
     if (!conversation) throw new Error('PLAN_CONVERSATION_NOT_FOUND');
-    return planFromExtra(conversation.extra);
+    const plan = planFromExtra(conversation.extra);
+    if (!plan || this.activeByConversation.has(conversationId)) return plan;
+    const current = recoverInterruptedPlan(plan);
+    if (!this.projectPlans || !plan.projectPlanId || plan.status === 'drafting') return current;
+    try {
+      const saved = await this.projectPlans.assertDefinition(workspaceFor(conversation), plan);
+      if (!saved) return current;
+      const states = new Map(current.steps.map((step) => [step.id, step]));
+      return {
+        ...current,
+        goal: saved.goal,
+        successCriteria: saved.successCriteria,
+        steps: saved.steps.map((step) => ({
+          ...states.get(step.id)!,
+          id: step.id,
+          title: step.title,
+          dependsOn: step.dependsOn,
+          criteria: step.criteria,
+          execution: step.execution,
+        })),
+      };
+    } catch {
+      return { ...current, error: 'PLAN_DEFINITION_CHANGED_OR_UNAVAILABLE' };
+    }
+  }
+
+  public async answerPlanningQuestion(
+    conversationId: string,
+    taskId: string,
+    questionId: string,
+    answer: string
+  ): Promise<ConversationPlan> {
+    if (typeof answer !== 'string') throw new Error('PLAN_ANSWER_INVALID');
+    const active = this.activeByConversation.get(conversationId);
+    if (active) {
+      const run = getPlanRun(active.requestId);
+      if (!run) throw new Error('PLAN_TURN_RUNNING');
+      return run.answer(taskId, questionId, answer);
+    }
+    if (this.answeringPlan.has(conversationId)) throw new Error('PLAN_TURN_RUNNING');
+    this.answeringPlan.add(conversationId);
+    try {
+      const conversation = await this.repository.getConversation(conversationId);
+      const plan = planFromExtra(conversation?.extra);
+      if (!conversation || !plan || !['awaiting_verification', 'interrupted', 'approved'].includes(plan.status))
+        throw new Error('PLAN_QUESTION_STALE');
+      if (typeof answer !== 'string') throw new Error('PLAN_ANSWER_INVALID');
+      const next = answerPlanQuestion(plan, taskId, questionId, answer);
+      if (this.activeByConversation.has(conversationId)) throw new Error('PLAN_TURN_RUNNING');
+      await this.persistProjectPlan(conversationId, workspaceFor(conversation), next);
+      return next;
+    } finally {
+      this.answeringPlan.delete(conversationId);
+    }
+  }
+  public async manageProjectPlan(
+    conversationId: string,
+    revision: number,
+    action: 'approve_phase' | 'retry' | 'review',
+    target: string,
+    note?: string
+  ): Promise<ConversationPlan> {
+    if (this.activeByConversation.has(conversationId) || this.answeringPlan.has(conversationId))
+      throw new Error('PLAN_TURN_RUNNING');
+    this.answeringPlan.add(conversationId);
+    try {
+      const conversation = await this.repository.getConversation(conversationId);
+      const stored = planFromExtra(conversation?.extra);
+      const plan = stored ? recoverInterruptedPlan(stored) : null;
+      if (!conversation || !plan || plan.revision !== revision) throw new Error('PLAN_APPROVAL_STALE_OR_UNAVAILABLE');
+      const workspace = workspaceFor(conversation);
+      await this.projectPlans?.assertDefinition(workspace, plan);
+      let next: ConversationPlan;
+      switch (action) {
+        case 'approve_phase':
+          next = approvePhase(plan, target);
+          break;
+        case 'retry':
+          next = retryPlanBranch(plan, target);
+          break;
+        case 'review':
+          if (target !== 'accept' && target !== 'reject') throw new Error('PLAN_ACTION_INVALID');
+          next = reviewPlan(plan, target === 'accept', note ?? '');
+          if (
+            target === 'accept' &&
+            plan.steps.some((step) => step.fileChecks?.length || step.execution?.outputChecks?.length)
+          ) {
+            if (!this.projectPlans) throw new Error('PLAN_FINAL_CHECK_UNAVAILABLE');
+            await this.projectPlans.verifyFinalOutputs(workspace, plan);
+          }
+          break;
+        default:
+          throw new Error('PLAN_ACTION_INVALID');
+      }
+      await this.persistProjectPlan(conversationId, workspace, next);
+      return next;
+    } finally {
+      this.answeringPlan.delete(conversationId);
+    }
+  }
+  public async listPlanningStrategies(conversationId: string): Promise<PlanningStrategy[]> {
+    const conversation = await this.repository.getConversation(conversationId);
+    if (!conversation) throw new Error('PLAN_CONVERSATION_NOT_FOUND');
+    const workspace = workspaceFor(conversation);
+    return [
+      ...BUILTIN_STRATEGIES,
+      ...(workspace && this.projectPlans ? await this.projectPlans.listStrategies(workspace) : []),
+    ];
+  }
+  public async savePlanningStrategy(conversationId: string, strategy: unknown): Promise<PlanningStrategy> {
+    if (this.activeByConversation.has(conversationId)) throw new Error('PLAN_TURN_RUNNING');
+    const conversation = await this.repository.getConversation(conversationId);
+    if (!conversation || !this.projectPlans) throw new Error('PLAN_WORKSPACE_UNAVAILABLE');
+    return this.projectPlans.saveStrategy(workspaceFor(conversation), strategy);
+  }
+  public async listProjectPlans(conversationId: string): Promise<ConversationPlan[]> {
+    const conversation = await this.repository.getConversation(conversationId);
+    if (!conversation || !this.projectPlans) return [];
+    const workspace = workspaceFor(conversation);
+    return workspace.trim() ? this.projectPlans.list(workspace) : [];
+  }
+
+  /** Imported project files are untrusted data. A new conversation must approve
+   * its own continuation; do not inherit another session's execution authority. */
+  public async adoptProjectPlan(conversationId: string, planId: string): Promise<ConversationPlan> {
+    if (this.activeByConversation.has(conversationId)) throw new Error('PLAN_TURN_RUNNING');
+    const conversation = await this.repository.getConversation(conversationId);
+    if (!conversation || !this.projectPlans) throw new Error('PLAN_CONVERSATION_NOT_FOUND');
+    const workspace = workspaceFor(conversation);
+    const source = await this.projectPlans.read(workspace, planId);
+    if (!source.steps.length || !source.successCriteria.length) throw new Error('PLAN_INCOMPLETE');
+    const previous = planFromExtra(conversation.extra);
+    if (previous && !['completed', 'rejected', 'failed'].includes(previous.status))
+      throw new Error('PLAN_ALREADY_ATTACHED');
+    const next = forkProjectPlan(source, crypto.randomUUID(), (previous?.revision ?? 0) + 1);
+    await this.persistProjectPlan(conversationId, workspace, next);
+    return next;
+  }
+
+  private async persistProjectPlan(conversationId: string, workspace: string, plan: ConversationPlan): Promise<void> {
+    if (this.projectPlans) await this.projectPlans.save(workspace, plan);
+    const current = await this.repository.getConversation(conversationId);
+    if (!current) throw new Error('PLAN_CONVERSATION_NOT_FOUND');
+    await this.update(
+      conversationId,
+      { extra: { ...current.extra, tomny_plan: plan } } as Partial<TChatConversation>,
+      false,
+      true
+    );
   }
 
   public async decidePlan(conversationId: string, revision: number, approved: boolean): Promise<ConversationPlan> {
@@ -1347,8 +1578,14 @@ export class NativeConversationService {
     if (!plan || plan.revision !== revision || plan.status !== 'awaiting_approval') {
       throw new Error('PLAN_APPROVAL_STALE_OR_UNAVAILABLE');
     }
-    const next: ConversationPlan = { ...plan, status: approved ? 'approved' : 'rejected', updatedAt: Date.now() };
-        await this.update(conversationId, { extra: { ...conversation.extra, tomny_plan: next } } as Partial<TChatConversation>, false, true);
+    if (approved && !phasesApproved(plan)) throw new Error('PLAN_PHASE_APPROVAL_REQUIRED');
+    const next: ConversationPlan = {
+      ...plan,
+      projectPlanId: plan.projectPlanId ?? crypto.randomUUID(),
+      status: approved ? 'approved' : 'rejected',
+      updatedAt: Date.now(),
+    };
+    await this.persistProjectPlan(conversationId, workspaceFor(conversation), next);
     return next;
   }
 
@@ -1357,11 +1594,11 @@ export class NativeConversationService {
     outputProcessor?: NativeOutputProcessor,
     preflightSignal?: AbortSignal,
     proposedModel?: string,
-        bufferOutput = false,
+    bufferOutput = false,
     nativeCliCommand = false
   ): Promise<ISendMessageResult> {
     preflightSignal?.throwIfAborted();
-    if (this.activeByConversation.has(params.conversation_id)) {
+    if (this.activeByConversation.has(params.conversation_id) || this.answeringPlan.has(params.conversation_id)) {
       throw new Error('This conversation is already generating a response.');
     }
     const input = params.input.trim();
@@ -1369,23 +1606,84 @@ export class NativeConversationService {
     const existingConversation = await this.repository.getConversation(params.conversation_id);
     preflightSignal?.throwIfAborted();
     if (!existingConversation) throw new Error(`Conversation not found: ${params.conversation_id}`);
-        const conversation = await this.provisionWorkspaceIfNeeded(existingConversation, true);
+    const conversation = await this.provisionWorkspaceIfNeeded(existingConversation, true);
     preflightSignal?.throwIfAborted();
-    const requestedGoal = parsePlanSlash(input);
-    const requestedRun = isPlanRun(input);
-    const previousPlan = planFromExtra(conversation.extra);
-    if (previousPlan && ['drafting', 'awaiting_approval', 'approved', 'executing'].includes(previousPlan.status) && requestedGoal === null && !requestedRun) {
+    if (this.answeringPlan.has(params.conversation_id)) throw new Error('PLAN_ANSWER_IN_PROGRESS');
+    const planningRequest = parsePlanningRequest(input);
+    const requestedGoal = planningRequest?.goal ?? null;
+    const executionScope = parsePlanRun(input);
+    const requestedRun = executionScope !== null;
+    if (/^\/plan-run(?:\s|$)/u.test(input) && !requestedRun) throw new Error('PLAN_RUN_SCOPE_INVALID');
+    const storedPlan = planFromExtra(conversation.extra);
+    const previousPlan = storedPlan ? recoverInterruptedPlan(storedPlan) : null;
+    if (
+      previousPlan &&
+      ['drafting', 'awaiting_approval', 'approved', 'executing'].includes(previousPlan.status) &&
+      requestedGoal === null &&
+      !requestedRun
+    ) {
       throw new Error('PLAN_APPROVAL_OR_EXECUTION_PENDING');
     }
-    if (requestedRun && (!previousPlan || previousPlan.status !== 'approved')) {
+    if (
+      requestedRun &&
+      (!previousPlan ||
+        !['approved', 'executing', 'interrupted', 'awaiting_verification'].includes(previousPlan.status) ||
+        !previousPlan.steps.length)
+    ) {
       throw new Error('PLAN_APPROVAL_REQUIRED');
     }
-    const newPlan = requestedGoal !== null ? draftPlan(requestedGoal, (previousPlan?.revision ?? 0) + 1) : null;
-    const planForRun = newPlan ?? (requestedRun ? previousPlan : null);
+    if (requestedRun && previousPlan) {
+      if (!validatePlanDependencies(previousPlan)) throw new Error('PLAN_DEPENDENCIES_INVALID');
+      if (!phasesApproved(previousPlan)) throw new Error('PLAN_PHASE_APPROVAL_REQUIRED');
+      if (executionScope.mode === 'task') {
+        const task = previousPlan.steps.find((step) => step.id === executionScope.taskId);
+        if (!task || task.status === 'completed') throw new Error('PLAN_TASK_NOT_RUNNABLE');
+        const missing = unmetPlanDependencies(previousPlan, executionScope.taskId);
+        if (missing.length && !runnablePlanLeaves(previousPlan, executionScope).length)
+          throw new Error('PLAN_TASK_DEPENDENCIES_PENDING: ' + missing.join(', '));
+        if (!runnablePlanLeaves(previousPlan, executionScope).length) throw new Error('PLAN_TASK_NOT_RUNNABLE');
+      }
+    }
+    if (requestedRun && previousPlan && !runnablePlanLeaves(previousPlan, executionScope).length)
+      throw new Error('PLAN_NO_RUNNABLE_TASKS');
+    const strategy =
+      planningRequest?.mode === 'advanced'
+        ? planningRequest.strategyId
+          ? (resolveBuiltinStrategy(planningRequest.strategyId) ??
+            (await this.projectPlans?.readStrategy(workspaceFor(conversation), planningRequest.strategyId)))
+          : await choosePlanningStrategy(planningRequest.goal)
+        : undefined;
+    if (planningRequest?.mode === 'advanced' && !strategy) throw new Error('PLAN_STRATEGY_NOT_FOUND');
+    const newPlan = planningRequest
+      ? {
+          ...draftPlan(planningRequest.goal, (previousPlan?.revision ?? 0) + 1, {
+            mode: planningRequest.mode,
+            ...(strategy ? { strategy } : {}),
+          }),
+          requireReview: planningRequest.mode === 'advanced',
+          projectPlanId: crypto.randomUUID(),
+        }
+      : null;
+    const planForRun =
+      newPlan ??
+      (requestedRun && previousPlan
+        ? {
+            ...previousPlan,
+            projectPlanId: previousPlan.projectPlanId ?? crypto.randomUUID(),
+            activeTaskId: executionScope?.mode === 'task' ? executionScope.taskId : undefined,
+          }
+        : null);
     const planTurn: ActiveTurn['planTurn'] = newPlan ? 'draft' : requestedRun ? 'execute' : undefined;
     const workspace = workspaceFor(conversation);
     if (!workspace.trim()) throw new Error('Select a workspace before starting the agent.');
+    if (requestedRun && previousPlan && this.projectPlans)
+      await this.projectPlans.assertDefinition(workspace, previousPlan);
 
+    if (executionScope?.mode === 'all' && executionScope.parallel) {
+      if (!previousPlan || parallelMeshCandidates(previousPlan).length < 2)
+        throw new Error('PLAN_MULTI_NO_ELIGIBLE_GROUP');
+      if (targetFor(conversation) !== 'tomny') throw new Error('PLAN_WORKER_NATIVE_ADAPTER_REQUIRED');
+    }
     // Explicit model preferences always win. Main verifies candidate IDs from its current target's catalog.
     let resolvedModel = modelKeyFor(conversation);
     if (!resolvedModel && proposedModel && proposedModel.length <= 160) {
@@ -1450,6 +1748,28 @@ export class NativeConversationService {
       },
     });
     preflightSignal?.throwIfAborted();
+    // UI metadata is optional and never changes the native slash/Plan output contract.
+    const preference = params.chat_intelligence;
+    let chatMetadata: ChatMetadataContract | undefined;
+    let titleIfNamed: string | undefined;
+    if (preference && !nativeCliCommand && !planTurn && !input.startsWith('/') && !detectMediaGenerationKind(input)) {
+      const expected =
+        typeof preference.titleIfNamed === 'string' &&
+        preference.titleIfNamed.length <= 100 &&
+        preference.titleIfNamed === conversation.name
+          ? preference.titleIfNamed
+          : undefined;
+      titleIfNamed =
+        expected && (await this.repository.pageMessages(conversation.id, 0, 1, false)).total === 0
+          ? expected
+          : undefined;
+      if (!bufferOutput && !outputProcessor && !requestedDeepDebug && (titleIfNamed || preference.followUps === true))
+        chatMetadata = {
+          marker: '[[TM-' + crypto.randomUUID().slice(0, 8) + ']]',
+          titleIfNamed,
+          followUps: preference.followUps === true,
+        };
+    }
     const now = Date.now();
     const userMessageId = params.loading_id?.trim() || crypto.randomUUID();
     const userMessage = textMessage(userMessageId, conversation.id, input, 'right', now);
@@ -1474,9 +1794,12 @@ export class NativeConversationService {
       userPrompt: input,
       userMessageId,
       assistantMessageId: `${requestId}:assistant`,
-            assistantText: '',
+      chatMetadata,
+      titleIfNamed,
+      assistantText: '',
       planTurn,
       planSnapshot: planForRun ?? undefined,
+      planWorkspace: planForRun ? workspace : undefined,
       acceptedAt: performance.now(),
       toolInputs: new Map(),
       toolStartedAt: new Map(),
@@ -1487,12 +1810,28 @@ export class NativeConversationService {
     if (preflightSignal?.aborted) abortActive();
     this.activeByConversation.set(conversation.id, active);
     this.activeByRequest.set(requestId, active);
-        try {
-      await this.update(conversation.id, {
-        status: 'running',
-        ...(planForRun ? { extra: { ...conversation.extra, tomny_plan: planTurn === 'execute' ? { ...planForRun, status: 'executing' as const, updatedAt: Date.now() } : planForRun } } : {}),
-            } as Partial<TChatConversation>, false, Boolean(planForRun));
-      if (planTurn === 'execute' && active.planSnapshot) active.planSnapshot = { ...active.planSnapshot, status: 'executing' };
+    try {
+      await this.update(
+        conversation.id,
+        {
+          status: 'running',
+          ...(planForRun
+            ? {
+                extra: {
+                  ...conversation.extra,
+                  tomny_plan:
+                    planTurn === 'execute'
+                      ? { ...planForRun, status: 'executing' as const, updatedAt: Date.now() }
+                      : planForRun,
+                },
+              }
+            : {}),
+        } as Partial<TChatConversation>,
+        false,
+        Boolean(planForRun)
+      );
+      if (planTurn === 'execute' && active.planSnapshot)
+        active.planSnapshot = { ...active.planSnapshot, status: 'executing' };
 
       const modelPrompt = [params.model_input?.trim() || input, workspaceReferenceProjection.promptSection]
         .filter(Boolean)
@@ -1510,9 +1849,13 @@ export class NativeConversationService {
             'Verify with the identical fast test; use saved Quick Test replay/compare when runtime, network, console, screenshot or cross-process evidence matters.',
           ].join('\n')
         : modelPrompt;
-                        let prompt = planTurn === 'draft' && newPlan ? renderPlanningPrompt(newPlan.goal)
-        : planTurn === 'execute' && active.planSnapshot ? renderExecutionPrompt(active.planSnapshot)
-        : effectivePrompt;
+      let prompt =
+        planTurn === 'draft' && newPlan
+          ? renderPlanningPrompt(newPlan.goal, newPlan.planning?.strategy)
+          : planTurn === 'execute' && active.planSnapshot
+            ? renderExecutionPrompt(active.planSnapshot, executionScope ?? { mode: 'all' })
+            : effectivePrompt;
+      if (chatMetadata) prompt += '\n\n' + metadataInstruction(chatMetadata);
       this.e2eCapture?.({
         conversationId: conversation.id,
         files: [...(params.files ?? [])],
@@ -1558,38 +1901,57 @@ export class NativeConversationService {
         );
         throw new Error('CHAT_PIPELINE_CANCELLED');
       }
-            // Main-owned media delegation: only the direct Tomny CLI may consume a verified
+      // Main-owned media delegation: only the direct Tomny CLI may consume a verified
       // result from another supervised CLI. Never treat external agent text as a file.
-      if (!nativeCliCommand && targetFor(conversation) === 'tomny' && detectMediaGenerationKind(input) === 'image') {
-                const imageSettings = parseExternalImageSettings(
+      const customExecution = conversation.extra.tomny_harness
+        ? Boolean(await customHarnessForConversation(conversation.id))
+        : false;
+      if (
+        !customExecution &&
+        !nativeCliCommand &&
+        targetFor(conversation) === 'tomny' &&
+        detectMediaGenerationKind(input) === 'image'
+      ) {
+        const imageSettings = parseExternalImageSettings(
           await ProcessConfig.get('tools.externalImageAgent').catch((): undefined => undefined)
         );
         if (imageSettings) {
-                    const delegated = await delegateExternalImage(input, workspace, permissionFor(conversation), signal, imageSettings)
-                        .catch((): undefined => undefined);
+          const delegated = await delegateExternalImage(
+            input,
+            workspace,
+            permissionFor(conversation),
+            signal,
+            imageSettings
+          ).catch((): undefined => undefined);
           if (signal.aborted) throw new Error('CHAT_PIPELINE_CANCELLED');
           prompt = delegated
-            ? [prompt, '[Verified external CLI image handoff]',
+            ? [
+                prompt,
+                '[Verified external CLI image handoff]',
                 'External CLI target: ' + delegated.agentId,
                 'The image was verified by the Main process in this workspace: ' + JSON.stringify(delegated.imagePath),
                 'Use the real image in your response; include a Markdown image reference to this path. Do not regenerate unless the user asks.',
-                '[/Verified external CLI image handoff]'].join('\n\n')
-            : [prompt, '[External image delegation]',
+                '[/Verified external CLI image handoff]',
+              ].join('\n\n')
+            : [
+                prompt,
+                '[External image delegation]',
                 imageSettings.fallback
                   ? 'No supervised external CLI returned a valid local image. You may use other already-authorized tools; do not claim success without an image.'
                   : 'The selected external CLI did not return a valid local image. Explain the limitation; do not claim success.',
-                '[/External image delegation]'].join('\n\n');
+                '[/External image delegation]',
+              ].join('\n\n');
         }
       }
-            // Main owns the source lookup. This supplies real attributed URLs to the
+      // Main owns the source lookup. This supplies real attributed URLs to the
       // model; a renderer Gallery alone cannot search the web. No URL is invented.
-            if (!nativeCliCommand && !planTurn) {
+      if (!customExecution && !nativeCliCommand && !planTurn) {
         // A short follow-up like "dùng ảnh galary" inherits the last user's
         // subject, not an arbitrary assistant response or a guessed keyword.
         const recent = await this.repository.pageMessages(conversation.id, 0, 8, true);
         const previousUserPrompts = recent.items
           .filter((message) => message.position === 'right' && message.type === 'text' && message.id !== userMessageId)
-          .map((message) => message.content.content)
+          .map((message) => ('content' in message.content ? message.content.content : undefined))
           .filter((content): content is string => typeof content === 'string');
         const gallery = await resolveGallerySourceRequest(input, { previousUserPrompts });
         if (signal.aborted) throw new Error('CHAT_PIPELINE_CANCELLED');
@@ -1598,24 +1960,44 @@ export class NativeConversationService {
           active.galleryBlock = renderSourcedGalleryBlock(gallery.images);
         }
       }
+      const identity = contextIdentityFor(
+        conversation,
+        savedMemoryContextFor(conversation, this.memory, prompt),
+        params.toolSelection,
+        params.capabilitySelection,
+        params.packageAttachment
+      );
+      if (active.planTurn === 'execute' && active.planSnapshot) {
+        // Plan control stays Main-owned even when the selected Harness replaces the ordinary toolset.
+        const run = new PlanRun(
+          active.planSnapshot,
+          async (next) => {
+            active.cancellation.signal.throwIfAborted();
+            await this.persistProjectPlan(conversation.id, workspace, next);
+            active.planSnapshot = next;
+          },
+          executionScope ?? { mode: 'all' }
+        );
+        bindPlanRun(requestId, run);
+        const host = await startPlanToolHost(run);
+        active.closePlanHost = host.close;
+        identity.mcpServers = [
+          ...(identity.mcpServers ?? []).filter((server) => server.name !== 'tomny_plan'),
+          host.server,
+        ];
+      }
       const started = this.runtime.start(
         requestId,
         targetFor(conversation),
         prompt,
         workspace,
         resolvedModel,
-                planTurn === 'draft' ? 'read-only' : permissionFor(conversation),
+        planTurn === 'draft' ? 'read-only' : permissionFor(conversation),
         ((conversation.extra as Record<string, unknown>).tomny_core_session_id as string | undefined) ??
           conversation.id,
         undefined,
         {
-          ...contextIdentityFor(
-            conversation,
-            savedMemoryContextFor(conversation, this.memory, prompt),
-            params.toolSelection,
-            params.capabilitySelection,
-            params.packageAttachment
-          ),
+          ...identity,
           ...(nativeCliCommand ? { nativeCliCommand: true } : {}),
           ...(workspaceReferenceProjection.needsReadTools ? { prefetchWorkspaceRead: true } : {}),
         }
@@ -1817,7 +2199,6 @@ export class NativeConversationService {
     return { ok: true, removed_message_ids: removed };
   }
 
-
   /** Resolves a permission produced by the direct Tomny Core runtime. */
   public resolvePermission(
     permissionId: string,
@@ -1881,23 +2262,19 @@ export class NativeConversationService {
         active.firstOutputLogged = true;
         this.logSinceAccepted(active, 'first output');
       }
-                  const incoming = event.text ?? '';
+      const incoming = event.text ?? '';
       if (active.planTurn === 'execute') {
         active.planRawText = event.mode === 'replace' ? incoming : (active.planRawText ?? '') + incoming;
         active.assistantText = active.planRawText
           .replace(/\[\[PLAN:\d{1,2}:(?:running|completed|failed|skipped)\]\]/gu, '')
           .replace(/\[\[PLAN:[^\]]*$/gu, '');
+      } else if (active.chatMetadata) {
+        active.metadataRaw = event.mode === 'replace' ? incoming : (active.metadataRaw ?? '') + incoming;
+        active.assistantText = splitChatMetadata(active.metadataRaw, active.chatMetadata).text;
       } else if (event.mode === 'replace') active.assistantText = incoming;
       else active.assistantText += incoming;
-      if (active.planTurn === 'execute' && active.planSnapshot && active.planRawText?.includes('[[PLAN:')) {
-        const next = applyPlanProgress(active.planSnapshot, active.planRawText);
-        if (next !== active.planSnapshot) {
-          active.planSnapshot = next;
-          const current = await this.repository.getConversation(active.conversationId);
-          if (current) await this.update(active.conversationId, { extra: { ...current.extra, tomny_plan: next } } as Partial<TChatConversation>, false, true);
-        }
-      }
-            if (active.planTurn === 'draft') {
+      // Free-text progress markers never advance a governed Plan; only the scoped Plan tool saves checkpoints.
+      if (active.planTurn === 'draft') {
         if (Buffer.byteLength(active.assistantText, 'utf8') > 32_768) {
           active.assistantText = '';
           void this.runtime.cancel(active.requestId).catch((): void => undefined);
@@ -1918,8 +2295,13 @@ export class NativeConversationService {
       this.events.response({
         ...base,
         type: 'content',
-        data: { content: active.planTurn === 'execute' ? active.assistantText : incoming, ...(event.mode === 'replace' || active.planTurn === 'execute' ? { replace: true } : {}) },
-        replace: event.mode === 'replace' || active.planTurn === 'execute',
+        data: {
+          content: active.planTurn === 'execute' || active.chatMetadata ? active.assistantText : incoming,
+          ...(event.mode === 'replace' || active.planTurn === 'execute' || active.chatMetadata
+            ? { replace: true }
+            : {}),
+        },
+        replace: Boolean(event.mode === 'replace' || active.planTurn === 'execute' || active.chatMetadata),
       });
       await this.repository.saveMessage(
         textMessage(
@@ -1955,11 +2337,19 @@ export class NativeConversationService {
       if (content) this.events.response({ ...base, type: 'tips', data: { content, type: 'success' } });
       return;
     }
-    if (event.type === 'thinking' || event.type === 'step' || event.type === 'status') {
-      this.events.response({
+        if (event.type === 'thinking') {
+      if (event.text) this.events.response({
         ...base,
         type: 'thinking',
-        data: { content: event.text ?? '', subject: event.type === 'step' ? 'Step' : undefined, status: 'thinking' },
+        data: { content: event.text, status: 'thinking' },
+      });
+      return;
+    }
+    if (event.type === 'step' || event.type === 'status') {
+      if (event.text?.trim()) this.events.response({
+        ...base,
+        type: 'thought',
+        data: { subject: event.type === 'step' ? 'Step' : '', description: event.text },
       });
       return;
     }
@@ -1999,15 +2389,22 @@ export class NativeConversationService {
       if (active.action && event.type === 'tool-call') {
         recordActionEvidence(active.action.evidence, tool, retainedInput);
       }
-            if (active.action && completed) {
+      if (active.action && completed) {
         recordActionEvidence(active.action.evidence, tool, retainedInput, event.text ?? event.detail);
       }
       // An agent can decide real photos materially help even when the user never
       // says "image". Follow its image_search tool intent, but never trust supplied
       // URLs/results: Main searches a fixed Commons host and owns the rendered block.
       // User opt-outs, generated-image requests, guarded output and Plan take precedence.
-      if (completed && !isMcpToolResultError(event) && !active.galleryBlock && !active.gallerySearch &&
-          !active.planTurn && !active.bufferOutput && !prohibitsSourcedGallery(active.userPrompt)) {
+      if (
+        completed &&
+        !isMcpToolResultError(event) &&
+        !active.galleryBlock &&
+        !active.gallerySearch &&
+        !active.planTurn &&
+        !active.bufferOutput &&
+        !prohibitsSourcedGallery(active.userPrompt)
+      ) {
         const query = galleryToolSearchQuery(tool, retainedInput, active.userPrompt);
         if (query) {
           active.gallerySearch = searchPublicGalleryImages(query, { maxImages: 8 })
@@ -2022,7 +2419,7 @@ export class NativeConversationService {
           call_id: callId,
           name: tool,
           ...(event.workflowId ? { workflow_id: event.workflowId } : {}),
-                    ...(event.workflowStepId ? { workflow_step_id: event.workflowStepId } : {}),
+          ...(event.workflowStepId ? { workflow_step_id: event.workflowStepId } : {}),
           ...(event.workflowStage !== undefined ? { workflow_stage: event.workflowStage } : {}),
           ...(event.agentId ? { agent_id: event.agentId } : {}),
           description: completed ? '' : (event.text ?? ''),
@@ -2209,7 +2606,7 @@ export class NativeConversationService {
         });
       }
     }
-        if (active.cancellation.signal.aborted && state === 'ai_waiting_input') state = 'stopped';
+    if (active.cancellation.signal.aborted && state === 'ai_waiting_input') state = 'stopped';
     if (active.planTurn && active.planSnapshot) {
       let next: ConversationPlan;
       if (active.planTurn === 'draft') {
@@ -2217,60 +2614,152 @@ export class NativeConversationService {
           if (state !== 'ai_waiting_input') throw new Error('PLAN_GENERATION_INTERRUPTED');
           next = parseProposedPlan(active.assistantText, active.planSnapshot);
         } catch (error) {
-          next = { ...active.planSnapshot, status: 'failed', error: error instanceof Error ? error.message : 'PLAN_FORMAT_INVALID', updatedAt: Date.now() };
+          next = {
+            ...active.planSnapshot,
+            status: 'failed',
+            error: error instanceof Error ? error.message : 'PLAN_FORMAT_INVALID',
+            updatedAt: Date.now(),
+          };
         }
       } else {
-        const reported = applyPlanProgress({ ...active.planSnapshot, status: 'executing' }, active.planRawText ?? active.assistantText);
-        next = { ...reported, status: state !== 'ai_waiting_input' ? 'failed' : reported.steps.every((step) => step.status === 'completed') ? 'completed' : 'awaiting_verification', updatedAt: Date.now() };
+        const run = getPlanRun(active.requestId);
+        await run?.seal();
+        const reported = run?.snapshot() ?? active.planSnapshot;
+        const fresh = run?.isFresh() === true;
+        const mayStop = fresh && !run?.stopInstruction();
+        if (state === 'ai_waiting_input' && !mayStop) state = 'error';
+        next = {
+          ...reported,
+          activeTaskId: undefined,
+          status:
+            state !== 'ai_waiting_input'
+              ? 'interrupted'
+              : reported.steps.every((step) => step.status === 'completed') && !planNeedsReview(reported)
+                ? 'completed'
+                : 'awaiting_verification',
+          updatedAt: Date.now(),
+          error: !fresh ? 'PLAN_CHECKPOINT_REQUIRED' : !mayStop ? 'PLAN_SCOPE_UNFINISHED' : undefined,
+        };
+        if (next.status === 'interrupted') next = recoverInterruptedPlan(next);
+        releasePlanRun(active.requestId);
+        await active.closePlanHost?.().catch((): void => undefined);
       }
-            try {
-        const current = await this.repository.getConversation(active.conversationId);
-        if (current) await this.update(active.conversationId, { extra: { ...current.extra, tomny_plan: next } } as Partial<TChatConversation>, false, true);
-      } catch (error) { console.error('[NativeConversation] plan state persistence failed', error); }
-      if (active.planTurn === 'draft') {
-        active.assistantText = next.status === 'awaiting_approval'
-          ? 'Kế hoạch gồm ' + next.steps.length + ' bước đã được tạo. Mở tab Plan để xem và phê duyệt trước khi thực hiện.'
-          : 'Không thể tạo Plan hợp lệ (' + (next.error ?? 'PLAN_FORMAT_INVALID') + '). Hãy thử lại bằng /plan.';
+      try {
+        await this.persistProjectPlan(active.conversationId, active.planWorkspace ?? '', next);
+      } catch (error) {
+        state = 'error';
         this.events.response({
-          type: 'content', data: { content: active.assistantText, replace: true }, replace: true,
-          msg_id: active.assistantMessageId, conversation_id: active.conversationId, created_at: event.timestamp,
+          type: 'error',
+          data: { message: 'PLAN_PERSISTENCE_FAILED' },
+          msg_id: active.assistantMessageId,
+          conversation_id: active.conversationId,
+          created_at: event.timestamp,
+        });
+        console.error('[NativeConversation] plan state persistence failed', error);
+      }
+      if (active.planTurn === 'draft') {
+        active.assistantText =
+          state === 'error' && next.status === 'awaiting_approval'
+            ? 'Không thể lưu Plan. Hãy thử lại sau khi kiểm tra workspace.'
+            : next.status === 'awaiting_approval'
+              ? 'Kế hoạch gồm ' +
+                next.steps.length +
+                ' bước đã được tạo. Mở tab Plan để xem và phê duyệt trước khi thực hiện.'
+              : 'Không thể tạo Plan hợp lệ (' + (next.error ?? 'PLAN_FORMAT_INVALID') + '). Hãy thử lại bằng /plan.';
+        this.events.response({
+          type: 'content',
+          data: { content: active.assistantText, replace: true },
+          replace: true,
+          msg_id: active.assistantMessageId,
+          conversation_id: active.conversationId,
+          created_at: event.timestamp,
         });
       }
     }
-        if (active.bufferOutput && state !== 'ai_waiting_input') active.assistantText = '';
+    if (active.bufferOutput && state !== 'ai_waiting_input') active.assistantText = '';
+    let chatMetadataResult: ChatTurnMetadata | undefined;
+    if (active.chatMetadata) {
+      const parsed = splitChatMetadata(
+        active.metadataRaw ?? active.assistantText,
+        active.chatMetadata,
+        state === 'ai_waiting_input'
+      );
+      active.assistantText = parsed.text;
+      event = { ...event, text: undefined };
+      if (state === 'ai_waiting_input' && !active.recalled) {
+        chatMetadataResult = parsed.metadata;
+        this.events.response({
+          type: 'content',
+          data: {
+            content: active.assistantText,
+            replace: true,
+            ...(chatMetadataResult?.followUps !== undefined ? { followUps: chatMetadataResult.followUps } : {}),
+          },
+          replace: true,
+          msg_id: active.assistantMessageId,
+          conversation_id: active.conversationId,
+          created_at: event.timestamp,
+        });
+      }
+    }
+    if (state === 'ai_waiting_input' && !active.recalled && active.titleIfNamed) {
+      try {
+        const current = await this.repository.getConversation(active.conversationId);
+        const fallback = active.userPrompt
+          .trim()
+          .split('\n')[0]
+          ?.replace(/^(?:hãy\s+|please\s+)/iu, '')
+          .slice(0, 50);
+        const title = chatMetadataResult?.title || fallback;
+        if (current?.name === active.titleIfNamed && title) await this.update(active.conversationId, { name: title });
+      } catch {
+        /* Metadata failure must not fail the answer. */
+      }
+    }
     // Source-backed Gallery is a display component the host owns, not a model tool. Drop any
     // model-authored gallery fence (it suppresses the verified one and may carry invented URLs),
     // then append the host-sourced gallery on a successful ordinary answer, even if the CLI
     // lacks search tools or ignored the display hint. Never append on failure, plan turns or
     // guarded-output failure.
-        if (state === 'ai_waiting_input' && !active.galleryBlock && active.gallerySearch &&
-        !active.planTurn && !active.cancellation.signal.aborted) {
+    if (
+      state === 'ai_waiting_input' &&
+      !active.galleryBlock &&
+      active.gallerySearch &&
+      !active.planTurn &&
+      !active.cancellation.signal.aborted
+    ) {
       active.galleryBlock = await active.gallerySearch;
     }
     if (
-      state === 'ai_waiting_input' && active.galleryBlock && !active.planTurn &&
+      state === 'ai_waiting_input' &&
+      active.galleryBlock &&
+      !active.planTurn &&
       !active.cancellation.signal.aborted
     ) {
       active.assistantText = `${stripModelGalleryBlocks(active.assistantText)}${active.galleryBlock}`;
       this.events.response({
-        type: 'content', data: { content: active.assistantText, replace: true }, replace: true,
-        msg_id: active.assistantMessageId, conversation_id: active.conversationId,
+        type: 'content',
+        data: { content: active.assistantText, replace: true },
+        replace: true,
+        msg_id: active.assistantMessageId,
+        conversation_id: active.conversationId,
         created_at: event.timestamp,
       });
     }
     // Best-effort persistence -- never block the critical cleanup path.
     try {
       if (active.assistantText && !active.recalled) {
-        await this.repository.saveMessage(
-          textMessage(
-            active.assistantMessageId,
-            active.conversationId,
-            active.assistantText,
-            'left',
-            event.timestamp,
-            state === 'error' ? 'error' : 'finish'
-          )
+        const message = textMessage(
+          active.assistantMessageId,
+          active.conversationId,
+          active.assistantText,
+          'left',
+          event.timestamp,
+          state === 'error' ? 'error' : 'finish'
         );
+        if (message.type === 'text' && chatMetadataResult?.followUps !== undefined)
+          message.content.followUps = chatMetadataResult.followUps;
+        await this.repository.saveMessage(message);
       }
       // A denied guarded response cannot leak through Save, memory notes or action capsules.
       if (!active.recalled && (!active.bufferOutput || state === 'ai_waiting_input')) {
@@ -2282,6 +2771,7 @@ export class NativeConversationService {
     }
     // Critical cleanup -- must run even if persistence threw.
     this.activeByConversation.delete(active.conversationId);
+    clearAutoPluginScopes(active.conversationId);
     this.activeByRequest.delete(active.requestId);
     // Best-effort DB status update -- UI events are emitted regardless.
     try {

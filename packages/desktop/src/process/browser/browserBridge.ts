@@ -73,7 +73,7 @@ import {
 } from '@/common/integrations/webEmbed/webEmbed';
 import type { WebEmbedAppService } from '@process/integrations/runtime/webEmbedApps';
 import { createWebEmbedTabOpener, type GuardedWebContents } from '@process/integrations/runtime/webEmbedTabs';
-import { createBrowserViewManager } from './browserViewManager';
+import { resolveBrowserEngine } from '@process/browser/engine/electron';
 import type { BrowserTabId, CreateTabOptions, IBrowserViewManager } from './browserViewManager';
 import type { IWebAgentRunner } from './webAgentRunner';
 
@@ -254,7 +254,7 @@ export const getBrowserServices = (getWindow: () => BrowserWindow | null | undef
   // No Main caller, package extension or web agent may resurrect WebContents after Browser removal.
   requireActiveBrowserPackage();
   if (defaultServices) return defaultServices;
-  const viewManager = createBrowserViewManager({
+    const viewManager = resolveBrowserEngine().createTabs({
     getWindow,
     // Push live URL/title changes (including in-page SPA navigation) to the
     // renderer so the address bar tracks the page without polling.

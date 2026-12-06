@@ -99,16 +99,47 @@ describe('Hub Store publisher submission', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows only the title, refresh and a plus publish button in the header (no search or subtitle)', async () => {
+    it('shows the new Store heading, discovery search and existing publish action', async () => {
     renderStore();
-    expect(screen.getByRole('heading', { name: 'Store' })).toBeInTheDocument();
-    expect(screen.queryByText('Discover apps and packages')).not.toBeInTheDocument();
-    expect(screen.queryByPlaceholderText('Search in Tomny')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Extend your workspace' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Search packages' })).toBeVisible();
+    expect(screen.getByTestId('store-source-controls')).not.toBeVisible();
+    expect(screen.getByTestId('store-section-all')).toHaveAttribute('aria-pressed','true');
     expect(screen.getByRole('button', { name: 'Submit package' })).toBe(screen.getByTestId('store-publisher-submit'));
     expect(screen.queryByText('Submit package')).not.toBeInTheDocument();
     await waitFor(() => expect(packageMocks.list).toHaveBeenCalled());
     expect(packageMocks.search).not.toHaveBeenCalled();
     expect(packageMocks.federatedSearch).not.toHaveBeenCalled();
+  });
+
+    it('filters discovery, library and updates, then isolates developer tools without mutating packages', async () => {
+        const listing=(id:string,name:string,state:'installed'|'available',updateAvailable=false)=>{
+      const manifest={id,publisherId:'org.example',name,description:name+' capability',type:'app',version:'1.0.0',tags:[],modules:[],permissions:[],dependencies:[]};
+      return {manifest,delivery:'downloaded-package',trust:'signed-store',state,enabled:state==='installed',compatible:true,updateAvailable,
+      ...(state==='installed'?{installedVersion:'1.0.0',installedManifest:manifest}:{})};
+    };
+    packageMocks.list.mockResolvedValue([
+      listing('org.example.browser','Browser sample','available'),
+      listing('org.example.notes','Notes sample','installed',true),
+      listing('org.example.calc','Calculator sample','installed')
+    ]);
+    renderStore();
+    expect(await screen.findByText('Browser sample')).toBeVisible();
+    fireEvent.click(screen.getByTestId('store-section-installed'));
+    expect(screen.queryByText('Browser sample')).not.toBeInTheDocument();
+    expect(screen.getByText('Calculator sample')).toBeVisible();
+    fireEvent.click(screen.getByTestId('store-section-updates'));
+    expect(screen.getByText('Notes sample')).toBeVisible();
+    expect(screen.queryByText('Calculator sample')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('store-section-all'));
+    fireEvent.change(screen.getByRole('textbox',{name:'Search packages'}),{target:{value:'browser sample'}});
+    expect(screen.getByText('Browser sample')).toBeVisible();
+    expect(screen.queryByText('Notes sample')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('store-section-developer'));
+    expect(screen.getByTestId('store-source-controls')).toBeVisible();
+    expect(screen.queryByText('Browser sample')).not.toBeInTheDocument();
+    expect(packageMocks.install).not.toHaveBeenCalled();
+    expect(packageMocks.uninstall).not.toHaveBeenCalled();
   });
 
   it('submits through the narrow Main-owned picker only and disables while pending', async () => {

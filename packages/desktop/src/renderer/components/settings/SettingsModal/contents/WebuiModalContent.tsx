@@ -23,6 +23,7 @@ import { CheckOne, Communication, Copy, Earth, EditTwo, Refresh } from '@icon-pa
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSettingsViewMode } from '../settingsViewContext';
+import ExternalMcpGatewaySettings from '@/renderer/pages/settings/ToolsSettings/ExternalMcpGatewaySettings';
 
 /**
  * 偏好设置行组件
@@ -34,15 +35,15 @@ const PreferenceRow: React.FC<{
   extra?: React.ReactNode;
   children: React.ReactNode;
 }> = ({ label, description, extra, children }) => (
-  <div className='flex items-center justify-between gap-12px py-12px'>
-    <div className='min-w-0 flex-1'>
+  <div className='settings-preference-row'>
+    <div className='settings-preference-row__copy'>
       <div className='flex items-center gap-8px'>
-        <span className='text-14px text-t-primary'>{label}</span>
+        <span className='settings-preference-row__label'>{label}</span>
         {extra}
       </div>
-      {description && <div className='text-12px text-t-tertiary mt-2px'>{description}</div>}
+      {description && <div className='settings-preference-row__description'>{description}</div>}
     </div>
-    <div className='flex items-center shrink-0'>{children}</div>
+    <div className='settings-preference-row__control'>{children}</div>
   </div>
 );
 
@@ -69,11 +70,12 @@ const DESKTOP_WEBUI_ALLOW_REMOTE_KEY = 'webui.desktop.allowRemote';
  * WebUI 设置内容组件
  * WebUI settings content component
  */
-const WebuiModalContent: React.FC = () => {
+const WebuiModalContent: React.FC<{ initialTab?: 'webui' | 'channels' | 'mcp' }> = ({ initialTab = 'webui' }) => {
   const { t } = useTranslation();
   const viewMode = useSettingsViewMode();
   const isPageMode = viewMode === 'page';
-  const [activeTab, setActiveTab] = useState<'webui' | 'channels'>('webui');
+  const [activeTab, setActiveTab] = useState<'webui' | 'channels' | 'mcp'>(initialTab);
+  useEffect(() => setActiveTab(initialTab), [initialTab]);
 
   // 检测是否在 Electron 桌面环境 / Check if running in Electron desktop environment
   const isDesktop = isElectronDesktop();
@@ -616,9 +618,9 @@ const WebuiModalContent: React.FC = () => {
         */}
 
         {/* WebUI 服务卡片 / WebUI Service Card */}
-        <div className='px-[12px] md:px-[28px] py-14px bg-2 rd-16px'>
+        <div className='settings-panel'>
           {/* WebUI 引导提示 / WebUI hint */}
-          <div className='mb-8px rd-10px border border-line bg-fill-1 px-10px py-8px flex items-start gap-6px'>
+          <div className='settings-inset-panel flex items-start gap-10px'>
             <Earth theme='outline' size='16' className='mt-1px text-[rgb(var(--primary-6))]' />
             <div className='text-12px text-t-secondary leading-relaxed'>{t('settings.webui.featureRemoteDesc')}</div>
           </div>
@@ -684,13 +686,13 @@ const WebuiModalContent: React.FC = () => {
         </div>
 
         {/* 登录信息卡片 / Login Info Card */}
-        <div className='px-[12px] md:px-[28px] py-14px bg-2 rd-16px'>
-          <div className='text-14px font-500 mb-8px text-t-primary'>{t('settings.webui.loginInfo')}</div>
+        <div className='settings-panel'>
+          <h2 className='settings-panel__heading'>{t('settings.webui.loginInfo')}</h2>
 
           {/* 账号 / Account */}
           <div className='flex items-center justify-between gap-12px py-12px'>
             <span className='text-14px text-t-secondary shrink-0'>{t('settings.webui.username')}:</span>
-            <div className='inline-flex items-center gap-8px rd-100px border border-line bg-fill-1 px-10px py-4px min-w-0'>
+            <div className='settings-credential-field'>
               <span className='text-14px text-t-primary truncate'>{displayUsername}</span>
               <Tooltip content={t('common.copy')}>
                 <Button
@@ -718,7 +720,7 @@ const WebuiModalContent: React.FC = () => {
           {/* 密码 / Password */}
           <div className='flex items-center justify-between gap-12px py-12px'>
             <span className='text-14px text-t-secondary shrink-0'>{t('settings.webui.initialPassword')}:</span>
-            <div className='inline-flex items-center gap-8px rd-100px border border-line bg-fill-1 px-10px py-4px min-w-0'>
+            <div className='settings-credential-field'>
               <span className='text-14px text-t-primary truncate'>{displayPassword}</span>
               <Tooltip content={t('settings.webui.resetPasswordTooltip')}>
                 <Button
@@ -805,7 +807,7 @@ const WebuiModalContent: React.FC = () => {
     <div className='flex flex-col h-full w-full'>
       <Tabs
         activeTab={activeTab}
-        onChange={(key) => setActiveTab((key as 'webui' | 'channels') || 'webui')}
+        onChange={(key) => setActiveTab((key as 'webui' | 'channels' | 'mcp') || 'webui')}
         type='line'
         className='mb-12px settings-remote-tabs'
       >
@@ -845,10 +847,15 @@ const WebuiModalContent: React.FC = () => {
             </span>
           }
         />
+        <Tabs.TabPane key='mcp' title={t('externalMcp.title')} />
       </Tabs>
 
       {activeTab === 'webui' ? (
         webuiPanel
+      ) : activeTab === 'mcp' ? (
+        <TomnyScrollArea className='flex-1 min-h-0 pb-16px' disableOverflow={isPageMode}>
+          <ExternalMcpGatewaySettings />
+        </TomnyScrollArea>
       ) : (
         <div className='flex-1 min-h-0'>
           <Suspense

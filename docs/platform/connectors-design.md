@@ -5,6 +5,21 @@ Owner request: the plugin system should connect to many external services and ap
 
 Labels follow AGENTS.md section 2: **CURRENT**, **PARTIAL**, **TARGET**, **BLOCKED**. A fact I could not confirm in this session is marked *unverified*.
 
+## 0. Connector directory checkpoint (2026-12-04)
+
+The owner approved the 50-provider target. CURRENT: the searchable Settings directory contains exactly 50 service identities across office (10), development (12), work (8), communication (5), creative (10), and business (5). The canonical metadata is `packages/desktop/src/common/integrations/connectorCatalog.ts`; it does not grant authority or introduce another MCP registry.
+
+| Setup | Count | Evidence / boundary |
+| --- | ---: | --- |
+| Remote MCP presets | 17 | PARTIAL: 16 distinct registry identities (Jira and Confluence share Atlassian); provider account and live tool calls still unverified. |
+| Google Workspace | 5 | PARTIAL: Drive, Gmail, Calendar, Contacts and Sheets have exact endpoints, read-only scope allowlists, Desktop client input, PKCE loopback authorization and Main-owned encrypted token persistence. Real registered AI-agent OAuth client, enabled APIs and consent are required. Expired credentials require reauthorization; automatic refresh is not implemented. |
+| Blender | 1 | PARTIAL: signed package integration tests; live status disabled, pairing not verified. |
+| Other integrations | 27 | TARGET/BLOCKED: approved client, registered OAuth, instance URL, API adapter, or signed desktop package required. Directory entries do not imply a working connector. |
+
+Preset creation is disabled by default. The existing MCP registry persists probe outcomes and invalidates connection state on endpoint changes and logout; a failed test disables a managed preset. No credentials are generated or accounts connected automatically. Google secrets are not persisted in renderer settings. Shared runtime permission and package rules continue to apply. The catalog is discovery metadata, while optional local implementations remain signed downloadable packages.
+
+Verification: 193 tests passed across 24 files covering MCP, directory UI, OAuth simulation, connector contracts and Blender package admission. No real vendor account login or real Blender tool call was performed. Whole-repository TypeScript check remains blocked by errors elsewhere; no clean-machine EXE certification. Do not label the 50 providers production-ready.
+
 ## 1. Goal, non-goals, status
 
 ### Goal

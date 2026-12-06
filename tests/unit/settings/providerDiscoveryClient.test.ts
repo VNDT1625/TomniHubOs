@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  checkSavedProviderModelHealth,
+    checkSavedProviderModelHealth,
+  testSavedProviderModel,
   fetchSavedProviderModelList,
   PROVIDER_DISCOVERY_UNAVAILABLE,
   PROVIDER_MODEL_UNAVAILABLE,
@@ -11,6 +12,17 @@ describe('saved provider model discovery client', () => {
     vi.unstubAllGlobals();
   });
 
+    it('returns a bounded result when native model-test IPC hangs',async()=>{
+    vi.useFakeTimers();
+    try{
+      const testModel=vi.fn(()=>new Promise(()=>{}));
+      vi.stubGlobal('window',{electronAPI:{providerDiscovery:{testModel}}});
+      const task=testSavedProviderModel('provider-123','model');
+      await vi.advanceTimersByTimeAsync(35000);
+      expect(await task).toEqual({ok:false,code:'MODEL_TEST_IPC_TIMEOUT'});
+      expect(testModel).toHaveBeenCalledExactlyOnceWith({providerId:'provider-123',model:'model',confirmed:true});
+    }finally{vi.useRealTimers();}
+  });
   it('sends only the saved provider ID to the native discovery bridge', async () => {
     const fetchModels = vi.fn().mockResolvedValue({ ok: true, models: ['gpt-5.6', 'gpt-5.5'] });
     vi.stubGlobal('window', { electronAPI: { providerDiscovery: { fetchModels } } });

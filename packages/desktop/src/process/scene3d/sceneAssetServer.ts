@@ -14,7 +14,8 @@ const TOKEN_TTL_MS = 10 * 60 * 1000;
 const MAX_SESSIONS = 32;
 const MAX_BYTES = 16 * 1024 * 1024;
 
-type Session = Readonly<{ expiresAt: number; files: ReadonlyMap<string, ResolvedSceneAsset> }>;
+type PublishedAsset=ResolvedSceneAsset|Readonly<{id:string;bytes:number;hdr:Buffer}>;
+type Session = Readonly<{ expiresAt: number; files: ReadonlyMap<string, PublishedAsset> }>;
 
 let server: Server | undefined;
 let startup: Promise<string> | undefined;
@@ -30,11 +31,33 @@ const prune = (): void => {
   }
 };
 
+const parseByteRange = (
+  rangeHeader: string | undefined,
+  totalLength: number
+): { start: number; end: number } | 'invalid' | null => {
+  if (!rangeHeader) return null;
+  const match = /^bytes=(\d*)-(\d*)$/u.exec(rangeHeader.trim());
+  if (!match) return 'invalid';
+  const [, rawStart, rawEnd] = match;
+  if (!rawStart && !rawEnd) return 'invalid';
+  if (!rawStart && rawEnd) {
+    const suffix = Number(rawEnd);
+    if (!Number.isInteger(suffix) || suffix <= 0) return 'invalid';
+    return { start: Math.max(0, totalLength - suffix), end: Math.max(0, totalLength - 1) };
+  }
+  const start = Number(rawStart);
+  const end = rawEnd ? Math.min(Number(rawEnd), totalLength - 1) : totalLength - 1;
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > end || start >= totalLength) {
+    return 'invalid';
+  }
+  return { start, end };
+};
+
 /**
  * Issues an opaque loopback URL set for one renderer scene. Only verified Main
  * file handles are published; the renderer receives no filesystem path.
  */
-export const publishSceneAssets = (assets: readonly ResolvedSceneAsset[]): Record<string, string> => {
+const publish = (assets: readonly PublishedAsset[]): Record<string, string> => {
   if (!server) return {};
   prune();
   const token = randomBytes(24).toString('hex');
@@ -46,6 +69,17 @@ export const publishSceneAssets = (assets: readonly ResolvedSceneAsset[]): Recor
   return Object.fromEntries(assets.map((asset) => [asset.id, `${base}/${encodeURIComponent(asset.id)}`]));
 };
 
+export const publishSceneAssets=(assets:readonly ResolvedSceneAsset[])=>publish(assets);
+/** Main-only verified HDRI buffer; no filesystem path or external URL. */
+export const publishSceneEnvironment=(id:string,hdr:Buffer):string|undefined=>publish([{id,bytes:hdr.length,hdr}])[id];
+
+/** Revoke only URLs issued for this scene; never accepts filesystem paths. */
+export const revokeSceneAssets=(urls:Readonly<Record<string,string>>):void=>{
+ for(const url of Object.values(urls)){
+  const match=/^http:\/\/127\.0\.0\.1:\d+\/s\/([a-f0-9]{48})\//u.exec(url);
+  if(match)sessions.delete(match[1]);
+ }
+};
 export const startSceneAssetServer = (): Promise<string> => {
   if (startup) return startup;
   startup = new Promise<string>((resolve, reject) => {
@@ -54,6 +88,7 @@ export const startSceneAssetServer = (): Promise<string> => {
         'Access-Control-Allow-Origin': '*',
         'Cross-Origin-Resource-Policy': 'cross-origin',
         'Cache-Control': 'no-store',
+        'Accept-Ranges': 'bytes',
       };
       try {
         const address = next.address();
@@ -76,10 +111,31 @@ export const startSceneAssetServer = (): Promise<string> => {
           response.end();
           return;
         }
-        const body = await readFile(asset.filePath);
+        const body = 'hdr' in asset ? asset.hdr : await readFile(asset.filePath);
+        const contentType='hdr' in asset?'image/vnd.radiance':'model/gltf-binary';
+        const range = parseByteRange(request.headers.range, body.byteLength);
+        if (range === 'invalid') {
+          response.writeHead(416, {
+            ...headers,
+            'Content-Range': `bytes */${body.byteLength}`,
+          });
+          response.end();
+          return;
+        }
+        if (range) {
+          const slice = body.subarray(range.start, range.end + 1);
+          response.writeHead(206, {
+            ...headers,
+            'Content-Type': contentType,
+            'Content-Range': `bytes ${range.start}-${range.end}/${body.byteLength}`,
+            'Content-Length': String(slice.byteLength),
+          });
+          response.end(request.method === 'HEAD' ? undefined : slice);
+          return;
+        }
         response.writeHead(200, {
           ...headers,
-          'Content-Type': 'model/gltf-binary',
+          'Content-Type': contentType,
           'Content-Length': String(body.byteLength),
         });
         response.end(request.method === 'HEAD' ? undefined : body);

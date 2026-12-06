@@ -2,6 +2,8 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import RichUiBlock from '@/renderer/components/Markdown/richUi/RichUiBlock';
+import { ConversationProvider } from '@/renderer/hooks/context/ConversationContext';
+import { emitter } from '@/renderer/utils/emitter';
 const { saveHtml } = vi.hoisted(() => ({
   saveHtml: vi.fn().mockResolvedValue({ canceled: false, path: 'C:/exports/projectile-lab.html' }),
 }));
@@ -14,6 +16,41 @@ vi.mock('react-i18next', () => ({
 afterEach(cleanup);
 
 describe('assistant rich UI renderer', () => {
+  it('requires a valid form answer and hands a draft to only the current conversation',()=>{
+    const listener=vi.fn((id:string,draft:string,ack:()=>void)=>{ack();});
+    emitter.on('sendbox.appendReviewedDraft',listener);
+    try {
+      render(<ConversationProvider value={{conversation_id:'current-chat',type:'tomnyagentic'}}><RichUiBlock source={JSON.stringify({version:1,title:'Request',fallbackText:'Choose an option',blocks:[{type:'form',action:'draft',prompt:'Review configuration',fields:[{id:'choice',label:'Choice',kind:'select',options:['A','B'],required:true}]}]})}/></ConversationProvider>);
+      const button=screen.getByRole('button',{name:'Soạn yêu cầu'});
+      expect(button).toBeDisabled();
+      fireEvent.change(screen.getByLabelText('Choice *'),{target:{value:'B'}});
+      fireEvent.click(button);
+      expect(listener).toHaveBeenCalledWith('current-chat',expect.stringContaining('"value": "B"'),expect.any(Function));
+      expect(screen.getByText('Kiểm tra nội dung trong ô chat trước khi gửi.')).toBeInTheDocument();
+    } finally { emitter.off('sendbox.appendReviewedDraft',listener); }
+  });
+  it('composes an existing native chart renderer inside Rich UI',()=>{
+    render(<RichUiBlock source={JSON.stringify({version:1,title:'Mixed UI',fallbackText:'A: 2, B: 5',blocks:[{type:'layout',direction:'column',children:[{type:'text',text:'Data'},{type:'chart',chart:{type:'bar',labels:['A','B'],series:[{name:'Count',data:[2,5]}]}}]}]})}/>);
+    expect(screen.getByTestId('chart-block')).toBeInTheDocument();
+  });
+  it('renders composed native UI in the same rich message', () => {
+    render(<RichUiBlock source={JSON.stringify({version:1,title:'Composition',fallbackText:'Readable',blocks:[{type:'layout',direction:'row',children:[{type:'text',text:'Context'},{type:'metrics',items:[{label:'Count',value:'42'}]}]}]})}/>);
+    expect(screen.getByText('Context')).toBeInTheDocument();
+    expect(screen.getByText('42')).toBeInTheDocument();
+    expect(document.querySelector('.tomni-rich-ui-layout[data-direction="row"]')).not.toBeNull();
+  });
+  it('updates a native interactive RAM model and resets without another chat turn', () => {
+    render(<RichUiBlock source={JSON.stringify({version:1,title:'RAM',fallbackText:'Illustrative allocation',blocks:[{type:'interactive',controls:[{id:'ram',label:'RAM size',kind:'segmented',initial:16,options:[{label:'8 GB',value:8},{label:'16 GB',value:16}]},{id:'agents',label:'Agents',kind:'slider',initial:3,min:1,max:8,step:1}],outputs:[{label:'System',expr:4,unit:'GB'},{label:'Used by agents',expr:{op:'mul',args:[1.5,{ref:'agents'}]},unit:'GB'},{label:'Remaining',expr:{op:'sub',args:[{ref:'ram'},{op:'add',args:[4,{op:'mul',args:[1.5,{ref:'agents'}]}]}]},unit:'GB'}],bar:true}]})}/>);
+    expect(screen.getByTestId('rich-ui-interactive')).toBeInTheDocument();
+    expect(screen.getByText('7.5 GB')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Agents'),{target:{value:'4'}});
+    expect(screen.getAllByText('6 GB')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button',{name:'8 GB'}));
+    expect(screen.getByText('-2 GB')).toBeInTheDocument();
+    expect(screen.getByText('Không thể biểu diễn tỷ lệ khi có giá trị âm hoặc không xác định.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Đặt lại'}));
+    expect(screen.getByText('7.5 GB')).toBeInTheDocument();
+  });
   it('renders metrics and parallel workflow without interpreting agent HTML', () => {
     render(
       <RichUiBlock

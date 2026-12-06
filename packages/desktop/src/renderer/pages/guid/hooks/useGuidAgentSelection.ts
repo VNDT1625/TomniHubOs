@@ -134,7 +134,8 @@ export const useGuidAgentSelection = ({
 }: UseGuidAgentSelectionOptions): GuidAgentSelectionResult => {
   const [selectedAgentKey, _setSelectedAgentKey] = useState<string>(() => {
     try {
-      return configService.get('guid.lastSelectedAgent') || 'tomnyagentic';
+      const saved = configService.get('guid.lastSelectedAgent');
+      return saved?.startsWith('tomny-harness:') ? 'tomnyagentic' : saved || 'tomnyagentic';
     } catch {
       return 'tomnyagentic';
     }
@@ -264,6 +265,7 @@ export const useGuidAgentSelection = ({
   const selectedAgent: string = ((): string => {
     if (selectedAgentKey.startsWith('custom:')) return 'custom';
     const info = availableAgents?.find((a) => a.id === selectedAgentKey);
+        if (info?.harness) return 'tomnyagentic';
     if (info?.agent_type === 'remote') return 'remote';
     if (info?.agent_source === 'custom') return 'custom';
     return selectedAgentKey;
@@ -370,7 +372,8 @@ export const useGuidAgentSelection = ({
 
     const restoreSavedSelection = async () => {
       try {
-        const savedKey = configService.get('guid.lastSelectedAgent');
+        const storedKey = configService.get('guid.lastSelectedAgent');
+        const savedKey = storedKey?.startsWith('tomny-harness:') ? 'tomnyagentic' : storedKey;
         if (cancelled) return;
 
         if (savedKey) {

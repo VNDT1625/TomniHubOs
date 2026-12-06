@@ -59,19 +59,42 @@ describe('provider OAuth loopback transport', () => {
     await expect(pending).resolves.toEqual({ code: 'code-1', state: 'state-1' });
   });
 
-  it('rejects an invalid state and cleans up the listener', async () => {
+  it('accepts a token only when explicitly requested by the browser credential flow', async () => {
+    const port = await freePort();
+    const redirectUri = 'http://127.0.0.1:' + port + '/oauth/callback';
+    const transport = createProviderOAuthLoopbackTransport(async () => undefined, 1000);
+    const pending = transport.waitForCallback({ redirectUri, state: 'token-state', credentialParameter: 'token' });
+    void pending.catch(() => undefined);
+    await callbackRequest(redirectUri + '?token=browser-credential&state=token-state');
+    await expect(pending).resolves.toEqual({ code: 'browser-credential', state: 'token-state' });
+  });
+
+  it('ignores a stale callback and accepts only the current state', async () => {
     const port = await freePort();
     const redirectUri = `http://127.0.0.1:${port}/oauth/callback`;
     const transport = createProviderOAuthLoopbackTransport(async () => undefined, 1_000);
     const pending = transport.waitForCallback({ redirectUri, state: 'state-1' });
     void pending.catch(() => undefined);
     await callbackRequest(`${redirectUri}?code=code-1&state=wrong-state`);
-    await expect(pending).rejects.toMatchObject({ message: 'PROVIDER_OAUTH_CALLBACK_INVALID' });
+    await callbackRequest(`${redirectUri}?code=current-code&state=state-1`);
+    await expect(pending).resolves.toEqual({ code: 'current-code', state: 'state-1' });
 
     const next = transport.waitForCallback({ redirectUri, state: 'state-2' });
     await expect(next).rejects.toMatchObject({ message: 'PROVIDER_OAUTH_TIMEOUT' });
   });
 
+  it('cancels an abandoned authorization and allows immediate reuse of the callback port', async () => {
+    const port = await freePort();
+    const redirectUri = 'http://127.0.0.1:' + port + '/oauth/callback';
+    const transport = createProviderOAuthLoopbackTransport(async () => undefined, 1000);
+    const controller = new AbortController();
+    const pending = transport.waitForCallback({ redirectUri, state: 'old', signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ message: 'PROVIDER_OAUTH_CANCELLED' });
+    const next = transport.waitForCallback({ redirectUri, state: 'new' });
+    await callbackRequest(redirectUri + '?state=new&code=new-code');
+    await expect(next).resolves.toEqual({ state: 'new', code: 'new-code' });
+  });
   it('ignores a wrong callback path, then times out and denies non-HTTPS egress', async () => {
     const port = await freePort();
     const redirectUri = `http://127.0.0.1:${port}/oauth/callback`;

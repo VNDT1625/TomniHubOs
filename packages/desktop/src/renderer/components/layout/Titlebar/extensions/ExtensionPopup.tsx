@@ -18,7 +18,8 @@ export type ExtensionPopupProps = Readonly<{
   sections: PopupSections<ExtensionStripItem>;
   failed: boolean;
   actionFailed: boolean;
-  onTogglePin: (id: string) => void;
+    onTogglePin: (id: string) => void;
+  onInvoke?: (id:string)=>void;
   onSetSiteAccess: (id: string, mode: SiteAccessMode) => void;
   onAllowSite: (id: string) => void;
   onUninstall: (item: ExtensionStripItem) => void;
@@ -68,7 +69,8 @@ export const ExtensionPopup: React.FC<ExtensionPopupProps> = ({
   sections,
   failed,
   actionFailed,
-  onTogglePin,
+    onTogglePin,
+  onInvoke,
   onSetSiteAccess,
   onAllowSite,
   onUninstall,
@@ -86,9 +88,7 @@ export const ExtensionPopup: React.FC<ExtensionPopupProps> = ({
     return (
       <li key={entry.id} className='extension-popup__row'>
         {renderIcon(entry)}
-        <span className='extension-popup__name' title={entry.name}>
-          {entry.name}
-        </span>
+                {onInvoke?<button type='button' className='extension-popup__name' title={entry.name} onClick={()=>onInvoke(entry.id)}>{entry.name}</button>:<span className='extension-popup__name' title={entry.name}>{entry.name}</span>}
         <button
           type='button'
           className={`extension-popup__action${pinned ? ' extension-popup__action--on' : ''}`}

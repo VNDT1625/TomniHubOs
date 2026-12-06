@@ -214,7 +214,6 @@ const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
             style={{
               ...(rest as { style?: React.CSSProperties }).style,
               padding: '8px',
-              border: '1px solid var(--bg-3)',
               minWidth: '120px',
             }}
           />

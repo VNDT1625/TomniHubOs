@@ -14,6 +14,7 @@ import { requestAppActionAfterCleanup } from '@process/startup/appTermination';
 import { recordAutoUpdateQuitAndInstall, recordAutoUpdateStatus } from './diagnostics/autoUpdateDiagnostics';
 
 import { systemEgressAuthority } from './security/systemEgressAuthority';
+import { isPackagedCloudUpdateFeed, packagedCloudUpdateOrigin } from '../../common/config/cloudUpdateBuildConfig';
 
 /**
  * Returns the appropriate update channel name based on the current platform and architecture.
@@ -97,7 +98,7 @@ const normalizeUpdateFeedUrl = (raw: string | undefined, isPackaged: boolean): s
   if (isPrivateOrLocalUpdateHost(parsed.hostname)) {
     throw new Error('Packaged updates reject private or local update feeds.');
   }
-  if (parsed.hostname.toLowerCase() !== PACKAGED_UPDATE_FEED_HOST || parsed.port) {
+    if (!isPackagedCloudUpdateFeed(parsed) && (parsed.hostname.toLowerCase() !== PACKAGED_UPDATE_FEED_HOST || parsed.port)) {
     throw new Error('Packaged updates require an approved vendor update feed.');
   }
   const normalized = `${parsed.toString().replace(/\/+$/, '')}/`;
@@ -162,7 +163,8 @@ class AutoUpdaterService extends EventEmitter {
     }
 
     try {
-      const feedUrl = normalizeUpdateFeedUrl(process.env.TOMNY_UPDATE_FEED_URL, app.isPackaged);
+            const cloudOrigin = app.isPackaged ? packagedCloudUpdateOrigin() : null;
+      const feedUrl = normalizeUpdateFeedUrl(process.env.TOMNY_UPDATE_FEED_URL || (cloudOrigin ? `${cloudOrigin}/updates/stable/` : undefined), app.isPackaged);
       if (feedUrl) {
         autoUpdater.setFeedURL({ provider: 'generic', url: feedUrl });
         log.info(`Update feed override set to: ${feedUrl}`);

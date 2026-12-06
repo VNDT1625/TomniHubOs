@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createLocalWhisperTranscriber,
   findLocalWhisperModel,
@@ -54,7 +54,8 @@ const make = (mode: string, extra: Record<string, unknown> = {}) =>
     language: 'vi',
     tempRoot: root,
     startupTimeoutMs: 3000,
-    requestTimeoutMs: 3000,
+        requestTimeoutMs: 3000,
+    readFreeSpace: async () => 8 * 1024 ** 3,
     ...extra,
   });
 
@@ -85,6 +86,30 @@ afterEach(() => {
 const leftovers = (): string[] => readdirSync(root).filter((name) => name.startsWith('tomny-voice-'));
 
 describe('local Whisper sidecar', () => {
+    it('bounds outstanding jobs and invalidates queued work on stop', async () => {
+    const transcribe = track(make('silent'));
+    const jobs = Array.from({ length: 8 }, () => transcribe(audio('x')));
+    const settled = Promise.allSettled(jobs);
+    await expect(transcribe(audio('overflow'))).rejects.toThrow('WHISPER_QUEUE_FULL');
+    transcribe.stop();
+    expect((await settled).every((job) => job.status === 'rejected')).toBe(true);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('requests transcription resources and releases them on failure', async () => {
+    const coordinator = { requestLease: vi.fn(async () => ({ id: 'voice-lease' })), releaseLease: vi.fn() };
+    const transcribe = track(make('crash', { coordinator, estimatedMemoryMB: 1024 }));
+    await expect(transcribe(audio('x'))).rejects.toThrow(/WHISPER_EXITED_9/u);
+    expect(coordinator.requestLease).toHaveBeenCalledWith(expect.objectContaining({ kind: 'transcription', estCostMB: 1024 }), expect.anything());
+    expect(coordinator.releaseLease).toHaveBeenCalledWith('voice-lease');
+  });
+
+    it('does not write temporary audio when the volume has insufficient free space', async () => {
+    const transcribe = track(make('ok', { readFreeSpace: async () => 0 }));
+    await expect(transcribe(audio('x'))).rejects.toMatchObject({ code: 'DISK_SPACE_LOW' });
+    expect(leftovers()).toEqual([]);
+  });
+
   it('sends the audio to the sidecar as a file and returns the text, then removes the file', async () => {
     const transcribe = track(make('ok'));
     const text = await transcribe(audio('xin chao'));

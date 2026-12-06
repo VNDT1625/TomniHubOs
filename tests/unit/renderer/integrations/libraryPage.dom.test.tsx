@@ -136,6 +136,57 @@ describe('Library page', () => {
     expect(await screen.findByText('guid.hubHome.library.noMatches')).toBeTruthy();
   });
 
+    it('finds Vietnamese text in file contents using only opaque Library IDs', async () => {
+    const read = vi.fn(async () => ok({ content: { kind: 'text', text: 'Đồ án tốt nghiệp', truncated: false } }));
+    Object.defineProperty(window, 'electronAPI', { configurable: true, value: { library: api, fileViewer: { read } } });
+    renderLibrary();
+    await screen.findAllByRole('listitem');
+    fireEvent.change(screen.getByPlaceholderText('guid.hubHome.library.searchPlaceholder'), { target: { value: 'do an tot nghiep' } });
+    fireEvent.click(screen.getByText('guid.hubHome.library.searchContent'));
+    await waitFor(() => expect(screen.getByText('plan.md')).toBeTruthy());
+    expect(read).toHaveBeenCalledExactlyOnceWith({ ref: { kind: 'library', id: 'e1' } });
+    expect(screen.queryByText('budget.xlsx')).toBeNull();
+    expect(screen.getByText('guid.hubHome.library.contentSummary')).toBeTruthy();
+  });
+
+    it('edits tags through Main and filters by the saved Vietnamese label', async () => {
+    const setTags = vi.fn(async ({ entryId, tags }: { entryId: string; tags: string[] }) => {
+      entries = entries.map((item) => item.id === entryId ? { ...item, tags } : item);
+      return ok(entries[0]!);
+    });
+    Object.defineProperty(window, 'electronAPI', { configurable: true, value: { library: { ...api, setTags } } });
+    renderLibrary();
+    const rows = await screen.findAllByRole('listitem');
+    fireEvent.click(within(rows[0]!).getByText('guid.hubHome.library.tags'));
+    fireEvent.change(screen.getByLabelText('guid.hubHome.library.tags'), { target: { value: 'Đồ án, IT' } });
+    fireEvent.click(screen.getByText('guid.hubHome.library.saveTags'));
+    expect(await screen.findByText('Đồ án · IT')).toBeTruthy();
+    expect(setTags).toHaveBeenCalledWith({ entryId: 'e1', tags: ['Đồ án', 'IT'] });
+    fireEvent.change(screen.getByPlaceholderText('guid.hubHome.library.searchPlaceholder'), { target: { value: 'do an' } });
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  });
+
+    it('filters by exact tag and requires confirmation before a global merge', async () => {
+    entries = [entry({ tags: ['Work'] }), entry({ id: 'e2', name: 'other.md', tags: ['School'] })];
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const replaceTag = vi.fn(async () => {
+      entries = entries.map((item) => ({ ...item, tags: ['School'] }));
+      return ok(1);
+    });
+    Object.defineProperty(window, 'electronAPI', { configurable: true, value: { library: { ...api, replaceTag } } });
+    renderLibrary();
+    await screen.findAllByRole('listitem');
+    fireEvent.change(screen.getByLabelText('guid.hubHome.library.allTags'), { target: { value: 'Work' } });
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    fireEvent.change(screen.getByPlaceholderText('guid.hubHome.library.renameTag'), { target: { value: 'School' } });
+    fireEvent.click(screen.getByRole('button', { name: 'guid.hubHome.library.renameTag' }));
+    expect(replaceTag).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'guid.hubHome.library.renameTag' }));
+    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2));
+    expect(replaceTag).toHaveBeenCalledExactlyOnceWith({ from: 'Work', to: 'School' });
+    confirm.mockRestore();
+  });
+
   it('explains an empty Library and a failed load', async () => {
     entries = [];
     const empty = renderLibrary();

@@ -1,4 +1,6 @@
 import { AccountSessionError } from './types';
+import type { PublicSupabaseBuildConfig } from '@/common/config/publicSupabaseBuildConfig';
+declare const __TOMNY_PUBLIC_SUPABASE__: PublicSupabaseBuildConfig | null;
 
 export type SupabaseAccountConfiguration = Readonly<{
   /** Deployment-owned Supabase project origin; renderer input never selects it. */
@@ -143,10 +145,13 @@ export const readDesktopOidcConfigurationFromEnvironment = (
 
 /** Reads the deployment-owned Supabase project identity for Main account validation. */
 export const readSupabaseAccountConfigurationFromEnvironment = (
-  environment: Readonly<Record<string, string | undefined>> = process.env
+    environment?: Readonly<Record<string, string | undefined>>
 ): SupabaseAccountConfiguration | undefined => {
-  const origin = environment.TOMNI_SUPABASE_URL ?? environment.VITE_SUPABASE_URL;
-  const anonKey = environment.TOMNI_SUPABASE_ANON_KEY ?? environment.VITE_SUPABASE_ANON_KEY;
+  const runtime = environment ?? process.env;
+  // Packaged Main uses the same deployment project as the renderer, independently of shell env.
+  const bundled = environment === undefined && typeof __TOMNY_PUBLIC_SUPABASE__ !== 'undefined' ? __TOMNY_PUBLIC_SUPABASE__ : null;
+  const origin = bundled?.url ?? runtime.TOMNI_SUPABASE_URL ?? runtime.VITE_SUPABASE_URL ?? runtime.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = bundled?.anonKey ?? runtime.TOMNI_SUPABASE_ANON_KEY ?? runtime.VITE_SUPABASE_ANON_KEY ?? runtime.VITE_SUPABASE_PUBLISHABLE_KEY ?? runtime.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? runtime.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (origin === undefined && anonKey === undefined) return undefined;
   const parsed = parseHttpsUrl(origin, 'Supabase origin');
   if (parsed.pathname !== '/' || parsed.search || parsed.port) {
@@ -162,7 +167,7 @@ export const readSupabaseAccountConfigurationFromEnvironment = (
     origin: parsed.toString(),
     anonKey,
     onlineValidationMaxAgeMs: parsePositiveDuration(
-      Number(environment.TOMNI_SUPABASE_ONLINE_VALIDATION_MAX_AGE_MS ?? '300000'),
+      Number(runtime.TOMNI_SUPABASE_ONLINE_VALIDATION_MAX_AGE_MS ?? '300000'),
       'Supabase online validation age',
       86_400_000
     ),

@@ -1,0 +1,64 @@
+import {describe,it,expect,vi,afterEach} from 'vitest';
+import {createBrokerConnectorService,parseBrokerConnectorRequest} from '@process/connectors/brokerConnectorService';
+import {configureBrokerRuntimeAccess} from '@process/connectors/brokerRuntimeAccess';
+import {McpRegistry} from '@process/resources/mcpRegistry/mcpRegistry';
+import type {IMcpServer} from '@/common/config/storage';
+const origin='https://broker.example.test',session=()=>({subjectId:'fixture-owner',accessToken:'fixture-account-token'});
+afterEach(()=>configureBrokerRuntimeAccess(undefined));
+function setup(){
+ let rows:IMcpServer[]=[],connected=false;
+ const registry=new McpRegistry({get:async()=>rows,set:async(_k,v)=>{rows=v;}});
+ const open=vi.fn(async(_url:string)=>{}),probe=vi.fn(async(_s:IMcpServer)=>({success:true,tools:[{name:'get_projects'},{name:'delete_task'}]}));
+ const request=vi.fn<typeof fetch>(async(url,init)=>{
+  const u=new URL(String(url));expect(new Headers(init?.headers).get('authorization')).toBe('Bearer '+session().accessToken);
+  expect(init?.redirect).toBe('error');
+  if(u.pathname==='/v1/oauth-mcp')return Response.json({items:[{id:'asana',connected,expiresAt:null}]});
+  if(u.pathname==='/v1/oauth-mcp/asana/start')return Response.json({url:'https://app.asana.com/-/oauth_authorize?response_type=code&redirect_uri='+encodeURIComponent(origin+'/v1/oauth-mcp/callback')+'&state='+'x'.repeat(43)});
+  if(u.pathname==='/v1/oauth-mcp/asana'&&init?.method==='DELETE'){connected=false;return Response.json({ok:true});}
+  throw Error('unexpected');
+ });
+ configureBrokerRuntimeAccess({origin,session,request});
+ const service=createBrokerConnectorService({origin,session,registry,open,probe,request});
+ return {service,registry,request,probe,open,connect:()=>{connected=true;}};
+}
+describe('broker connection onboarding',()=>{
+ it('accepts only fixed actions and provider ids',()=>{
+  expect(parseBrokerConnectorRequest({action:'status'})).toEqual({action:'status'});
+  for(const bad of [{action:'start',id:'asana',url:'https://evil.test'},{action:'start',id:'other'},{action:'status',owner:'x'},null])expect(()=>parseBrokerConnectorRequest(bad)).toThrow('BROKER_INVALID_REQUEST');
+ });
+ it('opens authorized browser URL; enables registry only after grant and live read tool probe',async()=>{
+  const f=setup();
+  expect((await f.service.run({action:'start',id:'asana'})).error).toBeUndefined();
+  expect(f.open).toHaveBeenCalledOnce();
+  expect(await f.registry.list()).toEqual([]);
+  expect((await f.service.run({action:'verify',id:'asana'})).error).toBe('BROKER_AUTHORIZATION_PENDING');
+  expect(f.probe).not.toHaveBeenCalled();
+  f.connect();
+  const result=await f.service.run({action:'verify',id:'asana'});
+  expect(result.items.find(x=>x.id==='asana')).toMatchObject({connected:true,ready:true});
+  const [server]=await f.registry.list();expect(server.enabled).toBe(true);expect(server.tools?.map(t=>t.name)).toEqual(['get_projects']);
+  expect(JSON.stringify(server)).not.toContain(session().accessToken);
+  const disconnected=await f.service.run({action:'disconnect',id:'asana'});
+  expect(disconnected.items.find(x=>x.id==='asana')).toMatchObject({connected:false,ready:false});
+  expect((await f.registry.list())[0].enabled).toBe(false);
+ });
+ it('refuses authorization URL redirect mismatch or a conflicting saved direct connection',async()=>{
+  const f=setup();f.request.mockImplementationOnce(async()=>Response.json({items:[{id:'asana',connected:false}]})).mockImplementationOnce(async()=>Response.json({url:'https://app.asana.com/-/oauth_authorize?redirect_uri=https://evil.test&response_type=code&state='+'x'.repeat(43)}));
+  expect((await f.service.run({action:'start',id:'asana'})).error).toBe('BROKER_AUTHORIZATION_URL_DENIED');expect(f.open).not.toHaveBeenCalled();
+  f.connect();await f.registry.create({name:'connector-asana',transport:{type:'http',url:'https://mcp.asana.com/v2/mcp'},enabled:false,original_json:'{}'});
+  expect((await f.service.run({action:'verify',id:'asana'})).error).toBe('BROKER_REGISTRY_CONFLICT');expect(f.probe).not.toHaveBeenCalled();
+ });
+ it('does not open OAuth until Dev public callback ingress is verified',async()=>{
+  const f=setup();
+  f.request.mockResolvedValueOnce(Response.json({items:[{id:'asana',connected:false}],publicCallbackReady:false}));
+  expect((await f.service.run({action:'start',id:'asana'})).error).toBe('BROKER_PUBLIC_CALLBACK_PENDING');
+  expect(f.open).not.toHaveBeenCalled();
+ });
+ it('fails closed if no verified read tools or account changes during a request',async()=>{
+  const f=setup();f.connect();f.probe.mockResolvedValueOnce({success:true,tools:[{name:'delete_task'}]});
+  expect((await f.service.run({action:'verify',id:'asana'})).error).toBe('BROKER_TOOL_DISCOVERY_FAILED');expect((await f.registry.list())[0].enabled).toBe(false);
+  let subject='one';
+  const service=createBrokerConnectorService({origin,session:()=>({...session(),subjectId:subject}),registry:f.registry,open:f.open,probe:f.probe,request:async()=>{subject='two';return Response.json({items:[]});}});
+  expect((await service.run({action:'status'})).error).toBe('BROKER_ACCOUNT_CHANGED');
+ });
+});

@@ -58,7 +58,9 @@ export const ADAPTER_ORIGINS = [
   'codex-plugin',
   'copilot',
   'agent-plugins',
-  'gemini-extension',
+    'gemini-extension',
+  'cursor-plugin',
+  'antigravity-plugin',
   'mcp-config',
   'mcpb',
   'chrome-extension',
@@ -99,12 +101,12 @@ const MAX_LAUNCH_ARGUMENT_LENGTH = 200;
  */
 export const MCP_LAUNCH_FLAGS: Readonly<Record<string, readonly string[]>> = {
   docker: ['-i', '--interactive', '--rm'],
-  uvx: ['--from'],
+    uvx: ['--from', '--prerelease'],
   python: ['-m', '-u'],
 };
 
 /** Flags that take the next argument as their value, which therefore must be a plain argument and not a flag. */
-const FLAGS_WITH_VALUE: ReadonlySet<string> = new Set(['--from', '-m']);
+const FLAGS_WITH_VALUE: ReadonlySet<string> = new Set(['--from', '-m', '--prerelease']);
 
 /** One argument of a local MCP server: a plain literal token, or a flag; `mcpLaunchProblem` decides which flags. */
 export const mcpLaunchArguments = z
@@ -137,6 +139,9 @@ export const findLaunchProblem = (command: string, args: readonly string[]): Lau
       const value = args[index + 1];
       if (value === undefined || value.startsWith('-')) return { argument, reason: 'flag needs a value' };
     }
+  }
+    if (args.includes('--prerelease') && !(command === 'uvx' && args.length === 3 && args[0] === '--prerelease' && args[1] === 'allow' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*==[0-9]+(?:\.[0-9]+)*(?:a|b|rc)[0-9]+$/iu.test(args[2]))) {
+    return { argument: '--prerelease', reason: 'only an explicitly pinned Python prerelease may allow prerelease dependencies' };
   }
   if (command === 'docker') {
     if (args[0] !== 'run') return { argument: args[0] ?? '', reason: 'docker may only run an image' };

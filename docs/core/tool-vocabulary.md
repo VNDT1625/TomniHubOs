@@ -20,6 +20,18 @@ One list of the tool names agents use. Read each row as: **name, what it does, w
 
 ## Workflow execution
 
+### Routing rule (current host guidance)
+
+- No tool needed: answer directly. One useful action: call its direct tool. Two or more predictable authorized actions: prefer one `workflow_run`, starting with the next 2–5 useful actions.
+- Independent steps can run in parallel subject to resource admission; use `dependsOn` for ordered work, `inputFrom` for data transfer, and conditions only when needed. For bounded directory reads, use glob followed by read `foreach` (maximum 32 matches; report limits rather than silently skipping).
+- Smart result delivery is the default. When all omitted data must be retrieved, disable duplicate previews with `delivery.preview=false`; use `workflow_result_get` with `requests:[{resultRef,offset}]` and `limit:16000`, up to eight unique references per request. Continue at `nextOffset`; resubmit pending references, not already delivered content.
+- External Omni IDE Workflow is session-scoped and subject to its own guarded read-only tool allowlist. In-app Workflow is limited to the authorized surface capability set. Neither path grants permissions; edits use the authorized team-lease/MTUI tools. Laya abstention requires agent intervention, not an automatic permission escalation.
+- Reduced calls are not proof of reduced tokens or wall time. Results, checkpoints and progress are bounded by the live session, not a durable job queue.
+
+Source: `packages/desktop/src/process/experimentalCore/workflowFirstTurnHint.ts`, `packages/desktop/src/process/agentRuntime/agentMesh/workflow/server.ts`, and `packages/desktop/src/process/omni-gateway/omniWorkflowBridge.ts`.
+
+### Tool contract
+
 | Tool | What it does | Behind it | Permission | Status |
 | --- | --- | --- | --- | --- |
 | `workflow_mailbox_poll` | Fetch session-scoped ordered workflow progress/error/completion events by workflowId and cursor without creating a model turn, acknowledging delivery | `workflow/mailbox.ts`, `workflow/server.ts` | Same authorized session/security scope | CURRENT (MCP + host handoff tests) |

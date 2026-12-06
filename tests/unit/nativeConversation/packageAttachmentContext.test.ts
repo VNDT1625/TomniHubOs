@@ -54,6 +54,12 @@ const autoTurn: CapabilityTurn = {
 };
 
 describe('the run identity carries enabled package plugins in every mode', () => {
+    it('never restores a saved package launch unless a live turn attachment supplies it', () => {
+    const chat = conversation({ capabilityMode: 'manual', applied_plugin_scopes: [], session_mcp_servers: [snapshot, packageSession] });
+    expect(contextIdentityFor(chat).mcpServers?.map(server => server.name)).toEqual(['snap-server']);
+    expect(contextIdentityFor(chat, '', undefined, undefined, packageTurn).mcpServers?.map(server => server.name)).toEqual(['snap-server', 'context-mode-source']);
+  });
+
   it('manual send: the package server joins the snapshot servers, snapshot first', () => {
     const identity = contextIdentityFor(
       conversation({ capabilityMode: 'manual', session_mcp_servers: [snapshot] }),

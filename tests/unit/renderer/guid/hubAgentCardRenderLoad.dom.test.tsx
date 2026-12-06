@@ -159,6 +159,20 @@ describe('Home live agent card render load', () => {
     vi.useRealTimers();
   });
 
+    it('uses a static agent logo and falls back to an icon without mounting UCON', async () => {
+    const { container } = mountCard(cardProps([agentItem({ agentName: 'tomny' })]));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const logo = container.querySelector<HTMLImageElement>('.hub-agent-identity img');
+    expect(logo).not.toBeNull();
+    expect(container.querySelector('.ucon-bot')).toBeNull();
+    expect(container.querySelector('.hub-tile-head canvas')).toBeNull();
+    fireEvent.error(logo!);
+    expect(container.querySelector('.hub-agent-identity img')).toBeNull();
+    expect(container.querySelector('.hub-agent-identity svg')).not.toBeNull();
+  });
+
   it('commits a bounded number of times while the plugin step sequence is polled', async () => {
     mountCard(cardProps([agentItem()]));
     await act(async () => {

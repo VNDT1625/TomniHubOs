@@ -163,10 +163,11 @@ const BrowserPage: React.FC = () => {
   useAddEventListener(
     'browser.openUrl',
     () => {
+            if (status !== 'ready') return;
       const url = consumeRequestedBrowserUrl();
       if (url) void navigate(url);
     },
-    [navigate]
+        [navigate, status]
   );
 
   // The header Super Search carries the nav controls now that the page has no address row.
@@ -311,8 +312,7 @@ const BrowserPage: React.FC = () => {
   const shellContent = (
     <div className={innerClass}>
       <div className='flex flex-col gap-8px shrink-0'>
-        {controlsExpanded && (
-          <div className='flex items-center justify-between gap-12px flex-wrap'>
+                <div className='browser-tab-row'>
             <TabStrip
               tabs={tabs}
               activeTabId={activeTabId}
@@ -320,8 +320,10 @@ const BrowserPage: React.FC = () => {
               onSelect={selectTab}
               onClose={(id) => void closeTab(id)}
               onNewTab={() => void openTab()}
-            />
-            <div className='flex items-center gap-10px flex-wrap'>
+                        />
+        </div>
+        {controlsExpanded && (
+            <div className='browser-agent-controls flex items-center gap-10px flex-wrap'>
               <AgentModePicker
                 hasActiveTab={hasActiveTab}
                 agentModel={agentModel}
@@ -340,10 +342,14 @@ const BrowserPage: React.FC = () => {
                 onZoomOut={() => applyZoom(stepZoom(zoom, 'out'))}
                 onZoomReset={() => applyZoom(DEFAULT_ZOOM)}
                 onToggleFullscreen={() => setFullscreen((v) => !v)}
-                onToggleChat={() => setChatOpen((v) => !v)}
+                                onToggleChat={() => setChatOpen((v) => !v)}
               />
-            </div>
-          </div>
+              <div className='browser-agent-controls__preferences'>
+                <span className='text-12px text-t-secondary'>{t('browser.openLinksInApp.description')}</span>
+                <Switch size='small' aria-label={t('browser.openLinksInApp.description')} checked={openLinksInApp} onChange={updateOpenLinksInApp} />
+                {defaultBrowser?.supported && !defaultBrowser.isDefault && <Button size='mini' loading={settingDefaultBrowser} onClick={registerDefaultBrowser}>{t('browser.defaultBrowser.action')}</Button>}
+              </div>
+                        </div>
         )}
       </div>
 

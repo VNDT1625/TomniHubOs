@@ -124,7 +124,8 @@ const NATIVE_CAPABILITY_PROVIDER_EVENTS = new Set([
   'native-mcp.agent-configs',
   'native-mcp.test',
   'native-mcp.oauth-status',
-  'native-mcp.oauth-login',
+    'native-mcp.oauth-login',
+  'native-mcp.oauth-cancel',
   'native-mcp.oauth-logout',
   'native-mcp.oauth-authenticated',
   'native-skills.list',
@@ -276,10 +277,15 @@ const SYSTEM_INFO_PROVIDER_EVENTS = new Set([
   'system-info.get-static',
   'system-info.refresh-static',
   'system-info.get-snapshot',
-  'system-info.set-process-priority',
+    'system-info.set-process-priority',
+  'system-info.control-process',
   'system-info.start-stream',
     'system-info.stop-stream',
-  'system-settings:get-background-sleep-metrics',
+    'system-settings:get-background-sleep-metrics',
+      'system-settings:get-component-setup',
+  'system-settings:start-optional-ai-setup',
+  'system-settings:pull-setup-ollama-model',
+  'system-settings:cancel-setup-ollama-pull',
 
 ]);
 
@@ -295,7 +301,14 @@ const SYSTEM_INFO_PROVIDER_EVENTS = new Set([
  * sender identity, so keep the surface literal and fail closed.
  */
 const STORAGE_CENTER_PROVIDER_EVENTS = new Set([
-  'storage-center.get-summary',
+      'storage-center.get-summary',
+  'storage-center.analyze-disk',
+  'storage-center.measure-app',
+  'storage-center.uninstall-app',
+  'storage-center.empty-recycle-bin',
+  'storage-center.clean-temp',
+  'storage-center.analyze-folder',
+  'storage-center.open-native-page',
   'storage-center.get-policy',
   'storage-center.update-policy',
   'storage-center.run-cleanup',
@@ -304,7 +317,8 @@ const STORAGE_CENTER_PROVIDER_EVENTS = new Set([
 
 
 const OMNI_GATEWAY_PROVIDER_EVENTS = new Set([
-  'omni-gateway.get-status',
+    'omni-gateway.get-status',
+  'omni-gateway.open-monitor',
   'omni-gateway.apply-config',
   'omni-gateway.rotate-token',
   'omni-gateway.reveal-token',

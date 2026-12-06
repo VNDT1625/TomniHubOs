@@ -73,14 +73,14 @@ const ids = (connections: readonly AdapterConnection[]): string[] =>
 const frontmatter = (name: string): string => `---\nname: ${name}\ndescription: x\n---\nBody`;
 
 describe('merge by key', () => {
-  it('keeps the outermost copy of an MCP server declared twice the same way', () => {
+  it('keeps standalone MCP and plugin-owned MCP separate even with the same launch', () => {
     const merged = mergeResults(inventoryOf(), [
       result({ connections: [npxMcp('context7', { plugin: 'source/plugins/a', origin: 'claude-plugin' })] }),
       result({ connections: [npxMcp('context7', { origin: 'mcp-config' })] }),
     ]);
-    expect(merged.connections).toHaveLength(1);
-    expect(merged.connections[0]).toMatchObject({ id: 'context7', origin: 'mcp-config' });
-    expect(merged.connections[0]).not.toHaveProperty('group');
+        expect(merged.connections).toHaveLength(2);
+    expect(merged.connections).toEqual(expect.arrayContaining([expect.objectContaining({ origin: 'mcp-config' }), expect.objectContaining({ plugin: 'source/plugins/a', origin: 'claude-plugin' })]));
+    expect(merged.connections.every(connection => !connection.group)).toBe(true);
     expect(merged.openItems).toEqual([]);
   });
 
@@ -134,7 +134,7 @@ describe('merge by key', () => {
     expect(defaultHash('abc')).toMatch(/^[0-9a-f]{32}$/u);
   });
 
-  it('keeps only the outermost skill when several hosts carry the same skill name', () => {
+  it('keeps distinct source folders even when their declared skill names match', () => {
     const inventory = inventoryOf({
       'skills/find-docs/SKILL.md': frontmatter('find-docs'),
       'plugins/claude/skills/find-docs/SKILL.md': frontmatter('Find-Docs'),
@@ -154,6 +154,8 @@ describe('merge by key', () => {
       }),
     ]);
     expect(ids(merged.connections)).toEqual([
+            'skill:source/.codex/plugins/x/skills/find-docs',
+      'skill:source/plugins/claude/skills/find-docs',
       'skill:source/skills/find-docs',
       'skill:source/skills/nameless',
       'skill:source/skills/other',
@@ -320,8 +322,8 @@ describe('plugin copies for several hosts', () => {
         ],
       }),
     ]);
-    expect(merged.connections).toHaveLength(2);
-    expect(merged.openItems.some((item) => item.kind === 'choose')).toBe(true);
+        expect(merged.connections).toHaveLength(2);
+    expect(merged.openItems.some((item) => item.kind === 'choose')).toBe(false);
   });
 });
 
@@ -423,7 +425,8 @@ describe('detectAll', () => {
       'cli-launcher',
       'commands-agents',
       'gemini',
-      'hooks',
+            'hooks',
+      'ide-extension',
       'knowledge-misc',
       'mcp-config',
       'mcp-published',
@@ -438,7 +441,8 @@ describe('detectAll', () => {
       'cli-launcher@1',
       'commands-agents@1',
       'gemini@1',
-      'hooks@1',
+            'hooks@1',
+      'ide-extension@1',
       'knowledge-misc@1',
       'mcp-config@1',
       'mcp-published@1',

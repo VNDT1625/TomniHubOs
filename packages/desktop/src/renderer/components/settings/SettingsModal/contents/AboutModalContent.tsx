@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Divider, Typography, Button, Switch } from '@arco-design/web-react';
+import { Typography, Button, Switch } from '@arco-design/web-react';
 import { Github, Right } from '@icon-park/react';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -89,10 +89,10 @@ const AboutModalContent: React.FC = () => {
           isPageMode && 'px-0 overflow-visible'
         )}
       >
-        <div className='flex flex-col max-w-500px mx-auto'>
+        <div className='settings-about-layout'>
           {/* App Info Section */}
-          <div className='flex flex-col items-center pb-24px'>
-            <img src={tomniIcon} alt='' className='w-72px h-72px object-contain mb-12px' />
+          <div className='settings-panel settings-about-hero'>
+            <img src={tomniIcon} alt='' className='w-64px h-64px object-contain mb-8px' />
             <Typography.Title heading={3} className='text-24px font-bold text-t-primary mb-8px'>
               Tomny
             </Typography.Title>
@@ -117,7 +117,7 @@ const AboutModalContent: React.FC = () => {
 
             {/* Check Update Section */}
             {isElectron && (
-              <div className='flex flex-col items-center gap-12px w-full max-w-300px bg-fill-2 p-16px rounded-lg'>
+              <div className='settings-inset-panel flex flex-col items-center gap-12px w-full max-w-400px'>
                 <Button type='primary' long onClick={checkUpdate}>
                   {t('settings.checkForUpdates')}
                 </Button>
@@ -132,14 +132,14 @@ const AboutModalContent: React.FC = () => {
           </div>
 
           {/* Divider */}
-          <Divider className='my-16px' />
 
           {/* Links Section */}
-          <div className='flex flex-col gap-4px pt-8px'>
+          <div className='settings-panel settings-about-links'>
             {linkItems.map((item, index) => (
-              <div
+              <button
+                type='button'
                 key={index}
-                className='flex items-center justify-between px-16px py-12px rd-8px hover:bg-fill-2 transition-all cursor-pointer group'
+                className='settings-about-link group'
                 onClick={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -151,8 +151,8 @@ const AboutModalContent: React.FC = () => {
                 }}
               >
                 <Typography.Text className='text-14px text-t-primary'>{item.title}</Typography.Text>
-                <div className='text-t-secondary group-hover:text-t-primary transition-colors'>{item.icon}</div>
-              </div>
+                <span className='text-t-secondary group-hover:text-t-primary transition-colors'>{item.icon}</span>
+              </button>
             ))}
           </div>
         </div>

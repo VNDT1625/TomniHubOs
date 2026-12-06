@@ -46,12 +46,18 @@ export type TomniGatewayModelService = {
     origin?: string;
     path: string;
   }) => Promise<{ consumerId: string } | undefined>;
+    /** Lists model IDs permitted for this authenticated consumer. */
+  listModels?: (input: Readonly<{ consumerId: string }>) => Promise<readonly string[] | undefined>;
+    /** True only for a broker that supports actual upstream text deltas. */
+  supportsTextStreaming?: boolean;
   /** Executes one already-authorized Chat Completions request. */
   chatCompletions: (input: {
     consumerId: string;
     model: string;
     messages: readonly unknown[];
-    signal: AbortSignal;
+        signal: AbortSignal;
+        onTextDelta?: (text: string) => Promise<void>;
+    onThinkingDelta?: (text: string) => Promise<void>;
     /** Server-generated opaque identifiers, never client-supplied attribution. */
     requestId?: string;
     sessionId?: string;

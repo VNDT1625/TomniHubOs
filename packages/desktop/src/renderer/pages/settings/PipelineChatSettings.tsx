@@ -5,7 +5,11 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Button, Card, Spin, Tag } from '@arco-design/web-react';
+import { Button, Card, Spin, Tag, Switch } from '@arco-design/web-react';
+import {
+  readChatIntelligencePreference,
+  writeChatIntelligencePreference,
+} from '@/renderer/utils/chat/chatIntelligence';
 import { Shield } from '@icon-park/react';
 import { useTranslation } from 'react-i18next';
 import { ipcBridge } from '@/common';
@@ -16,6 +20,7 @@ import NotActiveNotice from './components/NotActiveNotice';
 import SettingsPageWrapper from './components/SettingsPageWrapper';
 
 import MediaModelDefaults from './components/media/MediaModelDefaults';
+import HarnessCenter from './components/HarnessCenter';
 
 type PlannedRow = { title: string; description: string };
 
@@ -57,7 +62,10 @@ const PLANNED: Array<{ title: string; rows: PlannedRow[] }> = [
  * Configured stages are not evidence that every phase is wired into execution.
  */
 const PipelineChatSettings: React.FC = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const vi = i18n?.language?.startsWith('vi');
+  const [autoTitle, setAutoTitle] = useState(() => readChatIntelligencePreference('autoTitle'));
+  const [followUps, setFollowUps] = useState(() => readChatIntelligencePreference('followUps'));
   const [definition, setDefinition] = useState<ChatPipelineDefinition | null>(null);
   const [available, setAvailable] = useState<ChatStageMetadata[]>([]);
   const [failed, setFailed] = useState(false);
@@ -94,20 +102,56 @@ const PipelineChatSettings: React.FC = () => {
   const p = (key: string) => t(`settings.pipelineSettings.${key}`);
 
   return (
-    <SettingsPageWrapper contentClassName='max-w-960px'>
+    <SettingsPageWrapper contentClassName='max-w-1440px'>
       <div className='flex flex-col gap-20px'>
-        <Card bordered className='rd-12px bg-fill-1'>
-          <div className='flex items-center gap-14px'>
-            <div className='w-44px h-44px rd-8px bg-arcoblue-1 text-primary flex items-center justify-center text-22px'>
-              <Shield theme='outline' size={24} fill='currentColor' />
+        <div className='settings-panel flex items-center gap-14px'>
+          <div className='w-44px h-44px rd-8px bg-arcoblue-1 text-primary flex items-center justify-center text-22px'>
+            <Shield theme='outline' size={24} fill='currentColor' />
+          </div>
+          <div>
+            <strong className='text-16px text-t-primary'>{t('settings.harnessCenter.pageTitle')}</strong>
+            <p className='text-12px text-t-secondary m-0 mt-2px'>{t('settings.harnessCenter.pageHint')}</p>
+          </div>
+        </div>
+
+        <HarnessCenter defaultPipeline={definition} />
+
+        <Card title={vi ? 'Hỗ trợ hội thoại' : 'Chat intelligence'} bordered className='rd-12px'>
+          <div className='flex flex-col gap-16px'>
+            <div className='flex items-center justify-between gap-12px'>
+              <div>
+                <strong>{vi ? 'Tự đặt tên cuộc trò chuyện' : 'Automatic conversation titles'}</strong>
+                <p className='text-12px text-t-secondary m-0'>
+                  {vi ? 'Đặt tên ngắn gọn cho cuộc trò chuyện mới.' : 'Create a short title for new conversations.'}
+                </p>
+              </div>
+              <Switch
+                aria-label={vi ? 'Tự đặt tên cuộc trò chuyện' : 'Automatic conversation titles'}
+                checked={autoTitle}
+                onChange={(value) => {
+                  writeChatIntelligencePreference('autoTitle', value);
+                  setAutoTitle(value);
+                }}
+              />
             </div>
-            <div>
-              <strong className='text-16px text-t-primary'>{p('title')}</strong>
-              <p className='text-12px text-t-secondary m-0 mt-2px'>{p('perConversationHint')}</p>
+            <div className='flex items-center justify-between gap-12px'>
+              <div>
+                <strong>{vi ? 'Đề xuất hội thoại tiếp theo' : 'Suggested follow-ups'}</strong>
+                <p className='text-12px text-t-secondary m-0'>
+                  {vi ? 'Hiển thị đề xuất sau khi AI trả lời.' : 'Show suggestions after an assistant response.'}
+                </p>
+              </div>
+              <Switch
+                aria-label={vi ? 'Đề xuất hội thoại tiếp theo' : 'Suggested follow-ups'}
+                checked={followUps}
+                onChange={(value) => {
+                  writeChatIntelligencePreference('followUps', value);
+                  setFollowUps(value);
+                }}
+              />
             </div>
           </div>
         </Card>
-
         <Card
           title={p('defaultChainTitle')}
           bordered
@@ -178,7 +222,6 @@ const PipelineChatSettings: React.FC = () => {
         <Card bordered className='rd-12px'>
           <MediaModelDefaults />
         </Card>
-
 
         <details className='rd-12px bg-fill-1 p-16px'>
           <summary className='cursor-pointer text-13px text-t-secondary'>{p('plannedNotice')}</summary>

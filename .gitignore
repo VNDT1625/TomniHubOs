@@ -203,6 +203,25 @@ resources/bundled-tomny-cli
 resources/bundled-tomny-core
 
 resources/bundled-tomny-runtime
+/cloud/runtime/release/
+/cloud-runtime-artifact/
+/cloud/preflight/
+/cloud/**/.env.*
+!/cloud/**/.env.example
+/cloud/**/*.pem
+/cloud/**/*.key
+/cloud/**/*.p12
+/cloud/**/*.pfx
+/cloud/**/*credentials*.json
+/cloud/**/*service-account*.json
+/cloud/**/*token*.json
+/cloud/**/secrets/
+/cloud/runtime/runtime-manifest.json
+/runtime-manifest.json
+/worker-manifest.json
+/api-manifest.json
+/cloud/runtime/worker-manifest.json
+/cloud/runtime/api-manifest.json
 resources/bundled-model-gateway
 
 resources/binaries

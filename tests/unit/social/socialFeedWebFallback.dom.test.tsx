@@ -64,6 +64,15 @@ describe('Social Feed Web-only account fallback', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Unable to open saved Web session.');
   });
 
+    it('opens the selected account inside Social Web when the route provides a viewer', () => {
+    vi.mocked(social.openLoginWindow.invoke).mockClear();
+    const openWeb = vi.fn();
+    render(<UnifiedFeedView accounts={[facebook]} onOpenWeb={openWeb} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen Web session: FACEBOOK Web 1' }));
+    expect(openWeb).toHaveBeenCalledWith(facebook.id);
+    expect(social.openLoginWindow.invoke).not.toHaveBeenCalled();
+  });
+
   it('offers a route to Settings when there are no Social profiles', () => {
     const openSettings = vi.fn();
     render(<UnifiedFeedView accounts={[]} onOpenSettings={openSettings} />);

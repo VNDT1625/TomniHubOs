@@ -28,6 +28,7 @@ import HorizontalFileList from '@/renderer/components/media/HorizontalFileList';
 import { useConversationContextSafe } from '@/renderer/hooks/context/ConversationContext';
 import { useLayoutContext } from '@/renderer/hooks/context/LayoutContext';
 import { useAutoTitle } from '@/renderer/hooks/chat/useAutoTitle';
+import { readChatIntelligencePreference } from '@/renderer/utils/chat/chatIntelligence';
 import { getSendBoxDraftHook, type FileOrFolderItem } from '@/renderer/hooks/chat/useSendBoxDraft';
 import { createSetUploadFile, useSendBoxFiles } from '@/renderer/hooks/chat/useSendBoxFiles';
 import { useSlashCommands } from '@/renderer/hooks/chat/useSlashCommands';
@@ -76,10 +77,13 @@ import { buildDisplayMessage, collectSelectedFiles } from '@/renderer/utils/file
 import { mergeWithCapabilities, type AgentModeOption } from '@/renderer/utils/model/agentModes';
 import AgentSessionDrawer from '@/renderer/components/agent/AgentSessionDrawer';
 import { parsePlanSlash } from '@/common/chat/slash/planCommand';
-import { Button, Message, Tag, Tooltip } from '@arco-design/web-react';
+import type {CloudHeadlessJob} from '@/common/types/platform/electron';
+import { Button, Message, Modal, Tag, Tooltip } from '@arco-design/web-react';
 import { Brain, Lock, MagicHat, Shield, Write } from '@icon-park/react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import ExecutionTargetSwitch from '@/renderer/components/chat/ExecutionTargetSwitch';
+import {readExecutionTarget,writeExecutionTarget,canSwitchExecutionTarget,requireLocalExecution,workspaceDraftKey,type ChatExecutionTarget} from '@/renderer/utils/chat/executionTarget';
 import { useTomnyAgenticMessage } from './useTomnyAgenticMessage';
 import { useTomnyAgenticTurnRecovery } from './useTomnyAgenticTurnRecovery';
 import InterruptionRecoveryBanner from './InterruptionRecoveryBanner';
@@ -156,7 +160,71 @@ const TomnyAgenticSendBox: React.FC<{
       name,
       status: 'loaded',
     }));
-  const { t } = useTranslation();
+    const { t } = useTranslation();
+  const [,refreshExecutionTarget]=useState(0);
+  const executionTarget=readExecutionTarget(window.localStorage,conversation_id);
+  const submissionRef=useRef(false);
+  useEffect(()=>{
+    const refresh=()=>refreshExecutionTarget(v=>v+1);
+    window.addEventListener('storage',refresh);
+    return ()=>window.removeEventListener('storage',refresh);
+  },[]);
+  const workspaceUnavailable=t('conversation.executionTarget.unavailable',{defaultValue:'Cloud Workspace is not ready. Your draft is preserved; no local execution or compute charge.'});
+    const [cloudJobs,setCloudJobs]=useState<CloudHeadlessJob[]>([]);
+  const [cloudConfigured,setCloudConfigured]=useState(false);
+  const [cloudSubmitting,setCloudSubmitting]=useState(false);
+  const cloudAccountRef=useRef<string|undefined>(undefined);
+  const cloudGeneration=useRef(0);
+  const cloudRequestRef=useRef<{conversationId:string;accountId:string;prompt:string;id:string}|null>(null);
+  const refreshCloud=useCallback(async()=>{
+    const api=window.electronAPI?.accountSession;
+    const gen=cloudGeneration.current;
+    if(!api?.cloudHeadless)return;
+    try{
+      const account=await api.getStatus();
+      if(gen!==cloudGeneration.current)return;
+      const accountId=account.phase==='authenticated'?account.accountId:undefined;
+      if(accountId!==cloudAccountRef.current){cloudAccountRef.current=accountId;setCloudJobs([]);setCloudConfigured(false);cloudRequestRef.current=null;}
+      if(!accountId)return;
+      const [status,list]=await Promise.all([api.cloudHeadless({action:'status',conversationId:conversation_id}),api.cloudHeadless({action:'list',conversationId:conversation_id})]);
+      const after=await api.getStatus();
+      if(gen!==cloudGeneration.current||after.phase!=='authenticated'||after.accountId!==accountId)return;
+      setCloudConfigured(status.configured===true);setCloudJobs(Array.isArray(list.items)?list.items:[]);
+    }catch{if(gen===cloudGeneration.current){setCloudConfigured(false);setCloudJobs([]);}}
+  },[conversation_id]);
+  useEffect(()=>{
+    cloudGeneration.current++;setCloudConfigured(false);setCloudJobs([]);setCloudSubmitting(false);cloudRequestRef.current=null;
+    if(executionTarget!=='workspace')return;
+    void refreshCloud();
+    const timer=window.setInterval(()=>void refreshCloud(),5000);
+    return ()=>{cloudGeneration.current++;window.clearInterval(timer);};
+  },[conversation_id,executionTarget,refreshCloud]);
+  const beforeLocalSubmit=()=>{
+    if(readExecutionTarget(window.localStorage,conversation_id)==='local')return true;
+    if(!cloudConfigured){Message.warning(workspaceUnavailable);return false;}
+    if(cloudSubmitting||cloudJobs.some(j=>j.state==='queued'||j.state==='running'))return false;
+    if(uploadFile.length||atPath.length){Message.warning(t('conversation.executionTarget.noFiles',{defaultValue:'Workspace text pilot does not accept attachments.'}));return false;}
+    if(!content.trim()||content.length>4000)return false;
+    const prompt=content,gen=cloudGeneration.current;
+    Modal.confirm({title:t('conversation.executionTarget.confirmTitle',{defaultValue:'Send text to Cloud Workspace?'}),content:t('conversation.executionTarget.confirmBody',{defaultValue:'The operator-funded text pilot sends this draft to the configured AI provider. No local files, shell, or paid Compute. Review sensitive information before sending.'}),onOk:async()=>{
+      if(gen!==cloudGeneration.current||submissionRef.current||readExecutionTarget(window.localStorage,conversation_id)!=='workspace')return;
+      const api=window.electronAPI?.accountSession;
+      if(!api?.cloudHeadless)return;
+      submissionRef.current=true;setCloudSubmitting(true);
+      try{
+        const account=await api.getStatus();
+        if(account.phase!=='authenticated'||!account.accountId||account.accountId!==cloudAccountRef.current||gen!==cloudGeneration.current)throw Error('Account changed');
+        const previous=cloudRequestRef.current;
+        const requestId=previous?.conversationId===conversation_id&&previous.accountId===account.accountId&&previous.prompt===prompt?previous.id:crypto.randomUUID();
+        cloudRequestRef.current={conversationId:conversation_id,accountId:account.accountId,prompt,id:requestId};
+        const receipt=await api.cloudHeadless({action:'submit',conversationId:conversation_id,requestId,prompt,confirm:true});
+        if(!receipt.id)throw Error('Cloud receipt missing');
+        if(gen===cloudGeneration.current){cloudRequestRef.current=null;if(contentRef.current===prompt)setContent('');await refreshCloud();}
+      }catch{if(gen===cloudGeneration.current)Message.error(t('conversation.executionTarget.submitFailed',{defaultValue:'Workspace request failed or was blocked. Draft retained. Retry uses the same request ID.'}));}
+      finally{submissionRef.current=false;if(gen===cloudGeneration.current)setCloudSubmitting(false);}
+    }});
+    return false;
+  };
   const { checkAndUpdateTitle } = useAutoTitle();
   const { current_model } = modelSelection;
   const teamPermission = useTeamPermission();
@@ -174,14 +242,20 @@ const TomnyAgenticSendBox: React.FC<{
 
   const contextLimit = useMemo(() => getModelContextLimit(current_model?.use_model), [current_model?.use_model]);
 
-  const { atPath, uploadFile, setAtPath, setUploadFile, content, setContent } = useSendBoxDraft(conversation_id);
+    const { atPath, uploadFile, setAtPath, setUploadFile, content, setContent } = useSendBoxDraft(conversation_id);
+  useEffect(()=>{
+    if(executionTarget!=='workspace')return;
+    const key=workspaceDraftKey(conversation_id),draft=sessionStorage.getItem(key);
+    if(draft!==null){setContent(draft);sessionStorage.removeItem(key);}
+  },[conversation_id,executionTarget,setContent]);
 
   const handleContentChange = useCallback(
     (val: string) => {
-      if (val && teamPermission) teamPermission.warmupSession();
+            if (val && teamPermission && readExecutionTarget(window.localStorage,conversation_id)==='local') teamPermission.warmupSession();
       setContent(val);
     },
-    [teamPermission, setContent]
+        [teamPermission, setContent, conversation_id]
+
   );
 
   const [agentWarmed, setAgentWarmed] = useState(false);
@@ -194,7 +268,7 @@ const TomnyAgenticSendBox: React.FC<{
   }, [conversation_id]);
 
   useEffect(() => {
-    if (!conversation_id) return;
+        if (!conversation_id || executionTarget==='workspace') return;
     if (teamPermission) {
       void teamPermission
         .warmupSession()
@@ -211,7 +285,7 @@ const TomnyAgenticSendBox: React.FC<{
         setAgentWarmed(true);
       })
       .catch(() => {});
-  }, [conversation_id, teamPermission]);
+    }, [conversation_id, teamPermission, executionTarget]);
 
   const slash_commands = useSlashCommands(conversation_id, {
     conversation_type: 'tomnyagentic',
@@ -279,6 +353,8 @@ const TomnyAgenticSendBox: React.FC<{
     }: Pick<ConversationCommandQueueItem, 'input' | 'files'> & {
       workspace_references?: WorkspaceReferenceRequest[];
     }) => {
+            requireLocalExecution(readExecutionTarget(window.localStorage,conversation_id));
+      submissionRef.current=true;
       // Allow execution without model - pipeline will handle tool routing or prompt for model connection
       // Model check will be performed by the chat pipeline stage (ToolRouterStage + ModelRoutingStage)
 
@@ -322,7 +398,8 @@ const TomnyAgenticSendBox: React.FC<{
             detail: { conversationId: conversation_id, active: true },
           }));
         }
-        void checkAndUpdateTitle(conversation_id, input);
+                const metadataEligible = !input.trimStart().startsWith('/') && !detectMediaGenerationKind(input);
+        if (!metadataEligible) void checkAndUpdateTitle(conversation_id, input);
         const res = await sendWithOptimisticBubble({
           userMessageId,
           // Compose mode lets composeMessageWithIndex de-dup by msg_id, so the row the history reload brings in for
@@ -344,7 +421,8 @@ const TomnyAgenticSendBox: React.FC<{
           send: (loadingId) =>
             ipcBridge.conversation.sendMessage.invoke({
               input: displayMessage,
-              model_input: modelInput,
+                            model_input: modelInput,
+              ...(metadataEligible ? { chat_intelligence: { ...(readChatIntelligencePreference('autoTitle') ? { titleIfNamed: t('conversation.welcome.newConversation') } : {}), followUps: readChatIntelligencePreference('followUps') } } : {}),
               conversation_id,
               files,
               workspace_references,
@@ -372,8 +450,8 @@ const TomnyAgenticSendBox: React.FC<{
           content: blocked ? t(blocked) : parseError(error) || t('common.unknownError'),
           duration: blocked ? 8000 : 6000,
         });
-        throw error;
-      }
+                throw error;
+      } finally { submissionRef.current=false; }
     },
     [
       addOrUpdateMessage,
@@ -406,7 +484,7 @@ const TomnyAgenticSendBox: React.FC<{
     resetActiveExecution,
   } = useConversationCommandQueue({
     conversation_id: conversation_id,
-    enabled: true,
+        enabled: executionTarget==='local',
     isBusy,
     isHydrated: hasHydratedRunningState,
     onExecute: executeCommand,
@@ -422,7 +500,7 @@ const TomnyAgenticSendBox: React.FC<{
     const processInitialMessage = async () => {
       if (sessionStorage.getItem(processedKey)) return;
       const storedMessage = sessionStorage.getItem(storageKey);
-      if (!storedMessage) return;
+            if (!storedMessage || readExecutionTarget(window.localStorage,conversation_id)==='workspace') return;
 
       sessionStorage.setItem(processedKey, '1');
 
@@ -446,9 +524,11 @@ const TomnyAgenticSendBox: React.FC<{
     };
 
     void processInitialMessage();
-  }, [conversation_id, executeCommand]);
+    }, [conversation_id, executeCommand, executionTarget]);
 
-  const onSendHandler = async (message: string) => {
+    const onSendHandler = async (message: string) => {
+    if(!beforeLocalSubmit()){setContent(message);return;}
+
     // `/goal verify <cmd>` / `/goal verify off` — configure independent verification.
     const verifyControl = parseGoalVerifyCommand(message);
     if (verifyControl) {
@@ -758,7 +838,7 @@ const TomnyAgenticSendBox: React.FC<{
   useGoalRunner({
     conversation_id,
     running: isBusy,
-    goalModeActive,
+        goalModeActive: goalModeActive && executionTarget==='local',
     getResumePayload: () => {
       const mode = getGoalMode(conversation_id);
       if (!mode) return null;
@@ -806,7 +886,9 @@ const TomnyAgenticSendBox: React.FC<{
   // backend retains the conversation context, so a short continue instruction is
   // enough. Mirrors executeCommand's request flow but skips the optimistic
   // right-side bubble (the user did not type anything).
-  const silentResume = useCallback(async (): Promise<void> => {
+    const silentResume = useCallback(async (): Promise<void> => {
+    requireLocalExecution(readExecutionTarget(window.localStorage,conversation_id));
+
     // Allow silent resume without model - pipeline will handle
     const continueInstruction =
       'Hãy tiếp tục công việc đang dở từ chỗ bị gián đoạn. / Continue the unfinished work from where it was interrupted.';
@@ -834,9 +916,19 @@ const TomnyAgenticSendBox: React.FC<{
     running: isBusy,
     isHydrated: hasHydratedRunningState,
     resume: () => silentResume(),
-    getResumePayload: () => (goalModeActive ? null : { input: '', files: [] }),
+    getResumePayload: () => (goalModeActive || executionTarget==='workspace' ? null : { input: '', files: [] }),
   });
-  notifyUserStopRef.current = notifyUserStop;
+    notifyUserStopRef.current = notifyUserStop;
+  const targetLocked=()=>!canSwitchExecutionTarget({
+    hydrated:hasHydratedRunningState,running:isBusy||cloudSubmitting||cloudJobs.some(j=>j.state==='queued'||j.state==='running'),queued:hasPendingCommands||isQueueInteractionLocked,
+    recovering:Boolean(recovery),confirming:Boolean(securityConfirm.dialog),goalActive:goalModeActive,submitting:submissionRef.current,
+  });
+  const changeExecutionTarget=(target:ChatExecutionTarget)=>{
+    if(target===executionTarget||targetLocked())return;
+    try{writeExecutionTarget(window.localStorage,conversation_id,target);refreshExecutionTarget(v=>v+1);}
+    catch{Message.error(t('common.unknownError'));}
+  };
+    const targetControl=<ExecutionTargetSwitch value={executionTarget} disabled={targetLocked()} onChange={changeExecutionTarget}/>;
 
   return (
     <div className='max-w-800px w-full mx-auto flex flex-col mt-auto mb-16px'>
@@ -875,9 +967,22 @@ const TomnyAgenticSendBox: React.FC<{
         </div>
       )}
 
+            {executionTarget==='workspace'&&<div className='text-12px text-t-secondary px-8px pb-6px'>
+        <div role='status'>{cloudConfigured?t('conversation.executionTarget.pilot',{defaultValue:'Cloud Workspace · Operator-funded text pilot · No paid Compute'}):workspaceUnavailable}</div>
+        <Button type='text' size='mini' onClick={()=>void refreshCloud()}>{t('conversation.executionTarget.refresh',{defaultValue:'Refresh Cloud jobs'})}</Button>
+        <div className='max-h-240px overflow-auto'>
+          {cloudJobs.map(job=><div key={job.id} className='b-1 b-solid b-border-2 rd-8px p-8px my-4px'>
+            <div>{job.state} · {job.model||'Tomny'}</div><div className='whitespace-pre-wrap break-words'>{job.prompt}</div>
+            {job.result&&<div className='whitespace-pre-wrap break-words mt-8px text-t-primary'>{job.result}</div>}
+            {job.state==='queued'&&<Button size='mini' onClick={()=>{Modal.confirm({title:t('conversation.executionTarget.cancel',{defaultValue:'Cancel queued Workspace job?'}),onOk:async()=>{try{await window.electronAPI?.accountSession?.cloudHeadless?.({action:'cancel',conversationId:conversation_id,jobId:job.id});await refreshCloud();}catch{Message.warning(t('conversation.executionTarget.cancelFailed',{defaultValue:'Job already started or could not be cancelled.'}));}}});}}>{t('common.cancel',{defaultValue:'Cancel'})}</Button>}
+          </div>)}
+        </div>
+      </div>}
       {conversation_id && <SecurityNoticeChip conversationId={conversation_id} version={noticeVersion} />}
       <SendBox
-        data-testid='tomnyagentic-sendbox'
+                data-testid='tomnyagentic-sendbox'
+        beforeSubmit={beforeLocalSubmit}
+        executionTargetControl={targetControl}
         onMobilePlusClick={isMobile ? () => setIsMobileSheetOpen(true) : undefined}
         value={content}
         onChange={handleContentChange}

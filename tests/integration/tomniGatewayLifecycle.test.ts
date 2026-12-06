@@ -73,6 +73,14 @@ describe('production Tomny gateway lifecycle', () => {
     await expect(fetch(`${endpoint.url}/api/v1/health`)).rejects.toThrow();
   });
 
+    it('reuses the saved loopback port across a restart', async () => {
+    const deps = await dependencies();
+    const first = await startProductionTomniGateway(deps);
+    await stopProductionTomniGateway();
+    resetProductionTomniGatewayForTests();
+    const second = await startProductionTomniGateway(deps);
+    expect(second.url).toBe(first.url);
+  });
   it('keeps model ingress disabled when no Main-owned model service is injected', async () => {
     const endpoint = await startProductionTomniGateway(await dependencies());
 

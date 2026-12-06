@@ -17,6 +17,7 @@ export type SecretFindingType =
   | 'secret'
   | 'slack-token'
   | 'stripe-secret-key'
+  | 'telegram-bot-token'
   | 'token';
 
 /** Non-secret metadata describing one detected or already-protected value. */

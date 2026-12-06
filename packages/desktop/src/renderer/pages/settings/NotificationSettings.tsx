@@ -13,19 +13,16 @@ import NotificationSourcesPanel from '@/renderer/components/layout/Titlebar/Noti
 import NotificationTriagePanel from '@/renderer/components/layout/Titlebar/NotificationHub/NotificationTriagePanel';
 import { useNotificationHub } from '@/renderer/services/notificationService';
 import SettingsPageWrapper from './components/SettingsPageWrapper';
+import PreferenceRow from '@/renderer/components/settings/SettingsModal/contents/SystemModalContent/PreferenceRow';
 
 const Row: React.FC<{ title: string; description: string; children: React.ReactNode }> = ({
   title,
   description,
   children,
 }) => (
-  <div className='flex items-center justify-between gap-12px'>
-    <div>
-      <strong className='text-13px text-t-primary'>{title}</strong>
-      <p className='text-12px text-t-tertiary m-0'>{description}</p>
-    </div>
+  <PreferenceRow label={title} description={description}>
     {children}
-  </div>
+  </PreferenceRow>
 );
 
 /**
@@ -60,9 +57,13 @@ const NotificationSettings: React.FC = () => {
 
   return (
     <SettingsPageWrapper contentClassName='max-w-960px'>
-      <div className='flex flex-col gap-20px'>
-        <Card title={t('settings.notificationSettings.channelsTitle')} bordered className='rd-12px'>
-          <div className='flex flex-col gap-12px'>
+      <div className='settings-stack'>
+        <Card
+          title={t('settings.notificationSettings.channelsTitle')}
+          bordered={false}
+          className='settings-flat-section'
+        >
+          <div className='flex flex-col gap-2px'>
             <Row
               title={t('settings.notificationSettings.desktopBannerTitle')}
               description={t('settings.notificationSettings.desktopBannerDesc')}
@@ -75,7 +76,7 @@ const NotificationSettings: React.FC = () => {
                 }}
               />
             </Row>
-            <Divider className='my-6px' />
+            <Divider className='!my-0' />
             <Row
               title={t('settings.notificationSettings.soundTitle')}
               description={t('settings.notificationSettings.soundDesc')}
@@ -87,7 +88,7 @@ const NotificationSettings: React.FC = () => {
                 onChange={(sound) => saveRules({ sound })}
               />
             </Row>
-            <Divider className='my-6px' />
+            <Divider className='!my-0' />
             <div className='flex items-center justify-between gap-12px'>
               <p className='text-12px text-t-tertiary m-0'>{t('settings.notificationSettings.sourcesHint')}</p>
               <Button size='small' onClick={() => window.dispatchEvent(new CustomEvent('tomni-open-notifications'))}>
@@ -97,8 +98,8 @@ const NotificationSettings: React.FC = () => {
           </div>
         </Card>
 
-        <Card title={t('settings.notificationSettings.alertTitle')} bordered className='rd-12px'>
-          <div className='flex flex-col gap-12px'>
+        <Card title={t('settings.notificationSettings.alertTitle')} bordered={false} className='settings-flat-section'>
+          <div className='flex flex-col gap-2px'>
             <Row
               title={t('settings.notificationSettings.permissionDialogTitle')}
               description={t('settings.notificationSettings.permissionDialogDesc')}
@@ -109,7 +110,7 @@ const NotificationSettings: React.FC = () => {
                 onChange={(bringToFrontOnInput) => saveRules({ bringToFrontOnInput })}
               />
             </Row>
-            <Divider className='my-6px' />
+            <Divider className='!my-0' />
             <Row
               title={t('settings.notificationSettings.ramAlertTitle')}
               description={t('settings.notificationSettings.ramAlertDesc')}
@@ -123,8 +124,12 @@ const NotificationSettings: React.FC = () => {
           </div>
         </Card>
 
-        <Card title={t('settings.notificationSettings.quietHoursTitle')} bordered className='rd-12px'>
-          <div className='flex flex-col gap-12px'>
+        <Card
+          title={t('settings.notificationSettings.quietHoursTitle')}
+          bordered={false}
+          className='settings-flat-section'
+        >
+          <div className='flex flex-col gap-2px'>
             <Row
               title={t('settings.notificationSettings.focusModeTitle')}
               description={t('settings.notificationSettings.focusModeDesc')}
@@ -135,7 +140,7 @@ const NotificationSettings: React.FC = () => {
                 onChange={(enabled) => setQuiet({ enabled })}
               />
             </Row>
-            <div className='flex items-center gap-8px flex-wrap'>
+            <div className='settings-quiet-hours flex items-center gap-8px flex-wrap'>
               <span className='text-12px text-t-secondary'>{t('settings.notificationSettings.quietFrom')}</span>
               <TimePicker
                 format='HH:mm'
@@ -156,11 +161,19 @@ const NotificationSettings: React.FC = () => {
           </div>
         </Card>
 
-        <Card title={t('common.notificationHub.triage.cardTitle')} bordered className='rd-12px tnh-scope'>
+        <Card
+          title={t('common.notificationHub.triage.cardTitle')}
+          bordered={false}
+          className='settings-flat-section tnh-scope'
+        >
           <NotificationTriagePanel snapshot={hub} />
         </Card>
 
-        <Card title={t('common.notificationHub.sources.cardTitle')} bordered className='rd-12px tnh-scope'>
+        <Card
+          title={t('common.notificationHub.sources.cardTitle')}
+          bordered={false}
+          className='settings-flat-section tnh-scope'
+        >
           <NotificationSourcesPanel snapshot={hub} showCatalog />
         </Card>
       </div>

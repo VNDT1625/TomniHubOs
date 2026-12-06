@@ -467,9 +467,9 @@
 .actionHubAgent {
   height: 30px !important;
   min-width: 0 !important;
-  width: 116px;
-  max-width: 116px;
-  flex: 0 1 116px;
+    width: auto;
+  max-width: 192px;
+  flex: 0 1 auto;
   padding: 0 9px !important;
   border-color: var(--hub-border, var(--color-border-2)) !important;
   border-radius: 8px !important;
@@ -506,6 +506,14 @@
   min-width: 136px;
 }
 
+.actionHubAgentModelControl :global(.tomny-harness-chat-selector),
+.actionHubAgentModelControl :global(.tomny-harness-chat-selector .arco-select) {
+  width: 100% !important;
+  max-width: none !important;
+}
+.actionHubAgentModelControl :global(.tomny-harness-chat-selector .arco-select-view) {
+  background: color-mix(in srgb, var(--hub-text, var(--text-primary)) 5%, transparent) !important;
+}
 .actionHubAgentModelPopover {
     width: 252px;
   max-width: min(252px, calc(100vw - 24px));
@@ -570,6 +578,28 @@
   max-width: none;
 }
 
+/* Compact grouped picker, preserving space for long model and harness names. */
+.actionHubAgentModelPopover {
+  width: 278px;
+  max-width: min(278px, calc(100vw - 24px));
+  border-radius: 14px;
+}
+.actionHubAgentModelSection + .actionHubAgentModelSection {
+  margin-top: 6px;
+  padding-top: 6px;
+}
+.actionHubAgentModelHeading {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  margin-bottom: 4px;
+}
+.actionHubAgentMenu {
+  max-height: 116px;
+  scrollbar-width: thin;
+  background: transparent !important;
+}
 .actionHubEffortHeader {
   display: flex;
   align-items: center;
@@ -744,8 +774,8 @@
   overflow: hidden;
   min-width: 0;
   flex: 1;
-  font-size: 12px;
-  font-weight: 600;
+    font-size: 12px;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1571,9 +1601,9 @@
 }
 
 @media (max-width: 420px) {
-  .actionHubAgent {
-    max-width: 94px;
-    flex-basis: 94px;
+    .actionHubAgent {
+    max-width: 160px;
+    flex-basis: auto;
   }
 
   .actionConfigGroup {

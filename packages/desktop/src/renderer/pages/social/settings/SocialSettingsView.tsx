@@ -133,7 +133,7 @@ export const SocialSettingsView: React.FC<SocialSettingsViewProps> = ({
       // Neither website cookies nor OAuth tokens ever pass through this renderer.
       await socialApi.connectAccount.invoke({ platform });
       await loadData();
-      if (platform === 'facebook') onSelectTab?.('web');
+            onSelectTab?.('web');
     } catch (err) {
       console.error('[SocialSettings] Failed to start Web session:', err);
       setActionError(t('guid.hubHome.socialWeb.connectError'));

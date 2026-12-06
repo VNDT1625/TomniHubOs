@@ -20,6 +20,7 @@ export type TomniModelConsumerBridgeOptions = Readonly<{
   getApprovedGatewayBaseUrl?: () => string | Promise<string | undefined>;
   /** Main-owned configuration writer; omitted to keep distribution disabled. */
   applyConfiguration?: (request: TomniModelConsumerApplyRequest) => Promise<TomniModelConsumerApplyResult>;
+    restoreConfiguration?: () => Promise<void>;
   modelService?: TomniGatewayModelService;
 }>;
 
@@ -185,6 +186,12 @@ export const registerTomniModelConsumerBridge = (
     })
   );
 
+    tomniModelConsumerChannels.restoreConfiguration.provider(() => wrap(async () => {
+    requireAuthenticatedAccount();
+    if (!options.restoreConfiguration) throw new Error('MODEL_CONSUMER_RESTORE_UNAVAILABLE');
+    await options.restoreConfiguration();
+    return true;
+  }));
   tomniModelConsumerChannels.apply.provider((raw) => {
     const request = parseApply(raw);
     return request

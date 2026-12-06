@@ -15,7 +15,7 @@ import PreferenceRow from '@/renderer/components/settings/SettingsModal/contents
 import TomnyScrollArea from '@/renderer/components/base/TomnyScrollArea';
 
 const PetPage: React.FC = () => {
-  const [enabled, setEnabled] = useState(true);
+  const [enabled, setEnabled] = useState(false);
   const [size, setSize] = useState(280);
   const [dnd, setDnd] = useState(false);
   const [confirmEnabled, setConfirmEnabled] = useState(true);
@@ -24,7 +24,8 @@ const PetPage: React.FC = () => {
   const isDesktop = isElectronDesktop();
 
   useEffect(() => {
-    setEnabled(configService.get('pet.enabled') ?? true);
+    setEnabled(configService.get('pet.enabled') ?? false);
+    if (isDesktop) void systemSettings.getPetEnabled.invoke().then(setEnabled).catch(() => {});
     setSize(configService.get('pet.size') ?? 280);
     setDnd(configService.get('pet.dnd') ?? false);
     setConfirmEnabled(configService.get('pet.confirmEnabled') ?? true);
@@ -118,7 +119,12 @@ const PetPage: React.FC = () => {
   return (
     <div className='size-full p-20px'>
       <TomnyScrollArea className='h-full'>
-        <div className='space-y-16px'>
+                <div className='space-y-16px'>
+          <div className='px-[12px] md:px-[32px] py-16px bg-2 rd-16px space-y-12px'>
+            <h2 className='m-0 text-18px'>{t('pet.desktopPet')}</h2>
+            <p className='text-13px text-t-secondary'>{t('pet.gameDescription')}</p>
+            <button type='button' className='px-12px py-8px rd-8px bg-primary text-white' onClick={() => handleEnabledChange(true)}>{t('pet.openGame')}</button>
+          </div>
           <div className='px-[12px] md:px-[32px] py-16px bg-2 rd-16px space-y-12px'>
             <div className='w-full flex flex-col divide-y divide-border-2'>
               {preferenceItems.map((item) => (

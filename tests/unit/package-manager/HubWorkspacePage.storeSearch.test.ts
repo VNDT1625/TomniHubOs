@@ -20,7 +20,7 @@ vi.mock('@/renderer/pages/hub/StoreProductDetail/permissionConsent', () => ({
   requestPackagePermissionUpdateConsent: () => Promise.resolve(undefined),
 }));
 
-const { orderStorePackageListings, requiresPaidStoreActivation } =
+const { isVisibleStorePackage, orderStorePackageListings, requiresPaidStoreActivation } =
   await import('@/renderer/pages/hub/HubWorkspacePage');
 
 const createListing = (id: string, name: string, state: PackageListing['state'] = 'available'): PackageListing => ({
@@ -59,7 +59,45 @@ const createListing = (id: string, name: string, state: PackageListing['state'] 
   enabled: state === 'installed',
 });
 
+import { describePackage, listingStatus, packageMatchesQuery } from '@/renderer/pages/hub/storePresentation';
+import { storeCategories } from '@/common/integrations/extensions/compatibility';
+
+describe('Store presentation',()=>{
+  it('shows actual extension targets and never assumes direct AI access from package type',()=>{
+    const item=createListing('org.example.browser','Sample extension');
+    item.manifest.tags=['extension','ext:browser:chrome-mv3'];
+    expect(describePackage(item.manifest)).toMatchObject({targets:['browser'],operations:[]});
+    expect(packageMatchesQuery(item.manifest,'browser extension')).toBe(true);
+    expect(packageMatchesQuery(item.manifest,'unrelated')).toBe(false);
+  });
+  it('recognizes theme declarations and keeps revoked state above update badges',()=>{
+    const item=createListing('org.example.theme','Sample theme','installed');
+    item.manifest.type='ui';
+    expect(storeCategories(item.manifest)).toContain('themes');
+    expect(listingStatus({...item,enabled:false})).toBe('disabled');
+    expect(listingStatus({...item,updateAvailable:true,installedTrust:'unsigned-revoked'})).toBe('blocked');
+  });
+});
+
 describe('Hub Store search ordering', () => {
+    it('shows all eight consumer products, including IDE, independently of onboarding selection', () => {
+    const names = ['browser', 'ide', 'automation-studio', 'knowledge', 'pet', 'document-studio', 'design-studio', 'calculator'];
+    const listings = [...names, 'company', 'studio', 'runtime-pilot'].map(name => createListing(`com.tomni.${name}`, name));
+    expect(listings.filter(isVisibleStorePackage).map(item => item.manifest.id)).toEqual(names.map(name => `com.tomni.${name}`));
+  });
+
+  it('keeps existing legacy/internal installations available for management and removal', () => {
+    for (const name of ['company', 'studio', 'runtime-pilot']) {
+      const item = createListing(`com.tomni.${name}`, name, 'installed');
+      expect(isVisibleStorePackage({ ...item, installedManifest: item.manifest })).toBe(true);
+    }
+  });
+
+  it('does not advertise uninstalled local-built imports or bundled surfaces', () => {
+    const listing = createListing('com.example.local', 'Local');
+    expect(isVisibleStorePackage({ ...listing, trust: 'local-built' })).toBe(false);
+    expect(isVisibleStorePackage({ ...listing, trust: 'local-built', installedTrust: 'local-built', state: 'installed', installedManifest: listing.manifest })).toBe(true);
+  });
   it('puts backend-selected installed matches first with a stable tie break', () => {
     const results = orderStorePackageListings([
       createListing('com.tomni.zeta', 'Task Builder', 'installed'),

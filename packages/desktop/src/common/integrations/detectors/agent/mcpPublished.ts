@@ -64,11 +64,11 @@ export const npmLaunchRecipe = (raw: string): McpPublishedRecipe | undefined => 
 };
 
 /** `[project]` name/version plus `[project.scripts]`, read without a TOML parser; anything unusual is refused. */
-export const pythonLaunchRecipe = (raw: string): McpPublishedRecipe | undefined => {
+export const pythonLaunchRecipe = (raw: string, dynamicVersion?: string): McpPublishedRecipe | undefined => {
   const project = /^\[project\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/mu.exec(raw)?.[1];
   if (project === undefined || !/^\[project\.scripts\]\s*$/mu.test(raw)) return undefined;
   const name = /^name\s*=\s*"([^"]+)"/mu.exec(project)?.[1];
-  const version = /^version\s*=\s*"([^"]+)"/mu.exec(project)?.[1];
+  const version = /^version\s*=\s*"([^"]+)"/mu.exec(project)?.[1] ?? (/^dynamic\s*=\s*\[[^\]\n]*["']version["']/mu.test(project) ? dynamicVersion : undefined);
   if (name === undefined || !PYPI_NAME.test(name) || version === undefined || semver.coerce(version) === null) {
     return undefined;
   }
@@ -100,7 +100,8 @@ export const mcpConnectionFromRecipe = (recipe: McpPublishedRecipe, facts: McpRe
     title: facts.title.slice(0, 120),
     ...(facts.description === undefined ? {} : { description: facts.description.slice(0, 1000) }),
     command: recipe.command,
-    args: [...recipe.args],
+        args: recipe.command === 'uvx' && recipe.args.length === 1 && /==(?:[0-9]+\.)*[0-9]+(?:a|b|rc)[0-9]+$/iu.test(recipe.args[0])
+      ? ['--prerelease', 'allow', ...recipe.args] : [...recipe.args],
     ...(facts.origin === undefined ? {} : { origin: facts.origin }),
   }) satisfies AdapterConnection;
 
@@ -125,8 +126,10 @@ export const findMcpServerSignals = (input: {
     input.files.some((file) => file.includes('/mcp.json'));
   const hasMcpSdk =
     input.dependencies.has('@modelcontextprotocol/sdk') || input.dependencies.has('@modelcontextprotocol/server');
-  const hasMcpSnippets = Object.values(input.snippets).some(
-    (content) => content.includes('@modelcontextprotocol/sdk') || content.includes('Server("')
+    const hasMcpSnippets = Object.entries(input.snippets).some(
+    ([file, content]) => /\.(?:[cm]?[jt]sx?|py)$/iu.test(file) &&
+      !/(?:^|\/)(?:skills|docs|examples?|tests?|fixtures|templates?)\//iu.test(file) &&
+      (content.includes('@modelcontextprotocol/sdk') || content.includes('Server("'))
   );
   const reasons: string[] = [];
   if (hasMcpJson) reasons.push('Detected mcp.json configuration file');
@@ -143,7 +146,17 @@ type Candidate = Readonly<{
   description?: string;
 }>;
 
-const readCandidate = (file: string, text: string): Candidate => {
+/** Only read a literal version from a safe, declared Hatch version file; never import Python. */
+const hatchVersion = (file: string, text: string, inventory: RepoInventory): string | undefined => {
+  const section = /^\[tool\.hatch\.version\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/mu.exec(text)?.[1];
+  const relative = section && /^path\s*=\s*["']([^"']+)["']/mu.exec(section)?.[1];
+  if (!relative || !/^(?:[\w.-]+\/)*(?:__about__|__version__)\.py$/u.test(relative) || relative.split('/').includes('..')) return undefined;
+  const base = file.includes('/') ? file.slice(0, file.lastIndexOf('/') + 1) : '';
+  const raw = inventory.text(base + relative);
+  return raw && /^__version__\s*=\s*["']([^"']+)["']\s*$/mu.exec(raw)?.[1] || undefined;
+};
+
+const readCandidate = (file: string, text: string, inventory: RepoInventory): Candidate => {
   if (baseName(file) === 'package.json') {
     const description = parseObject(text)?.description;
     return {
@@ -157,11 +170,39 @@ const readCandidate = (file: string, text: string): Candidate => {
   const description = /^description\s*=\s*"([^"]+)"/mu.exec(text)?.[1]?.trim();
   return {
     file,
-    recipe: pythonLaunchRecipe(text),
+    recipe: pythonLaunchRecipe(text, hatchVersion(file, text, inventory)),
     speaksMcp: pythonSpeaksMcp(text),
     origin: 'pyproject',
     ...(description === undefined || description === '' ? {} : { description }),
   };
+};
+
+/** Source-backed fallback for a declared, existing Node entrypoint. No build
+ * commands are guessed, and setup is only run after explicit connection approval. */
+const nodeSourceConnection = (file: string, raw: string, inventory: RepoInventory): AdapterConnection | undefined => {
+  const pkg = parseObject(raw);
+  if (!pkg || typeof pkg.name !== 'string' || !NPM_NAME.test(pkg.name)) return undefined;
+  const bins = typeof pkg.bin === 'string' ? [pkg.bin] : pkg.bin && typeof pkg.bin === 'object' ? Object.values(pkg.bin) : [];
+  const unique = [...new Set(bins)];
+  if (unique.length !== 1 || typeof unique[0] !== 'string') return undefined;
+  const entry = unique[0].replace(/^\.\//u, '');
+  if (!/^(?:[a-zA-Z0-9._-]+\/)*[a-zA-Z0-9._-]+\.(?:mjs|cjs|js)$/u.test(entry) ||
+      entry.split('/').some(segment => ['..', '.', 'dist', 'build', 'node_modules'].includes(segment))) return undefined;
+  const folder = file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '';
+  if (!inventory.files.includes(folder ? folder + '/' + entry : entry)) return undefined;
+  const id = toConnectionId(pkg.name);
+  if (!id) return undefined;
+  // Workspace/file dependencies and monorepo hoisting need a wider build graph.
+  // Refuse to invent that graph for a single-folder runtime.
+  const deps = pkg.dependencies && typeof pkg.dependencies === 'object' ? Object.values(pkg.dependencies) : [];
+  if (deps.some(value => typeof value !== 'string' || /^(?:workspace:|file:|link:|git|https?:)/iu.test(value))) return undefined;
+  const candidate = validateConnection({
+    kind: 'mcp', id, title: pkg.name.slice(0, 120), command: 'node', args: [entry],
+    cwd: folder ? 'source/' + folder : 'source',
+    ...(deps.length ? { setup: [['npm', 'install']] } : {}),
+    origin: 'package-json',
+  }, file);
+  return 'connection' in candidate ? candidate.connection : undefined;
 };
 
 const detect = (inventory: RepoInventory): DetectorResult => {
@@ -172,17 +213,24 @@ const detect = (inventory: RepoInventory): DetectorResult => {
   const usedIds = new Set<string>();
   for (const file of inventory.files) {
     const name = baseName(file);
-    if ((name !== 'package.json' && name !== 'pyproject.toml') || file.split('/').length - 1 > MAX_WORKSPACE_DEPTH) {
+        if ((name !== 'package.json' && name !== 'pyproject.toml') || file.split('/').length - 1 > MAX_WORKSPACE_DEPTH || /(?:^|\/)(?:skills|docs|examples?|tests?|fixtures|templates?)\//iu.test(file)) {
       continue;
     }
     const text = inventory.text(file);
     if (text === undefined) continue;
     try {
-      const candidate = readCandidate(file, text);
+      const candidate = readCandidate(file, text, inventory);
       if (!candidate.speaksMcp) continue;
       claimed.push(file);
       const { recipe } = candidate;
-      if (recipe === undefined) {
+            if (recipe === undefined) {
+        const local = candidate.origin === 'package-json' ? nodeSourceConnection(file, text, inventory) : undefined;
+        if (local && 'id' in local && !usedIds.has(local.id) && connections.length < MAX_PUBLISHED_SERVERS) {
+          usedIds.add(local.id);
+          connections.push(local);
+          reasons.push(`Source MCP entrypoint: ${file}; requires approval`);
+          continue;
+        }
         openItems.push(
           unrecognizedItem(
             file,

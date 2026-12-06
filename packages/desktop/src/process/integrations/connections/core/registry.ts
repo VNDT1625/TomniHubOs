@@ -235,7 +235,10 @@ export const createConnectionRegistry = (deps: ConnectionRegistryDeps): Connecti
     hosts.set(host.kind, host);
   }
 
-  const chains = new Map<string, Promise<unknown>>();
+    const chains = new Map<string, Promise<unknown>>();
+  // Host reconciliation must not race an enable that has written its live
+  // catalog entry but has not yet persisted the corresponding state.
+  const inFlight = new Map<string, Set<string>>();
   /** Packages whose start-of-run restore has completed in this app run. */
   const restoredThisRun = new Set<string>();
   /** Runs `task` after every earlier call for the same package has settled. */
@@ -445,6 +448,10 @@ export const createConnectionRegistry = (deps: ConnectionRegistryDeps): Connecti
       packageId,
       next.map((state) => withRevokedNotice(loaded, state, kindByKey.get(state.connectionKey)))
     );
+        // Removed declarations and failed disable calls must not leave live hosts behind.
+    if (previousByKey.size || next.some(state => !state.enabled && state.status !== 'off')) {
+      await reconcileHosts(new Set(await deps.listInstalledPackageIds()));
+    }
     return buildViews(loaded);
   };
 
@@ -491,6 +498,9 @@ export const createConnectionRegistry = (deps: ConnectionRegistryDeps): Connecti
       }
     }
 
+        const pending = inFlight.get(packageId) ?? new Set<string>();
+    pending.add(key);
+    inFlight.set(packageId, pending);
     try {
       const enabled = await host.enable(context, connection as never);
       const state: InstalledConnectionState = {
@@ -516,7 +526,10 @@ export const createConnectionRegistry = (deps: ConnectionRegistryDeps): Connecti
         lastError: shortError(error),
       };
       await deps.store.save(failed);
-      throw new ConnectionError('HOST_FAILED', failed.lastError ?? 'The connection could not be turned on.');
+            throw new ConnectionError('HOST_FAILED', failed.lastError ?? 'The connection could not be turned on.');
+    } finally {
+      pending.delete(key);
+      if (!pending.size) inFlight.delete(packageId);
     }
   };
 
@@ -621,6 +634,9 @@ export const createConnectionRegistry = (deps: ConnectionRegistryDeps): Connecti
         .filter((state) => state.enabled && installed.has(state.packageId))
         .map((state) => `${state.packageId}\u0000${state.connectionKey}`)
     );
+        for (const [packageId, keys] of inFlight) {
+      if (installed.has(packageId)) for (const key of keys) keep.add(`${packageId}\u0000${key}`);
+    }
     for (const host of hosts.values()) {
       try {
         await host.reconcile?.({ keep });

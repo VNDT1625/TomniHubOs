@@ -25,6 +25,14 @@ type CacheEntry = {
   nextRefresh: number;
 };
 const records = new Map<string, CacheEntry>();
+const MAX_INACTIVE_CACHE = 32;
+const trimInactive = (): void => {
+  const inactive = [...records].filter(([, record]) => record.listeners.size === 0 && !record.inflight);
+  for (const [key] of inactive.slice(0, Math.max(0, inactive.length - MAX_INACTIVE_CACHE))) records.delete(key);
+};
+// Source order is a presentation preference, not a different crawl request.
+const newsConfigKey = (sources?: readonly RealtimeNewsSource[]) =>
+  sources ? JSON.stringify([...sources].sort((a,b)=>a.id.localeCompare(b.id))) : '';
 const keyFor = (
   source: RealtimeSource,
   city?: RealtimeCity,
@@ -33,7 +41,7 @@ const keyFor = (
   trend?: RealtimeTrendingPeriod,
   newsSources?: readonly RealtimeNewsSource[]
 ): string =>
-  `${source}:${city ?? ''}:${range ?? ''}:${kind ?? ''}:${trend ?? ''}:${newsSources ? JSON.stringify(newsSources) : ''}`;
+  `${source}:${city ?? ''}:${range ?? ''}:${kind ?? ''}:${trend ?? ''}:${newsConfigKey(newsSources)}`;
 const entryFor = (key: string): CacheEntry => {
   let entry = records.get(key);
   if (!entry) {
@@ -82,17 +90,21 @@ export const refreshRealtime = (
     if (result.ok) {
       emit(entry, { status: 'ready', items: result.items, updatedAt: result.updatedAt });
     } else {
+            const code = failCode(result);
+      // Permission failures must never keep previously admitted content visible.
+      const retain = code !== 'DENIED' && code !== 'INVALID' && code !== 'UNAVAILABLE';
       emit(entry, {
         status: 'error',
-        items: entry.state.items,
-        updatedAt: entry.state.updatedAt,
-        error: failCode(result),
+        items: retain ? entry.state.items : [],
+        updatedAt: retain ? entry.state.updatedAt : undefined,
+        error: code,
       });
     }
   })();
   entry.inflight = job;
   void job.finally(() => {
-    entry.inflight = undefined;
+        entry.inflight = undefined;
+    trimInactive();
   });
   return job;
 };
@@ -105,7 +117,7 @@ export const useRealtimeSource = (
   trend?: RealtimeTrendingPeriod,
   newsSources?: readonly RealtimeNewsSource[]
 ): RealtimeState => {
-  const configKey = newsSources ? JSON.stringify(newsSources) : '';
+  const configKey = newsConfigKey(newsSources);
   const key = keyFor(source, city, range, kind, trend, newsSources);
   const state = useSyncExternalStore(
     (notify) => {
@@ -120,10 +132,12 @@ export const useRealtimeSource = (
   );
   useEffect(() => {
     void refreshRealtime(source, city, false, range, kind, trend, newsSources);
-    const interval = window.setInterval(() => {
-      void refreshRealtime(source, city, false, range, kind, trend, newsSources);
-    }, TTL);
-    return () => window.clearInterval(interval);
+        const refreshVisible = (): void => {
+      if (document.visibilityState !== 'hidden') void refreshRealtime(source, city, false, range, kind, trend, newsSources);
+    };
+    const interval = window.setInterval(refreshVisible, 60_000);
+    document.addEventListener('visibilitychange', refreshVisible);
+    return () => { window.clearInterval(interval); document.removeEventListener('visibilitychange', refreshVisible); };
   }, [source, city, range, kind, trend, configKey]);
   return state;
 };

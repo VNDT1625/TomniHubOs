@@ -78,7 +78,18 @@ describe('plugin tool candidate pool cache', () => {
     expect(retry.text).toContain('ctx-search');
   });
 
-  it('keeps the connect rules on the cached pool', async () => {
+    it('rechecks disabled or revoked capabilities before connect, even within the map TTL', async () => {
+    let current = pool;
+    const fallback = createCapabilityFallback(async () => current);
+    await fallback.run('revoked', { action: 'map' });
+    current = [{ ...pool[0], approved: false }];
+    const result = await fallback.run('revoked', {action:'connect', id:pool[0].id});
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('needs approval');
+    current = [];
+    expect((await fallback.run('revoked', {action:'connect',id:pool[0].id})).isError).toBe(true);
+  });
+  it('keeps the connect rules on the fresh pool', async () => {
     const fallback = createCapabilityFallback(async () => [{ ...pool[0], enabled: false } as CapabilityCandidate]);
     const result = await fallback.run('conv-4', { action: 'connect', id: 'skill:ctx-search' });
     expect(result.isError).toBe(true);

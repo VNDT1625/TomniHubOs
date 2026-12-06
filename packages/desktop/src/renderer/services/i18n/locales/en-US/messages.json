@@ -128,6 +128,7 @@
   "scene3dResetView": "Reset view",
   "scene3dLoading": "Loading 3D scene…",
   "scene3dLoadFailed": "The 3D scene could not be loaded.",
+  "scene3dNarrationSync": "Narrating…",
   "richUiExportHtml": "Export HTML",
   "richUiExporting": "Exporting…",
   "richUiExportFailed": "Could not export the file.",
@@ -160,5 +161,6 @@
   "contextMenu.remember": "Remember long-term",
   "contextMenu.terminal": "Do it with terminal commands",
   "contextMenu.lookup": "Quick lookup",
-  "contextMenu.hub": "Hub Agent OS"
+  "contextMenu.hub": "Hub Agent OS",
+  "richUiSchemaScene3d": "Sample 3D scene"
 }

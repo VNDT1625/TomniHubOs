@@ -13,6 +13,7 @@
  * turned into a placeholder page.
  */
 
+import { createHash } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -51,6 +52,7 @@ import {
   type ScreenedFile,
 } from './fileScreen';
 import { deriveMcpLaunch } from './mcpLaunch';
+import { verifyRegistryConnections } from './registryVerification';
 import { identityFromPrivateKey, loadOrCreateSigningIdentity, type SigningIdentity } from './signingKey';
 import { acquireSource } from './sourceResolver';
 import { checkDiskSpace } from './streaming/diskSpace';
@@ -237,6 +239,14 @@ type Selection = Readonly<{
  * from that folder alone, so the package root is the site root; otherwise the whole repository is used
  * minus build output.
  */
+/** Built Chrome extensions are already distributable. Keep their screened build assets
+ * under source/ without altering the secret, path or size screening policy. */
+const keepChromeBuildOutput=(classification:RepoClassificationResult,relativePath:string):boolean=>{
+  const packagedPath=ADAPTER_SOURCE_DIRECTORY+'/'+relativePath;
+  return (classification.connections??[]).some(connection=>connection.kind==='extension'&&
+    (connection.format==='chrome-mv3'||connection.format==='chrome-mv2')&&!connection.needsBuild&&
+    packagedPath.startsWith(connection.root+'/'));
+};
 const selectPayload = (
   classification: RepoClassificationResult,
   files: readonly ScreenedFile[],
@@ -271,10 +281,10 @@ const selectPayload = (
   }
 
   if (sourceLayout) {
-    // The repository travels whole under source/; only build output is left out. Nothing in it runs by itself.
+        // Keep distributable Chrome assets, but exclude unrelated generated output. Nothing runs during packaging.
     const selected: ScreenedFile[] = [];
     for (const file of files) {
-      if (buildOutputRoot(file.relativePath) !== undefined)
+            if (buildOutputRoot(file.relativePath) !== undefined&&!keepChromeBuildOutput(classification,file.relativePath))
         excluded.push({ path: file.relativePath, reason: 'build-output' });
       else selected.push({ ...file, relativePath: `${ADAPTER_SOURCE_DIRECTORY}/${file.relativePath}` });
     }
@@ -299,9 +309,35 @@ const selectPayload = (
  * service, native...) could not be hosted, so none of its modules, permissions or dependencies are kept: the
  * package holds the source under source/ and the adapter says what it offers.
  */
+/** Fail early for an imported distributable whose mandatory runtime assets were
+ * missing or removed by the normal file/secret screening. Never reinstate them. */
+const verifyChromeRuntimeFiles=async(classification:RepoClassificationResult,entries:readonly PayloadEntry[]):Promise<void>=>{
+  const present=new Map(entries.map(entry=>[entry.relativePath,entry]));
+  const record=(value:unknown):Record<string,unknown>=>typeof value==='object'&&value!==null&&!Array.isArray(value)?value as Record<string,unknown>:{};
+  const strings=(value:unknown):string[]=>Array.isArray(value)?value.filter((item):item is string=>typeof item==='string'):typeof value==='string'?[value]:[];
+  for(const connection of classification.connections??[]){
+    if(connection.kind!=='extension'||!['chrome-mv3','chrome-mv2'].includes(connection.format)||connection.needsBuild)continue;
+    const manifest=present.get(connection.root+'/manifest.json');
+    if(!manifest)throw new RepoPackagingError('NOT_RUNNABLE','Không thể cài tiện ích: manifest.json bị thiếu hoặc bị loại.');
+    const data=record(JSON.parse((await readPayloadEntry(manifest)).toString('utf8').replace(/^\uFEFF/u,'')));
+    const bg=record(data.background);
+    const required=[...strings(bg.service_worker),...strings(bg.scripts),...strings(bg.page),
+      ...strings(record(data.action).default_popup),...strings(record(data.browser_action).default_popup),
+      ...strings(data.options_page),...strings(record(data.options_ui).page),...strings(data.devtools_page),...strings(record(data.side_panel).default_path),
+      ...(Array.isArray(data.content_scripts)?data.content_scripts.flatMap(item=>[...strings(record(item).js),...strings(record(item).css)]):[]),
+      ...(Array.isArray(record(data.declarative_net_request).rule_resources)?(record(data.declarative_net_request).rule_resources as unknown[]).flatMap(item=>strings(record(item).path)):[])
+    ];
+    for(const raw of new Set(required)){
+      if(!raw)continue;
+      const relative=raw.split(/[?#]/u,1)[0]!.replace(/^(?:\.\/)+/u,'').replace(/^\//u,'');
+      if(!isSafeEntryPath(relative)||!present.has(connection.root+'/'+relative))
+        throw new RepoPackagingError('NOT_RUNNABLE','Không thể cài tiện ích: tệp bắt buộc bị thiếu hoặc bị loại bởi kiểm tra an toàn ('+raw.slice(0,200)+').');
+    }
+  }
+};
 const connectionsOnlyManifest = (manifest: PackageManifest): PackageManifest => {
   const { contributions: _contributions, ...rest } = manifest;
-  return { ...rest, type: 'agent-capsule', modules: [], permissions: [], dependencies: [], tags: ['source-only'] };
+  return { ...rest, type: 'agent-capsule', modules: [], permissions: [], dependencies: [], tags: [...new Set(['source-only', ...rest.tags])].slice(0,50) };
 };
 
 const preferredCssOrder = (relativePath: string): number => {
@@ -487,6 +523,17 @@ export const buildTomnyPackageFromRepo = async (options: RepoToPackageOptions): 
       mcpChoice = await deriveMcpLaunch(screened.files);
       if (mcpChoice) classification = classifyRepository({ ...classificationInput, mcpLaunch: mcpChoice.recipe });
     }
+        // Collections from distinct repositories must not replace one another just because their names match.
+    // An explicit package ID (including Store updates) preserves the existing package identity.
+        if (!options.packageId) {
+      const origin = source.info.kind === 'git'
+        ? JSON.stringify([source.info.display, source.info.subdirectory ?? ''])
+        : process.platform === 'win32' ? path.normalize(source.root).toLowerCase() : path.normalize(source.root);
+      const suffix = createHash('sha256').update(origin).digest('hex').slice(0, 16);
+            const existingId = await options.resolveInstalledId?.(source.info);
+      const id = existingId ?? `${classification.manifest.id.slice(0, 110).replace(/[._-]+$/u, '')}-${suffix}`;
+      classification = { ...classification, suggestedId: id, manifest: { ...classification.manifest, id } };
+    }
     report('classify', 'done', classification.archetype);
     // Keep every non-runnable repository as inert source, even when no detector can offer a connection.
     // A missing host must not turn a recoverable repository into a rejected or fake runnable package.
@@ -506,7 +553,7 @@ export const buildTomnyPackageFromRepo = async (options: RepoToPackageOptions): 
           files: [
             ...primarySelection.files,
             ...screened.files
-              .filter((file) => buildOutputRoot(file.relativePath) === undefined)
+              .filter((file) => buildOutputRoot(file.relativePath) === undefined||keepChromeBuildOutput(classification,file.relativePath))
               .map((file) => ({ ...file, relativePath: `${ADAPTER_SOURCE_DIRECTORY}/${file.relativePath}` })),
           ],
         }
@@ -519,7 +566,8 @@ export const buildTomnyPackageFromRepo = async (options: RepoToPackageOptions): 
         `Gói có ${selection.files.length} tệp, vượt giới hạn ${limits.maxFiles}.`
       );
     }
-    const content = await loadPayload(selection.files, streaming, limits, signal);
+        const content = await loadPayload(selection.files, streaming, limits, signal);
+    if(options.packageId?.startsWith('com.community.chrome.')||options.packageId?.startsWith('com.community.chrome-local.'))await verifyChromeRuntimeFiles(classification,content.entries);
     if (
       selection.entrypoint !== undefined &&
       !content.entries.some((file) => file.relativePath === selection.entrypoint)
@@ -574,10 +622,18 @@ export const buildTomnyPackageFromRepo = async (options: RepoToPackageOptions): 
           path: `${ADAPTER_SOURCE_DIRECTORY}/${entry.path}`,
           note: `Tệp ${entry.path} (${entry.detail ?? 'quá lớn'}) vượt giới hạn ${Math.round(limits.maxFileBytes / 1024 / 1024)} MB mỗi tệp nên không nằm trong gói.`,
         }));
-      const openItems = [...(classification.openItems ?? []), ...sourceOnlyItems, ...waiting, ...oversized].slice(
-        0,
-        100
-      );
+            const ids = new Set(connections.flatMap(connection => 'id' in connection ? [connection.id] : []));
+      const openItems = [...(classification.openItems ?? []), ...sourceOnlyItems, ...waiting, ...oversized].flatMap((item): AdapterOpenItem[] => {
+        if (item.kind === 'choose') {
+          const choices = item.connections?.filter(id => ids.has(id)) ?? [];
+          return choices.length > 1 ? [{ ...item, connections: choices }] : [];
+        }
+        if (item.connection && !ids.has(item.connection)) {
+          const { connection: missing, ...rest } = item;
+          return [{ ...rest, note: `[${missing}: không có trong gói] ${item.note}`.slice(0, 300) }];
+        }
+        return [item];
+      }).slice(0, 100);
       const detectorList = classification.detectors ?? [];
       const unsigned: AdapterDocument = {
         schemaVersion: 1,
@@ -591,7 +647,17 @@ export const buildTomnyPackageFromRepo = async (options: RepoToPackageOptions): 
       adapter = adapterDocumentSchema.safeParse(withProvenance).success ? withProvenance : unsigned;
       content.entries.push(bufferEntry(ADAPTER_FILE, Buffer.from(serializeAdapterDocument(adapter), 'utf8')));
     }
+        const registryVerification = options.verifyPublishedMcp
+      ? await verifyRegistryConnections(adapter?.connections ?? [], options.registryFetch, signal)
+      : undefined;
+    throwIfCancelled(signal);
     const warnings: PackagingWarning[] = [...content.warnings];
+    for (const pin of registryVerification ?? []) {
+      if (pin.status !== 'available') warnings.push({
+        code: pin.status === 'missing' ? 'MCP_VERSION_MISSING' : 'MCP_REGISTRY_UNAVAILABLE',
+        message: `${pin.registry}: ${pin.name}@${pin.version} — ${pin.status === 'missing' ? 'không tìm thấy phiên bản; chưa thể khởi động bằng lệnh này' : 'chưa xác minh được phiên bản'}.`,
+      });
+    }
     if (mcpChoice && mcpChoice.skipped.length > 0) {
       warnings.push({
         code: 'MCP_OTHER_PACKAGES',
@@ -654,7 +720,8 @@ export const buildTomnyPackageFromRepo = async (options: RepoToPackageOptions): 
       excluded: allExcluded.filter((entry) => NOTABLE_REASONS.has(entry.reason)),
       excludedCounts: countByReason(allExcluded),
       warnings,
-      verified: true,
+            verified: true,
+      ...(registryVerification ? { registryVerification: registryVerification.map(({ url: _url, ...pin }) => pin) } : {}),
       source: source.info,
       provenance,
       ...(adapter ? { adapter } : {}),

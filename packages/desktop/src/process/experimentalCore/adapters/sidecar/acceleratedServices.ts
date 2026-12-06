@@ -5,7 +5,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 
 import type {
   AppendDurableEventInput,
@@ -21,12 +21,11 @@ export class RustRuntimeAccelerator {
   constructor(private readonly lifecycle: RustSidecarLifecycle) {}
 
   async sha256File(filePath: string): Promise<string> {
-    const result = await this.lifecycle.requestWithFallback<RustHashResult>('hash.sha256', { filePath }, async () => ({
-      algorithm: 'sha256',
-      digest: createHash('sha256')
-        .update(await readFile(filePath))
-        .digest('hex'),
-    }));
+        const result = await this.lifecycle.requestWithFallback<RustHashResult>('hash.sha256', { filePath }, async () => {
+      const hash = createHash('sha256');
+      for await (const chunk of createReadStream(filePath, { highWaterMark: 64 * 1024 })) hash.update(chunk);
+      return { algorithm: 'sha256', digest: hash.digest('hex') };
+    });
     return result.value.digest;
   }
 
@@ -62,6 +61,9 @@ const DEFAULT_MIRRORED_KINDS = new Set([
  * never delay or invalidate the primary event chain.
  */
 export class RustMirroredDurableEventStore implements DurableEventStore {
+  private mirrorPending = 0;
+  private static readonly MAX_MIRROR_PENDING = 64;
+
   constructor(
     private readonly primary: DurableEventStore,
     private readonly lifecycle: RustSidecarLifecycle,
@@ -74,14 +76,17 @@ export class RustMirroredDurableEventStore implements DurableEventStore {
 
   async append(input: AppendDurableEventInput): Promise<DurableAgentEvent> {
     const event = await this.primary.append(input);
-    if (this.mirroredKinds.has(event.kind)) {
-      void this.lifecycle
-        .request('journal.append', {
+        if (this.mirroredKinds.has(event.kind) && this.mirrorPending < RustMirroredDurableEventStore.MAX_MIRROR_PENDING) {
+      this.mirrorPending += 1;
+      // The authoritative primary journal is already committed. Bound optional mirror work.
+      void Promise.resolve()
+        .then(() => this.lifecycle.request('journal.append', {
           stream: event.sessionId,
           kind: event.kind,
           payload: event,
-        })
-        .catch((): void => undefined);
+        }))
+        .catch((): void => undefined)
+        .finally(() => { this.mirrorPending -= 1; });
     }
     return event;
   }

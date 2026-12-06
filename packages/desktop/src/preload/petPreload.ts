@@ -6,6 +6,14 @@
 
 import { contextBridge, ipcRenderer } from 'electron';
 
+contextBridge.exposeInMainWorld('petGame', {
+  command: (action: 'pin' | 'minimize' | 'hide' | 'ready' | 'open-notice' | 'dismiss-notice') => ipcRenderer.send('pet:game-command', action),
+    online: (operation: unknown, input: unknown): Promise<unknown> => ipcRenderer.invoke('pet:fishing-online', operation, input),
+  onState: (cb: (data: unknown) => void) => {
+    ipcRenderer.on('pet:game-state', (_event, data: unknown) => cb(data));
+  },
+});
+
 contextBridge.exposeInMainWorld('petAPI', {
   onStateChange: (cb: (state: string) => void) => {
     ipcRenderer.on('pet:state-changed', (_e, state: string) => cb(state));

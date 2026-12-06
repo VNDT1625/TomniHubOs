@@ -4,6 +4,7 @@ import { toolNameAllowed } from '@process/toolselect/builtinToolCatalog';
 import type { CoreMcpServer } from '@process/experimentalCore/adapters/coreAdapter';
 import { hasPlaceholderRef } from '@process/services/security/sessionTempSecrets';
 import { workflowBlocksConnectorTool } from '@process/connectors/gate';
+import { sharedToolRequiresInteractiveApproval } from '@/common/types/platform/sharedToolCatalog';
 
 /** A run's tool set is resolved by the Surface Registry BEFORE this dispatcher is constructed. */
 export type WorkflowDispatchDeps = Readonly<{
@@ -13,12 +14,14 @@ export type WorkflowDispatchDeps = Readonly<{
 
 export type WorkflowToolDispatcher = Readonly<{
   invoke: (tool: string, input: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
-  describe: (tool: string) => Promise<Record<string, unknown>>;
+    describe: (tool: string) => Promise<Record<string, unknown>>;
+  list: () => Promise<Array<Record<string, unknown>>>;
   close: () => Promise<void>;
 }>;
 
 /** Do not permit recursion, tool-grant discovery, or credential-control through a child workflow. */
 const forbidden = (name: string): boolean =>
+    sharedToolRequiresInteractiveApproval(name) ||
   name.startsWith('workflow_') ||
   name === 'tools_search' ||
   name === 'tools_recall' ||
@@ -139,7 +142,8 @@ export const createWorkflowToolDispatcher = (deps: WorkflowDispatchDeps): Workfl
         // oxlint-disable-next-line no-await-in-loop -- deterministic first-authorized host wins a colliding tool name.
         const client = await connectOrUndefined(server);
         // One unreachable or silent server must not disable the healthy servers of the same run.
-        if (!client) continue;
+                if (!client) continue;
+        if (closed) { await client.close().catch((): void => undefined); break; }
         clients.add(client);
         // oxlint-disable-next-line no-await-in-loop -- list only after connecting this same scoped host.
         const listed = await client.listTools().catch((): undefined => undefined);
@@ -169,7 +173,13 @@ export const createWorkflowToolDispatcher = (deps: WorkflowDispatchDeps): Workfl
     })();
     return toolMapPromise;
   };
-  return {
+    return {
+    list: async () => {
+      if (closed) throw new Error('WORKFLOW_CANCELLED');
+      await mapTools();
+      if (closed) throw new Error('WORKFLOW_CANCELLED');
+      return [...descriptions.values()].slice(0, 128).map(item => ({ tool: item.tool, description: item.description }));
+    },
     describe: async (tool) => {
       if (closed || forbidden(tool) || !toolNameAllowed(tool, deps.patterns)) {
         throw new Error('WORKFLOW_TOOL_NOT_GRANTED');
@@ -190,7 +200,7 @@ export const createWorkflowToolDispatcher = (deps: WorkflowDispatchDeps): Workfl
     },
     invoke: async (tool, input, signal) => {
       if (closed || signal.aborted) throw new Error('WORKFLOW_CANCELLED');
-      if (forbidden(tool) || !toolNameAllowed(tool, deps.patterns)) throw new Error('WORKFLOW_TOOL_NOT_GRANTED');
+            if (forbidden(tool) || sharedToolRequiresInteractiveApproval(tool, input) || !toolNameAllowed(tool, deps.patterns)) throw new Error('WORKFLOW_TOOL_NOT_GRANTED');
       const client = (await mapTools()).get(tool);
       if (!client) throw new Error('WORKFLOW_TOOL_NOT_AVAILABLE');
       if (signal.aborted || closed) throw new Error('WORKFLOW_CANCELLED');

@@ -6,7 +6,7 @@ import { ID_A, ID_B, call, manifestOf, pageOf, shimWith, workerOf } from './shim
 import { eventsOf, fakeTabs, makeTab } from './portsFixture';
 
 const setup = () => {
-  const tabs = fakeTabs([makeTab(1, 'https://a.example.com/'), makeTab(2, 'https://b.example.com/')]);
+  const tabs = fakeTabs([makeTab(1, 'https://a.example.com/'), makeTab(2, 'https://b.example.com/',{active:true})]);
   const shim = shimWith(
     { [ID_A]: manifestOf({ name: 'Alpha' }), [ID_B]: manifestOf({ name: 'Beta' }) },
     {
@@ -127,6 +127,20 @@ describe('chrome.action state', () => {
     expect(requests).toEqual([{ type: 'open-popup', extensionId: ID_A, windowId: 1 }]);
   });
 
+    it('grants activeTab only through a real Main invocation and opens the declared popup without firing onClicked',async()=>{
+    const tab=makeTab(7,'https://local.test/',{active:true});
+    const tabs=fakeTabs([tab,makeTab(8,'https://private.test/')]);
+    const shim=shimWith({[ID_A]:manifestOf({permissions:['activeTab'],host_permissions:[],action:{default_popup:'popup.html'}}),[ID_B]:manifestOf({permissions:['activeTab'],host_permissions:[]})},{ports:{tabs:{...tabs.port,captureVisible:async()=> 'data:image/png;base64,QUJD'}}});
+    const events=eventsOf(shim);
+    expect(await call(shim,workerOf(ID_A),'tabs.captureVisibleTab')).toMatchObject({code:'PERMISSION_DENIED'});
+    expect(shim.invokeUserAction(ID_A)).toEqual({popup:'chrome-extension://'+ID_A+'/popup.html',tabId:7});
+    expect(events).toHaveLength(0);
+    expect(await call(shim,workerOf(ID_A),'tabs.query',{active:true})).toMatchObject({ok:true,value:[{id:7,url:tab.url}]});
+    expect(await call(shim,workerOf(ID_B),'tabs.captureVisibleTab')).toMatchObject({code:'PERMISSION_DENIED'});
+    expect(await call(shim,workerOf(ID_A),'tabs.captureVisibleTab')).toMatchObject({ok:true});
+    tabs.emit({type:'updated',tab,changes:{status:'loading'}});
+    expect(await call(shim,workerOf(ID_A),'tabs.captureVisibleTab')).toMatchObject({code:'PERMISSION_DENIED'});
+  });
   it('delivers a click to that extension only, with the tab', () => {
     const { shim, events } = setup();
     shim.action.click(ID_A, 2);

@@ -65,7 +65,9 @@ export type ExplorerServiceDeps = Readonly<{
     ownerId: number
   ) => Promise<boolean>;
   /** Decides whether any canonical path is on the user's block list; always in Main. */
-  isBlocked?: (canonicalPaths: readonly string[]) => Promise<boolean>;
+    isBlocked?: (canonicalPaths: readonly string[]) => Promise<boolean>;
+  intersectsBlocked?: (canonicalPaths: readonly string[]) => Promise<boolean>;
+  hasReadGrant?: (root: string) => Promise<boolean>;
   /** Mutate the block list. When present, block/unblock operations are enabled. */
   blockMutation?: (
     operation: 'block' | 'unblock',
@@ -133,7 +135,8 @@ export class ExplorerService {
       if (this.sessions.size + this.pendingSessions >= MAX_SESSIONS) throw new ExplorerServiceError('LIMIT_EXCEEDED');
       this.pendingSessions++;
       reserved = true;
-      const canonical = await canonicalRoot(root);
+            const canonical = await canonicalRoot(root);
+      if (this.deps.hasReadGrant && !await this.deps.hasReadGrant(canonical.path)) throw new ExplorerServiceError('DENIED');
       const id = randomUUID();
       const expiresAt = this.now() + SESSION_TTL_MS;
       this.sessions.set(id, { root: canonical, owner, expiresAt, controller: new AbortController(), busy: false });
@@ -180,14 +183,38 @@ export class ExplorerService {
 
   async list(owner: number, sessionId: string, relativePath: string): Promise<ExplorerListing> {
     try {
-      const session = this.session(owner, sessionId);
+            const session = this.session(owner, sessionId);
       const guard = this.guard(owner, sessionId, session);
+      if (this.deps.hasReadGrant && !await this.deps.hasReadGrant(session.root.path)) throw new ExplorerServiceError('DENIED');
       const normalized = parseRelativePath(relativePath, true);
-      const target = await resolveExisting(session.root, normalized, true);
+            const target = await resolveExisting(session.root, normalized, true);
+      if (await this.isPathBlocked(target.path)) throw new ExplorerServiceError('DENIED');
       if (!target.info.isDirectory()) throw new ExplorerServiceError('INVALID_REQUEST');
       const listing: ExplorerListing = { relativePath: publicPath(normalized), entries: [], truncated: false };
       const directory = await opendir(target.path);
-      let visited = 0;
+            let visited = 0;
+      // Bounded read concurrency; retain the original path and block guards.
+      const pending: string[] = [];
+      const flush = async (): Promise<void> => {
+        const paths = pending.splice(0);
+        const checked = await Promise.allSettled(paths.map(async (childPath) => {
+          checkOperation(guard);
+          const entry = await resolveExisting(session.root, childPath);
+          return {
+            name: path.basename(childPath),
+            relativePath: publicPath(childPath),
+            isDirectory: entry.info.isDirectory(),
+            size: entry.info.isDirectory() ? 0 : entry.info.size,
+            modifiedAt: entry.info.mtimeMs,
+            blocked: await this.isPathBlocked(entry.path),
+          };
+        }));
+        checkOperation(guard);
+        for (const result of checked) {
+          if (result.status === 'rejected') throw result.reason;
+          listing.entries.push(result.value);
+        }
+      };
       for await (const child of directory) {
         checkOperation(guard);
         if (visited++ >= this.limits.maxEntries) {
@@ -200,18 +227,10 @@ export class ExplorerService {
         } catch {
           continue;
         }
-        const childPath = path.join(normalized, child.name);
-        const entry = await resolveExisting(session.root, childPath);
-        const absolute = path.join(target.path, path.relative(normalized || '.', childPath));
-        listing.entries.push({
-          name: child.name,
-          relativePath: publicPath(childPath),
-          isDirectory: entry.info.isDirectory(),
-          size: entry.info.isDirectory() ? 0 : entry.info.size,
-          modifiedAt: entry.info.mtimeMs,
-          blocked: await this.isPathBlocked(absolute),
-        });
+                pending.push(path.join(normalized, child.name));
+        if (pending.length >= 16) await flush();
       }
+      if (pending.length) await flush();
       listing.entries.sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name));
       checkOperation(guard);
       return listing;
@@ -235,8 +254,12 @@ export class ExplorerService {
 
   async resolveForOpen(owner: number, sessionId: string, relativePath: string): Promise<string> {
     try {
-      const session = this.session(owner, sessionId);
-      return (await resolveExisting(session.root, relativePath, true)).path;
+            const session = this.session(owner, sessionId);
+      if (this.deps.hasReadGrant && !await this.deps.hasReadGrant(session.root.path)) throw new ExplorerServiceError('DENIED');
+      const target = await resolveExisting(session.root, relativePath, true);
+      if (await this.isPathBlocked(target.path)) throw new ExplorerServiceError('DENIED');
+      this.session(owner, sessionId);
+      return target.path;
     } catch (error) {
       throw serviceError(error);
     }
@@ -244,8 +267,11 @@ export class ExplorerService {
 
     async quickView(owner: number, sessionId: string, relativePath: string, offset = 0, search?: string, copyAll = false): Promise<AttachmentQuickView> {
     try {
-      const session = this.session(owner, sessionId);
+            const session = this.session(owner, sessionId);
+      if (this.deps.hasReadGrant && !await this.deps.hasReadGrant(session.root.path)) throw new ExplorerServiceError('DENIED');
       const target = await resolveExisting(session.root, relativePath);
+      if (await this.isPathBlocked(target.path)) throw new ExplorerServiceError('DENIED');
+      this.session(owner, sessionId);
       if (target.info.isDirectory()) {
         return { kind: 'metadata', name: path.basename(target.path), size: 0, reason: 'directory' };
       }
@@ -458,6 +484,7 @@ export class ExplorerService {
       ...(errorCode ? { errorCode } : {}),
     });
     try {
+            if (this.deps.hasReadGrant && !await this.deps.hasReadGrant(session.root.path)) throw new ExplorerServiceError('DENIED');
       let guard = this.guard(owner, request.sessionId, session);
       const prepared = await this.prepare(session, request, guard);
       targetPaths = prepared.targets.map(publicPath);
@@ -469,9 +496,16 @@ export class ExplorerService {
       }
       // A block/unblock operation acts on the block list itself; a source-containing mutation must
       // never touch a blocked tree. block/unblock are exempt because the user is managing the block list.
-      if (!blocking && this.deps.isBlocked) {
-        if (await this.deps.isBlocked(prepared.canonicalPaths)) throw new ExplorerServiceError('DENIED');
-      }
+            const assertNotBlocked = async (): Promise<void> => {
+        if (blocking) return;
+        if (this.deps.isBlocked && await this.deps.isBlocked(prepared.canonicalPaths)) throw new ExplorerServiceError('DENIED');
+        if (['copy', 'move', 'rename', 'delete'].includes(request.operation) && this.deps.intersectsBlocked &&
+            await this.deps.intersectsBlocked(prepared.canonicalPaths)) throw new ExplorerServiceError('DENIED');
+                if (!this.deps.intersectsBlocked) for (const item of prepared.tree) {
+          if (await this.isPathBlocked(path.join(session.root.path, item.relativePath))) throw new ExplorerServiceError('DENIED');
+        }
+      };
+      await assertNotBlocked();
       await this.audit(receipt('proposed'));
       proposed = true;
       const approved = await this.deps.approveMutation(request, prepared.canonicalPaths, owner);
@@ -479,7 +513,9 @@ export class ExplorerService {
       if (!approved) throw new ExplorerServiceError('CANCELLED');
       // Consent may take time; the filesystem budget starts after native confirmation.
       guard = this.guard(owner, request.sessionId, session);
-      await verifyTree(session.root, prepared.tree, guard);
+            await verifyTree(session.root, prepared.tree, guard);
+      await assertNotBlocked();
+      checkOperation(guard);
       const record = (relativePath: string): void => {
         affectedPaths.push(publicPath(relativePath));
       };

@@ -5,6 +5,9 @@
  */
 
 import { isSafePublicImageUrl } from './gallerySource';
+import { parseInteractiveSpec, type InteractiveSpec } from './interactiveSpec';
+import { parseFormSpec, type FormSpec } from './formSpec';
+import { parseChartSpec, type ChartSpec } from '../chartSvg';
 import { isCharacterAction, isCharacterId, type CharacterId, type CharacterAction } from './characterCatalog';
 import { parseScene3DSpec, type Scene3DSpec } from '@/common/scene3d/sceneSpec';
 
@@ -233,6 +236,15 @@ export type RichUiMicrosim = Readonly<{
   assumptions: readonly string[];
 }>;
 export type RichUiPart =
+  | Readonly<{ type: 'system-snapshot' }>
+
+    | Readonly<{ type: 'form'; spec: FormSpec }>
+  | Readonly<{ type: 'chart'; spec: ChartSpec }>
+
+  | Readonly<{ type: 'layout'; direction: 'row' | 'column'; children: readonly RichUiPart[]; title?: string }>
+    | Readonly<{ type: 'text'; text: string }>
+  | Readonly<{ type: 'package-widget'; key: string; data: string; fallbackText: string }>
+
   | Readonly<{ type: 'metrics'; items: readonly RichUiMetric[] }>
   | Readonly<{ type: 'flow'; steps: readonly RichUiStep[] }>
   | Readonly<{ type: 'cards'; items: readonly RichUiCard[] }>
@@ -248,6 +260,7 @@ export type RichUiPart =
   | Readonly<{ type: 'knowledge' } & RichUiKnowledge>
   | Readonly<{ type: 'diagram' } & RichUiDiagram>
   | Readonly<{ type: 'floor-plan' } & RichUiFloorPlan>
+    | Readonly<{ type: 'interactive'; spec: InteractiveSpec }>
   | Readonly<{ type: 'microsim' } & RichUiMicrosim>
   | Readonly<{ type: 'table'; columns: readonly string[]; rows: readonly (readonly string[])[] }>
   | Readonly<{ type: 'lesson'; slides: readonly RichUiLessonSlide[] }>
@@ -394,9 +407,56 @@ const vec3 = (value: unknown, limit = 50): RichUiVec3 | null => {
     ? [parts[0] as number, parts[1] as number, parts[2] as number]
     : null;
 };
-const parsePart = (value: unknown): RichUiPart | null => {
+const parsePart = (value: unknown, depth = 0, budget = { remaining: 32 }): RichUiPart | null => {
+  if (depth > 3 || --budget.remaining < 0) return null;
   const part = record(value);
   if (!part) return null;
+    if (part.type === 'package-widget') {
+    const key = label(part.key, 361);
+    const fallbackText = label(part.fallbackText, 1800);
+    if (!key || !/^[a-z0-9]+(?:[.-][a-z0-9]+)+\/[a-z0-9]+(?:[._-][a-z0-9]+)*$/u.test(key) || !fallbackText) return null;
+    if (!Array.isArray(part.data) && !record(part.data)) return null;
+    const data = JSON.stringify(part.data);
+    if (data.length > 12000) return null;
+    return {type:'package-widget',key,data,fallbackText};
+  }
+      if (part.type === 'chart') {
+    const raw = record(part.chart);
+    if (!raw || !['bar','line','area','pie'].some(t=>t===raw.type)) return null;
+        const labels = raw.labels;
+    if (!Array.isArray(labels) || labels.length > 48 || labels.some(v=>!label(v,60))) return null;
+    if (!Array.isArray(raw.series) || raw.series.length > 4 || raw.series.some(v=>{
+      const s=record(v);
+      return !s || !label(s.name,60) || !Array.isArray(s.data) || s.data.length!==labels.length || s.data.some(n=>typeof n!=='number'||!Number.isFinite(n)||Math.abs(n)>1e12||(n!==0&&Math.abs(n)<1e-12));
+    })) return null;
+    if (raw.type==='pie' && raw.series.length!==1) return null;
+    const parsed=parseChartSpec(JSON.stringify(raw));
+    return parsed.ok ? {type:'chart',spec:parsed.spec} : null;
+  }
+    if (part.type === 'system-snapshot') {
+    return Object.keys(part).length===1 ? {type:'system-snapshot'} : null;
+  }
+  if (part.type === 'form') {
+    const spec = parseFormSpec(part);
+    return spec ? {type:'form',spec} : null;
+  }
+  if (part.type === 'text') {
+    const content = label(part.text, 1800);
+    return content ? {type:'text',text:content} : null;
+  }
+  if (part.type === 'layout') {
+    const direction = part.direction;
+    if ((direction !== 'row' && direction !== 'column') || !Array.isArray(part.children) || part.children.length < 1 || part.children.length > 4) return null;
+    const title = optionalLabel(part.title, 120);
+    if (title === undefined) return null;
+    const children: RichUiPart[] = [];
+    for (const child of part.children) {
+      const parsed = parsePart(child, depth + 1, budget);
+      if (!parsed) return null;
+      children.push(parsed);
+    }
+    return {type:'layout',direction,children,...(title?{title}:{})};
+  }
   if (part.type === 'floor-plan') {
     const title = label(part.title, 120);
     const assumptions = strings(part.assumptions, 1, 5, 180);
@@ -1163,6 +1223,10 @@ const parsePart = (value: unknown): RichUiPart | null => {
     }
     return { type: 'lesson', slides };
   }
+    if (part.type === 'interactive') {
+    const spec = parseInteractiveSpec(part);
+    return spec ? { type: 'interactive', spec } : null;
+  }
   if (part.type === 'table') {
     const columns = strings(part.columns, 2, 6, 80);
     if (!columns || !Array.isArray(part.rows) || part.rows.length < 1 || part.rows.length > 16) return null;
@@ -1270,8 +1334,9 @@ export const parseRichUiSpec = (source: string): RichUiParseResult => {
   if (!title || description === undefined || !Array.isArray(candidate.blocks)) return { ok: false, fallbackText };
   if (candidate.blocks.length < 1 || candidate.blocks.length > 8) return { ok: false, fallbackText };
   const blocks: RichUiPart[] = [];
+    const budget = {remaining:32};
   for (const part of candidate.blocks) {
-    const validated = parsePart(part);
+    const validated = parsePart(part, 0, budget);
     if (validated) blocks.push(validated);
   }
   if (blocks.length === 0) return { ok: false, fallbackText };

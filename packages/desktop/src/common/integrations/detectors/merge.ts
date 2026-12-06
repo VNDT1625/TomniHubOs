@@ -37,7 +37,9 @@ export const PLUGIN_HOST_ORDER: readonly string[] = [
   'agent-plugins',
   'codex-plugin',
   'copilot',
-  'gemini-extension',
+    'gemini-extension',
+  'cursor-plugin',
+  'antigravity-plugin',
 ];
 
 /** Largest number of alternatives one `choose` open item can name (the schema allows 16 ids). */
@@ -160,24 +162,27 @@ const createSkillNames = (inventory: RepoInventory): ((skillPath: string) => str
   };
 };
 
+const pluginOwnerOf = (connection: AdapterConnection): string =>
+  connection.plugin && ['claude-plugin', 'codex-plugin', 'copilot', 'agent-plugins', 'gemini-extension', 'cursor-plugin', 'antigravity-plugin'].includes(connection.origin ?? '') ? connection.plugin : '';
+
 const dedupeKeyOf = (
   connection: AdapterConnection,
-  skillName: (skillPath: string) => string | undefined,
+    _skillName: (skillPath: string) => string | undefined,
   hash: TextHash
 ): string => {
   switch (connection.kind) {
     case 'skill': {
-      const name = skillName(connection.path);
-      return name === undefined ? `skill:${connection.path}` : `skill:name:${name}`;
+            // Path, not declared name, is the identity. Different resources may share a name.
+      return `skill:${connection.path}`;
     }
     case 'mcp':
-      return `mcp:${connection.id}`;
+      return `mcp:${pluginOwnerOf(connection)}:${connection.id}`;
     case 'command':
     case 'agent':
       return `${connection.kind}:${connection.plugin ?? ''}:${connection.id}`;
     case 'hook': {
       const matcher = connection.matcher === undefined || connection.matcher === '' ? '*' : connection.matcher;
-      return `hook:${hash(JSON.stringify([connection.event, matcher, connection.command, connection.args ?? []]))}`;
+      return `hook:${hash(JSON.stringify([connection.plugin ?? '', connection.event, matcher, connection.command, connection.args ?? []]))}`;
     }
     case 'rules':
       return `rules:${connection.path}`;
@@ -286,7 +291,8 @@ const resolveKeys = (entries: readonly Entry[], hash: TextHash): Resolved => {
         `MCP "${first.id}" có ${representatives.length} cách khai báo; chỉ giữ ${MAX_CHOICES} cách đứng đầu.`
       );
     }
-    const group = groupIdFor(first.id, hash);
+    const owner = pluginOwnerOf(first);
+    const group = groupIdFor(owner ? withLimit(first.id, `-${hash(owner).slice(0, 12)}`) : first.id, hash);
     const used = new Set<string>();
     const members: AdapterConnection[] = [];
     for (const representative of representatives.slice(0, MAX_CHOICES)) {
@@ -502,7 +508,16 @@ export const mergeResults = (
   const hash = options.hash ?? defaultHash;
   const skillName = createSkillNames(inventory);
 
-  const connections = dedupeAndSort(results.flatMap((result) => result.connections));
+    const detected = dedupeAndSort(results.flatMap((result) => result.connections));
+  // A generic config detector can rediscover the exact same declared plugin MCP.
+  // Only fold it into an owner when that owner is known and the launch matches.
+  const declared = detected.filter(connection => connection.kind === 'mcp' && pluginOwnerOf(connection));
+  const connections = dedupeAndSort(detected.map(connection => {
+    if (connection.kind !== 'mcp' || pluginOwnerOf(connection) || connection.origin !== 'mcp-config') return connection;
+    const owner = connection.plugin ?? (inventory.files.includes('.claude-plugin/plugin.json') || inventory.files.includes('.codex-plugin/plugin.json') ? 'source' : undefined);
+    const match = declared.find(candidate => candidate.kind === 'mcp' && pluginOwnerOf(candidate) === owner && candidate.id === connection.id && mcpSignature(candidate) === mcpSignature(connection));
+    return match ? { ...connection, plugin: match.plugin, origin: match.origin } : connection;
+  }));
   const entries: Entry[] = connections.map((connection) => ({
     connection,
     key: dedupeKeyOf(connection, skillName, hash),
@@ -540,7 +555,12 @@ export const mergeResults = (
   const carried = results
     .flatMap((result) => result.openItems)
     .flatMap((item) => {
-      const targets = item.connection === undefined ? undefined : idsByName.get(item.connection);
+            if (item.connection === undefined) return [item];
+      const matching = [...renamed.entries()].filter(([original]) => original.kind === 'mcp' && original.id === item.connection);
+      const owned = matching.filter(([original]) => original.plugin && item.path && (item.path === original.plugin || item.path.startsWith(original.plugin + '/'))).sort(([a], [b]) => (b.plugin?.length ?? 0) - (a.plugin?.length ?? 0));
+      const target = owned[0]?.[1];
+      if (target && hasId(target)) return [{ ...item, connection: target.id }];
+      const targets = idsByName.get(item.connection);
       return targets === undefined ? [item] : targets.map((connection) => Object.assign({}, item, { connection }));
     });
 

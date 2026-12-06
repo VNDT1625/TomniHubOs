@@ -63,7 +63,9 @@ export const useInstalledPlugins = (): InstalledPlugin[] => {
 
 /** One installed plugin package with its connections (skills, hooks, MCP connections) and its on or off state. */
 export type InstalledPackageView = {
-  packageId: string;
+    packageId: string;
+  scopeId?: string;
+  pluginPath?: string;
   name: string;
   /** True when any connection is on, the same rule the Plugins settings tab uses. */
   enabled: boolean;

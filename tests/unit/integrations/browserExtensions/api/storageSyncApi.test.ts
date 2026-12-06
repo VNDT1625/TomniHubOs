@@ -42,6 +42,38 @@ const setup = () => {
   return { shim, disk };
 };
 
+describe('chrome.storage.session',()=>{
+  it('keeps transient data separate from disk, other extensions, and reloads',async()=>{
+    const {shim,disk}=setup();
+    expect(await call(shim,workerOf(ID_B),'storage.session.set',{a:1})).toMatchObject({code:'PERMISSION_DENIED'});
+    expect(await call(shim,workerOf(ID_A),'storage.session.set',{a:1})).toEqual({ok:true,value:null});
+    expect(await call(shim,workerOf(ID_A),'storage.session.get')).toEqual({ok:true,value:{a:1}});
+    expect(await call(shim,workerOf(ID_C),'storage.session.get')).toEqual({ok:true,value:{}});
+    expect(disk.files.size).toBe(0);
+    shim.port.detach(ID_A);
+    shim.port.attach({extensionId:ID_A,packageId:'test',connectionId:'ext',manifest:manifestOf({permissions:['storage']})});
+    expect(await call(shim,workerOf(ID_A),'storage.session.get')).toEqual({ok:true,value:{}});
+  });
+    it('does not let queued writes resurrect a detached session',async()=>{
+    const {shim}=setup();
+    const pending=Array.from({length:16},(_,i)=>call(shim,workerOf(ID_A),'storage.session.set',{['key'+i]:i}));
+    shim.port.detach(ID_A);
+    shim.port.attach({extensionId:ID_A,packageId:'test',connectionId:'ext',manifest:manifestOf({permissions:['storage']})});
+    await Promise.all(pending);
+    expect(await call(shim,workerOf(ID_A),'storage.session.get')).toEqual({ok:true,value:{}});
+  });
+  it('notifies only its owner on committed session changes',async()=>{
+    const {shim}=setup();
+    const events:unknown[]=[];
+    shim.events.subscribe(event=>events.push(event));
+    await call(shim,workerOf(ID_A),'storage.session.set',{a:1});
+    await call(shim,workerOf(ID_A),'storage.session.remove','a');
+    expect(events).toEqual([
+      {extensionId:ID_A,name:'storage.session.onChanged',payload:{a:{newValue:1}}},
+      {extensionId:ID_A,name:'storage.session.onChanged',payload:{a:{oldValue:1}}},
+    ]);
+  });
+});
 describe('chrome.storage.sync permission and round trip', () => {
   it('needs the storage permission for every method', async () => {
     const { shim } = setup();
@@ -150,6 +182,23 @@ describe('chrome.storage.sync quotas and validation', () => {
 });
 
 describe('chrome.storage.sync removal, ordering and failures', () => {
+    it('emits committed changes only for the owner and never emits a failed or no-op write',async()=>{
+    const {shim,disk}=setup();
+    const events:unknown[]=[];
+    shim.events.subscribe(event=>events.push(event));
+    await call(shim,workerOf(ID_A),'storage.sync.set',{a:1});
+    await call(shim,workerOf(ID_A),'storage.sync.set',{a:1});
+    await call(shim,workerOf(ID_A),'storage.sync.set',{a:2});
+    disk.failWrites(true);
+    await call(shim,workerOf(ID_A),'storage.sync.set',{a:3});
+    disk.failWrites(false);
+    await call(shim,workerOf(ID_A),'storage.sync.remove','a');
+    expect(events).toEqual([
+      {extensionId:ID_A,name:'storage.sync.onChanged',payload:{a:{newValue:1}}},
+      {extensionId:ID_A,name:'storage.sync.onChanged',payload:{a:{oldValue:1,newValue:2}}},
+      {extensionId:ID_A,name:'storage.sync.onChanged',payload:{a:{oldValue:2}}},
+    ]);
+  });
   it('removes keys and clears everything', async () => {
     const { shim } = setup();
     await call(shim, workerOf(ID_A), 'storage.sync.set', { a: 1, b: 2, c: 3 });

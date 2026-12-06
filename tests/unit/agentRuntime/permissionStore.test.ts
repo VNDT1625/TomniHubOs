@@ -61,6 +61,18 @@ describe('PermissionStore authorization', () => {
     expect(decisions.filter((decision) => !decision.allowed)).toMatchObject([{ reason: 'consumed' }]);
   });
 
+    it('can check a fresh-approval request without consuming an unused allow grant', async () => {
+    const store=createStore();
+    await store.initialize();
+    await store.createGrant({scope:baseScope,effect:'allow',lifetime:'allow-once'});
+    const request={subjectId:'agent.leader',sessionId:'session-1',surfaceId:'ide',capabilityId:'workspace.write',tool:'tomny_team_edit'};
+    expect((await store.authorize(request,{consumeAllow:false})).allowed).toBe(true);
+    expect((await store.authorize(request)).allowed).toBe(true);
+    expect((await store.authorize(request)).allowed).toBe(false);
+    await store.createGrant({scope:baseScope,effect:'deny',lifetime:'session'});
+    expect(await store.authorize(request,{consumeAllow:false})).toMatchObject({allowed:false,reason:'explicit-deny'});
+  });
+
   it('gives an explicit deny priority over a matching allow', async () => {
     const store = createStore();
     await store.initialize();

@@ -5,6 +5,7 @@
  */
 
 import type { CustomAgentAdvancedOverrides } from '@/common/types/platform/acpTypes';
+import { REFERENCE_NATIVE_AGENTS } from '@/common/models/providerAlternativeRoutes';
 import type { AgentMetadata } from '@/renderer/utils/model/agentTypes';
 import { acpConversation } from '@/common/adapter/ipcBridge';
 import { Alert, Avatar, Button, Collapse, Input, Typography } from '@arco-design/web-react';
@@ -17,7 +18,7 @@ import { uuid } from '@/common/utils';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
-type TestStatus = 'idle' | 'testing' | 'success' | 'fail_cli' | 'fail_acp';
+type TestStatus = 'idle' | 'testing' | 'success' | 'cli_only' | 'fail_cli' | 'fail_acp';
 
 export interface EnvVar {
   id: string;
@@ -137,6 +138,25 @@ const InlineAgentEditor: React.FC<InlineAgentEditorProps> = ({ agent, onSave, on
   const [jsonError, setJsonError] = useState('');
   const isJsonEditingRef = useRef(false);
   const [testStatus, setTestStatus] = useState<TestStatus>('idle');
+  const testRevision = useRef(0);
+  const invalidateTest = useCallback(() => {
+    testRevision.current += 1;
+    setTestStatus('idle');
+  }, []);
+  const nativePresets = REFERENCE_NATIVE_AGENTS;
+  type NativePreset = (typeof nativePresets)[number];
+  const [nativePreset, setNativePreset] = useState<NativePreset | null>(null);
+  const applyNativePreset = (preset: NativePreset) => {
+    // Only prefill a new, empty draft. Never install, launch, or read CLI credentials.
+    if (agent || name.trim() || command.trim() || argsString.trim() || envVars.length || testStatus === 'testing')
+      return;
+    setNativePreset(preset);
+    setName(preset.name);
+    setCommand(preset.command);
+    setArgsString(preset.args);
+    setTestStatus('idle');
+    setAdvanced({ description: 'Official ' + preset.name + ' ACP agent (not a raw model API).' });
+  };
 
   // Canonical empty shape shown when the user has not filled anything yet.
   // Keep keys in sync with CustomAgentAdvancedOverrides.
@@ -157,7 +177,8 @@ const InlineAgentEditor: React.FC<InlineAgentEditorProps> = ({ agent, onSave, on
   }, [advanced, buildJsonFromAdvanced]);
 
   useEffect(() => {
-    setTestStatus('idle');
+    invalidateTest();
+    setNativePreset(null);
     setJsonError('');
     isJsonEditingRef.current = false;
     if (agent) {
@@ -176,7 +197,7 @@ const InlineAgentEditor: React.FC<InlineAgentEditorProps> = ({ agent, onSave, on
       setAdvanced({});
     }
     setShowAdvanced(false);
-  }, [agent]);
+  }, [agent, invalidateTest]);
 
   const jsonEditTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -217,29 +238,47 @@ const InlineAgentEditor: React.FC<InlineAgentEditorProps> = ({ agent, onSave, on
     isJsonEditingRef.current = false;
     setName(v);
   }, []);
-  const handleCommandChange = useCallback((v: string) => {
-    isJsonEditingRef.current = false;
-    setCommand(v);
-  }, []);
-  const handleArgsChange = useCallback((v: string) => {
-    isJsonEditingRef.current = false;
-    setArgsString(v);
-  }, []);
+  const handleCommandChange = useCallback(
+    (v: string) => {
+      isJsonEditingRef.current = false;
+      invalidateTest();
+      setCommand(v);
+    },
+    [invalidateTest]
+  );
+  const handleArgsChange = useCallback(
+    (v: string) => {
+      isJsonEditingRef.current = false;
+      invalidateTest();
+      setArgsString(v);
+    },
+    [invalidateTest]
+  );
 
   const addEnvVar = useCallback(() => {
     isJsonEditingRef.current = false;
+    invalidateTest();
     setEnvVars((prev) => [...prev, { id: uuid(), key: '', value: '' }]);
-  }, []);
-  const removeEnvVar = useCallback((id: string) => {
-    isJsonEditingRef.current = false;
-    setEnvVars((prev) => prev.filter((v) => v.id !== id));
-  }, []);
-  const updateEnvVar = useCallback((id: string, field: 'key' | 'value', val: string) => {
-    isJsonEditingRef.current = false;
-    setEnvVars((prev) => prev.map((v) => (v.id === id ? { ...v, [field]: val } : v)));
-  }, []);
+  }, [invalidateTest]);
+  const removeEnvVar = useCallback(
+    (id: string) => {
+      isJsonEditingRef.current = false;
+      invalidateTest();
+      setEnvVars((prev) => prev.filter((v) => v.id !== id));
+    },
+    [invalidateTest]
+  );
+  const updateEnvVar = useCallback(
+    (id: string, field: 'key' | 'value', val: string) => {
+      isJsonEditingRef.current = false;
+      invalidateTest();
+      setEnvVars((prev) => prev.map((v) => (v.id === id ? { ...v, [field]: val } : v)));
+    },
+    [invalidateTest]
+  );
 
   const handleTestConnection = useCallback(async () => {
+    const revision = ++testRevision.current;
     setTestStatus('testing');
     try {
       const parsedArgs = parseArgsString(argsString);
@@ -249,9 +288,13 @@ const InlineAgentEditor: React.FC<InlineAgentEditorProps> = ({ agent, onSave, on
         acp_args: parsedArgs.length > 0 ? parsedArgs : undefined,
         env: Object.keys(envObj).length > 0 ? envObj : undefined,
       });
+      if (revision !== testRevision.current) return;
       switch (result.step) {
         case 'success':
           setTestStatus('success');
+          break;
+        case 'cli_only':
+          setTestStatus('cli_only');
           break;
         case 'fail_cli':
           setTestStatus('fail_cli');
@@ -261,7 +304,7 @@ const InlineAgentEditor: React.FC<InlineAgentEditorProps> = ({ agent, onSave, on
           break;
       }
     } catch {
-      setTestStatus('fail_cli');
+      if (revision === testRevision.current) setTestStatus('fail_cli');
     }
   }, [command, argsString, envVars]);
 
@@ -297,6 +340,38 @@ const InlineAgentEditor: React.FC<InlineAgentEditorProps> = ({ agent, onSave, on
 
   return (
     <div className='flex flex-col gap-16px pt-8px pb-20px'>
+      {!agent && !name.trim() && !command.trim() && !argsString.trim() && !envVars.length && (
+        <div className='rounded-12px border border-solid border-[var(--color-border-2)] p-12px'>
+          <Typography.Text className={fieldLabelClassName}>
+            {t('settings.officialAgentPresets', { defaultValue: 'Official agent presets' })}
+          </Typography.Text>
+          <div className='flex flex-wrap gap-8px'>
+            {nativePresets.map((p) => (
+              <Button key={p.id} size='small' disabled={testStatus === 'testing'} onClick={() => applyNativePreset(p)}>
+                {p.name} (ACP)
+              </Button>
+            ))}
+          </div>
+          <Typography.Text className={fieldHelpClassName}>
+            {t('settings.officialAgentPresetsHelp', {
+              defaultValue:
+                'Requires the official CLI to be installed. These are agent connections, not model API providers.',
+            })}
+          </Typography.Text>
+        </div>
+      )}
+      {nativePreset && !agent && command === nativePreset.command && (
+        <Alert
+          type='info'
+          content={
+            t('settings.qoderAcpLoginHelp', {
+              defaultValue: 'Sign in using the official CLI in a terminal, then test the ACP connection in Tomny.',
+            }) +
+            ' ' +
+            nativePreset.login
+          }
+        />
+      )}
       {/* Avatar + Name row */}
       <div className='flex items-center gap-12px'>
         <EmojiPicker onChange={(emoji) => setAvatar(emoji)}>
@@ -405,7 +480,18 @@ const InlineAgentEditor: React.FC<InlineAgentEditorProps> = ({ agent, onSave, on
             className='mt-10px'
             type='success'
             icon={<CheckOne theme='filled' size={16} />}
-            content={t('settings.testConnectionSuccess')}
+            content={t('settings.testAcpHandshakeSuccess', {
+              defaultValue: 'ACP handshake verified. Account sign-in and model usage are not yet verified.',
+            })}
+          />
+        )}
+        {testStatus === 'cli_only' && (
+          <Alert
+            className='mt-10px'
+            type='warning'
+            content={t('settings.testCliOnly', {
+              defaultValue: 'Executable found. Custom ACP handshake has not been verified.',
+            })}
           />
         )}
         {testStatus === 'fail_cli' && (

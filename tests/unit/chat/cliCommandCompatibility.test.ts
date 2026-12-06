@@ -56,6 +56,10 @@ describe('ACP command compatibility / safe fallback', () => {
     expect(decideCliSlashCommand('/remember a preference', available)).toEqual({ kind: 'tomni', name: 'remember' });
   });
 
+    it('keeps build-plugin reserved even when the provider advertises it', () => {
+    expect(decideCliSlashCommand('/BUILD-PLUGIN React', {status:'available',commands:[{name:'build-plugin',description:'Native'}]})).toEqual({kind:'tomni',name:'build-plugin'});
+  });
+
   it('refuses unadvertised provider commands rather than downgrading them to prompts', () => {
     expect(decideCliSlashCommand('/future_command arg', available)).toEqual({
       kind: 'unsupported',

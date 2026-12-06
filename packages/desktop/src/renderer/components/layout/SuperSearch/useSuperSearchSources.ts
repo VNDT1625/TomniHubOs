@@ -97,10 +97,23 @@ export const useSuperSearchSources = ({
       searchWith: (engine, query) => t('common.superSearch.web.searchWith', { engine, query }),
       openSite: (site) => t('common.superSearch.web.openSite', { site }),
     };
+        const engineProvider = (engine: typeof WEB_ENGINES[number]): SearchProvider => {
+      const base = createEngineProvider(engine, labels);
+      if (engine.id !== 'youtube') return base;
+      return { ...base, timeoutMs: 9500, search: async context => {
+        const fallback = await base.search(context);
+        if (context.scope !== 'youtube' || context.signal.aborted || context.query.length < 2 || context.query.length > 160 || /^https?:\/\//i.test(context.query)) return fallback;
+                context.onPartial?.(fallback);
+        try {
+          const videos = await ipcBridge.systemSettings.searchYoutubeVideos.invoke({query:context.query});
+          if(context.signal.aborted || !Array.isArray(videos)) return fallback;
+          const hits = videos.slice(0,6).filter(video=>video && typeof video.id==='string' && /^[A-Za-z0-9_-]{11}$/u.test(video.id) && typeof video.title==='string').map((video,index)=>({id:'youtube:video:'+video.id,sourceId:'youtube',title:video.title,subtitle:video.channel,score:1-index*.04,icon:'site' as const,action:{kind:'url' as const,url:'https://www.youtube.com/watch?v='+video.id},video}));
+          return [...hits,...fallback];
+        } catch { return fallback; }
+      }};
+    };
     if (mode === 'browser') {
-      return WEB_ENGINES.filter((engine) => engine.isSearchEngine).map((engine) =>
-        createEngineProvider(engine, labels)
-      );
+      return WEB_ENGINES.filter((engine) => engine.isSearchEngine || engine.id === 'youtube').map(engineProvider);
     }
     const translate = (key: string): string => t(key);
     return [
@@ -123,7 +136,7 @@ export const useSuperSearchSources = ({
         })
       ),
       createWebProvider(labels, config.browserEngine),
-      ...WEB_ENGINES.map((engine) => createEngineProvider(engine, labels)),
+      ...WEB_ENGINES.map(engineProvider),
       ...config.custom.map((definition) => createCustomProvider(definition, labels)),
       ...discoverSearchTools(servers).map((tool) =>
         createConnectedProvider(tool, invokeConnected, aliasFromName(tool.serverName))

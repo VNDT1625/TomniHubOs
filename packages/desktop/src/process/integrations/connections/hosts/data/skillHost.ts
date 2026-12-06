@@ -3,6 +3,7 @@
  * No user skill is overwritten, and reconcile only touches the dedicated package tree.
  */
 import path from 'node:path';
+import { pluginOwnerPath } from '@/common/integrations/pluginScope';
 import type { NativeSkillCatalog } from '@process/resources/nativePlatform/skillCatalog';
 import {
   defineConnectionHost,
@@ -26,26 +27,14 @@ const inspect = async (
   connection: SkillConnection,
   catalog: Awaited<ReturnType<SkillHostDeps['catalog']>>
 ): Promise<HostCheck> => {
-  if (!connection.path.startsWith('source/'))
+  if (connection.path !== 'source' && !connection.path.startsWith('source/'))
     return { ok: false, reason: 'Skill must live under source/ in this package.' };
   try {
     const bytes = await context.readPackageFile(`${connection.path}/SKILL.md`);
     if (bytes.length === 0 || bytes.length > MAX_SKILL_MD_BYTES)
       return { ok: false, reason: 'SKILL.md is empty or exceeds 128 KiB.' };
     const directory = path.join(context.packageDirectory, ...connection.path.split('/'));
-    const { name } = await catalog.info(directory);
-    const existing = (await catalog.list()).find(
-      (skill) =>
-        skill.name.toLowerCase() === name.toLowerCase() &&
-        !(skill.source === 'package' && skill.packageId === context.packageId)
-    );
-    // Existing package copies from the same package can be re-imported; another owner is a conflict.
-    if (existing && !(existing.source === 'package' && existing.packageId === context.packageId))
-      return {
-        ok: false,
-        reason: `Skill "${name}" already exists; keep the existing copy or choose a replacement.`,
-        needsInput: true,
-      };
+        await catalog.info(directory);
     return { ok: true };
   } catch {
     return { ok: false, reason: 'The skill files are missing or unsafe.' };
@@ -72,7 +61,7 @@ export const createSkillHost = (deps: SkillHostDeps): AnyConnectionHost =>
       const check = await inspect(context, connection, catalog);
       if (check.ok === false) throw new Error(check.reason);
       const directory = path.join(context.packageDirectory, ...connection.path.split('/'));
-      const installed = await catalog.importPackage(context.packageId, `skill:${connection.path}`, directory);
+      const installed = await catalog.importPackage(context.packageId, `skill:${connection.path}`, directory, pluginOwnerPath(connection));
       return { installed: [installed.skill_name] };
     },
     disable: async (context, connection: SkillConnection) => {

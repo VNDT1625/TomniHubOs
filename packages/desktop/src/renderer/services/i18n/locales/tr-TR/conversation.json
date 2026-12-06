@@ -661,7 +661,8 @@
   "skills": {
     "loaded": "Yüklenen Beceriler"
   },
-  "attachMenu": {
+    "attachMenu": {
+    "capabilities": "Yetenekler",
 
     "hookLabel": "Hook",
     "hookCount": "{{count}} hook",

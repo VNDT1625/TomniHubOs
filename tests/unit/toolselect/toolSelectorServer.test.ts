@@ -9,6 +9,8 @@ const clients: Client[] = [];
 
 const connect = async (
   overrides: {
+    allowedPatterns?: readonly string[];
+    sceneDiscovery?: Parameters<typeof createToolSelectorServer>[0]['sceneDiscovery'];
     readSkill?: (
       name: string,
       resource?: string
@@ -42,18 +44,22 @@ const connect = async (
     recall: vi.fn(async () => undefined),
     all: vi.fn(async () => []),
   };
-  const server = createToolSelectorServer({
-    toolSelector,
-    selectionLog,
-    readSkill:
-      overrides.readSkill ??
-      (async (name, resource = 'SKILL.md') => ({
-        name,
-        description: 'Writes reports',
-        resource,
-        content: '# Report workflow\nVerify sources.',
-      })),
-  });
+  const server = createToolSelectorServer(
+    {
+      toolSelector,
+      selectionLog,
+      sceneDiscovery: overrides.sceneDiscovery,
+      readSkill:
+        overrides.readSkill ??
+        (async (name, resource = 'SKILL.md') => ({
+          name,
+          description: 'Writes reports',
+          resource,
+          content: '# Report workflow\nVerify sources.',
+        })),
+    },
+    overrides.allowedPatterns
+  );
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: 'skill-workflow-test', version: '1.0.0' });
@@ -72,6 +78,87 @@ afterEach(async () => {
 });
 
 describe('Skill Workflow MCP server', () => {
+  it('validates theme proposals through real MCP calls without writing configuration', async () => {
+    const client = await connect({ allowedPatterns: ['ui_guide', 'ui_customize'] });
+    expect(text(await client.callTool({ name: 'ui_guide', arguments: {} }))).toContain('tomny-theme');
+    const result = await client.callTool({
+      name: 'ui_customize',
+      arguments: { proposal: JSON.stringify({ version: 1, name: 'Compact', padding: 8 }) },
+    });
+    expect(JSON.parse(text(result))).toMatchObject({ status: 'validated' });
+    expect(JSON.parse(text(result)).block).toContain('tomny-theme');
+    expect(
+      (
+        await client.callTool({
+          name: 'ui_customize',
+          arguments: { proposal: JSON.stringify({ version: 1, name: 'Invalid', css: 'body{}' }) },
+        })
+      ).isError
+    ).toBe(true);
+    const restricted = await connect({ allowedPatterns: ['tools_search'] });
+    expect((await restricted.listTools()).tools.map((t) => t.name)).not.toContain('ui_customize');
+  });
+  it('exposes scene discovery and prepares validated scenes through real MCP calls', async () => {
+    const search = vi.fn(async () => ({
+      results: [{ id: 'tomny:space.saturnv', name: 'Saturn V', availability: 'ready', assetId: 'space.saturnv' }],
+      sources: [],
+      reviewedCount: 3,
+      credit: 'Powered by Poly Haven',
+      note: '',
+    }));
+    const info = vi.fn(async () => ({
+      id: 'tomny:space.saturnv',
+      name: 'Saturn V',
+      availability: 'ready',
+      assetId: 'space.saturnv',
+      provider: 'NASA',
+      license: 'NASA media guidelines',
+      sourceUrl: 'https://science.nasa.gov/3d-resources/',
+      tags: ['rocket'],
+    }));
+    const client = await connect({
+      sceneDiscovery: { search, info } as unknown as Parameters<typeof createToolSelectorServer>[0]['sceneDiscovery'],
+    });
+    const tools = await client.listTools();
+    expect(tools.tools.map((t) => t.name)).toEqual(
+      expect.arrayContaining(['search_3d_models', 'get_3d_model_info', 'load_3d_model'])
+    );
+    const result = await client.callTool({ name: 'search_3d_models', arguments: { query: 'tên lửa' } });
+    expect(JSON.parse(text(result)).results[0].assetId).toBe('space.saturnv');
+    expect(search).toHaveBeenCalledWith('tên lửa', {});
+    expect(
+      JSON.parse(text(await client.callTool({ name: 'get_3d_model_info', arguments: { id: 'tomny:space.saturnv' } })))
+        .provider
+    ).toBe('NASA');
+    const prepared = JSON.parse(
+      text(await client.callTool({ name: 'load_3d_model', arguments: { id: 'tomny:space.saturnv' } }))
+    );
+    expect(prepared.status).toBe('prepared');
+    expect(prepared.block.assets[0].asset).toBe('space.saturnv');
+    expect(prepared.geometry.status).toBe('not-inspected');
+    expect(prepared.sceneGuide.effects.kinds).toContain('flame');
+    expect(prepared.sceneGuide.keyframes).toContain('position');
+    expect(
+      (await client.callTool({ name: 'load_3d_model', arguments: { id: 'https://example.com/model.glb' } })).isError
+    ).toBe(true);
+    const restricted = await connect({ allowedPatterns: ['tools_search'] });
+    expect((await restricted.listTools()).tools.map((t) => t.name)).not.toContain('load_3d_model');
+  });
+    it('accepts batch scene search and prepares selected IDs with one shared guide',async()=>{
+    const searchMany=vi.fn(async()=>({groups:[],sources:[],credit:'fixture',note:''}));
+    const client=await connect({sceneDiscovery:{search:vi.fn(),info:vi.fn(),searchMany} as unknown as Parameters<typeof createToolSelectorServer>[0]['sceneDiscovery']});
+    const search=await client.callTool({name:'search_3d_models',arguments:{queries:['Saturn V','Mobile Launcher']}});
+    expect(search.isError).not.toBe(true);
+    expect(searchMany).toHaveBeenCalledExactlyOnceWith(['Saturn V','Mobile Launcher'],{limit:5});
+    const result=JSON.parse(text(await client.callTool({name:'load_3d_model',arguments:{ids:['tomny:space.saturnv','tomny:space.saturnv','invalid-id']}})));
+    expect(result.status).toBe('partial');
+    expect(result.results).toHaveLength(2);
+    expect(result.results[0].block.assets[0].asset).toBe('space.saturnv');
+    expect(result.results[0].sceneGuide).toBeUndefined();
+    expect(result.sceneGuide).toBeDefined();
+    expect((await client.callTool({name:'search_3d_models',arguments:{query:'rocket',queries:['rocket']}})).isError).toBe(true);
+    expect((await client.callTool({name:'load_3d_model',arguments:{id:'tomny:space.saturnv',ids:['tomny:space.saturnv']}})).isError).toBe(true);
+  });
   it('discovers, reads and selects a skill before execution', async () => {
     const client = await connect();
 

@@ -330,6 +330,25 @@ describe('declared ACP target acceptance', () => {
     ]);
   });
 
+    it('keeps persistent ACP sessions under pressure and reclaims after explicit release', async () => {
+    let now = Date.now();
+    const adapter = new AcpCoreAdapter(() => now);
+    activeAdapters.add(adapter);
+    const target = fixtureTarget(acpDefinitions[0], 'history');
+    await adapter.run({ ...runInput(target, []), persistentSession: true, sessionId: 'pressure-chat', prompt: 'FIRST' });
+    now += 20_000;
+    adapter.reclaimIdleResources('critical');
+    const follow: CoreAdapterEvent[] = [];
+    await adapter.run({ ...runInput(target, follow), persistentSession: true, sessionId: 'pressure-chat', prompt: 'FOLLOW' });
+    expect(follow.filter((e) => e.type === 'delta').map((e) => e.text).join('')).toContain('FIRST | FOLLOW');
+    adapter.releaseCommands('pressure-chat');
+    now += 20_000;
+    adapter.reclaimIdleResources('critical');
+    const fresh: CoreAdapterEvent[] = [];
+    await adapter.run({ ...runInput(target, fresh), prompt: 'NEW' });
+    expect(fresh.filter((e) => e.type === 'delta').map((e) => e.text).join('')).toContain('fake-session-1: NEW');
+  });
+
   it('uses a fresh provider session for every run so earlier prompts never reach the next turn', async () => {
     const adapter = createAdapter();
     const target = fixtureTarget(acpDefinitions[0], 'history');

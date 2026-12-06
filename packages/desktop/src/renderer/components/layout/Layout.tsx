@@ -23,6 +23,7 @@ import { useDeepLink } from '@renderer/hooks/system/useDeepLink';
 import { useNotificationClick } from '@renderer/hooks/system/useNotificationClick';
 import { useDirectorySelection } from '@renderer/hooks/file/useDirectorySelection';
 import { processCustomCss } from '@renderer/utils/theme/customCssProcessor';
+import { resetUiTheme } from '@renderer/utils/theme/themeProposalActions';
 import { applyWallpaper } from '@renderer/utils/theme/wallpaper';
 import { applyMarkdownTextColors } from '@renderer/utils/theme/markdownTextColors';
 import { applyMarkdownTextStyles } from '@renderer/utils/theme/markdownTextStyles';
@@ -73,7 +74,7 @@ const Layout: React.FC<{
 
   useEffect(() => {
     applyMarkdownTextColors(configService.get('ui.markdownTextColors'));
-        return configService.subscribe('ui.markdownTextColors', applyMarkdownTextColors);
+    return configService.subscribe('ui.markdownTextColors', applyMarkdownTextColors);
   }, []);
 
   useEffect(() => {
@@ -87,6 +88,7 @@ const Layout: React.FC<{
   collapsedRef.current = collapsed;
   const cancelPendingNavigationRef = useRef<(() => void) | null>(null);
   const lastCssRef = useRef('');
+  const recoveryInProgress = useRef(false);
   const lastUiCssUpdateAtRef = useRef(0);
 
   const navigateWithFeedback = useCallback(
@@ -120,6 +122,7 @@ const Layout: React.FC<{
   );
 
   const loadAndHealCustomCss = useCallback(async () => {
+    if (recoveryInProgress.current) return;
     try {
       const [savedCssRaw, activeThemeId, savedThemes] = await Promise.all([
         configService.get('customCss'),
@@ -127,6 +130,7 @@ const Layout: React.FC<{
         configService.get('css.themes'),
       ]);
 
+      if (recoveryInProgress.current) return;
       const decision = computeCssSyncDecision({
         savedCss: savedCssRaw || '',
         activeThemeId: activeThemeId || '',
@@ -159,6 +163,7 @@ const Layout: React.FC<{
         });
       }
 
+      if (recoveryInProgress.current) return;
       setCustomCss(effectiveCss);
       if (lastCssRef.current !== effectiveCss) {
         lastCssRef.current = effectiveCss;
@@ -174,7 +179,7 @@ const Layout: React.FC<{
     void loadAndHealCustomCss();
 
     const handleCssUpdate = (event: CustomEvent) => {
-      if (event.detail?.customCss !== undefined) {
+      if (!recoveryInProgress.current && event.detail?.customCss !== undefined) {
         const css = event.detail.customCss || '';
         lastCssRef.current = css;
         lastUiCssUpdateAtRef.current = Date.now();
@@ -196,6 +201,46 @@ const Layout: React.FC<{
     };
   }, [loadAndHealCustomCss]);
 
+  // Recovery works even when a user stylesheet hides every visible control.
+  useEffect(() => {
+    const recover = (event: KeyboardEvent) => {
+      if (
+        !(event.ctrlKey || event.metaKey) ||
+        !event.altKey ||
+        !event.shiftKey ||
+        event.code !== 'KeyR' ||
+        event.repeat
+      )
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (recoveryInProgress.current) return;
+      recoveryInProgress.current = true;
+      document.getElementById('user-defined-custom-css')?.remove();
+      lastCssRef.current = '';
+      setCustomCss('');
+      void resetUiTheme()
+        .then(() => {
+          recoveryInProgress.current = false;
+          const css = configService.get('customCss') || '';
+          lastCssRef.current = css;
+          setCustomCss(css);
+        })
+        .catch((error) => {
+          // Keep the base UI usable in this session even if persistence fails.
+          console.error('Theme recovery could not be persisted', error);
+          window.alert(
+            'Custom CSS disabled for this session. Theme reset could not be saved. Restart may restore the previous theme.'
+          );
+          recoveryInProgress.current = false;
+          configService.setLocal('css.activeThemeId', 'default-theme');
+          configService.setLocal('customCss', '');
+          setCustomCss('');
+        });
+    };
+    window.addEventListener('keydown', recover, true);
+    return () => window.removeEventListener('keydown', recover, true);
+  }, []);
   // Re-sync theme css on route changes, because some settings pages do not mount CssThemeSettings.
   useEffect(() => {
     void loadAndHealCustomCss();
@@ -205,11 +250,7 @@ const Layout: React.FC<{
   useEffect(() => {
     const styleId = 'user-defined-custom-css';
 
-    if (!customCss) {
-      document.getElementById(styleId)?.remove();
-      return;
-    }
-
+    // The shared compatibility contract also applies to the default theme.
     const wrappedCss = processCustomCss(customCss);
 
     const ensureStyleAtEnd = () => {

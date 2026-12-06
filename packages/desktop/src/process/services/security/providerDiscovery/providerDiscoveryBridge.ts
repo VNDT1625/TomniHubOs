@@ -24,6 +24,7 @@ export type ProviderDiscoveryBridgeOptions = Readonly<{
   providerStore: ProviderDiscoveryStore;
   verifySender(event: IpcMainInvokeEvent): boolean;
   fetchModels?: (provider: IProvider) => Promise<readonly string[]>;
+  discoverSavedModels?: (providerId: string, signal: AbortSignal) => Promise<readonly string[]>;
 }>;
 
 const resolveAddresses: ProviderDnsLookup = async (hostname) =>
@@ -69,7 +70,7 @@ const isPublicIp = (value: string): boolean =>
 
 /**
  * Validates the final candidate URL before socket creation. HTTP is limited to
- * literal loopback; HTTPS may resolve only to public addresses. Redirects are
+ * literal loopback or the exact localhost alias pinned to IPv4; HTTPS may resolve only to public addresses. Redirects are
  * disabled by the pinned request function below, so a validated URL cannot be
  * switched after policy evaluation.
  */
@@ -88,6 +89,8 @@ export const assertProviderDiscoveryDestination = async (
   }
   const hostname = normalizedIpv6(url.hostname);
   if (url.protocol === 'http:') {
+    // The exact local alias is pinned to IPv4 loopback without DNS resolution.
+    if (hostname === 'localhost') return { url, addresses: ['127.0.0.1'] };
     if (!isExplicitLoopback(hostname)) throw new Error('PROVIDER_DISCOVERY_DESTINATION_REJECTED');
     return { url, addresses: [hostname] };
   }
@@ -120,6 +123,13 @@ export const createPinnedProviderDiscoveryFetch =
     if (!address) throw new Error('PROVIDER_DISCOVERY_DESTINATION_REJECTED');
     const transport = url.protocol === 'https:' ? https : http;
     const headers = new Headers(init?.headers);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const body = init?.body;
+    if (body != null) {
+      if (method !== 'POST' || typeof body !== 'string' || Buffer.byteLength(body) > 131072)
+        throw new Error('PROVIDER_DISCOVERY_REQUEST_REJECTED');
+      headers.set('content-length', String(Buffer.byteLength(body)));
+    }
     return new Promise<Response>((resolveResponse, reject) => {
       const request = transport.request(
         {
@@ -127,7 +137,7 @@ export const createPinnedProviderDiscoveryFetch =
           hostname: url.hostname,
           port: url.port || undefined,
           path: `${url.pathname}${url.search}`,
-          method: init?.method ?? 'GET',
+          method,
           headers: Object.fromEntries(headers.entries()),
           lookup: (_hostname, lookupOptions, callback) => {
             const family = isIpv6(address) ? 6 : 4;
@@ -164,7 +174,7 @@ export const createPinnedProviderDiscoveryFetch =
                 responseHeaders.set(name, Array.isArray(rawValue) ? rawValue.join(', ') : rawValue);
             }
             resolveResponse(
-              new Response(Buffer.concat(chunks), {
+              new Response([204, 205, 304].includes(response.statusCode ?? 502) ? null : Buffer.concat(chunks), {
                 status: response.statusCode ?? 502,
                 statusText: response.statusMessage,
                 headers: responseHeaders,
@@ -174,7 +184,15 @@ export const createPinnedProviderDiscoveryFetch =
         }
       );
       request.once('timeout', () => request.destroy(new Error('PROVIDER_DISCOVERY_TIMEOUT')));
-      request.once('error', () => reject(new Error('PROVIDER_DISCOVERY_NETWORK_FAILED')));
+      request.once('error', (error: Error) =>
+        reject(
+          new Error(
+            error.message === 'PROVIDER_DISCOVERY_TIMEOUT'
+              ? 'PROVIDER_DISCOVERY_TIMEOUT'
+              : 'PROVIDER_DISCOVERY_NETWORK_FAILED'
+          )
+        )
+      );
       if (init?.signal) {
         const abort = (): void => {
           request.destroy(new Error('PROVIDER_DISCOVERY_TIMEOUT'));
@@ -182,7 +200,7 @@ export const createPinnedProviderDiscoveryFetch =
         if (init.signal.aborted) abort();
         else init.signal.addEventListener('abort', abort, { once: true });
       }
-      request.end();
+      request.end(typeof body === 'string' ? body : undefined);
     });
   };
 
@@ -233,12 +251,43 @@ export const registerProviderDiscoveryBridge = (options: ProviderDiscoveryBridge
       const request = parseRequest(raw);
       if (!request) return { ok: false, code: 'PROVIDER_DISCOVERY_REQUEST_INVALID' };
       try {
+        if (options.discoverSavedModels) {
+          const controller = new AbortController();
+          const cancel = () => controller.abort();
+          event.sender.once('destroyed', cancel);
+          try {
+            const models = await options.discoverSavedModels(request.providerId, controller.signal);
+            return { ok: true, models };
+          } finally {
+            event.sender.removeListener('destroyed', cancel);
+          }
+        }
         const provider = await options.providerStore.get(request.providerId);
         if (!provider) return { ok: false, code: 'PROVIDER_DISCOVERY_PROVIDER_UNAVAILABLE' };
         const models = await fetchModels(provider);
         return { ok: true, models: [...models].filter((model) => typeof model === 'string' && model.length <= 2_048) };
-      } catch {
-        return { ok: false, code: 'PROVIDER_DISCOVERY_EGRESS_FAILED' };
+      } catch (error) {
+        const code = error instanceof Error ? error.message : '';
+        switch (code) {
+          case 'PROVIDER_DISCOVERY_UNSUPPORTED':
+          case 'PROVIDER_DISCOVERY_AUTH_FAILED':
+          case 'PROVIDER_DISCOVERY_ENDPOINT_NOT_FOUND':
+          case 'PROVIDER_DISCOVERY_RATE_LIMITED':
+          case 'PROVIDER_DISCOVERY_UPSTREAM_FAILED':
+          case 'PROVIDER_DISCOVERY_TIMEOUT':
+          case 'PROVIDER_DISCOVERY_NETWORK_FAILED':
+          case 'PROVIDER_DISCOVERY_DESTINATION_REJECTED':
+            return { ok: false, code };
+          case 'PROVIDER_EXECUTION_INVALID_DESTINATION':
+          case 'Provider destination authority denied the request.':
+            return { ok: false, code: 'PROVIDER_DISCOVERY_DESTINATION_REJECTED' };
+          case 'PROVIDER_EXECUTION_RESPONSE_INVALID':
+            return { ok: false, code: 'PROVIDER_DISCOVERY_RESPONSE_INVALID' };
+          case 'PROVIDER_EXECUTION_UNAVAILABLE':
+            return { ok: false, code: 'PROVIDER_DISCOVERY_PROVIDER_UNAVAILABLE' };
+          default:
+            return { ok: false, code: 'PROVIDER_DISCOVERY_EGRESS_FAILED' };
+        }
       }
     }
   );

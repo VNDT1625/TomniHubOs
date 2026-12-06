@@ -48,6 +48,14 @@ import {
   createNotificationsApi,
   type NotificationsPort,
 } from '@process/integrations/browserExtensions/api/groups/ui/notifications';
+import {createDebuggerApi,type DebuggerPort} from '@process/integrations/browserExtensions/api/groups/browser/debugger';
+import {createNativeMessagingApi,type NativeMessagingPort} from '@process/integrations/browserExtensions/api/groups/data/nativeMessaging';
+import {createSidePanelApi,type SidePanelPort} from '@process/integrations/browserExtensions/api/groups/ui/sidePanel';
+import {createIdentityApi,type IdentityPort} from '@process/integrations/browserExtensions/api/groups/ui/identity';
+import {createWebRequestApi,type WebRequestPort} from '@process/integrations/browserExtensions/api/groups/browser/webRequest';
+import {createBookmarksApi,type BookmarkPort} from '@process/integrations/browserExtensions/api/groups/data/bookmarks';
+import {createHistoryApi} from '@process/integrations/browserExtensions/api/groups/data/history';
+import {createOffscreenApi,type OffscreenPort} from '@process/integrations/browserExtensions/api/groups/ui/offscreen';
 import { createCommandsApi, type CommandsPort } from '@process/integrations/browserExtensions/api/groups/ui/commands';
 import { createTabsApi, type TabsPort } from '@process/integrations/browserExtensions/api/groups/browser/tabs';
 import { createDeclarativeNetRequestApi } from '@process/integrations/browserExtensions/api/groups/declarativeNetRequest';
@@ -79,7 +87,14 @@ export type ShimPorts = Readonly<{
   downloads?: DownloadsPort;
   /** The local store behind `chrome.storage.sync`. Absent: the sync API answers UNSUPPORTED. */
   syncStorage?: SyncStoragePort;
-  commands?: CommandsPort;
+    commands?: CommandsPort;
+    offscreen?: OffscreenPort;
+    bookmarks?: BookmarkPort;
+    webRequest?:WebRequestPort;
+    identity?:IdentityPort;
+    sidePanel?:SidePanelPort;
+  debugger?:DebuggerPort;
+  nativeMessaging?:NativeMessagingPort;
 }>;
 
 export type ExtensionShimDeps = Readonly<{
@@ -88,7 +103,8 @@ export type ExtensionShimDeps = Readonly<{
   prompt?: PermissionPromptPort;
   /** Keeps optional grants across restarts. Defaults to memory only. */
   optionalGrants?: OptionalGrantStore;
-  audit?: (entry: ApiAuditEntry) => void;
+    audit?: (entry: ApiAuditEntry) => void;
+  invokeActionShortcut?:(extensionId:string)=>boolean;
   log?: (message: string, error?: unknown) => void;
 }>;
 
@@ -98,7 +114,9 @@ export type ExtensionShim = Readonly<{
   grants: GrantRegistry;
   events: ExtensionEventBus;
   /** Toolbar state of every extension (title, popup, badge) and the way to report a click; T4.5 reads it. */
-  action: ActionStore;
+    action: ActionStore;
+  /** Main-only user gesture; never registered as a chrome API. */
+  invokeUserAction:(extensionId:string)=>{popup:string;tabId:number}|undefined;
   /** Stops listening to the ports. */
   dispose: () => void;
 }>;
@@ -111,10 +129,41 @@ export const createExtensionShim = (deps: ExtensionShimDeps = {}): ExtensionShim
     log: (message) => log(message),
   });
   const events = createExtensionEventBus();
-  const context = { grants, events };
-  const ports = deps.ports ?? {};
+    const ports = deps.ports ?? {};
+  const activeTabGrants=new Map<string,{tabId:number;url:string;expires:number;grant:ReturnType<GrantRegistry['get']>}>();
+  const hasActiveTabGrant=(extensionId:string,tab:{id:number;url:string;active:boolean}):boolean=>{
+    const entry=activeTabGrants.get(extensionId);
+    return !!entry&&entry.grant===grants.get(extensionId)&&entry.expires>Date.now()&&tab.active&&entry.tabId===tab.id&&entry.url===tab.url;
+  };
+  const revokeTab=ports.tabs?.subscribe(event=>{
+    if(event.type==='removed'||(event.type==='updated'&&(event.changes.url!==undefined||event.changes.status==='loading'))){
+      const tabId=event.type==='removed'?event.tabId:event.tab.id;
+      for(const [id,entry] of activeTabGrants)if(entry.tabId===tabId)activeTabGrants.delete(id);
+    }
+  });
+  const context = { grants, events,hasActiveTabGrant };
   const action = createActionApi(context, ports.tabs);
+    const sessionStorage=createStorageSyncApi(context,undefined,'session');
+      const offscreen=createOffscreenApi(context,ports.offscreen);
+    const history=createHistoryApi(context,ports.webNavigation,ports.tabs);
+    const identity=createIdentityApi(context,ports.identity);
+    const sidePanel=createSidePanelApi(context,ports.tabs,ports.sidePanel);
+  const debuggerApi=createDebuggerApi(context,ports.tabs,ports.debugger);
+  const nativeMessaging=createNativeMessagingApi(context,ports.nativeMessaging);
   const groups: readonly ApiGroup[] = [
+        offscreen,
+            history,
+        identity,
+        sidePanel,
+    debuggerApi,
+    nativeMessaging,
+
+
+
+        createBookmarksApi(context,ports.bookmarks),
+    createWebRequestApi(context,ports.webRequest,ports.tabs),
+
+
     { methods: createPermissionsApi({ prompt: deps.prompt ?? denyAllPrompt, events }) },
     { methods: createDeclarativeNetRequestApi() },
     createTabsApi(context, ports.tabs),
@@ -125,8 +174,9 @@ export const createExtensionShim = (deps: ExtensionShimDeps = {}): ExtensionShim
     createWebNavigationApi(context, ports.webNavigation, ports.tabs),
     createNotificationsApi(context, ports.notifications),
     createDownloadsApi(context, ports.downloads),
-    createStorageSyncApi(context, ports.syncStorage),
-    createCommandsApi(context, ports.commands),
+        createStorageSyncApi(context, ports.syncStorage),
+    sessionStorage,
+        createCommandsApi(context,ports.commands,process.platform,(id,tabId)=>ports.tabs?.list().some(tab=>tab.id===tabId&&tab.active&&!tab.loading&&/^https?:\/\//u.test(tab.url))===true&&deps.invokeActionShortcut?.(id)===true),
   ];
   const router = createApiRouter({
     grants,
@@ -144,6 +194,15 @@ export const createExtensionShim = (deps: ExtensionShimDeps = {}): ExtensionShim
   // Each attached extension keeps its manifest seed and the person's site access. The grants registry is rebuilt from
   // them: a broad host permission is active only under `all-sites`, or for a site the person allowed.
   const attached = new Map<string, Readonly<{ seed: ExtensionGrantSeed; siteAccess: SiteAccessConfig }>>();
+    // Electron webRequest competes with native DNR even for terminal events.
+  // Prefer native filtering whenever a DNR-capable extension is attached.
+  const refreshNetwork=():void=>{
+    const entries=[...attached.values()];
+    const hasDnr=entries.some(({seed})=>seed.staticRulesets.length>0||[...seed.permissions,...seed.optionalPermissions].some(p=>p.startsWith('declarativeNetRequest')));
+    const wanted=entries.some(({seed})=>grants.get(seed.extensionId)?.hasPermission('webRequest'));
+    ports.webRequest?.setEnabled?.(wanted&&!hasDnr);
+  };
+  const unsubscribeNetwork=events.subscribe(event=>{if(event.name==='permissions.onAdded'||event.name==='permissions.onRemoved')refreshNetwork();});
   const applySiteAccess = (extensionId: string): void => {
     const entry = attached.get(extensionId);
     if (entry === undefined) return;
@@ -152,7 +211,8 @@ export const createExtensionShim = (deps: ExtensionShimDeps = {}): ExtensionShim
       optional: entry.seed.optionalHostPermissions,
       config: entry.siteAccess,
     });
-    grants.register({ ...entry.seed, hostPermissions: view.active });
+        grants.register({ ...entry.seed, hostPermissions: view.active });
+    refreshNetwork();
   };
 
   const port: ExtensionShimPort = {
@@ -161,6 +221,14 @@ export const createExtensionShim = (deps: ExtensionShimDeps = {}): ExtensionShim
       if (!EXTENSION_ID_PATTERN.test(extensionId)) throw new Error('The extension id is not well formed.');
       const seed = grantSeedFromManifest({ extensionId, packageId, connectionId }, manifest);
       if (seed === undefined) throw new Error('The extension manifest cannot be used by the Chrome API shim.');
+            activeTabGrants.delete(extensionId);
+            sessionStorage.reset(extensionId);
+            offscreen.reset(extensionId);
+            history.reset(extensionId);
+            identity.reset(extensionId);
+            sidePanel.reset(extensionId);
+      debuggerApi.reset(extensionId);
+      nativeMessaging.reset(extensionId);
       attached.set(extensionId, {
         seed,
         siteAccess: input.siteAccess ?? defaultSiteAccessConfig(seed.hostPermissions),
@@ -168,12 +236,28 @@ export const createExtensionShim = (deps: ExtensionShimDeps = {}): ExtensionShim
       applySiteAccess(extensionId);
     },
     detach: (extensionId) => {
+            activeTabGrants.delete(extensionId);
+            sessionStorage.reset(extensionId);
+            offscreen.reset(extensionId);
+            history.reset(extensionId);
+            identity.reset(extensionId);
+            sidePanel.reset(extensionId);
+      debuggerApi.reset(extensionId);
+      nativeMessaging.reset(extensionId);
       attached.delete(extensionId);
-      grants.unregister(extensionId);
+            grants.unregister(extensionId);
+      refreshNetwork();
     },
     setSiteAccess: (extensionId, siteAccess) => {
       const entry = attached.get(extensionId);
       if (entry === undefined) return;
+            activeTabGrants.delete(extensionId);
+                  offscreen.reset(extensionId);
+            history.reset(extensionId);
+            identity.reset(extensionId);
+            sidePanel.reset(extensionId);
+      debuggerApi.reset(extensionId);
+      nativeMessaging.reset(extensionId);
       attached.set(extensionId, { ...entry, siteAccess });
       applySiteAccess(extensionId);
     },
@@ -183,8 +267,24 @@ export const createExtensionShim = (deps: ExtensionShimDeps = {}): ExtensionShim
     router,
     grants,
     events,
-    action: action.store,
+        action: action.store,
+    invokeUserAction:extensionId=>{
+      const grant=grants.get(extensionId);
+      const tab=ports.tabs?.list().find(item=>item.active&&!item.loading&&/^https?:\/\//u.test(item.url));
+             if(!grant||!tab)return undefined;
+              nativeMessaging.userAction(extensionId);
+       debuggerApi.userAction(extensionId);
+      if(grant.hasPermission('activeTab'))activeTabGrants.set(extensionId,{tabId:tab.id,url:tab.url,expires:Date.now()+300_000,grant});
+      const popup=action.store.get(extensionId,tab.id)?.popup??'';
+            if(sidePanel.userAction(extensionId,tab,!popup))return {popup:'',tabId:tab.id};
+      if(!popup)action.store.click(extensionId,tab.id);
+      return {popup,tabId:tab.id};
+    },
     dispose: () => {
+            revokeTab?.();
+      unsubscribeNetwork();
+      ports.webRequest?.setEnabled?.(false);
+      activeTabGrants.clear();
       for (const group of groups) group.dispose?.();
     },
   };

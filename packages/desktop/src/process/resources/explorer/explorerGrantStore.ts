@@ -1,83 +1,85 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { ExplorerServiceError } from './pathGuard';
 
-/**
- * Durable machine-local folder-grant list for the human Explorer.
- *
- * A grant is given once, in a native consent dialog, and then covers the folder plus every
- * path beneath it for the rest of this install — including after an app restart. Keying on
- * canonical absolute paths keeps that promise stable across sibling renames and across the
- * many places that ask to open a folder (agent workspaces, the composer picker, the default
- * work directory), which previously re-prompted for a folder the user had already approved.
- *
- * A corrupt store fails closed: it must never silently read as "everything granted".
- */
-export class ExplorerGrantStore {
-  private readonly granted = new Set<string>();
-  private loaded = false;
-  private writeChain: Promise<void> = Promise.resolve();
+const inside = (root: string, candidate: string): boolean => {
+  const relation = path.relative(root, candidate);
+  return relation === '' || (!relation.startsWith('..' + path.sep) && relation !== '..' && !path.isAbsolute(relation));
+};
 
-  constructor(
-    private readonly filePath: string,
-    private readonly now: () => number = Date.now
-  ) {}
+/** Durable human-only folder consent. No agent or package permission is issued here. */
+export class ExplorerGrantStore {
+  private granted = new Set<string>();
+  private loaded?: Promise<void>;
+  private tail: Promise<unknown> = Promise.resolve();
+  constructor(private readonly filePath: string, private readonly now: () => number = Date.now) {}
 
   private keyOf(value: string): string {
+    if (!path.isAbsolute(value) || value.startsWith('\\\\') || value.startsWith('//')) throw new ExplorerServiceError('DENIED');
     return process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
   }
 
-  private async load(): Promise<void> {
-    if (this.loaded) return;
-    try {
-      const content = await readFile(this.filePath, 'utf8');
-      const parsed: unknown = JSON.parse(content);
-      if (Array.isArray(parsed)) {
-        for (const entry of parsed) {
-          if (typeof entry === 'string') this.granted.add(this.keyOf(entry));
+  private load(): Promise<void> {
+    return this.loaded ??= (async () => {
+      try {
+        const parsed: unknown = JSON.parse(await readFile(this.filePath, 'utf8'));
+        if (!Array.isArray(parsed)) throw new ExplorerServiceError('IO_ERROR');
+        const next = new Set<string>();
+        for (const value of parsed) {
+          // Also accept the experimental three-level schema; all previously consented
+          // roots now have the same human Explorer access policy.
+          const root = typeof value === 'string' ? value :
+            value && typeof value.root === 'string' && ['read', 'write', 'manage'].includes(value.permission) ? value.root : undefined;
+          if (typeof root !== 'string') throw new ExplorerServiceError('IO_ERROR');
+          next.add(this.keyOf(root));
         }
+        this.granted = next;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new ExplorerServiceError('IO_ERROR');
       }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        throw new ExplorerServiceError('IO_ERROR');
-      }
-    }
-    this.loaded = true;
+    })();
   }
 
-  private async persist(): Promise<void> {
-    await mkdir(path.dirname(this.filePath), { recursive: true });
-    const target = `${this.filePath}.${this.now()}.tmp`;
-    await writeFile(target, JSON.stringify([...this.granted], null, 2), 'utf8');
-    await rename(target, this.filePath);
+  private change(edit: (next: Set<string>) => void): Promise<void> {
+    const job = this.tail.then(async () => {
+      await this.load();
+      const next = new Set(this.granted);
+      edit(next);
+      await mkdir(path.dirname(this.filePath), { recursive: true });
+      const target = this.filePath + '.' + this.now() + '.' + randomUUID() + '.tmp';
+      await writeFile(target, JSON.stringify([...next], null, 2), { encoding: 'utf8', flag: 'wx' });
+      await rename(target, this.filePath);
+      this.granted = next;
+    });
+    this.tail = job;
+    return job;
   }
 
-  /** Whether every given canonical absolute path already sits inside a granted folder. */
   async covers(canonicalPaths: readonly string[]): Promise<boolean> {
-    if (canonicalPaths.length === 0) return false;
+    await this.tail;
     await this.load();
-    return canonicalPaths.every((candidate) => this.isInside(this.keyOf(candidate)));
+    return canonicalPaths.length > 0 && canonicalPaths.every(candidate =>
+      [...this.granted].some(root => inside(root, this.keyOf(candidate))));
   }
 
-  private isInside(key: string): boolean {
-    for (const root of this.granted) {
-      const relation = path.relative(root, key);
-      if (relation === '' || (!relation.startsWith('..' + path.sep) && relation !== '..' && !path.isAbsolute(relation)))
-        return true;
-    }
-    return false;
-  }
-
-  /** Record a consented folder (native picker, default work dir, or an approved dialog). */
   async grant(root: string): Promise<void> {
-    await this.load();
-    this.granted.add(this.keyOf(root));
-    this.writeChain = this.writeChain.then(() => this.persist());
-    await this.writeChain;
+    const key = this.keyOf(root);
+    await this.change(next => {
+      if (![...next].some(existing => inside(existing, key))) next.add(key);
+    });
   }
 
-  /** Canonical absolute entries on the grant list, for listing and display. */
+  /** Remove overlapping grants, so no inherited permission silently restores access. */
+  async revoke(root: string): Promise<void> {
+    const key = this.keyOf(root);
+    await this.change(next => {
+      for (const candidate of next) if (inside(candidate, key) || inside(key, candidate)) next.delete(candidate);
+    });
+  }
+
   async entries(): Promise<string[]> {
+    await this.tail;
     await this.load();
     return [...this.granted];
   }
