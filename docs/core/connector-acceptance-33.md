@@ -265,4 +265,24 @@ No provider login/consent click was performed. Mark 0/33 closed, 33/33 open pend
 - Scope fact: Asana MCP has no read-only OAuth scope; the token can reach whatever tools the account permits, so Tomny enforces read-only via the broker tool allowlist and the UI states the scope honestly.
 - Next: verify broker Dev + callbacks 4/4 on the new build, fresh Asana MCP OAuth, Allow within 10 minutes, read the new diagnostic code if it fails, else run AS-01..03 live reads. Acceptance remains 0/33.
 - Also recorded: remove Windows/native confirmations (e.g. Close previous application?) and keep only the in-app allow button as the single gate (user direction 02:29); code/test/push pending.
+
+## Round 18 — MCP recovered, broker flag missing on running build (2026-12-07 03:44–03:50)
+- Tomny IDE MCP healthy again through the main app: list-tools 85 tools incl. omni_capability_call, bootstrap session omni-fc61c0c0eee11a3f9a760aa3, app status read OK (PID 58868, visible, closeToTray=false, settingsPermission=true). The 03:32 ChatGPT-side "tool failed internally" was a stale ChatGPT-side session, not a dead app/broker.
+- Broker server healthy: GET https://127.0.0.1:18443/health → ok, credentials=4, publicCallbackReady=true.
+- Connect page after Refresh status: BROKER_NOT_CONFIGURED. Cause: the running app was launched with plain `bun run start` without TOMNY_LOCAL_BROKER_DEV=true; the flag is read from the app process environment (packages/desktop/src/process/bridge/index.ts:331, connectors/localBrokerDevTransport.ts:31), so it cannot be enabled on the already-running process.
+- User rule (03:48): never turn off/restart the Tomny app, code only via Tomny MCP. OAuth start therefore waits for the owner to relaunch the app once with `bun run dev:broker:desktop` (or authorize a single restart). No OAuth request was initiated this round; acceptance remains 0/33.
+- Rich UI unit tests re-verified 66/66 PASS (03:05 and 03:20 runs); 15 fixtures in place.
+
+## Round 19 — in-app consent, broker launch and watchdog (2026-12-07)
+- Commit 761a0b84c moves agent consent into Tomny renderer and removes redundant native close confirmations. Native file pickers and sensitive confirmations remain separately protected; no permission auto-grant.
+- Round 18 root cause: the old running process lacked TOMNY_LOCAL_BROKER_DEV=true, not a failed broker health endpoint. The current package.json start script explicitly sets the flag before invoking dev. An already-running process cannot inherit the new flag.
+- Owner reports a 30-minute watchdog cadence. scripts/tomny-watchdog.ps1 checks for Electron and starts via bun run start when absent; scheduling interval and live execution are not independently verified in this round. Do not restart the running app via MCP.
+- No new live OAuth acceptance performed; 0/33 remains open for account acceptance.
+
+## Round 20 — broker-mode live, public callbacks verified, OAuth ready (2026-12-07 05:03–05:35)
+- Laptop woke ~05:02; watchdog relaunched the app at 05:03 via `bun run start` (broker flag built in). Tomny IDE MCP list-tools/bootstrap healthy again (85 tools).
+- Dev broker was down after the relaunch; restarted via `node cloud/src/start-dev-broker.mjs` (PID 20964, HTTPS 18443, credentials 4/4). Public callbacks verified from outside: /oauth/callback/hubspot 400, /v1/oauth-mcp/callback 400, /v1/oauth-mcp 401, homepage 200.
+- `enable-dev-broker-callback.ps1 -RedirectsVerified` completed: broker health now reports publicCallbackReady=true; check-running-dev-broker PASS (4/4 credentials, callbacks without state=400). The BROKER_NOT_CONFIGURED blocker from Round 18 is resolved on the running build.
+- Next: fresh Asana MCP OAuth from the Connect page, Allow in laptop Chrome within 10 minutes, then AS-01..03 live reads. Desktop control was held by another agent this round, so the Allow click was not attempted from the background run. Acceptance remains 0/33 until a live read passes.
+
  
