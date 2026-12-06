@@ -22,6 +22,9 @@ Tổng 95 dòng chức năng/nhóm nhỏ. Đạt unit test: 46; Chờ Thuận te
 | Vòng trước: Connector | 11 | 103/103 PASS; subset 18/18 overlap |
 | Vòng trước: Broker | 5 | 28/28 PASS |
 | Vòng trước: Harness/Store | 11 | 238/238 PASS |
+| IDE-only Store | 5 | 195/195 PASS; service 76, downloader 22, remoteCatalog 70, StoreProductDetail 23, StoreControls 4 |
+| IDE-only Agents & Mesh avatars | 3 | 32/32 PASS; 26/26 focused rerun after bundled-logo correction (overlap) |
+| IDE-only AI config / Tomny Runtime | 4 | 85/85 PASS; settings 3, Tomny adapter 64, placeholder gate 6, settingsNotActive 12 |
 Các suite có overlap; không cộng thành tổng duy nhất. Native desktopAgent có thao tác liệt kê cửa sổ thật chỉ đọc; desktopBackgroundNative WinForms fixture không chạy vòng này. Cảnh báo React act/ref và mock getAvailableAgents, SQLite, THREE ở các lượt liên quan không phải chứng nhận sạch warning.
 
 ## Nhóm sửa và Git
@@ -52,7 +55,7 @@ Các suite có overlap; không cộng thành tổng duy nhất. Native desktopAg
 | D-011 | Models & Providers: phương thức xác thực, tài khoản, hạn mức | Đạt unit test | providerAuthMethods 3/3; providerAccountQuota 9/9; ProviderAccountsModal 10/10; ModelTelemetryCenter 1/1 | Mở Models, xem trạng thái từng tài khoản; không gọi model mất phí. |
 | D-012 | Models & Providers: nút thử model | Đạt unit test | providerModelTestBridge 7/7 | Chọn model miễn phí đã có và thử câu ngắn khi được phép. |
 | D-013 | Models & Providers: đăng nhập, refresh và quota provider thật | Chờ Thuận test tay | Các suite trên dùng fixture; không xác nhận đủ 28 provider | Tự đăng nhập từng provider, thử quota và refresh; không thay tài khoản đang hoạt động. |
-| D-014 | Agents & Mesh: danh mục/cấu hình agent | Chờ Thuận test tay | 0 test riêng được xác nhận vòng này; agentConnect 5/5 là Remote UI | Mở Agents & Mesh, tạo agent thử rồi kiểm tra cấu hình. |
+| D-014 | Agents & Mesh: danh mục/cấu hình agent | Chờ Thuận test tay | Avatar 2/2, agentLogo 24/24, hubAgentCardRenderLoad 6/6; local/custom/remote card rendering, bundled Tomny alias, invalid/broken URL fallback; chưa nghiệm thu toàn bộ agent configuration trên Dev | Mở Agents & Mesh, tạo agent thử rồi kiểm tra cấu hình. |
 | D-015 | Tùy chỉnh / Assistants | Đạt unit test | AssistantSettings.wrapper 2/2 (vòng trước) | Mở danh sách trợ lý; tạo thử bản nháp. |
 | D-016 | Tùy chỉnh / Skills | Đạt unit test | SkillsHubSettings 3/3 (vòng trước) | Mở Skills và xem tài liệu skill thử. |
 | D-017 | Tùy chỉnh / Hooks: danh sách, sửa, bật/tắt, audit | Đạt unit test | HooksPage 18/18; hookSettingsBridge 13/13 | Tạo hook vô hại trong fixture/repo thử; không chạy hook lạ. |
@@ -73,7 +76,7 @@ Các suite có overlap; không cộng thành tổng duy nhất. Native desktopAg
 | D-027 | Harness: chat intelligence, media defaults | Chưa xong | chatIntelligence 6/6, mediaModelDefaults 4/4, mediaGeneration 4/4 và mediaGenerationCard 4/4 (18/18); lưu cấu hình và UI đạt, nhưng chưa chứng minh mọi transport media và sử dụng preference trong runtime thật | Kiểm tra các cài đặt này ảnh hưởng đúng cuộc trò chuyện thử. |
 | D-028 | Harness: AST guard, sandbox red-to-green, diff/test lock, dual-model rollback | Chưa xong | 0 bằng chứng đầy đủ cho các cơ chế dự kiến; giao diện có planned notice | Chỉ thử trên repo fixture sau khi Runtime hỗ trợ. |
 | D-029 | AI config: external image provider | Chờ Thuận test tay | 0 test riêng được xác nhận; wiring có trong mã | Xem cấu hình; chỉ thử với endpoint thử đã cho phép. |
-| D-030 | AI config: temperature/top-p, context, timeout, fallback | Chưa xong | settingsNotActive 12/12 có ca kiểm tra inference bị khóa; 0 ca thực thi | Chờ nối Runtime rồi dùng model thử để đối chiếu từng thông số. |
+| D-030 | AI config: temperature/top-p, context, timeout, fallback | Chưa xong | Đã nối ai.tomnyIdleTimeoutSeconds vào Tomny CLI Runtime cho lượt mới, 30–600s, mặc định 90s, readback/error/retry; 85/85 test. Temperature/top-p/context/fallback vẫn disabled, chưa chứng minh provider support; không áp dụng timeout này cho các agent khác | Chờ nối Runtime rồi dùng model thử để đối chiếu từng thông số. |
 | D-031 | Display / General: theme, font, wallpaper, developer console | Đạt unit test | DisplayModalContent 1/1 (navigation + dev toggle, vòng trước); themePresets 13/13 | Thử đổi theme/font rồi khôi phục; wallpaper dùng ảnh thử. |
 | D-032 | Display / Themes: custom CSS, preview và khôi phục | Đạt unit test | ThemeProposalBlock 8/8; themePresets 13/13 | Preview CSS/theme thử; hủy hoặc khôi phục theme cũ. |
 | D-033 | Display / Chat: màu Markdown | Đạt unit test | MarkdownTextColorSettings 6/6 | Chỉnh một màu rồi reset. |
@@ -133,9 +136,9 @@ Các suite có overlap; không cộng thành tổng duy nhất. Native desktopAg
 | D-072 | Harness checkpoint, khôi phục không chạy trùng, profile | Đạt unit test | Harness/Store 238/238 (vòng trước gồm checkpoint, harnessProfileStore) | Chạy nhiệm vụ fixture, resume; đối chiếu requestId và log. |
 | D-073 | Harness: connector read, toolset gate/thu hồi | Đạt unit test | Connector 103/103 gồm harnessConnectorRead, coreChatToolDispatcher, brokerRuntimeAccess; Harness/Store 238/238 | Dùng plugin thử; cấp/thu hồi quyền và đọc log. |
 | D-074 | Store: danh mục, tìm kiếm, filter, chi tiết, lỗi/tiến độ | Đạt unit test | Harness/Store 238/238 gồm StoreControls 4/4, StoreExtensions 9/9, StoreProductDetail 21/21 (vòng trước) | Mở Store, lọc Installed/Updates, xem thông tin gói. |
-| D-075 | Store: download, kiểm chữ ký, cài, gỡ, update/rollback | Đạt unit test | service 76/76; downloader 22/22; remoteCatalog 70/70 (vòng trước) | Chỉ dùng signed fixture package; cài/update/rollback/gỡ sau khi lưu dữ liệu. |
+| D-075 | Store: download, kiểm chữ ký, cài, gỡ, update/rollback | Đạt unit test | 195/195 rerun, thêm khóa thao tác đồng thời trong StoreProductDetail và chặn cài/bật/mở package revoked; service 76/76 gồm signed fixture install/open/remove, update/restart/rollback | Chỉ dùng signed fixture package; cài/update/rollback/gỡ sau khi lưu dữ liệu. |
 | D-076 | Store: import GitHub/folder, extension source, permission prompt | Đạt unit test | StoreControls 4/4; StoreExtensions 9/9; service 76/76 (vòng trước) | Dùng repo/package thử không chứa secret, preview quyền và hủy nếu không rõ. |
-| D-077 | Store: cài/gỡ/cập nhật package thật và giữ dữ liệu | Chờ Thuận test tay | 238/238 suite fixture; không thử trên package đang dùng | Sao lưu, tạo gói thử riêng; nghiệm thu 3 thao tác, không gỡ package người dùng. |
+| D-077 | Store: cài/gỡ/cập nhật package thật và giữ dữ liệu | Chờ Thuận test tay | 195/195 focused fixture + prior 238/238; không chạy desktop capability hoặc mutate package đang dùng | Sao lưu, tạo gói thử riêng; nghiệm thu 3 thao tác, không gỡ package người dùng. |
 | D-078 | Harness: thực thi nhiều agent/plan thật và Cloud checkpoint | Chưa xong | chưa có bằng chứng kiểm thử tích hợp tương ứng trong vòng này | Chờ luồng tích hợp, chạy plan độc lập trong repo thử; không kích hoạt Cloud/Billing. |
 
 ## App Control / Guide / Desktop permissions
@@ -164,6 +167,11 @@ Các suite có overlap; không cộng thành tổng duy nhất. Native desktopAg
 | D-093 | Khởi động: khôi phục vị trí/kích thước cửa sổ | Đạt unit test | windowBounds 16/16 | Di chuyển/resize rồi tự mở lại sau khi lưu công việc. |
 | D-094 | Khay hệ thống: bật/tắt tạo tray, menu Quit kể cả IPC chậm | Đạt unit test | trayLifecycle 3/3 (Electron mocked) | Bật closeToTray, kiểm tra icon và menu; chưa bấm Quit. |
 | D-095 | Đóng cửa sổ/thu khay, reopen, restart, Quit thật, rescue handoff | Chờ Thuận test tay | trayLifecycle 3/3; startup 20/20; chưa xác nhận chu trình thật trọn vẹn | Lưu công việc, xác nhận không có agent chạy; thu khay, mở lại, Quit rồi mở dev khi sẵn sàng. |
+
+## IDE-only handoff — 07/12
+- Muse độc quyền desktop capability cho OAuth. Session Desktop chỉ dùng IDE/source/test; không desktop_windows/session/click/screenshot/restart. Chỉ chạy connector read khi Muse xác nhận grant tương ứng, không tạo OAuth trùng.
+- Store commit b02e9866cf28ae2611d77c741106914b14506980; avatars 1d1b6de6036b09dbc1daa11bf27d0e16fe5bf1f2 + bundled asset fix 9805f55c50f705b18ffc0b58013f5000e18b9f60; AI timeout 35a639c8f15bfcfb8f93ba574c00a5088ea998ed. Tất cả push/đối chiếu nhánh private backup/desktop-20261207.
+- Test rủi ro để lại: Store signed isolated fixture cài → mở → update → rollback → gỡ, kiểm tra bảo toàn dữ liệu; avatar thực tế trên Dev; AI timeout trên một lượt fixture sau khi Muse kết thúc. Không gỡ package đang dùng hoặc chạy provider mất phí. Chưa full typecheck/build; số trạng thái checklist vẫn 46 unit-pass, 33 manual, 16 chưa hoàn thiện, 0 dòng lỗi đã biết.
 
 ## Danh sách ưu tiên tiếp theo
 
