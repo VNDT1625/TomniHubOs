@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "title": "Missing fields",
+  "fallbackText": "Safe text when no block validates.",
+  "blocks": [
+    {
+      "type": "scene3d"
+    },
+    {
+      "type": "metrics"
+    }
+  ]
+}

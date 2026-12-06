@@ -1,0 +1,6 @@
+.rich-ui-testbench-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-block:10px;color:var(--color-text-2);font-size:12px}
+.rich-ui-testbench-toolbar label{display:flex;align-items:center;gap:6px;min-width:0}
+.rich-ui-testbench-toolbar select,.rich-ui-testbench-toolbar button,.rich-ui-testbench-toolbar input{max-width:100%;color:var(--color-text-1);background:var(--color-bg-2);border:1px solid var(--color-border-2);border-radius:6px;padding:5px}
+.rich-ui-testbench-preview{width:100%;min-width:0;margin-inline:auto;overflow-wrap:anywhere}
+.tomni-rich-ui-playground__preview{min-width:0}
+.tomni-rich-ui-playground__editor{min-width:0}

@@ -2,6 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import RichUiBlock from '@renderer/components/Markdown/richUi/RichUiBlock';
 import { parseRichUiSpec } from '@renderer/components/Markdown/richUi/richUiSpec';
+import './richUiTestbench.css';
+
+// Raw fixtures are developer-owned JSON, not executable modules. Lazy glob
+// is confined to the dev-only route and Vite's existing workspace allowlist.
+const fixtures=import.meta.glob('../../../../../../tools/rich-ui-testbench/fixtures/*.json',{query:'?raw',import:'default'}) as Record<string,()=>Promise<string>>;
+const MAX_FIXTURE_BYTES=256*1024;
 
 const PROJECTILE_MICROSIM_SCHEMA = JSON.stringify(
   {
@@ -174,7 +180,25 @@ const HUB_ARCHITECTURE_DIAGRAM_SCHEMA = JSON.stringify(
 const RichUiSchemaPlayground: React.FC = () => {
   const { t } = useTranslation();
   const [source, setSource] = useState(PROJECTILE_MICROSIM_SCHEMA);
+    const [fixture,setFixture]=useState('');
+  const [loadError,setLoadError]=useState('');
+  const [loading,setLoading]=useState(false);
+  const [viewport,setViewport]=useState('wide');
   const result = useMemo(() => parseRichUiSpec(source), [source]);
+  const loadFixture=async(path:string)=>{
+    if(!fixtures[path]||loading)return;
+    setFixture(path);setLoading(true);setLoadError('');
+    try{const raw=await fixtures[path]();if(new Blob([raw]).size>MAX_FIXTURE_BYTES)throw Error('Fixture too large');setSource(raw);}
+    catch{setLoadError('Cannot load fixture (maximum 256 KiB).');}
+    finally{setLoading(false);}
+  };
+  const loadFile=async(file?:File)=>{
+    if(!file||loading)return;
+    setLoading(true);setLoadError('');
+    try{if(file.size>MAX_FIXTURE_BYTES)throw Error('Fixture too large');setSource(await file.text());setFixture('');}
+    catch{setLoadError('Cannot read JSON file (maximum 256 KiB).');}
+    finally{setLoading(false);}
+  };
   const status = result.ok
     ? t('messages.richUiSchemaValid', { defaultValue: 'Schema hợp lệ: renderer sản phẩm đang được dùng.' })
     : t('messages.richUiSchemaInvalid', { defaultValue: 'Schema không hợp lệ: renderer sản phẩm sẽ hiện fallback.' });
@@ -214,14 +238,25 @@ const RichUiSchemaPlayground: React.FC = () => {
               </button>
             </div>
           </div>
+                    <div className='rich-ui-testbench-toolbar'>
+            <label>Repo fixture <select value={fixture} disabled={loading} onChange={e=>void loadFixture(e.target.value)}>
+              <option value=''>Select JSON fixture</option>
+              {Object.keys(fixtures).sort().map(path=><option key={path} value={path}>{path.split('/').pop()}</option>)}
+            </select></label>
+            <label>Open JSON <input type='file' accept='.json,application/json' disabled={loading} onChange={e=>{void loadFile(e.target.files?.[0]);e.target.value='';}}/></label>
+            <button type='button' onClick={()=>{try{setSource(JSON.stringify(JSON.parse(source),null,2));setLoadError('');}catch{setLoadError('Invalid JSON; input unchanged.');}}}>Format JSON</button>
+          </div>
+          {loadError&&<p role='alert'>{loadError}</p>}
           <textarea
+
             value={source}
             onChange={(event) => setSource(event.target.value)}
             spellCheck={false}
             aria-label={t('messages.richUiSchemaInput', { defaultValue: 'Rich UI JSON schema' })}
           />
           <p className={`tomni-rich-ui-playground__status ${result.ok ? 'is-valid' : 'is-invalid'}`} role='status'>
-            {status}
+                        {status}{result.ok ? ' · '+result.spec.blocks.length+' valid block(s)' : ''}
+
           </p>
         </section>
 
@@ -235,7 +270,14 @@ const RichUiSchemaPlayground: React.FC = () => {
               {t('messages.richUiSchemaPipeline', { defaultValue: 'parseRichUiSpec → RichUiBlock → native renderer' })}
             </span>
           </div>
-          <RichUiBlock source={source} />
+                    <div className='rich-ui-testbench-toolbar'>
+            <label>Preview width <select value={viewport} onChange={e=>setViewport(e.target.value)}>
+              <option value='wide'>Wide</option><option value='640'>640 px</option><option value='360'>360 px</option>
+            </select></label>
+          </div>
+          <div className='rich-ui-testbench-preview' style={{maxWidth:viewport==='wide'?undefined:Number(viewport)}}>
+            <RichUiBlock source={source} />
+          </div>
         </section>
       </div>
     </main>

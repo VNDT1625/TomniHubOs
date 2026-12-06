@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "title": "Mixed valid and malformed blocks",
+  "fallbackText": "A valid callout should survive a malformed scene.",
+  "blocks": [
+    {
+      "type": "callout",
+      "title": "Valid block",
+      "body": "Other blocks should remain visible."
+    },
+    {
+      "type": "scene3d",
+      "engine": "unknown"
+    },
+    {
+      "type": "unknown"
+    }
+  ]
+}

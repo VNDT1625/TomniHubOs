@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "title": "Projectile scene",
+  "fallbackText": "Ball follows a parabolic path.",
+  "blocks": [
+    {
+      "type": "scene3d",
+      "engine": "assets",
+      "pattern": "projectile",
+      "bindings": {
+        "angleDeg": 45,
+        "speed": 9
+      },
+      "fallbackText": "Ball follows a parabolic path."
+    }
+  ]
+}

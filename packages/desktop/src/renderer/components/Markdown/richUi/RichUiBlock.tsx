@@ -18,6 +18,7 @@ import {
 import useNarration from '@/renderer/hooks/system/useNarration';
 import { ipcBridge } from '@/common';
 import ImageGallery from './ImageGallery';
+import RichUiErrorBoundary from './RichUiErrorBoundary';
 import MotionExplainer from './MotionExplainer';
 import MotionScene from './MotionScene';
 import Scene3D from './scene3d/Scene3D';
@@ -727,10 +728,15 @@ const RichUiBlock: React.FC<{ source: string }> = ({ source }) => {
         {spec.blocks.map((block, index) => {
           const narration = richUiNarrationText(block);
           return (
-            <React.Fragment key={index}>
+                        <RichUiErrorBoundary key={index+':'+JSON.stringify(block)} fallback={
+              <div className='tomni-rich-ui-fallback' role='status' data-testid='rich-ui-part-fallback'>
+                <p>{t('messages.richUiUnavailable',{defaultValue:'Không thể hiển thị giao diện; đang hiển thị nội dung văn bản.'})}</p>
+                <p>{spec.fallbackText}</p>
+              </div>
+            }>
               <RichUiPartView block={block} />
               {narration && <RichUiNarrationControl text={narration} />}
-            </React.Fragment>
+            </RichUiErrorBoundary>
           );
         })}
       </div>
