@@ -11,8 +11,7 @@ import { getFishingCloudClient } from './fishingCloudClient';
 
 const PRELOAD_DIR = path.join(__dirname, '..', '..', 'preload');
 const RENDERER_DIR = path.join(__dirname, '..', '..', 'renderer', 'pet');
-const CHANNEL = 'pet:game-command';
-const ONLINE_CHANNEL = 'pet:fishing-online';
+// IPC channel literals keep the preload/main contract statically auditable.
 let onlineEpoch=0;
 export function invalidatePetOnlineAccount():void {
   onlineEpoch++;
@@ -121,8 +120,8 @@ export function createPetWindow(): void {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.webContents.on('will-attach-webview', (event) => event.preventDefault());
-    ipcMain.on(CHANNEL, command);
-  ipcMain.handle(ONLINE_CHANNEL,onlineCommand);
+    ipcMain.on('pet:game-command', command);
+  ipcMain.handle('pet:fishing-online',onlineCommand);
   win.on('hide',()=>getFishingCloudClient()?.cancel());
   win.on('minimize',()=>getFishingCloudClient()?.cancel());
     setPetNotifyHook(receiveAgentEvent);
@@ -137,8 +136,8 @@ export function createPetWindow(): void {
   win.on('closed', () => {
     if (game !== win) return;
     game = null;
-    ipcMain.removeListener(CHANNEL, command);
-    ipcMain.removeHandler(ONLINE_CHANNEL);
+    ipcMain.removeListener('pet:game-command', command);
+    ipcMain.removeHandler('pet:fishing-online');
     getFishingCloudClient()?.cancel();
         setPetNotifyHook(null);
     stopPressure();
@@ -154,8 +153,8 @@ export function createPetWindow(): void {
 export function destroyPetWindow(): void {
   const win = game;
   game = null;
-  ipcMain.removeListener(CHANNEL, command);
-    ipcMain.removeHandler(ONLINE_CHANNEL);
+  ipcMain.removeListener('pet:game-command', command);
+    ipcMain.removeHandler('pet:fishing-online');
     getFishingCloudClient()?.cancel();
     setPetNotifyHook(null);
   stopPressure();

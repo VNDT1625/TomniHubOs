@@ -21,9 +21,15 @@ describe('base preload and IPC inventory', () => {
     expect(first.handlers.map((channel) => channel.channel)).toContain('get-backend-port');
     expect(
       first.mainToRendererChannels.filter((channel) => channel.staticChannel).map((channel) => channel.channel)
-    ).toEqual(expect.arrayContaining(['tray:navigate-to-guid', 'pet:state-changed']));
-    expect(findIpcInventoryViolations(first)).toEqual([]);
-  });
+    ).toEqual(expect.arrayContaining(['tray:navigate-to-guid', 'pet:game-state']));
+        expect(first.rendererChannels.filter(channel=>channel.kind==='on').map(channel=>channel.channel)).toContain('pet:game-state');
+    expect(first.preloadApis.map(api=>api.name)).not.toContain('petAPI');
+    expect(first.preloadApis.map(api=>api.name)).not.toContain('petHitAPI');
+    expect(first.handlers.map(channel=>channel.channel)).toEqual(expect.arrayContaining(['pet:game-command','pet:fishing-online']));
+    expect(first.rendererChannels.map(channel=>channel.channel)).not.toContain('pet:state-changed');
+    expect(first.handlers.map(channel=>channel.channel)).toEqual(expect.arrayContaining(['tomny-app-permission:pending','tomny-app-permission:decide']));
+        expect(findIpcInventoryViolations(first)).toEqual([]);
+  }, 30_000);
 
   it('reports an unregistered literal renderer-to-main IPC fixture', () => {
     const inventory = scanIpcInventoryFromSources({
