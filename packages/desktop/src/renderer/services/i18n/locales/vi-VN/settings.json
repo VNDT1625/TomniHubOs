@@ -1393,14 +1393,20 @@
     "trainingOptOutDesc": "Chặn hoàn toàn việc chia sẻ prompt chat hoặc mã nguồn dự án của bạn để huấn luyện mô hình.",
     "exportDataTitle": "Sao lưu & Xuất dữ liệu cá nhân",
     "exportDataDesc": "Tải toàn bộ cấu hình, lịch sử chat và trí nhớ AI thành tệp nén an toàn.",
-    "exportDataBtn": "Xuất tệp sao lưu (.zip)",
+    "exportDataBtn": "Xuất tệp sao lưu (.json)",
     "exportingNotice": "Đang tạo gói sao lưu (.zip) chứa cấu hình, hồ sơ và lịch sử chat...",
-    "exportedNotice": "Đã tải xuống tomni-account-backup.zip thành công.",
+    "exportedNotice": "Đã tải xuống tệp sao lưu hồ sơ (.json).",
     "clearHistoryTitle": "Xóa sạch lịch sử trò chuyện",
     "clearHistoryDesc": "Hành động này sẽ giải phóng dung lượng và xóa toàn bộ các đoạn hội thoại trên máy.",
     "clearHistoryBtn": "Xóa lịch sử",
     "historyClearedNotice": "Đã xóa sạch lịch sử trò chuyện cục bộ.",
-    "noAccount": "Chưa đăng nhập"
+    "noAccount": "Chưa đăng nhập",
+    "loadFailed": "Không xác minh được các tùy chọn này. Làm mới và thử lại.",
+    "retry": "Làm mới",
+    "exportFailed": "Không xuất được dữ liệu. Hãy thử lại.",
+    "clearConfirmTitle": "Xóa lịch sử trò chuyện trên máy?",
+    "clearConfirmDesc": "Toàn bộ hội thoại trên máy này sẽ bị xóa và không khôi phục được.",
+    "clearFailed": "Chưa xóa hết lịch sử. Một số hội thoại có thể còn lại."
   },
   "billingSettings": {
     "title": "Gói cước & Chi tiêu",

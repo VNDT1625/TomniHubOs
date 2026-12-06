@@ -2051,14 +2051,20 @@
     "trainingOptOutDesc": "Completely blocks sharing your chat prompts and project source code for model training.",
     "exportDataTitle": "Backup & Export Personal Data",
     "exportDataDesc": "Download all configurations, chat history, and AI memories as a secure archive.",
-    "exportDataBtn": "Export Backup (.zip)",
+    "exportDataBtn": "Export Backup (.json)",
     "exportingNotice": "Generating backup archive (.zip) containing settings, profile, and chat history...",
-    "exportedNotice": "Downloaded tomni-account-backup.zip successfully.",
+    "exportedNotice": "Downloaded your profile backup (.json).",
     "clearHistoryTitle": "Clear Chat History",
     "clearHistoryDesc": "This action will free up storage space and wipe all local conversations on this device.",
     "clearHistoryBtn": "Clear History",
     "historyClearedNotice": "Local conversation history has been cleared.",
-    "noAccount": "Not signed in"
+    "noAccount": "Not signed in",
+    "loadFailed": "Could not verify these preferences. Refresh and try again.",
+    "retry": "Refresh",
+    "exportFailed": "Could not export your data. Please retry.",
+    "clearConfirmTitle": "Clear local chat history?",
+    "clearConfirmDesc": "All local conversations on this device will be deleted. This cannot be undone.",
+    "clearFailed": "Could not clear all history. Some conversations may remain."
   },
   "billingSettings": {
     "title": "Billing & Usage",

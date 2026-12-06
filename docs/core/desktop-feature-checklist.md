@@ -3,7 +3,7 @@
 Phạm vi: Desktop Dev (không phải chứng nhận release), Settings (14 tab chính, các tab con hiện có), Connector/OAuth, Harness, Store, App Control/Guide, updater và vòng đời. Quy tắc mới: unit test đủ để chấp nhận phần logic được kiểm tra. Không thực hiện thao tác thật rủi ro (restart, Quit, thay đổi dữ liệu, cài/gỡ package đang sử dụng, OAuth, thanh toán). Test fixture dùng dữ liệu giả/mô phỏng, có thể chạy test đọc an toàn. Không Billing/deploy/review hãng; không tự duyệt OAuth; secret thật chỉ kho DPAPI.
 
 ## Thống kê
-Tổng 95 dòng chức năng/nhóm nhỏ. Đạt unit test: 46; Chờ Thuận test tay: 33; Chưa xong: 16; Lỗi: 0. Mỗi dòng chỉ có một trạng thái; các dòng nghiệm thu tài khoản/hệ điều hành riêng không phủ nhận kết quả unit logic. Không phải 95 bài test độc lập.
+Tổng 95 dòng chức năng/nhóm nhỏ. Đạt unit test: 48; Chờ Thuận test tay: 33; Chưa xong: 14; Lỗi: 0. Mỗi dòng chỉ có một trạng thái; các dòng nghiệm thu tài khoản/hệ điều hành riêng không phủ nhận kết quả unit logic. Không phải 95 bài test độc lập.
 
 - Đạt unit test: bằng chứng test phù hợp đã pass, không khẳng định E2E thật.
 - Lỗi: defect đã quan sát còn tồn tại; không đánh dấu pass vì test khác đạt.
@@ -25,6 +25,7 @@ Tổng 95 dòng chức năng/nhóm nhỏ. Đạt unit test: 46; Chờ Thuận te
 | IDE-only Store | 5 | 195/195 PASS; service 76, downloader 22, remoteCatalog 70, StoreProductDetail 23, StoreControls 4 |
 | IDE-only Agents & Mesh avatars | 3 | 32/32 PASS; 26/26 focused rerun after bundled-logo correction (overlap) |
 | IDE-only AI config / Tomny Runtime | 4 | 85/85 PASS; settings 3, Tomny adapter 64, placeholder gate 6, settingsNotActive 12 |
+| Hồ sơ / dữ liệu cá nhân (lượt 04:05) | 1 | 11/11 PASS; profileBillingSettings gồm tùy chọn offline-first/opt-out lưu+readback, xuất JSON đã che secret, xóa lịch sử sau xác nhận, billing 1 ca; IPC pet ipcInventory 3/3 PASS |
 Các suite có overlap; không cộng thành tổng duy nhất. Native desktopAgent có thao tác liệt kê cửa sổ thật chỉ đọc; desktopBackgroundNative WinForms fixture không chạy vòng này. Cảnh báo React act/ref và mock getAvailableAgents, SQLite, THREE ở các lượt liên quan không phải chứng nhận sạch warning.
 
 ## Nhóm sửa và Git
@@ -37,12 +38,12 @@ Các suite có overlap; không cộng thành tổng duy nhất. Native desktopAg
 
 | ID | Chức năng | Trạng thái | Unit test / bằng chứng | Thuận tự test tay |
 |---|---|---|---|---|
-| D-001 | Hồ sơ: hiển thị danh tính tài khoản | Đạt unit test | profileBillingSettings 3/3 (vòng trước) | Mở Hồ sơ, đối chiếu tên tài khoản. |
-| D-002 | Hồ sơ: đăng xuất và đăng nhập lại | Chờ Thuận test tay | profileBillingSettings 3/3 (UI; chưa chứng minh vòng đăng nhập thật) | Lưu công việc; đăng xuất rồi đăng nhập bằng tài khoản cũ. |
-| D-003 | Hồ sơ: offline-first, đồng bộ Cloud | Chưa xong | 0 test chức năng đã xác nhận; nút đang khóa | Sau khi có backend, bật đồng bộ trên dữ liệu thử, kiểm tra hai thiết bị. |
-| D-004 | Hồ sơ: opt-out huấn luyện | Chưa xong | 0; nút khóa | Khi triển khai, kiểm tra tùy chọn và đọc lại sau đăng nhập. |
-| D-005 | Hồ sơ: xuất dữ liệu, xóa lịch sử | Chưa xong | 0; nút khóa | Dùng tài khoản/dữ liệu thử; xuất trước, chỉ xóa dữ liệu thử khi đồng ý. |
-| D-006 | Billing: quota, thanh toán, hạn mức | Chưa xong | profileBillingSettings 3/3 chỉ kiểm tra UI; Billing hoãn | Chỉ nghiệm thu sau khi Thuận cho phép mở pha Billing. |
+| D-001 | Hồ sơ: hiển thị danh tính tài khoản | Đạt unit test | profileBillingSettings 11/11 | Mở Hồ sơ, đối chiếu tên tài khoản. |
+| D-002 | Hồ sơ: đăng xuất và đăng nhập lại | Chờ Thuận test tay | profileBillingSettings 11/11 (UI; chưa chứng minh vòng đăng nhập thật) | Lưu công việc; đăng xuất rồi đăng nhập bằng tài khoản cũ. |
+| D-003 | Hồ sơ: offline-first, đồng bộ Cloud | Chưa xong | Tùy chọn offline-first đã lưu bền vững qua configService với readback/error/retry, mặc định bật (profileBillingSettings 11/11); động cơ đồng bộ Cloud chưa có backend nên nút Cấu hình Sync vẫn khóa | Sau khi có backend, bật đồng bộ trên dữ liệu thử, kiểm tra hai thiết bị. |
+| D-004 | Hồ sơ: opt-out huấn luyện | Đạt unit test | profileBillingSettings 11/11: mặc định bật opt-out, lưu/readback qua configService, ghi lỗi giữ trạng thái đã xác nhận và báo lỗi; hiện chưa có pipeline huấn luyện nào nhận dữ liệu | Khi triển khai, kiểm tra tùy chọn và đọc lại sau đăng nhập. |
+| D-005 | Hồ sơ: xuất dữ liệu, xóa lịch sử | Đạt unit test | profileBillingSettings 11/11: xuất JSON tải xuống thật (tài khoản, tùy chọn, cài đặt đã che khóa secret, metadata hội thoại); xóa lịch sử qua getUserConversations + conversation.remove sau xác nhận Modal, loại trừ hội thoại team/health-check, đếm lỗi từng phần | Dùng tài khoản/dữ liệu thử; xuất trước, chỉ xóa dữ liệu thử khi đồng ý. |
+| D-006 | Billing: quota, thanh toán, hạn mức | Chưa xong | profileBillingSettings 11/11 (1 ca billing chỉ kiểm tra UI); Billing hoãn | Chỉ nghiệm thu sau khi Thuận cho phép mở pha Billing. |
 | D-007 | Cá nhân / Profile: chỉnh hồ sơ | Chờ Thuận test tay | PersonalSettings.learning 6/6 (vòng trước; không xác nhận sửa hồ sơ thật) | Sửa một trường vô hại, mở lại rồi khôi phục. |
 | D-008 | Cá nhân / Profile: memory, duyệt/sửa/quên bản ghi | Đạt unit test | PersonalSettings.learning 6/6 (vòng trước) | Dùng bản ghi thử; kiểm tra đề xuất và thu hồi. |
 | D-009 | Cá nhân / Secrets: phạm vi và lưu secret set | Đạt unit test | PersonalSettings.secrets 4/4 (vòng trước) | Tạo bộ secret giả, kiểm tra phạm vi browser/process, xóa bộ giả. |
