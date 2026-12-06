@@ -452,10 +452,9 @@ const parsePart = (value: unknown, depth = 0, budget = { remaining: 32 }): RichU
     const children: RichUiPart[] = [];
     for (const child of part.children) {
       const parsed = parsePart(child, depth + 1, budget);
-      if (!parsed) return null;
-      children.push(parsed);
+      if (parsed) children.push(parsed);
     }
-    return {type:'layout',direction,children,...(title?{title}:{})};
+    return children.length ? {type:'layout',direction,children,...(title?{title}:{})} : null;
   }
   if (part.type === 'floor-plan') {
     const title = label(part.title, 120);

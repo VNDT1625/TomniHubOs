@@ -378,7 +378,7 @@ export const AdaptivePresentation: React.FC<{ block: AdaptiveSource }> = ({ bloc
         </ol>
       )}
       {selected === 'table' && (
-        <div className='tomni-rich-ui-table-scroll' data-testid='tomni-adaptive-table'>
+        <div className='tomni-rich-ui-table-scroll' data-testid='tomni-adaptive-table' role='region' tabIndex={0} aria-label='Scrollable data table'>
           <table className='tomni-rich-ui-table'>
             <thead>
               <tr>
@@ -545,7 +545,7 @@ const RichUiPartView: React.FC<{ block: RichUiPart }> = ({ block }) => {
     case 'layout':
       return <section className='tomni-rich-ui-layout' data-direction={block.direction} aria-label={block.title}>
         {block.title && <strong>{block.title}</strong>}
-        <div className='tomni-rich-ui-layout-content'>{block.children.map((child,index)=><div key={index} className='tomni-rich-ui-layout-cell'><RichUiPartView block={child}/></div>)}</div>
+        <div className='tomni-rich-ui-layout-content'>{block.children.map((child,index)=><div key={index} className='tomni-rich-ui-layout-cell' style={{minWidth:0,overflowWrap:'anywhere'}}><RichUiErrorBoundary key={JSON.stringify(child)} fallback={<p role='status'>This panel could not be displayed.</p>}><RichUiPartView block={child}/></RichUiErrorBoundary></div>)}</div>
       </section>;
     case 'interactive':
       return <InteractiveBlock key={JSON.stringify(block.spec)} spec={block.spec} />;

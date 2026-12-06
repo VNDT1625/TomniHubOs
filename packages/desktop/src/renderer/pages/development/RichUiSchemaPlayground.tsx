@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import RichUiBlock from '@renderer/components/Markdown/richUi/RichUiBlock';
 import { parseRichUiSpec } from '@renderer/components/Markdown/richUi/richUiSpec';
 import './richUiTestbench.css';
+import { normalizeRichUiFixture } from './normalizeRichUiFixture';
 
 // Raw fixtures are developer-owned JSON, not executable modules. Lazy glob
 // is confined to the dev-only route and Vite's existing workspace allowlist.
@@ -184,7 +185,9 @@ const RichUiSchemaPlayground: React.FC = () => {
   const [loadError,setLoadError]=useState('');
   const [loading,setLoading]=useState(false);
   const [viewport,setViewport]=useState('wide');
-  const result = useMemo(() => parseRichUiSpec(source), [source]);
+  const [adaptFixture,setAdaptFixture]=useState(false);
+  const previewSource=useMemo(()=>adaptFixture?normalizeRichUiFixture(source):source,[source,adaptFixture]);
+  const result = useMemo(() => parseRichUiSpec(previewSource), [previewSource]);
   const loadFixture=async(path:string)=>{
     if(!fixtures[path]||loading)return;
     setFixture(path);setLoading(true);setLoadError('');
@@ -245,6 +248,7 @@ const RichUiSchemaPlayground: React.FC = () => {
             </select></label>
             <label>Open JSON <input type='file' accept='.json,application/json' disabled={loading} onChange={e=>{void loadFile(e.target.files?.[0]);e.target.value='';}}/></label>
             <button type='button' onClick={()=>{try{setSource(JSON.stringify(JSON.parse(source),null,2));setLoadError('');}catch{setLoadError('Invalid JSON; input unchanged.');}}}>Format JSON</button>
+            <label><input type='checkbox' checked={adaptFixture} onChange={e=>setAdaptFixture(e.target.checked)}/> Adapt legacy fixtures for preview</label>
           </div>
           {loadError&&<p role='alert'>{loadError}</p>}
           <textarea
@@ -255,7 +259,7 @@ const RichUiSchemaPlayground: React.FC = () => {
             aria-label={t('messages.richUiSchemaInput', { defaultValue: 'Rich UI JSON schema' })}
           />
           <p className={`tomni-rich-ui-playground__status ${result.ok ? 'is-valid' : 'is-invalid'}`} role='status'>
-                        {status}{result.ok ? ' · '+result.spec.blocks.length+' valid block(s)' : ''}
+                        {status}{result.ok ? ' · '+result.spec.blocks.length+' valid block(s)' : ''}{previewSource!==source?' · Adapted preview (original JSON unchanged)':''}
 
           </p>
         </section>
@@ -276,7 +280,7 @@ const RichUiSchemaPlayground: React.FC = () => {
             </select></label>
           </div>
           <div className='rich-ui-testbench-preview' style={{maxWidth:viewport==='wide'?undefined:Number(viewport)}}>
-            <RichUiBlock source={source} />
+            <RichUiBlock source={previewSource} />
           </div>
         </section>
       </div>
