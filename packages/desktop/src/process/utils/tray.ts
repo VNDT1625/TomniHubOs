@@ -15,7 +15,7 @@ import * as path from 'path';
 import { ipcBridge } from '@/common';
 import i18n from '@process/services/i18n';
 
-import { requestAppRestart } from '@process/startup/appTermination';
+import { requestAppRestart, requestUserQuit } from '@process/startup/appTermination';
 
 let tray: TrayInstance | null = null;
 let closeToTrayEnabled = false;
@@ -116,8 +116,7 @@ const buildTrayContextMenu = (): Electron.Menu => {
     {
       label: i18n.t('common.tray.quit'),
       click: () => {
-        isQuitting = true;
-        app.quit();
+                void requestUserQuit();
       },
     },
     { type: 'separator' },

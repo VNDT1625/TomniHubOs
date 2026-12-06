@@ -4,7 +4,8 @@ const trayMock = vi.hoisted(() => ({
   created: 0,
   destroyed: 0,
   failToCreate: false,
-  quitCount: 0,
+    quitCount: 0,
+  quitRequests: 0,
   menus: [] as Array<{ items: Array<{ label?: string; click?: () => void }> }>,
 }));
 const recentChatMock = vi.hoisted(() =>
@@ -42,7 +43,7 @@ vi.mock('@/common', () => ({
   },
 }));
 vi.mock('@process/services/i18n', () => ({ default: { t: (key: string) => key } }));
-vi.mock('@process/startup/appTermination', () => ({ requestAppRestart: vi.fn() }));
+vi.mock('@process/startup/appTermination', () => ({ requestAppRestart: vi.fn(), requestUserQuit: vi.fn(async()=>{trayMock.quitRequests++;}) }));
 
 import {
   getCloseToTrayEnabled,
@@ -58,7 +59,8 @@ describe('Close to Tray runtime lifecycle', () => {
     trayMock.created = 0;
     trayMock.destroyed = 0;
     trayMock.failToCreate = false;
-    trayMock.quitCount = 0;
+        trayMock.quitCount = 0;
+    trayMock.quitRequests = 0;
     trayMock.menus = [];
     recentChatMock.mockReset();
     recentChatMock.mockResolvedValue({ items: [] });
@@ -95,8 +97,9 @@ describe('Close to Tray runtime lifecycle', () => {
     expect(trayMock.quitCount).toBe(0);
 
     quitItems[0].click?.();
-    expect(getIsQuitting()).toBe(true);
-    expect(trayMock.quitCount).toBe(1);
+        expect(getIsQuitting()).toBe(false);
+    expect(trayMock.quitRequests).toBe(1);
+    expect(trayMock.quitCount).toBe(0);
     await expect(refreshTrayMenu()).resolves.toBeUndefined();
   });
 

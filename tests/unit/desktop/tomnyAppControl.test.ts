@@ -9,7 +9,7 @@ vi.mock('electron',()=>({app:{isPackaged:false},dialog:{showMessageBox:h.dialog}
 vi.mock('@process/utils/initStorage',()=>({ProcessConfig:{get:async(k:string)=>h.values.get(k),set:async(k:string,v:boolean)=>{h.values.set(k,v)}}}));
 vi.mock('@process/utils/tray',()=>({getCloseToTrayEnabled:()=>h.tray,setCloseToTrayEnabled:(v:boolean)=>{h.tray=v;}}));
 vi.mock('@process/bridge/applicationBridge',()=>({getApplicationMainWindow:()=>h.window}));
-vi.mock('@process/startup/appTermination',()=>({requestAppExit:h.exit}));
+vi.mock('@process/startup/appTermination',()=>({requestConfirmedAppExit:h.exit}));
 vi.mock('@process/omni-gateway/auth/omniGatewaySecurityStore',()=>({getAppSettingsConsentStore:()=>({has:(id:string)=>h.grants.has(id),grant:(id:string)=>h.grants.add(id),generation:()=>h.revision,revision:()=>h.revision,subscribe:()=>()=>{}})}));
 vi.mock('@/common',()=>({ipcBridge:{systemSettings:{appGuideChanged:{emit:h.emit},closeToTrayChanged:{emit:h.changed}}}}));
 import { appControlSchema,runTomnyAppControl,reportAppGuide } from '@process/system/desktopAgent/tomnyAppControl';

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { ProcessConfig } from '@process/utils/initStorage';
 import { getCloseToTrayEnabled, setCloseToTrayEnabled } from '@process/utils/tray';
 const getApplicationMainWindow = async () => (await import('@process/bridge/applicationBridge')).getApplicationMainWindow();
-import { requestAppExit } from '@process/startup/appTermination';
+import { requestConfirmedAppExit } from '@process/startup/appTermination';
 import { getAppSettingsConsentStore } from '@process/omni-gateway/auth/omniGatewaySecurityStore';
 import { ipcBridge } from '@/common';
 import { randomUUID } from 'node:crypto';
@@ -243,7 +243,7 @@ export const runTomnyAppControl = (input:AppControlInput,access:AppControlAccess
       await authorize(a,'sensitive','Quit Tomny completely? This stops the local Gateway and may interrupt work.');
       check(a);
       // Give the MCP response time to flush before shared graceful cleanup.
-      const timer=setTimeout(()=>{if(a.active())requestAppExit(0);},500);
+      const timer=setTimeout(()=>{if(a.active())requestConfirmedAppExit();},500);
       timer.unref?.();
       return {quitScheduled:true};
     }

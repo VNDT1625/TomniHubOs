@@ -7,6 +7,7 @@
 import { ipcBridge } from '@/common';
 import type { MenuItemConstructorOptions } from 'electron';
 import { Menu, app } from 'electron';
+import { requestUserQuit } from '@process/startup/appTermination';
 
 export function setupApplicationMenu(): void {
   const isMac = process.platform === 'darwin';
@@ -25,7 +26,7 @@ export function setupApplicationMenu(): void {
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { role: 'quit' },
+        { label: 'Quit Tomny', accelerator: 'Cmd+Q', click: () => void requestUserQuit() },
       ],
     });
   }

@@ -35,6 +35,7 @@ import { installQuitCleanup } from './process/startup/quitCleanup';
 import { stopSharedLayaSidecar } from './process/services/security/layaSidecarClient';
 
 import { completeAppTermination, requestAppExit } from './process/startup/appTermination';
+import { markDevSupervisorStop } from './process/startup/devSupervisorSignal';
 import { stopTelegramRemoteTunnel, syncTelegramRemoteLanguage } from './process/startup/telegramRemoteStartup';
 import { ProcessConfig } from './process/utils/initStorage';
 import {
@@ -114,7 +115,8 @@ const deepLinkFromArgv = process.argv.find(isHandledUrlArg);
 const gotTheLock = skipSingleInstanceLock ? true : app.requestSingleInstanceLock({ deepLinkUrl: deepLinkFromArgv });
 const isAcceptanceQuitRequest = !app.isPackaged && process.platform === 'win32' && process.argv.some(arg => /^--tomny-dev-acceptance-quit=\d+$/.test(arg));
 if (isAcceptanceQuitRequest || !gotTheLock) {
-  console.warn('[Tomny] Secondary instance or local acceptance quit request; current process will exit.');
+    console.warn('[Tomny] Secondary instance or local acceptance quit request; current process will exit.');
+  if (!app.isPackaged) markDevSupervisorStop();
   app.quit();
 } else {
   app.on('second-instance', (_event, argv, _workingDirectory, additionalData) => {
@@ -425,7 +427,11 @@ const createWindow = ({ showOnReady = true }: { showOnReady?: boolean } = {}): v
       webviewTag: true, // 启用 webview 标签用于 HTML 预览 / Enable webview tag for HTML preview
     },
   });
-  console.log(`[Tomny] Main window created (id=${mainWindow.id})`);
+    console.log(`[Tomny] Main window created (id=${mainWindow.id})`);
+  if (!app.isPackaged) {
+    // Never relaunch against Windows logoff/shutdown. Do not veto the OS event.
+    mainWindow.on('session-end', () => { markDevSupervisorStop(); });
+  }
 
   // Show window after content is ready to prevent FOUC (Flash of Unstyled Content)
   // Use 'ready-to-show' which fires when renderer has painted first frame,
