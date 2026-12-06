@@ -23,7 +23,8 @@ import TomnyIdleTimeoutSetting from './components/TomnyIdleTimeoutSetting';
 const AiConfigSettings: React.FC = () => {
   const { t } = useTranslation();
   const [temperature, setTemperature] = useState<number>(0.3);
-  const [contextWindow, setContextWindow] = useState<number>(32768);
+    const [contextWindow, setContextWindow] = useState<number>(32768);
+
   
   const [fallbackModel, setFallbackModel] = useState<string>('qwen2.5-coder:7b-local');
 

@@ -22,7 +22,10 @@ describe('Agent settings avatar',()=>{
  it('rejects local files, non-image data and unsafe schemes; recognizes the Tomny agent alias',()=>{
    for(const s of ['file:///C:/private.txt','javascript:alert(1)','data:text/html;base64,AAAA','//example.invalid/a.png']) expect(agentAvatarKind(s)).toBe('fallback');
    expect(getAgentLogo('tomnyagentic')).toBe(getAgentLogo('tomny-agentic'));
-   expect(getAgentLogo('tomnyagentic')).toBeTruthy();
+      expect(getAgentLogo('tomnyagentic')).toBeTruthy();
+   const {unmount}=render(<AgentCard type='detected' agent={{name:'Tomny',agent_type:'tomnyagentic'}} onGoToChat={vi.fn()}/>);
+   expect(screen.getByAltText('Tomny Agentic')).toHaveAttribute('src',getAgentLogo('tomnyagentic'));
+   unmount();
    render(<AgentIdentityAvatar name='Unsafe' value='file:///C:/private.txt'/>);
    expect(screen.queryByAltText('Unsafe')).toBeNull();
  });
