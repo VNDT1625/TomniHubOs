@@ -136,8 +136,25 @@ describe('plugin cluster of a package', () => {
     const card = await renderInstalledTab();
     expect(within(card).queryByText(/settings\.capabilitiesTab\.(typeMcp|skills|hooks) \d/u)).toBeNull();
     expect(within(card).getByTestId('capability-kind-plugin')).toBeTruthy();
+    expect(within(card).getByTestId('plugin-connections-unavailable-com.x.context')).toBeInTheDocument();
+    expect(within(card).getByTestId('plugin-enable-com.x.context')).toBeDisabled();
   });
 
+    it('isolates an unavailable package connection and allows retry without enabling it',async()=>{
+    fixtures.packages=[PACKAGE,{...PACKAGE,manifest:{...PACKAGE.manifest,id:'com.x.other'},installedManifest:{...PACKAGE.installedManifest,id:'com.x.other'}}];
+    let recovered=false;
+    const list=vi.fn(async({packageId}:{packageId:string})=>packageId==='com.x.context'&&!recovered?{ok:false}:{ok:true,data:[connection('mcp','mcp:fixture')]});
+    const enable=vi.fn();
+    (window as unknown as {electronAPI:unknown}).electronAPI={packageConnections:{list,setPackageEnabled:enable}};
+    const card=await renderInstalledTab();
+    expect(within(card).getByTestId('plugin-enable-com.x.context')).toBeDisabled();
+    expect(screen.getByTestId('plugin-enable-com.x.other')).not.toBeDisabled();
+    expect(enable).not.toHaveBeenCalled();
+    recovered=true;
+    fireEvent.click(within(card).getByRole('button',{name:/common.retry/}));
+    await waitFor(()=>expect(within(card).getByTestId('plugin-enable-com.x.context')).not.toBeDisabled());
+    expect(enable).not.toHaveBeenCalled();
+  });
   it('shows the start-again switch only for a plugin with code-running connections', async () => {
     fixtures.packages = [PACKAGE];
     fixtures.connections = [connection('mcp', 'mcp:ctx', { runsCode: true, autoStart: true })];

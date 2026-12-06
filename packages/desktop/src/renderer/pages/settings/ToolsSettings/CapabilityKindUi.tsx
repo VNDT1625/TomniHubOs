@@ -125,7 +125,9 @@ type HubPluginCardProps = {
   counts: { mcp: number; skills: number; hooks: number };
   enabled: boolean;
   /** True while this plugin's switches are being saved. */
-  busy: boolean;
+    busy: boolean;
+  connectionsUnavailable?: boolean;
+  onRetryConnections?: () => void;
   /** Whether the plugin has code-running connections; the start-again switch shows only then. */
   hasCodeItems: boolean;
   autoStart: boolean;
@@ -149,7 +151,9 @@ export const HubPluginCard: React.FC<HubPluginCardProps> = ({
   description,
   counts,
   enabled,
-  busy,
+    busy,
+  connectionsUnavailable = false,
+  onRetryConnections,
   hasCodeItems,
   autoStart,
   expanded,
@@ -179,7 +183,8 @@ export const HubPluginCard: React.FC<HubPluginCardProps> = ({
             <CapabilityKindTag kind='plugin' />
           </div>
           {description ? <p className='plugin-hub-plugin__desc'>{description}</p> : null}
-          {chips.length > 0 ? (
+          {connectionsUnavailable ? <p role='status' data-testid={`plugin-connections-unavailable-${packageId}`}>{t('guid.hubHome.connections.unavailable')} <button type='button' onClick={onRetryConnections} disabled={busy}>{t('common.retry',{defaultValue:'Retry'})}</button></p> : null}
+          {!connectionsUnavailable && chips.length > 0 ? (
             <div className='plugin-hub-plugin__chips'>
               {chips.map((chip) => (
                 <span key={chip.key} className='capability-row__count'>
@@ -193,13 +198,13 @@ export const HubPluginCard: React.FC<HubPluginCardProps> = ({
           className='plugin-hub-switch'
           checked={enabled}
           loading={busy}
-          disabled={busy}
+          disabled={busy || connectionsUnavailable}
           aria-label={t('settings.capabilitiesTab.hubEnableAria', { name })}
           data-testid={`plugin-enable-${packageId}`}
           onChange={(next: boolean) => onToggleEnabled(next)}
         />
       </div>
-      {hasCodeItems ? (
+      {hasCodeItems && !connectionsUnavailable ? (
         <div className='plugin-hub-plugin__auto'>
           <Switch
             size='small'

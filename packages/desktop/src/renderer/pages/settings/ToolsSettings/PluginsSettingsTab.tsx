@@ -80,6 +80,8 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
   /** Installed packages Tomny stopped (quarantined, a failed install, or files missing): listed, never enabled. */
   const [unhealthy, setUnhealthy] = useState<PackageListing[]>([]);
   const [connectionsByPackage, setConnectionsByPackage] = useState<Record<string, PackageConnectionView[]>>({});
+  const [unknownConnections, setUnknownConnections] = useState<string[]>([]);
+  const [loadingConnections, setLoadingConnections] = useState(true);
   const [skills, setSkills] = useState<HubSkill[]>([]);
   const [externalOpen, setExternalOpen] = useState(openExternal);
   const externalRef = useRef<HTMLDetailsElement>(null);
@@ -106,6 +108,7 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
   useEffect(() => {
     let cancelled = false;
     const load = async (): Promise<void> => {
+      setLoadingConnections(true);
       const items = await packageClient.list({ installedOnly: true, includeUnhealthy: true });
       // Apps (for example Calculator and IDE) have their own launcher entries; only plugins are listed here.
       const plugins = items.filter((item) => isHubPlugin(item));
@@ -120,7 +123,7 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
             const response = await window.electronAPI?.packageConnections
               ?.list({ packageId })
               .catch((): undefined => undefined);
-            if (response?.ok !== true) throw new Error('PACKAGE_CONNECTIONS_UNAVAILABLE');
+            if (response?.ok !== true) return [packageId, null] as const;
             return [packageId, response.data] as const;
           })
         ),
@@ -130,14 +133,15 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
       setLoadFailed(false);
       setPackages(installed);
       setUnhealthy(broken);
-      setConnectionsByPackage(Object.fromEntries(entries));
+      setConnectionsByPackage(Object.fromEntries(entries.filter((entry): entry is readonly [string, PackageConnectionView[]] => entry[1] !== null)));
+      setUnknownConnections(entries.filter(entry => entry[1] === null).map(entry => entry[0]));
       setSkills(listed);
     };
     void load().catch(() => {
       if (!cancelled) {
-        setLoadFailed(true);
+                setLoadFailed(true);
       }
-    });
+    }).finally(() => { if (!cancelled) setLoadingConnections(false); });
     return () => {
       cancelled = true;
     };
@@ -157,11 +161,13 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
   }, [openExternal]);
 
   const connectionsOf = (packageId: string): PackageConnectionView[] => connectionsByPackage[packageId] ?? [];
+  const connectionUnknown = (packageId: string) => loadingConnections || loadFailed || unknownConnections.includes(packageId);
   const pluginEnabled = (packageId: string): boolean =>
     connectionsOf(packageId).some((connection) => connection.enabled);
 
   /** The whole-plugin switch: the same package master switch the Store page uses. */
   const setPluginEnabled = async (packageId: string, enabled: boolean): Promise<void> => {
+    if (connectionUnknown(packageId)) return;
     const api = window.electronAPI?.packageConnections;
     if (!api) {
       Message.error(t('guid.hubHome.connections.unavailable'));
@@ -185,6 +191,7 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
 
   /** The start-again switch: the start-again choice of each code-running connection, through the same bridge. */
   const setPluginAutoStart = async (packageId: string, autoStart: boolean): Promise<void> => {
+    if (connectionUnknown(packageId)) return;
     const api = window.electronAPI?.packageConnections;
     if (!api) {
       Message.error(t('guid.hubHome.connections.unavailable'));
@@ -257,7 +264,7 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
     const manifest = item.installedManifest ?? item.manifest;
     return (
       matchesHubQuery(query, [manifest.name, manifest.description]) &&
-      matchesHubFilter(pluginEnabled(manifest.id), filter)
+      (connectionUnknown(manifest.id) ? filter === 'all' : matchesHubFilter(pluginEnabled(manifest.id), filter))
     );
   });
   const packageName = (packageId: string): string => {
@@ -353,6 +360,8 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
               }}
               enabled={pluginEnabled(manifest.id)}
               busy={pendingKey === `pkg:${manifest.id}`}
+              connectionsUnavailable={connectionUnknown(manifest.id)}
+              onRetryConnections={() => setRevision(value => value + 1)}
               hasCodeItems={codeItems.length > 0}
               autoStart={codeItems.length > 0 && codeItems.every((connection) => connection.autoStart === true)}
               expanded={expandedId === manifest.id}
