@@ -658,7 +658,7 @@ export const registerExperimentalCoreBridge = (
   const placeholderStores = createSessionPlaceholderStores(contextServices.vault);
   sessionPlaceholderStores = placeholderStores;
   const adapters = [
-    new TomnyCoreAdapter(undefined, sessionActionHistory, placeholderStores.gateFor),
+    new TomnyCoreAdapter(undefined, sessionActionHistory, placeholderStores.gateFor, () => ProcessConfig.get('ai.tomnyIdleTimeoutSeconds')),
     new CodexAppServerAdapter(),
     new AcpCoreAdapter(),
     new LoopbackOpenAiAdapter(),

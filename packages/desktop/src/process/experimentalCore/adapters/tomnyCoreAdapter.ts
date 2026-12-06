@@ -37,6 +37,7 @@ import type {
   ExperimentalSessionIdentity,
 } from '../experimentalCoreProtocol';
 import type { IProvider } from '@/common/config/storage';
+import { readTomnyIdleTimeoutMs, DEFAULT_TOMNY_IDLE_SECONDS } from '@/common/config/tomnyIdleTimeout';
 import { getReadyProviderStore } from '@process/services/tomnyProviderBridge';
 import {
   acquireInternalCoreModelLease,
@@ -148,7 +149,7 @@ const callSiteTrail = (): string =>
 
 const READY_TIMEOUT_MS = 30_000;
 const CONTEXT_SNAPSHOT_TIMEOUT_MS = 5_000;
-const TURN_TIMEOUT_MS = 90_000;
+const TURN_TIMEOUT_MS = DEFAULT_TOMNY_IDLE_SECONDS * 1000;
 const STDERR_TAIL_LIMIT = 4_000;
 
 export const waitForTomnyTurn = (
@@ -1599,7 +1600,9 @@ export class TomnyCoreAdapter implements CoreAdapter {
     private readonly providerSource: TomnyProviderSource = defaultProviderSource,
     private readonly sessionActionHistory?: TomnySessionActionHistorySource,
     /** The conversation's gate for host-run calls with secret placeholders (AP-17). Absent: such calls are refused. */
-    private readonly placeholderGateFor?: (conversationId: string) => PlaceholderToolGate | undefined
+    private readonly placeholderGateFor?: (conversationId: string) => PlaceholderToolGate | undefined,
+    private readonly readIdleSeconds?: () => Promise<unknown>
+
   ) {}
 
   public async listModels(target: DetectedCoreTarget): Promise<ExperimentalCoreModel[]> {
@@ -1753,7 +1756,9 @@ export class TomnyCoreAdapter implements CoreAdapter {
       mcpServers,
       toolCatalog
     );
-    await runtime.ready;
+        await runtime.ready;
+    const idleTimeoutMs = await readTomnyIdleTimeoutMs(this.readIdleSeconds);
+    throwIfAborted(input.signal);
     if (runtime.pending) throw new Error('Tomny CLI is already processing a message in this session.');
 
     const dynamicModel = tomnyDynamicModel(input.modelKey);
@@ -1764,7 +1769,7 @@ export class TomnyCoreAdapter implements CoreAdapter {
     }
     writeCommand(runtime, { type: 'set_mode', mode: tomnyModeForPermission(input.permissionMode) });
     const placeholderGate = input.conversationId ? this.placeholderGateFor?.(input.conversationId) : undefined;
-    const msgId = crypto.randomUUID();
+            const msgId = crypto.randomUUID();
     const turn = new Promise<void>((resolve, reject) => {
       runtime.pending = {
         conversationId: input.conversationId,
@@ -1821,7 +1826,7 @@ export class TomnyCoreAdapter implements CoreAdapter {
           runtime.pending = undefined;
           this.processes.invalidate(key, runtime);
         },
-        TURN_TIMEOUT_MS,
+                idleTimeoutMs,
         () => (runtime.pending?.msgId === msgId ? runtime.pending.lastActivityAt : Date.now())
       );
       this.processes.touch(key);

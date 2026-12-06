@@ -5,12 +5,13 @@
  */
 
 import React, { useState } from 'react';
-import { Card, Divider, InputNumber, Select, Slider, Switch } from '@arco-design/web-react';
+import { Card, Divider, Select, Slider } from '@arco-design/web-react';
 import { useTranslation } from 'react-i18next';
 import NotActiveNotice from './components/NotActiveNotice';
 import ExternalImageProviderSettings from './ExternalImageProviderSettings';
 import SettingsPageWrapper from './components/SettingsPageWrapper';
 import PreferenceRow from '@/renderer/components/settings/SettingsModal/contents/SystemModalContent/PreferenceRow';
+import TomnyIdleTimeoutSetting from './components/TomnyIdleTimeoutSetting';
 
 /**
  * 2.4 Cấu hình AI:
@@ -23,7 +24,7 @@ const AiConfigSettings: React.FC = () => {
   const { t } = useTranslation();
   const [temperature, setTemperature] = useState<number>(0.3);
   const [contextWindow, setContextWindow] = useState<number>(32768);
-  const [streamTimeout, setStreamTimeout] = useState<number>(120);
+  
   const [fallbackModel, setFallbackModel] = useState<string>('qwen2.5-coder:7b-local');
 
   return (
@@ -76,22 +77,7 @@ const AiConfigSettings: React.FC = () => {
 
             <Divider className='!my-0' />
 
-            <PreferenceRow
-              label={t('settings.aiConfigSettings.streamTimeoutTitle')}
-              description={t('settings.aiConfigSettings.streamTimeoutDesc')}
-            >
-              <div className='flex items-center gap-6px'>
-                <InputNumber
-                  disabled
-                  style={{ width: 100 }}
-                  value={streamTimeout}
-                  min={30}
-                  max={600}
-                  onChange={(v) => setStreamTimeout(v || 120)}
-                />
-                <span className='text-11px text-t-tertiary'>{t('settings.aiConfigSettings.secondsUnit')}</span>
-              </div>
-            </PreferenceRow>
+                        <TomnyIdleTimeoutSetting />
           </div>
         </Card>
 
