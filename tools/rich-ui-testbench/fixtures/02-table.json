@@ -1,0 +1,1 @@
+{"type": "message", "blocks": [{"type": "table", "columns": ["Tên", "Giá", "Trạng thái"], "rows": [["A", "100", "OK"], ["B", "200", "Chờ"]]}]}

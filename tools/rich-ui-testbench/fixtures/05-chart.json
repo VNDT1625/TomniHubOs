@@ -1,0 +1,1 @@
+{"type": "message", "blocks": [{"type": "chart", "chartType": "bar", "title": "Doanh thu", "series": [{"name": "Tháng", "data": [10, 20, 15]}]}]}

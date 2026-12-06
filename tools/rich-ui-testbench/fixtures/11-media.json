@@ -1,0 +1,1 @@
+{"type": "message", "blocks": [{"type": "image", "url": "https://example.com/a.png", "alt": "Mô tả"}, {"type": "video", "url": "https://example.com/v.mp4"}]}

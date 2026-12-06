@@ -1,0 +1,1 @@
+{"type": "message", "role": "assistant", "blocks": [{"type": "markdown", "text": "# Tiêu đề\nĐoạn văn có **đậm**, *nghiêng*, `code`, [link](https://example.com).\n\n- Mục 1\n- Mục 2\n\n1. Thứ nhất\n2. Thứ hai"}]}
