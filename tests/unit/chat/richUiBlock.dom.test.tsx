@@ -328,6 +328,13 @@ describe('assistant rich UI renderer', () => {
     expect(screen.getByRole('columnheader', { name: 'Time' })).toBeInTheDocument();
   });
 
+    it('renders a single-column semantic table rather than dropping a valid list of values', () => {
+    render(<RichUiBlock source={JSON.stringify({ version: 1, title: 'Values', fallbackText: 'Values', blocks: [{ type: 'table', columns: ['A'], rows: [['1'], ['2'], ['3']] }] })} />);
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'A' })).toBeInTheDocument();
+        expect(screen.getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(['1', '2', '3']);
+  });
+
   it('renders an interactive bounded projectile microsim and updates observables locally', () => {
     render(
       <RichUiBlock

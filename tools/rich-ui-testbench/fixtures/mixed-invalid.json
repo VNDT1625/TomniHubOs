@@ -4,9 +4,8 @@
   "fallbackText": "A valid callout should survive a malformed scene.",
   "blocks": [
     {
-      "type": "callout",
-      "title": "Valid block",
-      "body": "Other blocks should remain visible."
+      "type": "callouts",
+      "items": [{ "title": "Valid block", "body": "Other blocks should remain visible." }]
     },
     {
       "type": "scene3d",

@@ -1228,7 +1228,7 @@ const parsePart = (value: unknown, depth = 0, budget = { remaining: 32 }): RichU
     return spec ? { type: 'interactive', spec } : null;
   }
   if (part.type === 'table') {
-    const columns = strings(part.columns, 2, 6, 80);
+    const columns = strings(part.columns, 1, 6, 80);
     if (!columns || !Array.isArray(part.rows) || part.rows.length < 1 || part.rows.length > 16) return null;
     const rows: string[][] = [];
     for (const row of part.rows) {
