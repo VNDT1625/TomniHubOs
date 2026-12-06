@@ -46,12 +46,12 @@ const ConnectorsSettingsTab: React.FC = () => {
   const [selectedId, setSelectedId] = useState<string>();
 
   const generation = useRef(0);
-  const load = useCallback(async (): Promise<void> => {
+  const load = useCallback(async (refreshCatalog = false): Promise<void> => {
     const current = ++generation.current;
     setLoading(true);
     try {
       // Connector identity remains visible even when its signed Store artifact is unavailable.
-      const listings = await packageClient.list();
+      const listings = refreshCatalog ? await packageClient.refresh() : await packageClient.list();
       const blender = listings.find((item) => item.manifest.id === BLENDER_PACKAGE);
       const api = window.electronAPI?.packageConnections;
       const installed = listings.filter(isPackageListingInstalled);
@@ -254,6 +254,11 @@ const ConnectorsSettingsTab: React.FC = () => {
                       : t(K + 'connectorsAvailable')}
             </span>
           </div>
+                    {!catalogBlender && (
+            <Button size='small' disabled={loading || busy} data-testid='connector-blender-refresh' onClick={() => void load(true)}>
+              {t('common.retry')}
+            </Button>
+          )}
           <Button
             type='primary'
             size='small'

@@ -857,7 +857,7 @@
     "connectorsReconnect": "Reconnect",
     "connectorsConnect": "Connect",
     "connectorsManage": "Manage",
-    "connectorsNotPublished": "This Tomny session cannot find Blender Support in its Store catalog. For development, close the app and restart with 'bun run dev:blender'. Production requires a signed Store release.",
+    "connectorsNotPublished": "Blender Support is not in the current Store catalog. Retry to refresh the catalog. Installation becomes available when a signed Store release is published.",
     "connectorsNotTrusted": "This connector package is not trusted, compatible, or has been revoked.",
     "connectorsDisabled": "Could not enable the Blender support package. Review its permissions in the Store.",
     "connectorsInstallTitle": "Connect Blender",

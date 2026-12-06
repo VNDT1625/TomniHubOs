@@ -302,7 +302,10 @@ describe('Store product detail', () => {
     render(<StoreProductDetail packageId='com.tomni.company' onBack={vi.fn()} onOpen={vi.fn()} />);
 
     expect(await screen.findByTestId('store-product-redownload')).toHaveTextContent('Download again from Store');
-    expect(screen.queryByTestId('store-product-installation')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('store-product-installation')).not.toBeInTheDocument();
+    expect(screen.getByTestId('store-product-repair-reason')).toHaveTextContent('The installed version folder is missing');
+    expect(screen.getByTestId('store-product-repair-reason')).toHaveTextContent('verify the signed package');
+    expect(packageMocks.install).not.toHaveBeenCalled();
   });
 
     it('blocks revoked packages before install', async () => {

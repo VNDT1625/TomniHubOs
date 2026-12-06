@@ -828,7 +828,7 @@
     "connectorsReconnect": "Kết nối lại",
     "connectorsConnect": "Kết nối",
     "connectorsManage": "Quản lý",
-    "connectorsNotPublished": "Bản Tomny đang chạy chưa nhận được gói Blender Support từ danh mục Store. Với bản development, hãy đóng ứng dụng và khởi chạy lại bằng 'bun run dev:blender'. Với bản chính thức, gói cần được phát hành lên Store.",
+    "connectorsNotPublished": "Danh mục Store hiện chưa có Blender Support. Bấm Thử lại để làm mới danh mục. Bạn có thể cài trực tiếp khi bản có chữ ký hợp lệ được phát hành lên Store.",
     "connectorsNotTrusted": "Gói kết nối không đáng tin cậy, không tương thích hoặc đã bị thu hồi.",
     "connectorsDisabled": "Không bật được gói hỗ trợ Blender. Hãy kiểm tra quyền của gói trong Store.",
     "connectorsInstallTitle": "Kết nối Blender",

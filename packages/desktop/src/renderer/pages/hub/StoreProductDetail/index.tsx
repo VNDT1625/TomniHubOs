@@ -368,6 +368,13 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
       </Button>
 
             {error && <Alert type='error' content={error} closable onClose={() => setError(undefined)} />}
+            {listing.state === 'needs-download' && (
+        <div role='status' data-testid='store-product-repair-reason'>
+          <Alert type='warning' content={i18n.language.startsWith('vi')
+            ? 'Không tìm thấy thư mục tệp cài đặt của phiên bản đã lưu. Package đã tắt để tránh chạy khi thiếu tệp. Chọn Tải lại để Store tải và xác minh chữ ký trước khi bật lại.'
+            : 'The installed version folder is missing. The package is disabled to prevent running with missing files. Download again to retrieve and verify the signed package before enabling it.'} />
+        </div>
+      )}
       {!listing.compatible && (
         <Alert type='warning' content={`Package yêu cầu Tomny ${manifest.engines.tomni}. Phiên bản ứng dụng hiện tại không đáp ứng yêu cầu; hãy cập nhật Tomny hoặc cài bản package tương thích.`} />
       )}

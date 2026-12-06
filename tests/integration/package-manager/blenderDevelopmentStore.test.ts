@@ -55,6 +55,11 @@ describe('Blender support local development Store transport', () => {
     expect(fetched).toEqual([url]);
     const enabled = await service.enable(packageId);
     expect(enabled).toMatchObject({ state: 'installed', enabled: true });
-    expect((await service.list({ installedOnly: true })).some((item) => item.manifest.id === packageId)).toBe(true);
+        expect((await service.list({ installedOnly: true })).some((item) => item.manifest.id === packageId)).toBe(true);
+    expect(JSON.parse((await service.readAsset(packageId, 'adapter/adapter.json')).content)).toHaveProperty('connections');
+    await expect(service.disable(packageId)).resolves.toMatchObject({ enabled: false });
+    await expect(service.enable(packageId)).resolves.toMatchObject({ enabled: true });
+    await expect(service.uninstall(packageId)).resolves.toMatchObject({ state: 'available' });
+    expect((await service.list({ installedOnly: true })).some(item => item.manifest.id === packageId)).toBe(false);
   });
 });

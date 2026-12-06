@@ -14,7 +14,8 @@ const f = vi.hoisted(() => ({
   connections: {} as Record<string, Array<{ key: string; kind: string; title: string; enabled: boolean }>>,
 }));
 const pkg = vi.hoisted(() => ({
-  list: vi.fn(),
+    list: vi.fn(),
+  refresh: vi.fn(),
   install: vi.fn(),
   enable: vi.fn(),
 }));
@@ -79,7 +80,8 @@ const gate = {
 beforeEach(() => {
   f.listings = [];
   f.connections = {};
-  pkg.list.mockImplementation(async () => f.listings);
+    pkg.list.mockImplementation(async () => f.listings);
+  pkg.refresh.mockReset().mockImplementation(async () => f.listings);
   pkg.install.mockReset();
   pkg.enable.mockReset();
   gate.list.mockClear();
@@ -116,6 +118,17 @@ describe('App-first connector settings', () => {
     fireEvent(window, new Event('tomni-packages-changed'));
         await waitFor(() => expect(screen.getByTestId('connector-blender')).toHaveTextContent('settings.capabilitiesTab.connectorsNotPublished'));
     expect(screen.getByTestId('connector-blender-connect')).toBeDisabled();
+    expect(pkg.install).not.toHaveBeenCalled();
+  });
+
+    it('refreshes the Store catalog from the Blender card and enables Connect only after the package appears', async () => {
+    show();
+    await waitFor(() => expect(screen.getByTestId('connector-blender-refresh')).toBeEnabled());
+    expect(screen.getByTestId('connector-blender-connect')).toBeDisabled();
+    pkg.refresh.mockResolvedValue([blender('available')]);
+    fireEvent.click(screen.getByTestId('connector-blender-refresh'));
+    await waitFor(() => expect(screen.getByTestId('connector-blender-connect')).toBeEnabled());
+    expect(pkg.refresh).toHaveBeenCalledOnce();
     expect(pkg.install).not.toHaveBeenCalled();
   });
 
