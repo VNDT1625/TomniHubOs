@@ -187,7 +187,7 @@ describe('Repo-to-Package End-to-End Packaging', () => {
       });
 
       expect(result.classification.archetype).toBe('web-surface-app');
-      expect(result.manifest.id).toBe('com.community.color-palette-generator');
+      expect(result.manifest.id).toMatch(/^com\.community\.color-palette-generator-[a-f0-9]{16}$/);
       expect(result.manifest.version).toBe('1.2.0');
       expect(result.manifest.artifact).toBeDefined();
       expect(result.manifest.artifact?.integrity).toMatch(/^sha256-[a-f0-9]{64}$/);
@@ -207,7 +207,7 @@ describe('Repo-to-Package End-to-End Packaging', () => {
 
       const manifestContent = await manifestFile!.async('text');
       const verifiedManifest = parsePackageManifest(JSON.parse(manifestContent));
-      expect(verifiedManifest.id).toBe('com.community.color-palette-generator');
+      expect(verifiedManifest.id).toBe(result.manifest.id);
       expect(verifiedManifest.version).toBe('1.2.0');
 
       // Verify Ed25519 signature succeeds without throwing
