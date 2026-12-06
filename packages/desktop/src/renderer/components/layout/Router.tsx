@@ -1,5 +1,6 @@
 import React, { Suspense } from 'react';
 import TomnyAppGuide from './TomnyAppGuide';
+import TomnyAppPermission from './TomnyAppPermission';
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import AppLoader from '@renderer/components/layout/AppLoader';
 import RouteErrorBoundary from '@renderer/components/layout/RouteErrorBoundary';
@@ -85,7 +86,8 @@ const PanelRoute: React.FC<{ layout: React.ReactElement }> = ({ layout }) => {
 
   return (
     <HashRouter>
-      <TomnyAppGuide />
+            <TomnyAppGuide />
+      <TomnyAppPermission />
       <Routes>
         <Route
           path='/login'

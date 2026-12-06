@@ -40,6 +40,7 @@ import {
 import type { PetSize } from '@process/pet/petTypes';
 
 import { getCloseToTrayEnabled } from '@process/utils/tray';
+import { initAppPermissionPromptBridge } from '@process/system/desktopAgent/appPermissionPrompt';
 import { writeCloseToTray, reportAppGuide } from '@process/system/desktopAgent/tomnyAppControl';
 import type { SleepMetricsMonitor } from '@process/system/backgroundMedia/sleepMetrics';
 
@@ -103,6 +104,7 @@ export const getDefaultWorkspaceManager = (): DefaultWorkspaceManager => {
 };
 
 export function initSystemSettingsBridge(): void {
+  initAppPermissionPromptBridge();
   ipcBridge.systemSettings.searchYoutubeVideos.provider(params => searchYoutubeVideos(params?.query));
       ipcBridge.systemSettings.getComponentSetup.provider(() => getComponentSetupSnapshot());
     ipcBridge.systemSettings.changeOptionalChromium.provider(params => changeOptionalChromium(params?.action));

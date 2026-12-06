@@ -5,13 +5,15 @@ const h=vi.hoisted(()=>{
  const window={isDestroyed:()=>false,isVisible:vi.fn(()=>visible),isMinimized:vi.fn(()=>minimized),isFocused:vi.fn(()=>true),hide:vi.fn(()=>{visible=false;}),show:vi.fn(()=>{visible=true;}),focus:vi.fn(),restore:vi.fn(()=>{minimized=false;visible=true;}),flashFrame:vi.fn(),setFixture:(v:boolean,m:boolean)=>{visible=v;minimized=m;}};
  return {values,grants,window,tray:false,dialog:vi.fn(),emit:vi.fn(),changed:vi.fn(),exit:vi.fn(),revision:0};
 });
-vi.mock('electron',()=>({app:{isPackaged:false},dialog:{showMessageBox:h.dialog}}));
+vi.mock('electron',()=>({app:{isPackaged:false},dialog:{showMessageBox:vi.fn()}}));
+vi.mock('@process/system/desktopAgent/appPermissionPrompt',()=>({inAppPermissionPending:()=>false,requestInAppPermission:(options:unknown,parent:unknown)=>h.dialog(parent,options)}));
 vi.mock('@process/utils/initStorage',()=>({ProcessConfig:{get:async(k:string)=>h.values.get(k),set:async(k:string,v:boolean)=>{h.values.set(k,v)}}}));
 vi.mock('@process/utils/tray',()=>({getCloseToTrayEnabled:()=>h.tray,setCloseToTrayEnabled:(v:boolean)=>{h.tray=v;}}));
 vi.mock('@process/bridge/applicationBridge',()=>({getApplicationMainWindow:()=>h.window}));
-vi.mock('@process/startup/appTermination',()=>({requestConfirmedAppExit:h.exit}));
+vi.mock('@process/startup/appTermination',()=>({requestAppRestart:h.exit}));
 vi.mock('@process/omni-gateway/auth/omniGatewaySecurityStore',()=>({getAppSettingsConsentStore:()=>({has:(id:string)=>h.grants.has(id),grant:(id:string)=>h.grants.add(id),generation:()=>h.revision,revision:()=>h.revision,subscribe:()=>()=>{}})}));
 vi.mock('@/common',()=>({ipcBridge:{systemSettings:{appGuideChanged:{emit:h.emit},closeToTrayChanged:{emit:h.changed}}}}));
+import { dialog } from 'electron';
 import { appControlSchema,runTomnyAppControl,reportAppGuide } from '@process/system/desktopAgent/tomnyAppControl';
 describe('Tomny App Control',()=>{
  it('returns a nonblocking permission receipt, persists only a local decision and never queues a settings write',async()=>{
@@ -22,7 +24,7 @@ describe('Tomny App Control',()=>{
   const a={clientId:'permission-preflight-fixture',active:()=>active,appAllowed:()=>allowed};
   const call=(input:unknown)=>runTomnyAppControl(appControlSchema.parse(input),a,'fixture',vi.fn());
   expect(await call({action:'settings_permission_request'})).toMatchObject({state:'awaiting_user',settingsPermission:false,approval:{parentVisible:true,parentMinimized:false}});
-  expect(h.dialog).toHaveBeenCalledWith(h.window,expect.objectContaining({buttons:['Always allow this client','Deny'],defaultId:1}));
+  expect(h.dialog).toHaveBeenCalledWith(h.window,expect.objectContaining({buttons:['Always allow this client','Deny'],cancelId:1}));
   expect(await call({action:'status'})).toMatchObject({approval:{state:'awaiting_user'},settingsPermission:false});
   active=false;
   decide({response:0});
@@ -100,6 +102,29 @@ describe('Tomny App Control',()=>{
   await expect(call({action:'settings_set',key:'closeToTray',value:false})).rejects.toThrow('APP_CONTROL_SHOW_BEFORE_DISABLING_TRAY');
   active=false;
   await expect(call({action:'settings_get',key:'closeToTray'})).rejects.toThrow('APP_CONTROL_DENIED');
+ });
+  it('rejects unauthorized quit/direct; authorized client restarts gracefully without asking again',async()=>{
+  vi.useFakeTimers();
+  try{
+   const direct=vi.fn(async()=>({active:true}));
+   const a={clientId:'quit-fixture',active:()=>true,appAllowed:()=>false};
+   const call=(input:unknown,access=a)=>runTomnyAppControl(appControlSchema.parse(input),access,'fixture',direct);
+   await expect(call({action:'quit'})).rejects.toThrow('APP_CONTROL_DENIED');
+   await expect(call({action:'direct_start',purpose:'fixture'})).rejects.toThrow('APP_CONTROL_DENIED');
+   expect(h.exit).not.toHaveBeenCalled();expect(direct).not.toHaveBeenCalled();
+   const allowed={...a,appAllowed:()=>true};
+   expect(await call({action:'direct_start',purpose:'fixture'},allowed)).toEqual({active:true});
+   expect(await call({action:'quit'},allowed)).toEqual({quitScheduled:true,restartScheduled:true});
+   await vi.advanceTimersByTimeAsync(500);
+   expect(h.exit).toHaveBeenCalledOnce();
+   expect(dialog.showMessageBox).not.toHaveBeenCalled();
+   h.exit.mockClear();
+   let grant=true;
+   await call({action:'quit'},{...a,appAllowed:()=>grant});
+   grant=false;
+   await vi.advanceTimersByTimeAsync(500);
+   expect(h.exit).not.toHaveBeenCalled();
+  }finally{vi.useRealTimers();}
  });
  it('starts a fixed guide, distinguishes renderer receipt from main state and asks every time for sensitive actions',async()=>{
   const a={clientId:'client-a',active:()=>true};const direct=vi.fn();

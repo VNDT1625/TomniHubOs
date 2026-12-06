@@ -1,5 +1,5 @@
 /** Electron-only adapter. Reuses the live capability hosts; no new desktop/browser engines. */
-import { BrowserWindow, dialog } from 'electron';
+import { requestInAppPermission } from '../system/desktopAgent/appPermissionPrompt';
 import { projectExternalPackageCatalog } from './omniPackageCatalog';
 import { createMainPackageToolExecutor } from './omniPackageExecution';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -62,18 +62,7 @@ export const createOmniCapabilityMainBridge = (getTrust: () => Promise<Transport
     const generation = clientId ? store?.generation(clientId) : undefined;
     if (approvalPending) return false;
     approvalPending = true;
-    try {
-            // Window attention is cosmetic: a closing or unsupported window must not prevent consent.
-      const usable = (window: BrowserWindow | null | undefined): window is BrowserWindow => !!window && !window.isDestroyed();
-      let parent: BrowserWindow | undefined;
-      try {
-        const focused = BrowserWindow?.getFocusedWindow?.();
-        parent = usable(focused) ? focused : BrowserWindow?.getAllWindows?.().find(usable);
-      } catch { /* An unparented native dialog is still available. */ }
-      const flash = (enabled: boolean) => {
-        try { if (usable(parent)) parent.flashFrame(enabled); } catch { /* Best-effort attention only. */ }
-      };
-      flash(true);
+        try {
       const options = {
         type: 'warning' as const, title: 'Tomny — External MCP permission',
         message: group ? 'Allow this external agent to use ' + group + ' tools?' : 'Allow this external agent action?',
@@ -82,14 +71,14 @@ export const createOmniCapabilityMainBridge = (getTrust: () => Promise<Transport
                 buttons: group && clientId ? ['Allow this session', 'Always allow this client', 'Deny'] : group ? ['Allow this session', 'Deny'] : ['Allow once', 'Deny'],
         defaultId: group && clientId ? 2 : 1, cancelId: group && clientId ? 2 : 1, noLink: true,
             };
-      let response: Electron.MessageBoxReturnValue;
+            let response: {response:number};
       try {
         if (!active() || closed) return false;
-        response = await (usable(parent) ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options));
+        response = await requestInAppPermission(options);
       } catch {
         // Fail closed; never retry an uncertain approval or silently grant access.
         throw new Error('CAPABILITY_APPROVAL_UNAVAILABLE');
-      } finally { flash(false); }
+            }
       if (!active() || closed) return false;
       if (group && store) {
         if (desktopAccess?.configured() === false || store.revision() !== revision || (clientId && store.generation(clientId) !== generation)) return false;
@@ -196,8 +185,7 @@ export const createOmniCapabilityMainBridge = (getTrust: () => Promise<Transport
   const drop = async (key: string) => {
     const conn = connections.get(key);
         connections.delete(key);
-        sessionChecks.delete(key);
-    
+                sessionChecks.delete(key);
     if (conn) await conn.then(c => c.close()).catch((): undefined => undefined);
   };
   const sweep = async () => {
@@ -335,8 +323,7 @@ export const createOmniCapabilityMainBridge = (getTrust: () => Promise<Transport
     close: async () => {
       closed = true;
       clearInterval(timer);
-      sessionChecks.clear();
-      
+            sessionChecks.clear();
       await Promise.all([...connections.keys()].map(drop));
     },
   };

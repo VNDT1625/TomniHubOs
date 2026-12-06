@@ -1,5 +1,6 @@
 /** Transparent, click-through second pointer representing the agent, not a second HID mouse. */
-import { BrowserWindow, dialog, globalShortcut, screen } from 'electron';
+import { BrowserWindow, globalShortcut, screen } from 'electron';
+import { requestInAppPermission } from './appPermissionPrompt';
 import type { DesktopUi } from './desktopController';
 import type { DesktopWindow } from './desktopNative';
 
@@ -120,8 +121,7 @@ export const createDesktopOverlay = (stop: () => void, identity: DesktopOverlayI
   };
   return {
     approve: async (window: DesktopWindow, mode = 'direct', scope = 'window', transferCount = 0, persistentClient = false): Promise<boolean | 'always'> => {
-      const answer = await dialog.showMessageBox({
-        type: 'warning',
+            const answer = await requestInAppPermission({
         title: 'Tomny Desktop',
         message: scope === 'full_desktop' ? 'Allow exclusive control of the full Desktop?' : 'Allow this agent to control the selected Windows application?',
         detail: [
@@ -133,19 +133,14 @@ export const createDesktopOverlay = (stop: () => void, identity: DesktopOverlayI
           persistentClient ? (scope === 'full_desktop' ? 'Always allow saves exclusive Desktop control for this authenticated client, including reconnects and restarts.' : 'Always allow saves this control mode for this authenticated client across ordinary application windows. It does not grant full Desktop or another control mode.') : 'Always allow is limited to the current connection. No persistent grant without an authenticated client.',
           'To revoke saved control, disable Desktop permission or revoke the OAuth client in Settings.',
           mode === 'background' ? 'Tomny does not send physical mouse or keyboard input; the application itself may activate windows.' : 'The agent uses the shared system mouse for real clicks.',
+          'If you explicitly request a switch with previous=close, Tomny sends a normal window close to the prior authorized window; the target app may prompt to save changes.',
           'Press Ctrl+Alt+Shift+Esc at any time to stop.',
         ].join('\n'),
-                buttons: ['Allow once', persistentClient ? 'Always allow (this client)' : 'Always allow (this connection)', 'Deny'],
-        defaultId: 2,
-        cancelId: 2,
-        noLink: true,
+                                buttons: ['Allow once', persistentClient ? 'Always allow (this client)' : 'Always allow (this connection)', 'Deny'],
+                cancelId: 2,
       });
             return answer.response === 1 ? 'always' : answer.response === 0;
-    },
-        approveClose: async (window): Promise<boolean> => {
-      const result = await dialog.showMessageBox({ type: 'warning', title: 'Close previous application?', message: 'Allow Tomny to request normal window close?', detail: window.title + '\nThe application may ask you to save changes. Tomny will not force quit or dismiss save prompts.', buttons: ['Close window', 'Keep open'], defaultId: 1, cancelId: 1, noLink: true });
-      return result.response === 0;
-    },
+        },
     showBackground: (): void => {
       registerStop(stop);
       ownsShortcut = true;

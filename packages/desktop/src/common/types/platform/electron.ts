@@ -799,6 +799,7 @@ export interface ElectronBridgeAPI {
   library?: LibraryNativeAPI;
   accountLibrary?: AccountLibraryNativeAPI;
   /** Confirms or cancels a held send (AP-16). Main checks the sender and the choice; no value crosses this call. */
+    appPermission?: import('../../security/appPermissionContract').AppPermissionNativeAPI;
   securityConfirm?: { confirm: (request: SecurityConfirmRequest) => Promise<SecurityConfirmResult> };
   /** Chat placeholders of one conversation: metadata, rename and forget. No value crosses this bridge. */
   sessionPlaceholders?: SessionPlaceholderNativeAPI;

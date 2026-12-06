@@ -16,8 +16,7 @@ const target: DesktopWindow = {
   height: 600,
 };
 const ui = (): DesktopUi => ({
-    approve: vi.fn().mockResolvedValue(true),
-  approveClose: vi.fn().mockResolvedValue(true),
+        approve: vi.fn().mockResolvedValue(true),
     show: vi.fn(),
   showBackground: vi.fn(),
     move: vi.fn(),
@@ -135,18 +134,31 @@ describe('Windows Computer Use scoped virtual pointer', () => {
     b.controller.stop();
     await expect(waiting).resolves.toMatchObject({active:true,mode:'background'});
   });
-  it('keeps current lease on denied close; only requests normal close after successful switch', async () => {
+  it('keeps current lease on denied switch; requests normal close once after approved switch', async () => {
     const h = harness(); disposables.push(h.controller.dispose);
     const other = { ...target,id:'102',processId:56 };
     h.setWindows([target,other]);
     await h.controller.start(target.id,'First','background');
-    vi.mocked(h.presentation.approveClose!).mockResolvedValueOnce(false);
-    await expect(h.controller.start(other.id,'Switch','background',{previous:'close'})).rejects.toThrow('DESKTOP_CLOSE_DENIED');
+    vi.mocked(h.presentation.approve).mockResolvedValueOnce(false);
+    await expect(h.controller.start(other.id,'Switch','background',{previous:'close'})).rejects.toThrow('DESKTOP_PERMISSION_DENIED');
     expect(h.controller.status().window?.id).toBe(target.id);
     expect(h.calls.some(r=>r.operation==='close')).toBe(false);
     const switched = await h.controller.start(other.id,'Switch','background',{previous:'close'});
     expect(switched).toMatchObject({window:other,previousWindowClose:'requested'});
-    expect(h.calls).toContainEqual({operation:'close',windowId:target.id,processId:target.processId,title:target.title});
+        expect(h.calls.filter(r=>r.operation==='close')).toEqual([{operation:'close',windowId:target.id,processId:target.processId,title:target.title}]);
+    expect(h.presentation.approve).toHaveBeenCalledTimes(3);
+  });
+    it('reuses a live Always Allow full grant to close the prior window without another approval', async () => {
+    const h=harness();disposables.push(h.controller.dispose);
+    const other={...target,id:'102',processId:56};
+    h.setWindows([target,other]);
+    vi.mocked(h.presentation.approve).mockResolvedValueOnce('always');
+    await h.controller.start(target.id,'First','direct',{scope:'full_desktop'});
+    const switched=await h.controller.start(other.id,'Switch','direct',{scope:'full_desktop',previous:'close'});
+    expect(switched.previousWindowClose).toBe('requested');
+    expect(h.presentation.approve).toHaveBeenCalledTimes(1);
+    expect(h.calls.filter(r=>r.operation==='close')).toEqual([{operation:'close',windowId:target.id,processId:target.processId,title:target.title}]);
+    expect(h.calls.some(r=>r.operation==='key'||r.operation==='click')).toBe(false);
   });
   it('cancels a queued start when stopped before another agent finishes consent', async () => {
     const a = harness(); const b = harness();

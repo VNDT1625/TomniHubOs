@@ -13,6 +13,7 @@ import { registerDesktopMonitorSession, type DesktopMonitorBinding } from './des
 import { createDesktopOverlay, type DesktopOverlayIdentity } from './desktopOverlay';
 import { createDesktopControlMcpServer, type LaunchApp } from './desktopControlServer';
 import { appApprovalPending, appControlSchema, runTomnyAppControl } from './tomnyAppControl';
+import { requestInAppPermission } from './appPermissionPrompt';
 import { z } from 'zod';
 
 import { registerSystemManagerAgentTool } from '../systemManagerAgent';
@@ -62,10 +63,10 @@ export const launchApprovedApp = async (name: Parameters<LaunchApp>[0], launchAc
   }
     // A live gateway grant covers this launch. For a custom EXE the native picker is the explicit selection.
   if (!launchAccess && name !== 'choose') {
-    const decision = await dialog.showMessageBox({
-      type: 'warning', title: 'Open application with Tomny?',
+    const decision = await requestInAppPermission({
+      title: 'Open application with Tomny?',
       message: 'Allow the agent to open this application?', detail: path,
-      buttons: ['Open', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+      buttons: ['Open', 'Cancel'], cancelId: 1,
     });
     if (decision.response !== 0) throw new Error('DESKTOP_APP_LAUNCH_DENIED');
   }
@@ -248,7 +249,7 @@ const createHost = async (sessionId: string, workspace?: string, identity?: Desk
       };
             const mcp = createDesktopControlMcpServer(controller, auditedLaunch, files);
       if (controlAccess) mcp.tool('tomny_app_control',
-        'Control Tomny itself. status/auth_status/settings_get are read-only; settings_permission_request opens a local persistent permission prompt without changing settings; settings_set/hide_to_tray/show need app-settings consent; quit and direct_start need one-time consent. guide_start supports close_to_tray, sign_out, sign_in; guide is user-visible and never reads credentials. No arbitrary config or script access.',
+        'Control Tomny itself. status/auth_status/settings_get are read-only; settings_permission_request opens an in-app persistent permission request without changing settings; settings_set/hide_to_tray/show need app-settings consent; quit schedules graceful restart and direct_start uses the existing authenticated app grant, without a duplicate native prompt. guide_start supports close_to_tray, sign_out, sign_in; guide is user-visible and never reads credentials. No arbitrary config or script access.',
         { action:z.enum(['status','auth_status','settings_permission_request','settings_get','settings_set','hide_to_tray','show','quit','guide_start','guide_status','guide_cancel','direct_start']),key:z.enum(['closeToTray','autoPreviewOfficeFiles']).optional(),value:z.boolean().optional(),flow:z.enum(['close_to_tray','sign_out','sign_in']).optional(),purpose:z.string().max(80).optional() },
         async (args,extra)=>{
           const parsed=appControlSchema.safeParse(args);
@@ -283,12 +284,11 @@ const createHost = async (sessionId: string, workspace?: string, identity?: Desk
         }
         if (Date.now() < readApprovedUntil) return true;
         const vi = app.getLocale().startsWith('vi');
-        const { response } = await dialog.showMessageBox({
-          type: 'question',
+        const { response } = await requestInAppPermission({
           title: vi ? 'Cho phép Agent đọc thông tin máy?' : 'Allow agent to read machine information?',
           message: vi ? 'Cho phép cuộc trò chuyện đọc thông số máy, tiến trình và danh sách ứng dụng trong 5 phút?' : 'Allow this conversation to read machine metrics, processes and installed apps for 5 minutes?',
           detail: vi ? 'Thông tin có thể được gửi tới mô hình AI đang sử dụng. Không cấp quyền thay đổi hệ thống.' : 'Information may be sent to the selected AI model. This does not authorize system changes.',
-          buttons: [vi ? 'Cho phép' : 'Allow', vi ? 'Từ chối' : 'Deny'], defaultId: 1, cancelId: 1, noLink: true,
+          buttons: [vi ? 'Cho phép' : 'Allow', vi ? 'Từ chối' : 'Deny'], cancelId: 1,
         });
         const allowed = response === 0 && sessions.has(transport.sessionId);
         await audit('system_read', allowed ? 'granted' : 'denied');
@@ -327,11 +327,13 @@ const createHost = async (sessionId: string, workspace?: string, identity?: Desk
         },
         openStoragePage: async page => {
           if (!sessions.has(transport.sessionId)) return false;
-          const result = await dialog.showMessageBox({
-            type: 'question', title: 'Open Windows Settings?', message: 'Allow Agent to open the Windows ' + page + ' settings page?',
-            buttons: ['Open', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
-          });
-          if (result.response !== 0 || !sessions.has(transport.sessionId)) return false;
+                    if(controlAccess){
+            if(!controlAccess()?.active())return false;
+          }else{
+            const result=await requestInAppPermission({title:'Open Windows Settings?',message:'Allow Agent to open the Windows '+page+' settings page?',buttons:['Open','Cancel'],cancelId:1});
+            if(result.response!==0)return false;
+          }
+          if(!sessions.has(transport.sessionId)||appApprovalPending()||(controlAccess&&!controlAccess()?.active()))return false;
           await audit('storage_settings_' + page, 'granted');
           return openStorageNativePage(page);
         },

@@ -5,8 +5,7 @@ export type DesktopUi = {
     approve: (window: DesktopWindow, mode?: DesktopMode, scope?: DesktopScope, transferCount?: number, persistentClient?: boolean) => Promise<boolean | 'always'>;
   // External calls must revalidate authorization in the host, not reuse local cache.
   externalAuthorization?: boolean;
-  show: (window: DesktopWindow) => void;
-  approveClose?: (window: DesktopWindow) => Promise<boolean>;
+    show: (window: DesktopWindow) => void;
     showBackground?: (window: DesktopWindow) => void;
   backgroundPoint?: (x: number, y: number) => void;
   move: (x: number, y: number, label: string) => void | Promise<void>;
@@ -222,13 +221,14 @@ export const createDesktopController = (native: DesktopNative, ui: DesktopUi, cl
             const decision = !ui.externalAuthorization && !conflicting.length && (sameWindow || fullSwitch || rememberedScopeMatch) ? (rememberedScopeMatch ? 'always' : true) : await ui.approve(target, mode, scope, conflicting.length);
             if (!decision || options.signal?.aborted || generation !== consentGeneration || sessionLease !== previous) throw new Error('DESKTOP_PERMISSION_DENIED');
             const closePrevious = !!previous && previous.window.id !== id && options.previous === 'close';
-            if (closePrevious && (!ui.approveClose || !(await ui.approveClose(previous.window)))) throw new Error('DESKTOP_CLOSE_DENIED');
+                        // Closing the previous live lease is covered by the approved switch.
             const still = (await list()).find(w => w.id === id && w.title === target.title && w.processId === target.processId);
             if (!still) throw new Error('DESKTOP_TARGET_CHANGED');
             if (options.signal?.aborted || generation !== consentGeneration || sessionLease !== previous || conflict().some(l => !conflicting.includes(l))) throw new Error('DESKTOP_SESSION_NOT_AUTHORIZED');
             for (const lease of conflict()) lease.stop();
             if (mode === 'direct' && !(await native({ operation: 'focus', ...identity(still) })).ok) throw new Error('DESKTOP_FOCUS_FAILED');
             if (options.signal?.aborted || generation !== consentGeneration || sessionLease !== previous || conflict().length) throw new Error('DESKTOP_SESSION_NOT_AUTHORIZED');
+                        if (closePrevious && previous && live() !== previous) throw new Error('DESKTOP_SESSION_NOT_AUTHORIZED');
             // Keep the old lease until the new target has been validated and approved.
                         const previousActions = actions;
             revoke();

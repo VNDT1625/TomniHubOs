@@ -1,10 +1,11 @@
 /** First-party app control: no native mouse, keyboard, arbitrary IPC or config keys. */
-import { app, dialog } from 'electron';
+import { app } from 'electron';
+import { inAppPermissionPending, requestInAppPermission } from './appPermissionPrompt';
 import { z } from 'zod';
 import { ProcessConfig } from '@process/utils/initStorage';
 import { getCloseToTrayEnabled, setCloseToTrayEnabled } from '@process/utils/tray';
 const getApplicationMainWindow = async () => (await import('@process/bridge/applicationBridge')).getApplicationMainWindow();
-import { requestConfirmedAppExit } from '@process/startup/appTermination';
+import { requestAppRestart } from '@process/startup/appTermination';
 import { getAppSettingsConsentStore } from '@process/omni-gateway/auth/omniGatewaySecurityStore';
 import { ipcBridge } from '@/common';
 import { randomUUID } from 'node:crypto';
@@ -53,7 +54,7 @@ const accountStatus=()=>{
   return {available:true,phase:snapshot.phase,verifiedAt:snapshot.verifiedAt??null,onlineVerified:!!deadline&&Date.parse(deadline)>Date.now(),lastEvent:lastAccountEvent??null,lastSignIn:lastSignIn??null,lastSignOut:lastSignOut??null};
 };
 let pendingApproval = false;
-export const appApprovalPending=()=>pendingApproval;
+export const appApprovalPending=()=>pendingApproval||inAppPermissionPending();
 type ApprovalReceipt = {kind:'settings'|'sensitive';state:'opening'|'awaiting_user'|'approved'|'denied'|'cancelled'|'presentation_failed';requestedAt:string;parentVisible?:boolean;parentMinimized?:boolean;parentFocused?:boolean;expiresAt?:string};
 let approvalReceipt:{clientId?:string;receipt:ApprovalReceipt}|undefined;
 let tail:Promise<unknown>=Promise.resolve();
@@ -103,7 +104,7 @@ const authorize=async(access:AppControlAccess,kind:'settings'|'sensitive',descri
       parent.flashFrame?.(false);
       throw new Error('APP_CONTROL_APPROVAL_PRESENTATION_FAILED');
     }
-    // Keep the native modal tied to the request; never turn a late click into a grant.
+    // Keep the in-app request tied to its lifetime; never turn a late click into a grant.
     const controller=new AbortController();
     const cancel=()=>controller.abort();
     access.signal?.addEventListener('abort',cancel,{once:true});
@@ -117,7 +118,7 @@ const authorize=async(access:AppControlAccess,kind:'settings'|'sensitive',descri
         if(controller.signal.aborted)onAbort();
         else controller.signal.addEventListener('abort',onAbort,{once:true});
       });
-            const responsePromise=dialog.showMessageBox(parent,{...options,signal:controller.signal});
+            const responsePromise=requestInAppPermission({...options,signal:controller.signal},parent);
       receipt.state='awaiting_user';
       receipt.expiresAt=new Date(Date.now()+timeoutMs).toISOString();
       console.info('[TomnyAppControl] Approval modal requested with visible parent; awaiting user.');
@@ -177,12 +178,12 @@ const requestSettingsPermission=async(access:AppControlAccess)=>{
     const timeoutMs=120000;
     receipt.expiresAt=new Date(Date.now()+timeoutMs).toISOString();
     timer=setTimeout(()=>{receipt.state='cancelled';cancel();},timeoutMs);
-    const response=dialog.showMessageBox(parent,{
-      type:'question',title:'Tomny App Control',
+    const response=requestInAppPermission({
+      title:'Tomny App Control',
       message:'Allow this authenticated client to change ordinary Tomny settings?',
       detail:'Always Allow saves permission for this client only. No setting is changed by this request. It does not allow account, billing, security, deletion or full Desktop control. Revoke in Settings. This request expires in two minutes.',
-      buttons:['Always allow this client','Deny'],defaultId:1,cancelId:1,noLink:true,signal:controller.signal
-    });
+      buttons:['Always allow this client','Deny'],cancelId:1,signal:controller.signal
+    },parent);
     receipt.state='awaiting_user';
     console.info('[TomnyAppControl] Settings permission prompt requested; awaiting local user.');
     void response.then(result=>{
@@ -240,15 +241,16 @@ export const runTomnyAppControl = (input:AppControlInput,access:AppControlAccess
       return {id:value.id,flow:value.flow,state:'requested',expiresAt:value.expiresAt};
     }
     if(input.action==='quit'){
-      await authorize(a,'sensitive','Quit Tomny completely? This stops the local Gateway and may interrupt work.');
-      check(a);
-      // Give the MCP response time to flush before shared graceful cleanup.
-      const timer=setTimeout(()=>{if(a.active())requestConfirmedAppExit();},500);
+      // Ordinary authorized app-control may restart Tomny; never mark the supervisor stopped.
+      const allowed=()=>!!a.clientId&&a.active()&&(a.appAllowed?.()===true||getAppSettingsConsentStore().has(a.clientId));
+      if(!allowed())throw new Error('APP_CONTROL_DENIED');
+      const timer=setTimeout(()=>{if(allowed())requestAppRestart();},500);
       timer.unref?.();
-      return {quitScheduled:true};
+      return {quitScheduled:true,restartScheduled:true};
     }
     if(input.action==='direct_start'){
-      await authorize(a,'sensitive','Start direct input on the Tomny application window?');
+            // The desktop controller enforces the existing exact window/scope grant.
+      if(!a.clientId||!(a.appAllowed?.()===true||getAppSettingsConsentStore().has(a.clientId)))throw new Error('APP_CONTROL_DENIED');
       check(a);return directStart(input.purpose);
     }
     await authorize(a,'settings','Allow this client to change ordinary Tomny preferences and window visibility?');
@@ -271,6 +273,6 @@ export const runTomnyAppControl = (input:AppControlInput,access:AppControlAccess
     };
   // Read-only snapshots do not acquire the mutation/approval queue.
   if(['status','auth_status','settings_get','guide_status'].includes(input.action))return execute();
-  if(pendingApproval)return Promise.reject(new Error('APP_CONTROL_BUSY'));
+  if(appApprovalPending())return Promise.reject(new Error('APP_CONTROL_BUSY'));
   const run=tail.then(execute);tail=run.catch(()=>undefined);return run;
 };

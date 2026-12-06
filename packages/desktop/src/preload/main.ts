@@ -515,6 +515,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   } satisfies AccountLibraryNativeAPI,
 
   // Held-send confirmation (AP-16). The renderer sends a choice only; Main validates the sender, the payload and the hold.
+    appPermission: {
+    pending: () => ipcRenderer.invoke('tomny-app-permission:pending'),
+    decide: (payload: {id:string;response:number}) => ipcRenderer.invoke('tomny-app-permission:decide', payload),
+  },
   securityConfirm: {
     confirm: (payload: SecurityConfirmRequest) => ipcRenderer.invoke(SECURITY_CONFIRM_CHANNEL, payload),
   },
