@@ -47,7 +47,7 @@ const AGENT_LOGO_PATH_MAP = {
   antigravity: 'tools/antigravity.svg',
 } as const satisfies Record<string, string>;
 
-const TOMNY_AGENTIC_ALIASES = new Set(['tomnyrs', 'tomny', 'tomny-agentic', 'tomny agentic']);
+const TOMNY_AGENTIC_ALIASES = new Set(['tomnyrs', 'tomny', 'tomnyagentic', 'tomny-agentic', 'tomny agentic']);
 const OPEN_CODE_LIGHT_FILE_NAME = 'opencode-light.svg';
 const OPEN_CODE_DARK_FILE_NAME = 'opencode-dark.svg';
 

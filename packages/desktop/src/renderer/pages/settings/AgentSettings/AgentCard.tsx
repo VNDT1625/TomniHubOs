@@ -6,10 +6,11 @@
 
 import React from 'react';
 import { Avatar, Button, Switch, Typography } from '@arco-design/web-react';
-import { Delete, EditTwo, Robot } from '@icon-park/react';
+import { Delete, EditTwo } from '@icon-park/react';
 import { useTranslation } from 'react-i18next';
 import { resolveAgentLogo } from '@/renderer/utils/model/agentLogo';
 import { resolveExtensionAssetUrl } from '@/renderer/utils/platform';
+import AgentIdentityAvatar from './AgentIdentityAvatar';
 
 type DetectedAgent = {
   agent_type: string;
@@ -71,11 +72,7 @@ const AgentCard: React.FC<AgentCardProps> = (props) => {
       <div className='settings-agent-card'>
         <div className='settings-agent-card__identity'>
           <Avatar size={40} shape='square' style={{ flexShrink: 0, backgroundColor: 'transparent' }}>
-            {logo ? (
-              <img src={logo} alt={displayName} className='h-full w-full object-contain' />
-            ) : (
-              <Robot theme='outline' size='24' />
-            )}
+                        <AgentIdentityAvatar value={logo} name={displayName}/>
           </Avatar>
           <div className='settings-agent-card__info'>
             <Typography.Text className='block text-14px font-medium leading-20px line-clamp-2'>
@@ -104,7 +101,7 @@ const AgentCard: React.FC<AgentCardProps> = (props) => {
           shape='square'
           style={{ flexShrink: 0, backgroundColor: agent.icon ? 'var(--color-fill-2)' : 'transparent', fontSize: 18 }}
         >
-          {agent.icon || <Robot theme='outline' size='20' />}
+          <AgentIdentityAvatar value={agent.icon} name={agent.name || 'Custom Agent'} size={20}/>
         </Avatar>
         <div className='min-w-0 flex-1'>
           <Typography.Text className='font-medium text-14px'>{agent.name || 'Custom Agent'}</Typography.Text>

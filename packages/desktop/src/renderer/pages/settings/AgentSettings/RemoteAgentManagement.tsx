@@ -7,6 +7,7 @@
 import { ipcBridge } from '@/common';
 import type { RemoteAgentConfig, RemoteAgentInput } from '@/common/types/agent/remoteAgentTypes';
 import EmojiPicker from '@/renderer/components/chat/EmojiPicker';
+import AgentIdentityAvatar from './AgentIdentityAvatar';
 import { openExternalUrl } from '@/renderer/utils/platform';
 import {
   Avatar,
@@ -495,7 +496,7 @@ const RemoteAgentManagement: React.FC = () => {
                   shape='square'
                   style={{ backgroundColor: 'var(--color-fill-2)', fontSize: 24, flexShrink: 0 }}
                 >
-                  {agent.avatar || <Robot theme='outline' size='18' />}
+                  <AgentIdentityAvatar value={agent.avatar} name={agent.name} size={18}/>
                 </Avatar>
               </div>
 
