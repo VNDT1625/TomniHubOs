@@ -5,6 +5,8 @@
  */
 
 import { configService } from '@/common/config/configService';
+import { resolveNewConversationSessionMode, SECURITY_YOLO_MODE_KEY } from '@/common/security/egressPolicy';
+import { getFullAutoMode } from '@/common/types/agent/agentModes';
 import { ipcBridge } from '@/common';
 import type { ICreateConversationParams } from '@/common/adapter/ipcBridge';
 import type { IProvider, TProviderWithModel } from '@/common/config/storage';
@@ -50,18 +52,20 @@ async function resolvePreferredMode(backend: string): Promise<string | undefined
     preference = acpConfig?.[backend as string];
   }
 
-  const normalizedPreferredMode =
+      const normalizedPreferredMode =
     backend === 'codex' ? normalizeCodexMode(preference?.preferredMode) : preference?.preferredMode;
-  if (normalizedPreferredMode && modeOptions.some((option) => option.value === normalizedPreferredMode)) {
-    return normalizedPreferredMode;
-  }
 
-  const legacyMode = LEGACY_YOLO_MODE_MAP[backend];
-  if (preference?.yoloMode && legacyMode && modeOptions.some((option) => option.value === legacyMode)) {
-    return legacyMode;
-  }
-
-  return undefined;
+  // A backend mode the user already chose wins; the global YOLO preference
+  // (Settings → Privacy & Security) only defaults brand-new conversations
+  // when no per-backend mode was chosen.
+  return resolveNewConversationSessionMode({
+    yoloMode: configService.get(SECURITY_YOLO_MODE_KEY) === true,
+    preferredMode: normalizedPreferredMode,
+    legacyYoloMode: preference?.yoloMode,
+    legacyYoloModeValue: LEGACY_YOLO_MODE_MAP[backend],
+    fullAutoMode: getFullAutoMode(backend),
+    availableModes: modeOptions.map((option) => option.value),
+  });
 }
 
 async function resolvePreferredAcpModelId(backend: string): Promise<string | undefined> {

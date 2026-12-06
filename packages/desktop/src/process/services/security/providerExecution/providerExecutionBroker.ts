@@ -942,9 +942,10 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
       if (trustGrant.decision !== 'allow' || !trustGrant.grantId) {
         throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
       }
-      const semantic = await semanticEgressGuard.inspect({
+            const semantic = await semanticEgressGuard.inspect({
         serializedPayload,
         origin: PROVIDER_EXECUTION_ORIGIN,
+        destination: destination.hostname,
         policyVersion: options.trustRuntime.policyVersion,
         modelVersion: semanticModelVersion,
         cacheScope: (() => {
@@ -1049,9 +1050,10 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
                 if (++dispatchCount !== 1 || options.actorId() !== actorId)
                   throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
                 const raw = await validateCopilotModelRequest(sdkRequest, selected.model);
-                const actual = await semanticEgressGuard.inspect({
+                                const actual = await semanticEgressGuard.inspect({
                   serializedPayload: raw,
                   origin: PROVIDER_EXECUTION_ORIGIN,
+                  destination: destination.hostname,
                   policyVersion: options.trustRuntime.policyVersion,
                   modelVersion: semanticModelVersion,
                   semanticPolicy: {

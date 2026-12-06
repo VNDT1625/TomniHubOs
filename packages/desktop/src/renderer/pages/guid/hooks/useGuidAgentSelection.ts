@@ -9,6 +9,8 @@ import { ipcBridge } from '@/common';
 import { CODEX_MODE_NATIVE_FULL_ACCESS, normalizeCodexMode } from '@/common/types/codex/codexModes';
 import type { IProvider } from '@/common/config/storage';
 import { configService } from '@/common/config/configService';
+import { resolveNewConversationSessionMode, SECURITY_YOLO_MODE_KEY } from '@/common/security/egressPolicy';
+import { getFullAutoMode } from '@/common/types/agent/agentModes';
 import type { Assistant } from '@/common/types/agent/assistantTypes';
 import type { AcpSessionModes } from '@/common/types/platform/acpTypes';
 import type { AcpModelInfo, AvailableAgent, EffectiveAgentInfo } from '../types';
@@ -527,7 +529,7 @@ export const useGuidAgentSelection = ({
           }
         }
 
-        // 2. Fallback: legacy yoloMode
+                        // 2. Fallback: legacy per-backend yoloMode
         if (yoloMode) {
           const yoloValues: Record<string, string> = {
             claude: 'bypassPermissions',
@@ -536,7 +538,17 @@ export const useGuidAgentSelection = ({
             qwen: 'yolo',
           };
           _setSelectedMode(yoloValues[configKey] || 'yolo');
+          return;
         }
+
+        // 3. Global YOLO preference (Settings → Privacy & Security) only
+        // defaults the mode when no backend mode was chosen above.
+        const globalYoloMode = resolveNewConversationSessionMode({
+          yoloMode: configService.get(SECURITY_YOLO_MODE_KEY) === true,
+          fullAutoMode: getFullAutoMode(configKey),
+          availableModes: getAgentModes(configKey).map((mode) => mode.value),
+        });
+        if (globalYoloMode) _setSelectedMode(globalYoloMode);
       } catch {
         /* silent */
       }

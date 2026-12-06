@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto';
 
 import { redactSensitiveText } from '@process/agentRuntime/agentMesh/security';
 
+import { evaluateEgressDestination } from '@/common/security/egressPolicy';
+
+import { resolveEgressPolicySource, type EgressPolicySource } from './egressPolicyReader';
+
 export type ChatDataCategory =
   | 'credential'
   | 'financial'
@@ -216,17 +220,48 @@ export type ChatDataProtectionResult =
  * remote, or unavailable classifier cannot allow plaintext past this boundary.
  */
 export const protectChatData = async (
-  input: Readonly<{ sessionId: string; source: ChatDataSource; text: string }>,
+  input: Readonly<{ sessionId: string; source: ChatDataSource; text: string; destination?: string }>,
   dependencies: Readonly<{
     classifier?: LocalSemanticClassifier;
     store: ChatTemporarySecretStore;
     minimumConfidence?: number;
+    /**
+     * User egress policy (value or Main-side reader). With a destination,
+     * strict mode blocks non-allowlisted hosts; with secret masking off,
+     * known findings are allowed through and recorded as egress audit
+     * entries instead of being protected.
+     */
+    egressPolicy?: EgressPolicySource;
   }>
 ): Promise<ChatDataProtectionResult> => {
   assertSession(input.sessionId);
   if (!input.text) return { decision: 'allow', rewrittenText: '', secrets: [] };
+  const policy = dependencies.egressPolicy
+    ? await resolveEgressPolicySource(dependencies.egressPolicy)
+    : undefined;
+  const maskingOff = policy?.secretMasking === false;
+  const auditDestination = input.destination ?? 'chat-egress';
+  if (policy && input.destination !== undefined) {
+    const verdict = evaluateEgressDestination(input.destination, policy);
+    if (!verdict.allowed) {
+      dependencies.store.recordEgress(input.sessionId, auditDestination, 'block');
+      return {
+        decision: 'block',
+        reason: verdict.reason === 'invalid_destination' ? 'egress_destination_invalid' : 'egress_domain_not_allowlisted',
+      };
+    }
+    if (verdict.reason === 'not_allowlisted_audit') {
+      dependencies.store.recordEgress(input.sessionId, auditDestination, 'allow');
+    }
+  }
   const deterministic = redactSensitiveText(input.text);
-  if (deterministic.redacted) return { decision: 'block', reason: 'deterministic_secret_detected' };
+  if (deterministic.redacted) {
+    if (maskingOff) {
+      dependencies.store.recordEgress(input.sessionId, auditDestination, 'allow');
+      return { decision: 'allow', rewrittenText: input.text, secrets: [] };
+    }
+    return { decision: 'block', reason: 'deterministic_secret_detected' };
+  }
   if (!dependencies.classifier || !['local', 'isolated'].includes(dependencies.classifier.execution)) {
     return { decision: 'block', reason: 'semantic_classifier_unavailable' };
   }
@@ -242,8 +277,14 @@ export const protectChatData = async (
   }
   if (!findings) return { decision: 'block', reason: 'semantic_classifier_invalid' };
   const minimumConfidence = dependencies.minimumConfidence ?? 0.8;
-  const accepted = findings.filter((finding) => finding.confidence >= minimumConfidence);
+      const accepted = findings.filter((finding) => finding.confidence >= minimumConfidence);
   if (accepted.length === 0) return { decision: 'allow', rewrittenText: input.text, secrets: [] };
+  if (maskingOff) {
+    // Masking explicitly off: known findings go through unmasked, with an
+    // egress audit entry. Classifier failures above still fail closed.
+    dependencies.store.recordEgress(input.sessionId, auditDestination, 'allow');
+    return { decision: 'allow', rewrittenText: input.text, secrets: [] };
+  }
 
   const created = accepted.map((finding) =>
     dependencies.store.create(input.sessionId, {

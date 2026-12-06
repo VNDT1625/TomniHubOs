@@ -14,6 +14,20 @@ const ipc = vi.hoisted(() => ({
   simulate: vi.fn(),
 }));
 const hub = vi.hoisted(() => ({ saveRules: vi.fn(), rules: undefined as unknown }));
+const config = vi.hoisted(() => {
+  const store = new Map<string, unknown>();
+  return {
+    store,
+    whenReady: vi.fn(async () => undefined),
+    refresh: vi.fn(async (key: string) => store.get(key)),
+    set: vi.fn(async (key: string, value: unknown) => {
+      store.set(key, value);
+    }),
+        get: vi.fn((key: string) => store.get(key)),
+    setLocal: vi.fn(),
+    subscribe: vi.fn(() => () => undefined),
+  };
+});
 
 vi.mock('@/common', () => ({
   ipcBridge: {
@@ -35,6 +49,7 @@ vi.mock('@/common/types/platform/notificationHub', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/common/types/platform/notificationHub')>()),
   notificationHubChannels: { saveRules: { invoke: hub.saveRules } },
 }));
+vi.mock('@/common/config/configService', () => ({ configService: config }));
 vi.mock('@/renderer/services/notificationService', () => ({
   useNotificationHub: () => ({ settings: { connectors: [], rules: hub.rules } }),
 }));
@@ -83,23 +98,22 @@ beforeEach(() => {
 });
 
 describe('settings pages that are not connected yet', () => {
-  it.each([
-    ['pipeline', PipelineChatSettings],
-    ['privacy and security', PrivacySecuritySettings],
-  ])('say so and leave every planned switch off the table on the %s page', (_name, Page) => {
-    render(<Page />);
+    it('say so and leave every planned switch off the table on the pipeline page', () => {
+    render(<PipelineChatSettings />);
     expect(screen.getByTestId('settings-not-active').textContent).toContain('settings.notActive.title');
-    if (Page === PipelineChatSettings) {
-      const disclosure = screen.getByTestId('settings-not-active').closest('details');
-      expect(disclosure).not.toBeNull();
-      expect(disclosure?.hasAttribute('open')).toBe(false);
-      expect(disclosure?.querySelector('summary')?.textContent).toBe('settings.pipelineSettings.plannedNotice');
-      expect(disclosure?.querySelectorAll('button, input, select').length).toBe(0);
-      return;
-    }
+    const disclosure = screen.getByTestId('settings-not-active').closest('details');
+    expect(disclosure).not.toBeNull();
+    expect(disclosure?.hasAttribute('open')).toBe(false);
+    expect(disclosure?.querySelector('summary')?.textContent).toBe('settings.pipelineSettings.plannedNotice');
+    expect(disclosure?.querySelectorAll('button, input, select').length).toBe(0);
+  });
+
+  it('privacy and security is connected: policy switches enable after load', async () => {
+    render(<PrivacySecuritySettings />);
+    expect(screen.queryByTestId('settings-not-active')).toBeNull();
     const switches = screen.getAllByRole('switch');
-    expect(switches.length).toBeGreaterThan(0);
-    for (const control of switches) expect((control as HTMLButtonElement).disabled).toBe(true);
+    expect(switches).toHaveLength(3);
+    await waitFor(() => expect((switches[0] as HTMLButtonElement).disabled).toBe(false));
   });
 
     it('presents provider-scoped inference and timeout settings without fake global knobs', () => {

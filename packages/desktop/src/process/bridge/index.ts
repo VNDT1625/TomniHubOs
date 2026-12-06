@@ -50,6 +50,7 @@ import {
   createProviderDiscoveryReceiptSink,
 } from '@process/services/security/semanticEgressAuditSink';
 import { createSemanticEgressGuard, type SemanticEgressModel } from '@process/services/security/semanticEgressGuard';
+import { createEgressPolicyReader } from '@process/services/security/egressPolicyReader';
 import type { LocalInferenceBroker } from '@process/experimentalCore/adapters/sidecar/localInferenceBroker';
 import { createLocalSemanticEgressModel } from '@process/services/security/localSemanticEgressModel';
 import { configureProviderChatBroker } from '@process/services/agentChat';
@@ -764,11 +765,15 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
     });
     configureFoundationTrustRuntime(foundationTrustRuntime);
     const localInferenceBroker = deps.localInferenceBroker ?? deps.createLocalInferenceBroker?.();
-    const semanticEgressGuard = createSemanticEgressGuard({
+            const semanticEgressGuard = createSemanticEgressGuard({
       keyedSecretIndex: deps.keyedSecretIndex,
       model:
         deps.semanticEgressModel ??
         (localInferenceBroker ? createLocalSemanticEgressModel(localInferenceBroker) : undefined),
+      // Main-side user egress policy: read fresh from persisted config on
+      // every inspection so settings edits apply without a restart. Read
+      // failures resolve to the safe default inside the reader.
+      egressPolicy: createEgressPolicyReader((key) => ProcessConfig.get(key as never)),
     });
     const semanticEgressAuditSink = createFileSemanticEgressAuditSink(
       path.join(app.getPath('userData'), 'tomny-security', 'semantic-egress-audit.jsonl')

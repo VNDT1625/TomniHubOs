@@ -23,6 +23,14 @@ export interface IConfigStorageRefer {
   'profile.offlineFirst'?: boolean;
   /** Privacy choice: when true, local data must not be used for model training. */
   'profile.trainingOptOut'?: boolean;
+  /** Egress policy: when true (default), destinations outside the allowlist are blocked. */
+  'security.egressStrict'?: boolean;
+  /** Egress allowlist of hosts / one-level `*.domain` patterns (validated in Main; default list applies when unset). */
+  'security.egressAllowedDomains'?: string[];
+  /** Secret masking: when true (default), sensitive findings are masked/protected before egress. */
+  'security.secretMasking'?: boolean;
+  /** YOLO default: when true, new conversations default to full-auto mode unless a backend mode was chosen. */
+  'security.yoloMode'?: boolean;
 
   /** Per-extension file associations. Quick View remains the implicit default. */
   'files.defaultApps'?: {
