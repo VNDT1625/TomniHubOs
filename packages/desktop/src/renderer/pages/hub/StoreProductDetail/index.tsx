@@ -8,7 +8,7 @@ import type { PackageListing } from '@/common/packages';
 import type { PackageSurfaceAiAccessConsentDisplay } from '@/common/types/platform/electron';
 import { Alert, Button, Card, Message, Modal, Spin, Tag } from '@arco-design/web-react';
 import { ApplicationOne, CheckOne, Left, Lock, Shield } from '@icon-park/react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getFirstRunnablePackageModule } from '../PackageAppHost';
 import { isPackageListingInstalled } from '../installedPackageApps';
@@ -57,6 +57,7 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
   const [loading, setLoading] = useState(true);
   const [viewedSkill, setViewedSkill] = useState<string>();
     const [busy, setBusy] = useState(false);
+  const operationLock = useRef(false);
   const [connectBlenderAfterInstall, setConnectBlenderAfterInstall] = useState(false);
   const [error, setError] = useState<string>();
   const [surfaceAiConsents, setSurfaceAiConsents] = useState<readonly PackageSurfaceAiAccessConsentDisplay[]>([]);
@@ -95,7 +96,8 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
   const requiresPayment = Boolean(listing?.offer?.active && listing.offer.price.amountMinor > 0);
 
     const installOrUpdate = async (autoEnable = false): Promise<boolean> => {
-    if (!listing) return false;
+        if (!listing || operationLock.current || !listing.compatible || requiresPayment || listing.revoked) return false;
+    operationLock.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -120,7 +122,8 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
       setError(message);
             Message.error(message);
       return false;
-    } finally {
+        } finally {
+      operationLock.current = false;
       setBusy(false);
     }
   };
@@ -150,7 +153,8 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
   };
 
   const removePackage = async (): Promise<void> => {
-    if (!listing) return;
+        if (!listing || operationLock.current) return;
+    operationLock.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -163,13 +167,15 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
       notifyPackagesChanged();
       setError(message);
       Message.error(message);
-    } finally {
+        } finally {
+      operationLock.current = false;
       setBusy(false);
     }
   };
 
   const updateInstalledPackage = async (operation: (id: string) => Promise<PackageListing>): Promise<void> => {
-    if (!listing) return;
+        if (!listing || operationLock.current) return;
+    operationLock.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -179,7 +185,8 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
       const message = operationError instanceof Error ? operationError.message : String(operationError);
       setError(message);
       Message.error(message);
-    } finally {
+        } finally {
+      operationLock.current = false;
       setBusy(false);
     }
   };
@@ -408,6 +415,7 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
               <Button
                 type={listing.updateAvailable ? 'secondary' : 'primary'}
                 long
+                disabled={busy || listing.revoked}
                 onClick={() => onOpen(manifest.id, runnableModule.id)}
                 data-testid='store-product-open'
               >
@@ -426,7 +434,8 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
                   type='primary'
                   long
                   loading={busy}
-                  disabled={!listing.compatible || requiresPayment}
+                  disabled={busy || !listing.compatible || requiresPayment || listing.revoked}
+
                   onClick={() => void installOrUpdate()}
                   data-testid={listing.state === 'needs-download' ? 'store-product-redownload' : 'store-product-installation'}
                 >
@@ -450,6 +459,7 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
                 type='primary'
                 long
                 loading={busy}
+                disabled={busy || listing.revoked || !listing.compatible}
                 onClick={() => void updateInstalledPackage(packageClient.enable)}
                 data-testid='store-product-enable'
               >
@@ -461,6 +471,7 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
                 type='secondary'
                 long
                 loading={busy}
+                disabled={busy}
                 onClick={() => void updateInstalledPackage(packageClient.disable)}
                 data-testid='store-product-disable'
               >

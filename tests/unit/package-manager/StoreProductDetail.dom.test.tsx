@@ -305,6 +305,30 @@ describe('Store product detail', () => {
     expect(screen.queryByTestId('store-product-installation')).not.toBeInTheDocument();
   });
 
+    it('blocks revoked packages before install', async () => {
+    packageMocks.list.mockResolvedValue([{...createCompanyListing(),revoked:true}]);
+    render(<StoreProductDetail packageId='com.tomni.company' onBack={vi.fn()} onOpen={vi.fn()} />);
+    const button=await screen.findByTestId('store-product-installation');
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(packageMocks.install).not.toHaveBeenCalled();
+  });
+  it('blocks concurrent mutations while an update is in flight', async () => {
+    const installed={...createCompanyListing('installed'),updateAvailable:true};
+    packageMocks.list.mockResolvedValue([installed]);
+    let finish!: (v:PackageListing)=>void;
+    packageMocks.install.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    render(<StoreProductDetail packageId='com.tomni.company' onBack={vi.fn()} onOpen={vi.fn()} />);
+    const button=await screen.findByTestId('store-product-installation');
+    fireEvent.click(button);
+    await waitFor(()=>expect(packageMocks.install).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('store-product-remove')).toBeDisabled();
+    expect(screen.getByTestId('store-product-disable')).toBeDisabled();
+    expect(screen.getByTestId('store-product-open')).toBeDisabled();
+    fireEvent.click(button);
+    await act(async()=>finish(createCompanyListing('installed')));
+    expect(packageMocks.install).toHaveBeenCalledTimes(1);
+  });
   it('shows catalog-backed product metadata and installs the package', async () => {
     render(<StoreProductDetail packageId='com.tomni.company' onBack={vi.fn()} onOpen={vi.fn()} />);
 
