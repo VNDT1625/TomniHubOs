@@ -5,8 +5,8 @@
  */
 
 import { ipcBridge } from '@/common';
-import React, { useEffect, useState } from 'react';
-import { Button, Card, Divider, Switch, TimePicker } from '@arco-design/web-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Alert, Button, Card, Divider, Switch, TimePicker } from '@arco-design/web-react';
 import { useTranslation } from 'react-i18next';
 import { notificationHubChannels, type NotificationRules } from '@/common/types/platform/notificationHub';
 import NotificationSourcesPanel from '@/renderer/components/layout/Titlebar/NotificationHub/NotificationSourcesPanel';
@@ -32,32 +32,78 @@ const Row: React.FC<{ title: string; description: string; children: React.ReactN
  */
 const NotificationSettings: React.FC = () => {
   const { t } = useTranslation();
-  const [desktopBanner, setDesktopBanner] = useState(true);
+  const [desktopBanner, setDesktopBanner] = useState<boolean>();
+  const [bannerBusy, setBannerBusy] = useState(false);
+  const [rulesBusy, setRulesBusy] = useState(false);
+  const [bannerError, setBannerError] = useState(false);
+  const [rulesError, setRulesError] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const bannerLock = useRef(false), rulesLock = useRef(false);
+  const mounted = useRef(false);
+  const [savedRules, setSavedRules] = useState<NotificationRules>();
   const hub = useNotificationHub();
-  const { rules } = hub.settings;
+  const rules = savedRules ?? hub.settings.rules;
+  useEffect(() => { setSavedRules(undefined); }, [hub.settings.rules]);
 
   useEffect(() => {
+        mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
     let cancelled = false;
+    setBannerError(false);
+    setDesktopBanner(undefined);
     void ipcBridge.systemSettings.getNotificationEnabled
       .invoke()
       .then((enabled) => {
         if (!cancelled) setDesktopBanner(enabled);
       })
-      .catch((): undefined => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+      .catch(() => { if (!cancelled) setBannerError(true); });
+    return () => { cancelled = true; };
+  }, [revision]);
 
-  const saveRules = (patch: Partial<NotificationRules>): void => {
-    void notificationHubChannels.saveRules.invoke({ ...rules, ...patch }).catch((): undefined => undefined);
+  const saveBanner = async (enabled: boolean) => {
+    if (bannerLock.current || desktopBanner === undefined) return;
+    bannerLock.current = true;
+    setBannerBusy(true); setBannerError(false);
+    try {
+      await ipcBridge.systemSettings.setNotificationEnabled.invoke({ enabled });
+      const actual = await ipcBridge.systemSettings.getNotificationEnabled.invoke();
+      if (mounted.current) { setDesktopBanner(actual); setBannerError(actual !== enabled); }
+    } catch {
+      try {
+        const actual = await ipcBridge.systemSettings.getNotificationEnabled.invoke();
+        if (mounted.current) setDesktopBanner(actual);
+      } catch { if (mounted.current) setDesktopBanner(undefined); }
+      if (mounted.current) setBannerError(true);
+    } finally {
+      bannerLock.current = false;
+      if (mounted.current) setBannerBusy(false);
+    }
+  };
+  const saveRules = async (patch: Partial<NotificationRules>): Promise<void> => {
+    if (rulesLock.current) return;
+    rulesLock.current = true;
+    setRulesBusy(true); setRulesError(false);
+    try {
+      const result = await notificationHubChannels.saveRules.invoke({ ...rules, ...patch });
+      if (!result) throw new Error('NOTIFICATION_RULES_REJECTED');
+      if (mounted.current) setSavedRules(result);
+    } catch {
+      if (mounted.current) setRulesError(true);
+    } finally {
+      rulesLock.current = false;
+      if (mounted.current) setRulesBusy(false);
+    }
   };
   const setQuiet = (patch: Partial<NotificationRules['quietHours']>): void =>
-    saveRules({ quietHours: { ...rules.quietHours, ...patch } });
+    void saveRules({ quietHours: { ...rules.quietHours, ...patch } });
 
   return (
     <SettingsPageWrapper contentClassName='max-w-960px'>
       <div className='settings-stack'>
+        {bannerError && <Alert type='error' content={<>{t('settings.notificationSettings.saveBannerFailed', {defaultValue:'Could not confirm notification setting.'})} <Button size='mini' disabled={bannerBusy} onClick={()=>setRevision(v=>v+1)}>{t('common.retry', {defaultValue:'Retry'})}</Button></>} />}
+        {rulesError && <Alert type='error' content={t('settings.notificationSettings.saveRulesFailed', {defaultValue:'Could not save notification rules. Try again.'})} />}
         <Card
           title={t('settings.notificationSettings.channelsTitle')}
           bordered={false}
@@ -69,11 +115,10 @@ const NotificationSettings: React.FC = () => {
               description={t('settings.notificationSettings.desktopBannerDesc')}
             >
               <Switch
-                checked={desktopBanner}
-                onChange={(enabled) => {
-                  setDesktopBanner(enabled);
-                  void ipcBridge.systemSettings.setNotificationEnabled.invoke({ enabled });
-                }}
+                data-testid='notification-banner'
+                checked={desktopBanner === true}
+                disabled={desktopBanner === undefined || bannerBusy}
+                onChange={(enabled) => void saveBanner(enabled)}
               />
             </Row>
             <Divider className='!my-0' />
@@ -83,7 +128,7 @@ const NotificationSettings: React.FC = () => {
             >
               <Switch
                 data-testid='notification-sound'
-                disabled={!desktopBanner}
+                disabled={desktopBanner !== true || bannerBusy || rulesBusy}
                 checked={rules.sound}
                 onChange={(sound) => saveRules({ sound })}
               />
@@ -106,6 +151,7 @@ const NotificationSettings: React.FC = () => {
             >
               <Switch
                 data-testid='notification-attention'
+                disabled={rulesBusy}
                 checked={rules.bringToFrontOnInput}
                 onChange={(bringToFrontOnInput) => saveRules({ bringToFrontOnInput })}
               />
@@ -117,6 +163,7 @@ const NotificationSettings: React.FC = () => {
             >
               <Switch
                 data-testid='notification-ram'
+                disabled={rulesBusy}
                 checked={rules.ramAlert}
                 onChange={(ramAlert) => saveRules({ ramAlert })}
               />
@@ -136,6 +183,7 @@ const NotificationSettings: React.FC = () => {
             >
               <Switch
                 data-testid='notification-quiet'
+                disabled={rulesBusy}
                 checked={rules.quietHours.enabled}
                 onChange={(enabled) => setQuiet({ enabled })}
               />
@@ -145,7 +193,7 @@ const NotificationSettings: React.FC = () => {
               <TimePicker
                 format='HH:mm'
                 allowClear={false}
-                disabled={!rules.quietHours.enabled}
+                disabled={!rules.quietHours.enabled || rulesBusy}
                 value={rules.quietHours.start}
                 onChange={(start) => start && setQuiet({ start })}
               />
@@ -153,7 +201,7 @@ const NotificationSettings: React.FC = () => {
               <TimePicker
                 format='HH:mm'
                 allowClear={false}
-                disabled={!rules.quietHours.enabled}
+                disabled={!rules.quietHours.enabled || rulesBusy}
                 value={rules.quietHours.end}
                 onChange={(end) => end && setQuiet({ end })}
               />

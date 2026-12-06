@@ -172,12 +172,35 @@ describe('the pipeline page', () => {
 });
 
 describe('the notification page', () => {
-  it('reads the real banner setting and writes it back', async () => {
+  it('retains confirmed banner value and reports a write failure', async()=>{
     ipc.get.mockResolvedValue(false);
+    ipc.set.mockRejectedValueOnce(Error('fixture failure'));
+    render(<NotificationSettings/>);
+    const banner=screen.getByTestId('notification-banner');
+    await waitFor(()=>expect(banner).not.toBeDisabled());
+    fireEvent.click(banner);
+    await screen.findByText('settings.notificationSettings.saveBannerFailed');
+    expect(banner).toHaveAttribute('aria-checked','false');
+    expect(banner).not.toBeDisabled();
+  });
+  it('reports rejected rule saves and permits retry without a false success',async()=>{
+    hub.saveRules.mockResolvedValueOnce(null);
+    render(<NotificationSettings/>);
+    const sound=screen.getByTestId('notification-sound');
+    await waitFor(()=>expect(sound).not.toBeDisabled());
+    fireEvent.click(sound);
+    await screen.findByText('settings.notificationSettings.saveRulesFailed');
+    expect(sound).toHaveAttribute('aria-checked','true');
+    fireEvent.click(sound);
+    await waitFor(()=>expect(sound).toHaveAttribute('aria-checked','false'));
+  });
+  it('reads the real banner setting and writes it back', async () => {
+    ipc.get.mockResolvedValueOnce(false).mockResolvedValue(true);
     render(<NotificationSettings />);
     const [banner] = screen.getAllByRole('switch') as HTMLButtonElement[];
     await waitFor(() => expect(banner.getAttribute('aria-checked')).toBe('false'));
     expect((screen.getByTestId('notification-sound') as HTMLButtonElement).disabled).toBe(true);
+        await waitFor(() => expect(banner.disabled).toBe(false));
     fireEvent.click(banner);
     expect(ipc.set).toHaveBeenCalledWith({ enabled: true });
     await waitFor(() => expect(banner.getAttribute('aria-checked')).toBe('true'));
@@ -187,23 +210,31 @@ describe('the notification page', () => {
   it('saves sound, attention, RAM and quiet-hours rules to the notification hub', async () => {
     render(<NotificationSettings />);
     await waitFor(() => expect(ipc.get).toHaveBeenCalled());
+        await waitFor(()=>expect(screen.getByTestId('notification-sound')).not.toBeDisabled());
     fireEvent.click(screen.getByTestId('notification-sound'));
     expect(hub.saveRules).toHaveBeenLastCalledWith(rules({ sound: false }));
+        await waitFor(()=>expect(screen.getByTestId('notification-attention')).not.toBeDisabled());
     fireEvent.click(screen.getByTestId('notification-attention'));
-    expect(hub.saveRules).toHaveBeenLastCalledWith(rules({ bringToFrontOnInput: false }));
+    expect(hub.saveRules).toHaveBeenLastCalledWith(rules({ sound:false, bringToFrontOnInput: false }));
+        await waitFor(()=>expect(screen.getByTestId('notification-ram')).not.toBeDisabled());
     fireEvent.click(screen.getByTestId('notification-ram'));
-    expect(hub.saveRules).toHaveBeenLastCalledWith(rules({ ramAlert: false }));
+    expect(hub.saveRules).toHaveBeenLastCalledWith(rules({ sound:false, bringToFrontOnInput:false, ramAlert: false }));
+        await waitFor(()=>expect(screen.getByTestId('notification-quiet')).not.toBeDisabled());
     fireEvent.click(screen.getByTestId('notification-quiet'));
     expect(hub.saveRules).toHaveBeenLastCalledWith(
-      rules({ quietHours: { ...DEFAULT_NOTIFICATION_RULES.quietHours, enabled: true } })
+      rules({sound:false,bringToFrontOnInput:false,ramAlert:false, quietHours: { ...DEFAULT_NOTIFICATION_RULES.quietHours, enabled: true } })
     );
   });
 
-  it('keeps the banner usable when the setting cannot be read', async () => {
+  it('disables an unknown banner state and retries the read', async () => {
     ipc.get.mockRejectedValue(new Error('offline'));
     render(<NotificationSettings />);
     const [banner] = screen.getAllByRole('switch') as HTMLButtonElement[];
     await waitFor(() => expect(ipc.get).toHaveBeenCalled());
-    expect(banner.disabled).toBe(false);
+    await screen.findByText('settings.notificationSettings.saveBannerFailed');
+    expect(banner.disabled).toBe(true);
+    ipc.get.mockResolvedValue(true);
+    fireEvent.click(screen.getByRole('button',{name:'common.retry'}));
+    await waitFor(()=>expect(banner.disabled).toBe(false));
   });
 });
