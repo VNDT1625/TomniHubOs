@@ -16,7 +16,8 @@ function health(){
 }
 if(await health()){console.log('Dev broker already ready: HTTPS 18443; credentials 4/4; callback checks PASS');process.exit(0);}
 mkdirSync(dir,{recursive:true});
-const fd=openSync(log,'w');
+// Preserve prior callback diagnostics across local broker reloads.
+const fd=openSync(log,'a');
 const child=spawn(process.execPath,[fileURLToPath(new URL('./dev-broker.mjs',import.meta.url))],{env:{...process.env,TOMNY_LOCAL_BROKER_DEV:'true'},detached:true,windowsHide:true,stdio:['ignore',fd,fd]});
 closeSync(fd);let exited=false;child.once('exit',()=>{exited=true;});child.once('error',()=>{exited=true;});child.unref();
 for(let i=0;i<40&&!exited;i++){

@@ -12,7 +12,8 @@ export function parseBrokerConnectorRequest(raw:unknown):BrokerConnectorRequest{
  if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('BROKER_INVALID_REQUEST');
  const v=raw as Record<string,unknown>;
  if(v.action==='status'&&Object.keys(v).length===1)return {action:'status'};
- if((v.action==='start'||v.action==='verify'||v.action==='disconnect')&&Object.keys(v).length===2&&ids.includes(v.id as BrokerConnectorId))return {action:v.action,id:v.id as BrokerConnectorId};
+ if(v.action==='start'&&v.id==='asana'&&Object.keys(v).length===3&&v.acknowledgeAsanaMcpScope===true)return {action:'start',id:'asana',acknowledgeAsanaMcpScope:true};
+  if((v.action==='start'||v.action==='verify'||v.action==='disconnect')&&Object.keys(v).length===2&&ids.includes(v.id as BrokerConnectorId))return {action:v.action,id:v.id as BrokerConnectorId};
  throw Error('BROKER_INVALID_REQUEST');
 }
 export function createBrokerConnectorService(p:Ports){
@@ -49,11 +50,12 @@ export function createBrokerConnectorService(p:Ports){
    };
    if(input.action==='status')return {items:await status()};
    const id=input.id,route='/v1/oauth-mcp/'+id;
-   if(input.action==='start'){
+       if(input.action==='start'){
+     if(id==='asana'&&input.acknowledgeAsanaMcpScope!==true)throw Error('BROKER_ASANA_SCOPE_ACK_REQUIRED');
     const current=(await status()).find(v=>v.id===id);if(!current?.configured)throw Error('BROKER_NOT_CONFIGURED');
     if(current.callbackReady===false)throw Error('BROKER_PUBLIC_CALLBACK_PENDING');
      if(current.connected)throw Error('BROKER_ALREADY_CONNECTED');
-    const result=await call(route+'/start','POST',{confirm:true});
+    const result=await call(route+'/start','POST',{confirm:true,...(id==='asana'?{acknowledgeAsanaMcpScope:true}:{})});
     let u:URL;
      try{u=new URL(result.url);}catch{throw Error('BROKER_AUTHORIZATION_URL_DENIED');}
      const expected=new URL(authorize[id]);

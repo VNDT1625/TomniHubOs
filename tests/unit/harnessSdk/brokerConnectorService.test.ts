@@ -26,9 +26,14 @@ describe('broker connection onboarding',()=>{
   expect(parseBrokerConnectorRequest({action:'status'})).toEqual({action:'status'});
   for(const bad of [{action:'start',id:'asana',url:'https://evil.test'},{action:'start',id:'other'},{action:'status',owner:'x'},null])expect(()=>parseBrokerConnectorRequest(bad)).toThrow('BROKER_INVALID_REQUEST');
  });
+  it('blocks Asana MCP authorization from old clients without explicit scope acknowledgement',async()=>{
+  const f=setup();
+  expect((await f.service.run({action:'start',id:'asana'})).error).toBe('BROKER_ASANA_SCOPE_ACK_REQUIRED');
+  expect(f.open).not.toHaveBeenCalled();expect(f.request).not.toHaveBeenCalled();
+ });
  it('opens authorized browser URL; enables registry only after grant and live read tool probe',async()=>{
   const f=setup();
-  expect((await f.service.run({action:'start',id:'asana'})).error).toBeUndefined();
+  expect((await f.service.run({action:'start',id:'asana',acknowledgeAsanaMcpScope:true})).error).toBeUndefined();
   expect(f.open).toHaveBeenCalledOnce();
   expect(await f.registry.list()).toEqual([]);
   expect((await f.service.run({action:'verify',id:'asana'})).error).toBe('BROKER_AUTHORIZATION_PENDING');
@@ -44,22 +49,22 @@ describe('broker connection onboarding',()=>{
  });
  it('refuses authorization URL redirect mismatch or a conflicting saved direct connection',async()=>{
   const f=setup();f.request.mockImplementationOnce(async()=>Response.json({items:[{id:'asana',connected:false}]})).mockImplementationOnce(async()=>Response.json({url:'https://app.asana.com/-/oauth_authorize?redirect_uri=https://evil.test&response_type=code&state='+'x'.repeat(43)}));
-  expect((await f.service.run({action:'start',id:'asana'})).error).toBe('BROKER_AUTHORIZATION_URL_DENIED');expect(f.open).not.toHaveBeenCalled();
+  expect((await f.service.run({action:'start',id:'asana',acknowledgeAsanaMcpScope:true})).error).toBe('BROKER_AUTHORIZATION_URL_DENIED');expect(f.open).not.toHaveBeenCalled();
   f.connect();await f.registry.create({name:'connector-asana',transport:{type:'http',url:'https://mcp.asana.com/v2/mcp'},enabled:false,original_json:'{}'});
   expect((await f.service.run({action:'verify',id:'asana'})).error).toBe('BROKER_REGISTRY_CONFLICT');expect(f.probe).not.toHaveBeenCalled();
  });
  it('does not replace existing grants and reports browser launch failure explicitly',async()=>{
    const f=setup();f.open.mockRejectedValueOnce(Error('browser'));
-   expect((await f.service.run({action:'start',id:'asana'})).error).toBe('BROKER_BROWSER_OPEN_FAILED');
+   expect((await f.service.run({action:'start',id:'asana',acknowledgeAsanaMcpScope:true})).error).toBe('BROKER_BROWSER_OPEN_FAILED');
    expect(await f.registry.list()).toEqual([]);
    f.connect();
-   expect((await f.service.run({action:'start',id:'asana'})).error).toBe('BROKER_ALREADY_CONNECTED');
+   expect((await f.service.run({action:'start',id:'asana',acknowledgeAsanaMcpScope:true})).error).toBe('BROKER_ALREADY_CONNECTED');
    expect(f.open).toHaveBeenCalledOnce();
   });
   it('does not open OAuth until Dev public callback ingress is verified',async()=>{
   const f=setup();
   f.request.mockResolvedValueOnce(Response.json({items:[{id:'asana',connected:false}],publicCallbackReady:false}));
-  expect((await f.service.run({action:'start',id:'asana'})).error).toBe('BROKER_PUBLIC_CALLBACK_PENDING');
+  expect((await f.service.run({action:'start',id:'asana',acknowledgeAsanaMcpScope:true})).error).toBe('BROKER_PUBLIC_CALLBACK_PENDING');
   expect(f.open).not.toHaveBeenCalled();
  });
  it('fails closed if no verified read tools or account changes during a request',async()=>{

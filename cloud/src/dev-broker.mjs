@@ -69,7 +69,7 @@ async function main(){
    const url=new URL(req.url,'https://'+HOST+':'+PORT),path=url.pathname,method=req.method;
    if(method==='GET'&&path==='/health'){return send(res,ready?200:503,{ok:ready,localDev:true,credentials:cfg.providers.size,callbacksChecked:ready,publicCallbackReady});}
    if(method==='GET'&&isOauthCallbackPath(path)){
-    try{await oauthCallback({url,transaction:store.transaction,cfg});res.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer'});return res.end('Authorization completed. Return to Tomny and verify connection.');}
+    try{await oauthCallback({url,transaction:store.transaction,cfg,diagnostic:event=>{if(url.searchParams.has('state')||url.searchParams.has('code'))console.log('OAUTH_DIAGNOSTIC '+JSON.stringify({...event,at:new Date().toISOString()}));}});res.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer'});return res.end('Authorization completed. Return to Tomny and verify connection.');}
     catch{return send(res,400,{error:'OAuth authorization failed; return to Tomny.'});}
    }
    if(!ready)return send(res,503,{error:'Starting'});

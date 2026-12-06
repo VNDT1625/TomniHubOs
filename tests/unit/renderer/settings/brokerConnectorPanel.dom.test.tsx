@@ -32,6 +32,19 @@ describe('broker connector panel',()=>{
   await waitFor(()=>expect(row).toHaveTextContent('Not connected'));
   expect(invoke).toHaveBeenLastCalledWith({action:'disconnect',id:'asana-api'});
  });
+  it('discloses broad Asana MCP authority and acknowledges it only after explicit confirmation',async()=>{
+  const invoke=vi.fn().mockResolvedValue({items:state()});
+  vi.stubGlobal('electronAPI',{accountSession:{brokerConnectors:invoke}});
+  render(<BrokerConnectorPanel/>);
+  fireEvent.click(screen.getByRole('button',{name:'Refresh status'}));
+  const row=screen.getByTestId('broker-asana');
+  await waitFor(()=>expect(within(row).getByRole('button',{name:'Connect'})).not.toBeDisabled());
+  fireEvent.click(within(row).getByRole('button',{name:'Connect'}));
+  expect(await screen.findByText(/provider token itself is not read-only/)).toBeInTheDocument();
+  expect(invoke).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button',{name:'Open browser'}));
+  await waitFor(()=>expect(invoke).toHaveBeenLastCalledWith({action:'start',id:'asana',acknowledgeAsanaMcpScope:true}));
+ });
  it('displays pending error without reporting Ready',async()=>{
   const invoke=vi.fn().mockResolvedValueOnce({items:state()}).mockResolvedValueOnce({items:state()}).mockResolvedValueOnce({items:[],error:'BROKER_AUTHORIZATION_PENDING'});
   vi.stubGlobal('electronAPI',{accountSession:{brokerConnectors:invoke}});

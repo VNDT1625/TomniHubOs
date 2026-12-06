@@ -39,24 +39,43 @@ export function unseal(key,scope,box){
  return JSON.parse(Buffer.concat([d.update(Buffer.from(bytes,'base64url')),d.final()]).toString());
 }
 const scope=(owner,p)=>'tomny-oauth-mcp:v1:'+owner+':'+p.id+':'+hash(JSON.stringify([p.clientId,p.authorize,p.token,p.resource,p.scopes,p.tools]));
+// Old Asana pending sessions did not carry the updated disclosure. Invalidate only
+// those pending verifiers; keep existing grant encryption unchanged.
+const pendingScope=(owner,p)=>scope(owner,p)+':pending'+(p.mode==='asana-mcp'?':authority-v2':'');
 export function authorization(p,state,verifier){
  const u=new URL(p.authorize);u.search=providerAuthParams(p,new URLSearchParams({response_type:'code',client_id:p.clientId,redirect_uri:p.redirect,state,code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256'})).toString();return u.href;
 }
-async function jsonResponse(res,max=262144){
- if(!res.ok||!res.body||!res.headers.get('content-type')?.includes('application/json'))fail(503,'Connector request unavailable or unsupported transport');
+async function jsonResponse(res,max=262144,allowError=false){
+ if((!res.ok&&!allowError)||!res.body||!res.headers.get('content-type')?.includes('application/json')){await res.body?.cancel().catch(()=>{});fail(503,'Connector request unavailable or unsupported transport');}
  const reader=res.body.getReader(),chunks=[];let n=0;
  try{while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>max)fail(503,'Connector response too large');chunks.push(Buffer.from(value));}}catch(e){await reader.cancel().catch(()=>{});throw e;}finally{reader.releaseLock();}
  return JSON.parse(Buffer.concat(chunks).toString());
 }
+const oauthFailure=(stage,status=503,httpStatus,providerError)=>Object.assign(Error('OAuth exchange failed'),{status,oauthStage:stage,httpStatus,providerError});
+const safeProviderErrors=new Set(['invalid_request','invalid_client','invalid_grant','unauthorized_client','unsupported_grant_type','invalid_scope','access_denied','server_error','temporarily_unavailable','invalid_target']);
 export async function exchange(p,form,request=fetch){
  const params=new URLSearchParams({...form,client_id:p.clientId});
  const headers={accept:'application/json','content-type':'application/x-www-form-urlencoded'};
  providerTokenParams(p,params,headers);
- const r=await request(p.token,{method:'POST',body:params,headers,redirect:'error',signal:AbortSignal.timeout(15000)});
- const v=await jsonResponse(r);
- if(p.mode==='slack-rest')return slackGrant(p,v);
- if(p.mode==='hubspot-rest'&&Array.isArray(v.scopes)&&v.scopes.some(s=>!p.scopes.includes(s)))fail(503,'Unexpected HubSpot scope');
- if(typeof v.access_token!=='string'||v.access_token.length>8192||!v.access_token||/\s/.test(v.access_token)||String(v.token_type).toLowerCase()!=='bearer'||!Number.isSafeInteger(v.expires_in)||v.expires_in<1||v.expires_in>2592000||typeof v.scope==='string'&&v.scope.split(/\s+/).some(s=>!p.scopes.includes(s)))fail(503,'Unsupported OAuth token response');
+ let r;
+ try{r=await request(p.token,{method:'POST',body:params,headers,redirect:'error',signal:AbortSignal.timeout(15000)});}
+ catch{throw oauthFailure('TOKEN_TRANSPORT_FAILED');}
+ if(!r.ok){
+  let safeError;
+  try{const v=await jsonResponse(r,16384,true);if(safeProviderErrors.has(v?.error))safeError=v.error;}catch{}
+  throw oauthFailure('TOKEN_HTTP_REJECTED',503,r.status,safeError);
+ }
+ let v;
+ try{v=await jsonResponse(r);}catch{throw oauthFailure('TOKEN_RESPONSE_INVALID',503,r.status);}
+ if(!v||typeof v!=='object'||Array.isArray(v))throw oauthFailure('TOKEN_RESPONSE_INVALID',503,r.status);
+ if(p.mode==='slack-rest'){try{return slackGrant(p,v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status);}}
+ if(p.mode==='hubspot-rest'&&Array.isArray(v.scopes)&&v.scopes.some(s=>!p.scopes.includes(s)))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
+ // MCP app grants have no narrow OAuth scopes; Tomny enforces the read-only tool
+ // allowlist at the fixed Asana MCP endpoint. REST scope validation stays strict.
+ if(p.mode==='asana-mcp'){
+  if(v.scope!==undefined&&(typeof v.scope!=='string'||v.scope.length>2048||!/^[ -~]*$/.test(v.scope)))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
+ }else if(typeof v.scope==='string'&&v.scope.split(/\s+/).filter(Boolean).some(s=>!p.scopes.includes(s)))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
+ if(typeof v.access_token!=='string'||v.access_token.length>8192||!v.access_token||/\s/.test(v.access_token)||String(v.token_type).toLowerCase()!=='bearer'||!Number.isSafeInteger(v.expires_in)||v.expires_in<1||v.expires_in>2592000)throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status);
  return {access:v.access_token,refresh:typeof v.refresh_token==='string'&&v.refresh_token.length<=8192?v.refresh_token:null,expiresAt:new Date(Date.now()+v.expires_in*1000).toISOString()};
 }
 // Bounded JSON/SSE Streamable HTTP pilot. No server-initiated tools.
@@ -95,32 +114,34 @@ export async function mcpSession(p,access,action,input={},request=fetch){
   if(session)try{const r=await request(p.resource,{method:'DELETE',headers:{authorization:'Bearer '+access,'Mcp-Session-Id':session,'MCP-Protocol-Version':version},redirect:'error',signal:AbortSignal.timeout(5000)});await r.body?.cancel();}catch{}
  }
 }
-export async function oauthCallback({url,transaction,cfg,request=fetch}){
- if(!cfg)fail(503,'OAuth unavailable');
+export async function oauthCallback({url,transaction,cfg,request=fetch,diagnostic=()=>{}}){
+ let provider='unknown';
+ const report=(stage,extra={})=>{try{diagnostic({stage,provider,...extra});}catch{}};
+ if(!cfg){report('CONFIG_UNAVAILABLE');fail(503,'OAuth unavailable');}
  const state=url.searchParams.get('state'),code=url.searchParams.get('code');
- if(!state||!(/^[A-Za-z0-9_-]{43}$/).test(state)||!code||code.length>4096||url.searchParams.has('error'))fail(400,'OAuth callback rejected');
-  // Lock by account, consume state and commit even if provider exchange fails. No automatic retry.
-  const ok=await transaction(async c=>{
+ if(!state||!(/^[A-Za-z0-9_-]{43}$/).test(state)||!code||code.length>4096||url.searchParams.has('error')){report('CALLBACK_REJECTED');fail(400,'OAuth callback rejected');}
+ const ok=await transaction(async c=>{
   const find=await c.query('SELECT owner_id,connector_id FROM hub_oauth_pending WHERE state_hash=$1 AND expires_at>now()',[hash(state)]);
-  if(!find.rowCount)fail(400,'Expired or consumed OAuth state');
+  if(!find.rowCount){report('STATE_EXPIRED_OR_CONSUMED');fail(400,'Expired or consumed OAuth state');}
   const expected=cfg.providers.get(find.rows[0].connector_id);
-  if(!expected||url.pathname!==new URL(expected.redirect).pathname)fail(400,'OAuth callback route mismatch');
+  if(expected)provider=expected.id;
+  if(!expected||url.pathname!==new URL(expected.redirect).pathname){report('ROUTE_MISMATCH');fail(400,'OAuth callback route mismatch');}
   await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[find.rows[0].owner_id]);
   const q=await c.query('DELETE FROM hub_oauth_pending WHERE state_hash=$1 AND expires_at>now() RETURNING *',[hash(state)]);
-  if(!q.rowCount)fail(400,'Expired or consumed OAuth state');
+  if(!q.rowCount){report('STATE_EXPIRED_OR_CONSUMED');fail(400,'Expired or consumed OAuth state');}
   const pending=q.rows[0],p=cfg.providers.get(pending.connector_id);
-  if(!p)return false;
-  // A code can only be redeemed on the callback path assigned to its registration.
-  if(url.pathname!==new URL(p.redirect).pathname)return false;
-  let grant;
-  try{
-   const verifier=unseal(cfg.key,scope(pending.owner_id,p)+':pending',pending.verifier_box);
-   grant=await exchange(p,{grant_type:'authorization_code',code,redirect_uri:p.redirect,code_verifier:verifier},request);
-  }catch{return false;}
+  if(!p){report('CONFIG_UNAVAILABLE');return false;}
+  if(url.pathname!==new URL(p.redirect).pathname){report('ROUTE_MISMATCH');return false;}
+  let grant,verifier;
+  try{verifier=unseal(cfg.key,pendingScope(pending.owner_id,p),pending.verifier_box);}
+  catch{report('VERIFIER_UNSEAL_FAILED');return false;}
+  try{grant=await exchange(p,{grant_type:'authorization_code',code,redirect_uri:p.redirect,code_verifier:verifier},request);}
+  catch(e){report(e?.oauthStage??'TOKEN_EXCHANGE_FAILED',{status:Number.isInteger(e?.httpStatus)?e.httpStatus:undefined,providerError:safeProviderErrors.has(e?.providerError)?e.providerError:undefined});return false;}
   await c.query('INSERT INTO hub_oauth_connections(owner_id,connector_id,token_box,expires_at) VALUES($1,$2,$3,$4) ON CONFLICT(owner_id,connector_id) DO UPDATE SET token_box=excluded.token_box,expires_at=excluded.expires_at,updated_at=now()',[pending.owner_id,p.id,seal(cfg.key,scope(pending.owner_id,p),grant),grant.expiresAt]);
   return true;
- });
+ }).catch(e=>{if(e?.status!==400)report('CALLBACK_STORAGE_FAILED');throw e;});
  if(!ok)fail(503,'OAuth exchange failed; restart authorization');
+ report('CALLBACK_COMPLETE');
 }
 export async function oauthMcpRoute({path,method,owner,db,req,res,body,send,transaction,cfg,request=fetch}){
  if(path==='/v1/oauth-mcp'&&method==='GET'){
@@ -137,11 +158,12 @@ export async function oauthMcpRoute({path,method,owner,db,req,res,body,send,tran
  const p=cfg?.providers.get(m[1]);if(!p)fail(503,'Connector not configured');
  if(method==='POST'&&m[2]==='start'){
   const i=await body(req);if(i.confirm!==true)fail(400,'Consent required');
+   if(p.mode==='asana-mcp'&&i.acknowledgeAsanaMcpScope!==true)fail(400,'Asana MCP authority acknowledgement required');
   const state=randomBytes(32).toString('base64url'),verifier=randomBytes(32).toString('base64url');
   await transaction(async c=>{
    await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[owner]);
    await c.query('DELETE FROM hub_oauth_pending WHERE owner_id=$1 AND (connector_id=$2 OR expires_at<=now())',[owner,p.id]);
-   await c.query("INSERT INTO hub_oauth_pending(state_hash,owner_id,connector_id,verifier_box,expires_at) VALUES($1,$2,$3,$4,now()+interval '10 minutes')",[hash(state),owner,p.id,seal(cfg.key,scope(owner,p)+':pending',verifier)]);
+   await c.query("INSERT INTO hub_oauth_pending(state_hash,owner_id,connector_id,verifier_box,expires_at) VALUES($1,$2,$3,$4,now()+interval '10 minutes')",[hash(state),owner,p.id,seal(cfg.key,pendingScope(owner,p),verifier)]);
   });send(res,200,{url:authorization(p,state,verifier)});return true;
  }
  if(method==='GET'&&m[2]==='tools'||method==='POST'&&m[2]==='call'){

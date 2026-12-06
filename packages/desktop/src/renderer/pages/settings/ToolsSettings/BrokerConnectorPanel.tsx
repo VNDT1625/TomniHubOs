@@ -17,7 +17,8 @@ export function BrokerConnectorPanel({onChanged}:{onChanged?:()=>void}){
   BROKER_ALREADY_CONNECTED:l('Already authorized. Refresh and verify instead.','Đã cấp quyền. Làm mới và kiểm tra kết nối.'),
   BROKER_REGISTRY_CONFLICT:l('A conflicting saved connector exists. Review it before connecting.','Có kết nối đã lưu bị xung đột. Kiểm tra trước khi kết nối.'),
   BROKER_TOOL_DISCOVERY_FAILED:l('Authorized, but tools could not be verified. Retry verification or reconnect.','Đã cấp quyền nhưng chưa kiểm tra được công cụ. Kiểm tra lại hoặc kết nối lại.'),
-  BROKER_ACCOUNT_CHANGED:l('Tomny account changed. Refresh before continuing.','Tài khoản Tomny đã đổi. Làm mới trước khi tiếp tục.'),
+  BROKER_ASANA_SCOPE_ACK_REQUIRED:l('Review the Asana MCP permission notice before continuing.','Cần xem thông báo phạm vi quyền Asana MCP trước khi tiếp tục.'),
+   BROKER_ACCOUNT_CHANGED:l('Tomny account changed. Refresh before continuing.','Tài khoản Tomny đã đổi. Làm mới trước khi tiếp tục.'),
  };
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  const run=async(input:BrokerConnectorRequest)=>{
@@ -35,7 +36,7 @@ export function BrokerConnectorPanel({onChanged}:{onChanged?:()=>void}){
  };
  if(!api)return null;
  return <section className='flex flex-col gap-8px' data-testid='broker-connector-panel'>
-  <div className='flex items-center justify-between'><strong>{l('Broker connections (read-only)','Kết nối qua broker (chỉ đọc)')}</strong><Button size='small' disabled={busy} onClick={()=>void run({action:'status'})}>{l('Refresh status','Làm mới trạng thái')}</Button></div>
+  <div className='flex items-center justify-between'><strong>{l('Broker connections (Agent read tools only)','Kết nối qua broker (Agent chỉ dùng công cụ đọc)')}</strong><Button size='small' disabled={busy} onClick={()=>void run({action:'status'})}>{l('Refresh status','Làm mới trạng thái')}</Button></div>
   <p className='text-12px text-t-secondary'>{l('Sign in with your provider, choose an account or workspace in the browser, then verify the connection here.','Đăng nhập nhà cung cấp, chọn tài khoản hoặc workspace trong trình duyệt, sau đó kiểm tra kết nối tại đây.')}</p>
   {!checked&&!error&&<Alert type='info' content={l('Refresh status before connecting.','Làm mới trạng thái trước khi kết nối.')}/>}
    {error&&<Alert type='error' content={(errors[error]??l('Connection unavailable','Kết nối chưa khả dụng'))+' ('+error+')'}/>}
@@ -52,8 +53,9 @@ export function BrokerConnectorPanel({onChanged}:{onChanged?:()=>void}){
     </div>
    </div>;
   })}
-  {confirm&&<Modal visible title={(confirm.action==='start'?l('Authorize read access','Cấp quyền chỉ đọc'):l('Disconnect broker connection','Ngắt kết nối broker'))+' — '+providers.find(([id])=>id===confirm.id)?.[1]} okText={confirm.action==='start'?l('Open browser','Mở trình duyệt'):l('Disconnect','Ngắt kết nối')} onCancel={()=>setConfirm(undefined)} onOk={()=>{const action=confirm;setConfirm(undefined);void run(action);}}>
-   {confirm.action==='start'?l('Choose the intended account or workspace and review the requested permissions on the provider page.','Chọn đúng tài khoản hoặc workspace và xem quyền được yêu cầu tại trang nhà cung cấp.'):l('Remove the broker grant and disable the Agent connection. Provider-side revocation may require its account settings.','Xóa phiên cấp quyền khỏi broker và tắt kết nối Agent. Có thể cần thu hồi quyền tại cài đặt nhà cung cấp.')}
+  {confirm&&<Modal visible title={(confirm.action==='start'?(confirm.id==='asana'?l('Review Asana MCP access','Xem phạm vi quyền Asana MCP'):l('Authorize access','Cấp quyền kết nối')):l('Disconnect broker connection','Ngắt kết nối broker'))+' — '+providers.find(([id])=>id===confirm.id)?.[1]} okText={confirm.action==='start'?l('Open browser','Mở trình duyệt'):l('Disconnect','Ngắt kết nối')} onCancel={()=>setConfirm(undefined)} onOk={()=>{const action=confirm;setConfirm(undefined);void run(action.action==='start'&&action.id==='asana'?{...action,acknowledgeAsanaMcpScope:true}:action);}}>
+   {confirm.action==='start'&&confirm.id==='asana'&&<Alert type='warning' content={l('Asana MCP grants access to available read and write tools according to your account permissions. Tomny currently exposes only approved read tools through its broker; the provider token itself is not read-only. Choose Asana API for explicit read-only OAuth scopes.','Asana MCP cấp quyền đọc và ghi theo quyền tài khoản. Broker Tomny hiện chỉ cho phép các công cụ đọc đã duyệt; token của Asana không phải token chỉ đọc. Chọn Asana API nếu cần OAuth chỉ đọc ở phía nhà cung cấp.')}/>}
+    {confirm.action==='start'?l('Choose the intended account or workspace and review the requested permissions on the provider page.','Chọn đúng tài khoản hoặc workspace và xem quyền được yêu cầu tại trang nhà cung cấp.'):l('Remove the broker grant and disable the Agent connection. Provider-side revocation may require its account settings.','Xóa phiên cấp quyền khỏi broker và tắt kết nối Agent. Có thể cần thu hồi quyền tại cài đặt nhà cung cấp.')}
   </Modal>}
  </section>;
 }
