@@ -17,7 +17,8 @@ export const EnvStorage = storage.buildStorage<IEnvStorageRefer>('agent.env');
 
 export interface IConfigStorageRefer {
   /** Tomny CLI turn inactivity threshold, seconds. Applied to future turns only. */
-  'ai.tomnyIdleTimeoutSeconds'?: number;
+    'ai.tomnyIdleTimeoutSeconds'?: number;
+  'ai.localInference'?: import('./localInference').LocalInference;
   /** Per-extension file associations. Quick View remains the implicit default. */
   'files.defaultApps'?: {
     defaults: Record<string, 'quick-view' | 'system' | 'ask' | `package:${string}:${string}`>;

@@ -159,6 +159,36 @@ describe('loopback OpenAI adapter', () => {
     ).rejects.toThrow('terminal marker');
   });
 
+    it('applies every local override to the actual request and only selects a discovered fallback before completion',async()=>{
+    let settings={temperature:.45,topP:.7,maxInputBytes:4096,fallbackModel:'local-backup'};
+    const requests:Array<{path:string;options?:RequestInit}>=[];
+    const fetchImpl=async(url:string,options?:RequestInit)=>{
+      requests.push({path:new URL(url).pathname,options});
+      if(url.endsWith('/models'))return Response.json({data:[{id:'local-backup'},{id:'local-primary'}]});
+      return new Response('data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n');
+    };
+    const adapter=new LoopbackOpenAiAdapter({fetchImpl,readInference:async()=>settings});
+    const input={sessionId:'fixture',target,prompt:'hello',workspace:process.cwd(),modelKey:'missing',permissionMode:'read-only' as const,signal:new AbortController().signal,emit:vi.fn(),requestPermission:async()=>false};
+    await adapter.run(input);
+    expect(requests.map(r=>r.path)).toEqual(['/v1/models','/v1/chat/completions']);
+    expect(requests.every(r=>r.options?.redirect==='error')).toBe(true);
+    expect(JSON.parse(String(requests[1].options?.body))).toMatchObject({model:'local-backup',temperature:.45,top_p:.7});
+    settings={...settings,temperature:.9};
+    await adapter.run({...input,modelKey:'local-primary'});
+    expect(JSON.parse(String(requests.at(-1)?.options?.body))).toMatchObject({model:'local-primary',temperature:.9});
+    const count=requests.length;
+    await expect(adapter.run({...input,prompt:'x'.repeat(5000)})).rejects.toThrow('LOCAL_INFERENCE_INPUT_BUDGET_EXCEEDED');
+    expect(requests).toHaveLength(count);
+    settings={...settings,topP:2};
+    await expect(adapter.run(input)).rejects.toThrow('LOCAL_INFERENCE_CONFIG_INVALID');
+    expect(requests).toHaveLength(count);
+  });
+  it('does not send a completion when the configured fallback is unavailable',async()=>{
+    const fetchImpl=vi.fn(async()=>Response.json({data:[{id:'another-model'}]}));
+    const adapter=new LoopbackOpenAiAdapter({fetchImpl,readInference:async()=>({temperature:null,topP:null,maxInputBytes:null,fallbackModel:'missing-fallback'})});
+    await expect(adapter.run({sessionId:'fixture',target,prompt:'hello',workspace:process.cwd(),modelKey:'missing-primary',permissionMode:'read-only',signal:new AbortController().signal,emit:vi.fn(),requestPermission:async()=>false})).rejects.toThrow('LOCAL_INFERENCE_MODEL_UNAVAILABLE');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
   it.skipIf(!requireLocalReleaseProof)(
     'executes an offline completion against the configured real local engine',
     async () => {

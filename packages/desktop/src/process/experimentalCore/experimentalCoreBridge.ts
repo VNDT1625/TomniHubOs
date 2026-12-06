@@ -661,7 +661,7 @@ export const registerExperimentalCoreBridge = (
     new TomnyCoreAdapter(undefined, sessionActionHistory, placeholderStores.gateFor, () => ProcessConfig.get('ai.tomnyIdleTimeoutSeconds')),
     new CodexAppServerAdapter(),
     new AcpCoreAdapter(),
-    new LoopbackOpenAiAdapter(),
+        new LoopbackOpenAiAdapter({readInference:()=>ProcessConfig.get('ai.localInference')}),
     remoteServices.adapter,
   ];
   const coreEventListeners = new Set<(event: ExperimentalCoreEvent) => void>();

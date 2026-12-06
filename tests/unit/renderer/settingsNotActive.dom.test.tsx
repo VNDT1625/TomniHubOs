@@ -102,12 +102,11 @@ describe('settings pages that are not connected yet', () => {
     for (const control of switches) expect((control as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('disables the inference parameters on the AI configuration page', () => {
-    const { container } = render(<AiConfigSettings />);
-    expect(screen.getByTestId('settings-not-active').textContent).toContain('settings.notActive.aiConfig');
-    expect(
-      container.querySelectorAll('.arco-slider-disabled, .arco-select-disabled, .arco-input-number-disabled').length
-    ).toBeGreaterThan(0);
+    it('presents provider-scoped inference and timeout settings without fake global knobs', () => {
+    render(<AiConfigSettings />);
+    expect(screen.getByTestId('local-inference-settings')).toHaveTextContent('Direct local OpenAI-compatible engine only');
+    expect(screen.getByTestId('tomny-idle-timeout')).toBeInTheDocument();
+    expect(screen.queryByText('settings.aiConfigSettings.contextWindowTitle')).toBeNull();
   });
 });
 

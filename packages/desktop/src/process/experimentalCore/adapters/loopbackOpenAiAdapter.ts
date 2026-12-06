@@ -6,6 +6,7 @@
  */
 
 import type { ExperimentalCoreModel } from '../experimentalCoreProtocol';
+import { assertLocalInputBudget, DEFAULT_LOCAL_INFERENCE, localInferenceRequestFields, parseLocalInference, resolveLocalModel } from '@/common/config/localInference';
 import {
   requireWorkspace,
   throwIfAborted,
@@ -20,7 +21,8 @@ const DISCOVERY_TIMEOUT_MS = 1_500;
 
 export type LoopbackOpenAiAdapterOptions = {
   endpoint?: string;
-  fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
+    fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
+  readInference?: () => Promise<unknown>;
 };
 
 type OpenAiModelResponse = { data?: Array<{ id?: unknown }> };
@@ -186,7 +188,7 @@ export const detectLoopbackOpenAiTarget = async (
   const signal = AbortSignal.timeout(DISCOVERY_TIMEOUT_MS);
   let detected = false;
   try {
-    const response = await fetchImpl(endpointPath(endpoint, 'models'), { method: 'GET', signal });
+    const response = await fetchImpl(endpointPath(endpoint, 'models'), { method: 'GET', signal, redirect: 'error' });
     detected = response.ok && modelsFromResponse(await response.json()).length > 0;
   } catch {
     detected = false;
@@ -206,16 +208,18 @@ export const detectLoopbackOpenAiTarget = async (
 
 export class LoopbackOpenAiAdapter implements CoreAdapter {
   public readonly protocol = 'loopback-openai' as const;
-  private readonly endpoint: URL;
+    private readonly endpoint: URL;
+  private readonly readInference?: () => Promise<unknown>;
   private readonly fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
 
   public constructor(options: LoopbackOpenAiAdapterOptions = {}) {
-    this.endpoint = endpointFromOptions(options);
+        this.endpoint = endpointFromOptions(options);
+    this.readInference = options.readInference;
     this.fetchImpl = options.fetchImpl ?? ((url: string, init?: RequestInit) => fetch(url, init));
   }
 
   public async listModels(_target: DetectedCoreTarget): Promise<ExperimentalCoreModel[]> {
-    const response = await this.fetchImpl(endpointPath(this.endpoint, 'models'), { method: 'GET' });
+    const response = await this.fetchImpl(endpointPath(this.endpoint, 'models'), { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS) });
     if (!response.ok) return [];
     return modelsFromResponse(await response.json());
   }
@@ -223,26 +227,26 @@ export class LoopbackOpenAiAdapter implements CoreAdapter {
   public async run(input: CoreRunInput): Promise<void> {
     throwIfAborted(input.signal);
     requireWorkspace(input.workspace);
-    const models = input.modelKey ? [] : await this.listModels(input.target);
-    const model = input.modelKey ?? models[0]?.key;
-    if (!model) throw new Error('The local engine did not report an available model.');
+        const raw = await this.readInference?.();
+    const settings = raw===undefined ? DEFAULT_LOCAL_INFERENCE : parseLocalInference(raw);
+    if (!settings) throw new Error('LOCAL_INFERENCE_CONFIG_INVALID');
+    throwIfAborted(input.signal);
+    const messages = [
+      {role:'system',content:'You are a local Tomny Hub assistant. Do not claim access to tools, files, or network resources unless their result is present in the prompt.'},
+      {role:'user',content:input.prompt},
+    ];
+    assertLocalInputBudget(messages,settings);
+    const models = input.modelKey && !settings.fallbackModel ? [] : await this.listModels(input.target);
+    const model = input.modelKey && !settings.fallbackModel ? input.modelKey : resolveLocalModel(input.modelKey,models.map(m=>m.key),settings.fallbackModel);
+    throwIfAborted(input.signal);
+    if(input.modelKey && model!==input.modelKey) input.emit({type:'status',text:'Requested model unavailable; using configured local fallback.'});
     input.emit({ type: 'status', text: 'Running on the local loopback engine.' });
     const response = await this.fetchImpl(endpointPath(this.endpoint, 'chat/completions'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
+      redirect: 'error',
       signal: input.signal,
-      body: JSON.stringify({
-        model,
-        stream: true,
-        messages: [
-          {
-            role: 'system',
-            content:
-              'You are a local Tomny Hub assistant. Do not claim access to tools, files, or network resources unless their result is present in the prompt.',
-          },
-          { role: 'user', content: input.prompt },
-        ],
-      }),
+      body: JSON.stringify({ model, stream:true, messages, ...localInferenceRequestFields(settings) }),
     });
     if (!response.ok) throw new Error(`Local engine rejected the completion request (${response.status}).`);
     await consumeCompletionStream(response, input);
