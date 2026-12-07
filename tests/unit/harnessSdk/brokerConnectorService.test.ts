@@ -68,8 +68,8 @@ describe('broker connection onboarding',()=>{
   expect((await f.service.run({action:'start',id:'trello'})).error).toBe('BROKER_AUTHORIZATION_URL_DENIED');
   expect(f.open).toHaveBeenCalledOnce();
   });
-      it('reports D-067 providers unconfigured until registered, then opens only their pinned authorize URLs',async()=>{
-   const cases=[['outlook','https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize'],['dropbox','https://www.dropbox.com/oauth2/authorize'],['notion','https://api.notion.com/v1/oauth/authorize']] as const;
+      it('reports D-067/D-068 providers unconfigured until registered, then opens only their pinned authorize URLs',async()=>{
+   const cases=[['outlook','https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize'],['dropbox','https://www.dropbox.com/oauth2/authorize'],['notion','https://api.notion.com/v1/oauth/authorize'],['zoom','https://zoom.us/oauth/authorize'],['figma','https://www.figma.com/oauth'],['canva','https://www.canva.com/api/oauth/authorize']] as const;
    for(const [id,pinned] of cases){
     const f=setup();
     expect(parseBrokerConnectorRequest({action:'start',id})).toEqual({action:'start',id});

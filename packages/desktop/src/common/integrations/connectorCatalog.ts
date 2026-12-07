@@ -279,8 +279,15 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = Object.freeze([
     "name": "Zoom",
     "category": "communication",
     "setup": "registered-oauth",
-    "documentation": "https://developers.zoom.us/docs/mcp/servers/",
+        "documentation": "https://developers.zoom.us/docs/mcp/servers/",
     "url": "https://zoom.us/mcp/meeting/streamable"
+  },
+  {
+    "id": "zoom",
+    "name": "Zoom",
+    "category": "communication",
+    "setup": "api-adapter",
+    "documentation": "https://developers.zoom.us/docs/api/"
   },
   {
     "id": "blender",
@@ -294,16 +301,30 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = Object.freeze([
     "name": "Figma",
     "category": "creative",
     "setup": "approved-client",
-    "documentation": "https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/",
+        "documentation": "https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/",
     "url": "https://mcp.figma.com/mcp"
+  },
+  {
+    "id": "figma",
+    "name": "Figma",
+    "category": "creative",
+    "setup": "api-adapter",
+    "documentation": "https://developers.figma.com/docs/rest-api/"
   },
   {
     "id": "canva",
     "name": "Canva",
     "category": "creative",
     "setup": "registered-oauth",
-        "documentation": "https://www.canva.dev/docs/apps/mcp/access/",
+                "documentation": "https://www.canva.dev/docs/apps/mcp/access/",
     "url": "https://mcp.canva.com/mcp"
+  },
+  {
+    "id": "canva",
+    "name": "Canva",
+    "category": "creative",
+    "setup": "api-adapter",
+    "documentation": "https://www.canva.dev/docs/apps/rest-apis/"
   },
   {
     "id": "photoshop",

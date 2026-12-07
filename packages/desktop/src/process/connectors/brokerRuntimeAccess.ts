@@ -10,7 +10,10 @@ const reads={
   telegram:['get_me','get_chat','get_chat_member_count','get_chat_administrators'],
  outlook:['get_me','list_messages'],
  dropbox:['get_me','list_folder'],
- notion:['search_pages','get_page','list_blocks'],
+  notion:['search_pages','get_page','list_blocks'],
+ zoom:['get_me','list_meetings','get_meeting'],
+ figma:['get_me','get_file_metadata'],
+ canva:['get_me','list_designs','list_folder_items'],
 } as const;
 type Provider=keyof typeof reads;
 type Session={subjectId:string;accessToken:string};
@@ -22,7 +25,7 @@ export function brokerProviderForEndpoint(name:string,endpoint:string,origin=por
  let u:URL;
  try{u=new URL(endpoint);}catch{return undefined;}
  if(u.origin!==origin||u.protocol!=='https:'||u.username||u.password||u.hash||u.search)return undefined;
- const p=/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp|discord|trello|telegram|outlook|dropbox|notion)\/mcp$/.exec(u.pathname)?.[1] as Provider|undefined;
+ const p=/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp|discord|trello|telegram|outlook|dropbox|notion|zoom|figma|canva)\/mcp$/.exec(u.pathname)?.[1] as Provider|undefined;
  return p&&name==='connector-'+p?p:undefined;
 }
 export function isBrokerReadTool(name:string,endpoint:string,tool:string):boolean{
