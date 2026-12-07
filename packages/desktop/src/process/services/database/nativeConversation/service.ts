@@ -62,6 +62,7 @@ import { startPlanToolHost } from '@process/resources/plan/planToolHost';
 import type { ProjectPlanStore } from '@process/resources/plan/projectPlanStore';
 import { parseLiveImageOutputUpdate } from '@/common/chat/liveImageOutput';
 import { detectMediaGenerationKind } from '@/common/chat/mediaGeneration';
+import { applyMediaPreference } from '@process/services/agentChat/mediaPreference';
 import {
   galleryToolSearchQuery,
   prohibitsSourcedGallery,
@@ -1942,6 +1943,11 @@ export class NativeConversationService {
                 '[/External image delegation]',
               ].join('\n\n');
         }
+      }
+            if (!customExecution && !nativeCliCommand && !planTurn && detectMediaGenerationKind(input)) {
+        const mediaDefaults = await ProcessConfig.get('ai.mediaModelDefaults').catch((): undefined => undefined);
+        if (signal.aborted) throw new Error('CHAT_PIPELINE_CANCELLED');
+        prompt = applyMediaPreference(input, prompt, mediaDefaults);
       }
       // Main owns the source lookup. This supplies real attributed URLs to the
       // model; a renderer Gallery alone cannot search the web. No URL is invented.

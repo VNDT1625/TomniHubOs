@@ -79,6 +79,17 @@ describe('Tomni CLI external image handoff', () => {
     expect(h.starts[0][2]).toContain('/image a mountain');
   });
 
+    it('reads the current media model preference into the actual runtime start', async () => {
+    const h = await create();
+    vi.spyOn(ProcessConfig, 'get').mockImplementation(async key =>
+      (key === 'ai.mediaModelDefaults' ? { image: { providerId: 'fixture-provider', modelId: 'fixture-image' } } : undefined) as never);
+    await h.service.send({ conversation_id: h.conversation.id, input: '/image a tree' });
+    expect(h.starts).toHaveLength(1);
+    expect(h.starts[0][2]).toContain('"modelId":"fixture-image"');
+    expect(h.starts[0][2]).toContain('does not grant tool or network access');
+    expect(delegateExternalImage).not.toHaveBeenCalled();
+  });
+
   it('does not delegate an ordinary Tomni chat turn even when enabled', async () => {
     const h = await create();
     vi.spyOn(ProcessConfig, 'get').mockResolvedValue({

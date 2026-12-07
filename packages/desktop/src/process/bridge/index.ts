@@ -275,7 +275,7 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
     autoRevalidate:true,
     onlineValidationMaxAgeMs:
       oidcConfiguration?.onlineValidationMaxAgeMs ?? supabaseConfiguration?.onlineValidationMaxAgeMs,
-    validateOnline: async (session, signal) => {
+        validateOnline: async (session, signal) => {
       if (supabaseConfiguration !== undefined) {
         if (session.issuer !== supabaseConfiguration.origin) return { status: 'revoked' };
         return supabaseAdmission?.validateOnline(session, signal) ?? { status: 'revoked' };
@@ -283,6 +283,13 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
       if (oidcConfiguration === undefined) throw new Error('ACCOUNT_SIGN_IN_NOT_CONFIGURED');
       return createOidcOnlineSessionValidator(oidcConfiguration)(session, signal);
     },
+    refreshSession:
+      supabaseConfiguration === undefined
+        ? undefined
+        : async (session, signal) => {
+            if (session.issuer !== supabaseConfiguration.origin) return { status: 'revoked' as const };
+            return supabaseAdmission?.refreshSession(session, signal) ?? { status: 'revoked' as const };
+          },
   });
   supabaseAdmission =
     supabaseConfiguration === undefined

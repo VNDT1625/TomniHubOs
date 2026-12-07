@@ -125,6 +125,107 @@ describe('account session execution state', () => {
         reason: 'invalidated',
         snapshot: expect.objectContaining({ phase: 'authenticated' }),
       }),
-    ]);
+        ]);
+  });
+
+  it('refreshes the access token before expiry and persists the rotated refresh token', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-08-20T09:00:00Z'));
+      const persistedVault = vault();
+      const refreshedSession = {
+        ...session('2026-08-20T11:00:00.000Z'),
+        accessToken: 'access-token-2',
+        refreshToken: 'refresh-token-2',
+        idToken: 'access-token-2',
+      };
+      const refreshSession = vi.fn(async () => ({ status: 'refreshed' as const, session: refreshedSession }));
+      const service = createAccountSessionService({
+        vault: persistedVault,
+        autoRevalidate: true,
+        onlineValidationMaxAgeMs: 300000,
+        validateOnline: async () => ({ status: 'valid' as const }),
+        refreshSession,
+      });
+      await service.recordVerifiedSession({ ...session('2026-08-20T09:10:00.000Z'), refreshToken: 'refresh-token-1' });
+      await vi.advanceTimersByTimeAsync(600000);
+      expect(refreshSession).toHaveBeenCalled();
+      expect(service.requireOnlineSession().accessToken).toBe('access-token-2');
+      await expect(persistedVault.load()).resolves.toMatchObject({ refreshToken: 'refresh-token-2' });
+      await service.signOut();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('restores an expired session by refreshing instead of clearing it', async () => {
+    const persistedVault = vault();
+    await persistedVault.save({ ...session('2026-08-20T08:00:00.000Z'), refreshToken: 'refresh-token-1' });
+    const refreshSession = vi.fn(async () => ({
+      status: 'refreshed' as const,
+      session: {
+        ...session('2026-08-20T11:00:00.000Z'),
+        accessToken: 'access-token-2',
+        refreshToken: 'refresh-token-2',
+        idToken: 'access-token-2',
+      },
+    }));
+    const service = createAccountSessionService({
+      vault: persistedVault,
+      now: () => new Date('2026-08-20T09:00:00.000Z'),
+      validateOnline: async () => ({ status: 'valid' as const }),
+      refreshSession,
+    });
+    await expect(service.restore()).resolves.toMatchObject({ phase: 'authenticated', accountId: 'account-1' });
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    await expect(persistedVault.load()).resolves.toMatchObject({ refreshToken: 'refresh-token-2' });
+  });
+
+  it('clears the persisted session when refresh is revoked', async () => {
+    const persistedVault = vault();
+    await persistedVault.save({ ...session('2026-08-20T08:00:00.000Z'), refreshToken: 'refresh-token-1' });
+    const service = createAccountSessionService({
+      vault: persistedVault,
+      now: () => new Date('2026-08-20T09:00:00.000Z'),
+      validateOnline: async () => ({ status: 'valid' as const }),
+      refreshSession: async () => ({ status: 'revoked' as const }),
+    });
+    await expect(service.restore()).resolves.toEqual({ phase: 'unauthenticated' });
+    await expect(persistedVault.load()).resolves.toBeUndefined();
+  });
+
+  it('retries after a transient refresh failure and recovers without sign-in', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-08-20T09:00:00Z'));
+      let attempts = 0;
+      const refreshSession = vi.fn(async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('network down');
+        return {
+          status: 'refreshed' as const,
+          session: {
+            ...session('2026-08-20T11:00:00.000Z'),
+            accessToken: 'access-token-2',
+            refreshToken: 'refresh-token-2',
+            idToken: 'access-token-2',
+          },
+        };
+      });
+      const service = createAccountSessionService({
+        vault: vault(),
+        autoRevalidate: true,
+        onlineValidationMaxAgeMs: 300000,
+        validateOnline: async () => ({ status: 'valid' as const }),
+        refreshSession,
+      });
+      await service.recordVerifiedSession({ ...session('2026-08-20T09:10:00.000Z'), refreshToken: 'refresh-token-1' });
+      await vi.advanceTimersByTimeAsync(700000);
+      expect(attempts).toBeGreaterThanOrEqual(2);
+      expect(service.requireOnlineSession().accessToken).toBe('access-token-2');
+      await service.signOut();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

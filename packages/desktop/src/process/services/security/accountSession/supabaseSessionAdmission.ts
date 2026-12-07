@@ -1,4 +1,4 @@
-import type { AccountSessionService } from './accountSessionService';
+import type { AccountSessionService, SessionRefreshResult } from './accountSessionService';
 import { AccountSessionError, type AuthenticatedAccountSession } from './types';
 import type { SupabaseAccountConfiguration } from './oidcConfiguration';
 import { createSystemEgressAuthority, type SystemEgressAuthority } from '../systemEgressAuthority';
@@ -78,8 +78,9 @@ export const createSupabaseSessionAdmission = (
     now?: () => Date;
   }>
 ): Readonly<{
-  admit(session: SupabaseSessionAdmission): Promise<void>;
+    admit(session: SupabaseSessionAdmission): Promise<void>;
   validateOnline(session: AuthenticatedAccountSession, signal: AbortSignal): Promise<{ status: 'valid' | 'revoked' }>;
+  refreshSession(session: AuthenticatedAccountSession, signal: AbortSignal): Promise<SessionRefreshResult>;
 }> => {
   const request = options.fetch ?? fetch;
   const authority = options.egressAuthority ?? createSystemEgressAuthority();
@@ -108,7 +109,65 @@ export const createSupabaseSessionAdmission = (
     return { status: 'valid', subject: parseSubject(await parseBoundedJson(response)) };
   };
 
-  return {
+    return {
+    refreshSession: async (session, signal) => {
+      if (session.issuer !== options.configuration.origin) {
+        throw new AccountSessionError('ACCOUNT_SESSION_INVALID', 'Supabase session issuer is invalid.');
+      }
+      if (session.refreshToken === undefined) return { status: 'revoked' as const };
+      const endpoint = new URL('auth/v1/token?grant_type=refresh_token', options.configuration.origin).toString();
+      const decision = authority.authorize({
+        egressClass: 'oidc-auth',
+        destination: endpoint,
+        oidcIssuer: options.configuration.origin,
+      });
+      if (decision.decision !== 'allow') {
+        throw new AccountSessionError('ACCOUNT_SESSION_INVALID', `Supabase account egress denied: ${decision.code}.`);
+      }
+      const response = await request(endpoint, {
+        method: 'POST',
+        headers: {
+          apikey: options.configuration.anonKey,
+          'content-type': 'application/json',
+          accept: 'application/json',
+        },
+        body: JSON.stringify({ refresh_token: session.refreshToken }),
+        redirect: 'error',
+        signal,
+      });
+      if (response.status === 400 || response.status === 401 || response.status === 403) {
+        return { status: 'revoked' as const };
+      }
+      const payload = await parseBoundedJson(response);
+      if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new AccountSessionError('ACCOUNT_SESSION_INVALID', 'Supabase refresh response is invalid.');
+      }
+      const record = payload as Record<string, unknown>;
+      const accessToken = typeof record.access_token === 'string' ? record.access_token : '';
+      const refreshToken = typeof record.refresh_token === 'string' ? record.refresh_token : '';
+      if (accessToken.length === 0 || accessToken.length > MAX_TOKEN_LENGTH || refreshToken.length === 0 || refreshToken.length > MAX_TOKEN_LENGTH) {
+        throw new AccountSessionError('ACCOUNT_SESSION_INVALID', 'Supabase refresh response is invalid.');
+      }
+      const subject = parseSubject(record.user);
+      if (subject.id !== session.subjectId) return { status: 'revoked' as const };
+      const verifiedAt = now();
+      return {
+        status: 'refreshed' as const,
+        session: {
+          schemaVersion: 1 as const,
+          accountId: session.accountId,
+          subjectId: session.subjectId,
+          issuer: session.issuer,
+          clientId: session.clientId,
+          ...(subject.email === undefined ? (session.displayName === undefined ? {} : { displayName: session.displayName }) : { displayName: subject.email }),
+          accessToken,
+          refreshToken,
+          idToken: accessToken,
+          expiresAt: expiryFromAccessToken(accessToken, verifiedAt),
+          verifiedAt: verifiedAt.toISOString(),
+        },
+      };
+    },
     validateOnline: async (session, signal) => {
       if (session.issuer !== options.configuration.origin) {
         throw new AccountSessionError('ACCOUNT_SESSION_INVALID', 'Supabase session issuer is invalid.');

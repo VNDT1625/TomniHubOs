@@ -10,6 +10,17 @@ import type { AccountSessionVault } from './accountSessionVault';
 
 export type OnlineSessionValidation = Readonly<{ status: 'valid' | 'revoked' }>;
 
+/** Result of exchanging a refresh token for a fresh access token. */
+export type SessionRefreshResult =
+  | Readonly<{ status: 'refreshed'; session: AuthenticatedAccountSession }>
+  | Readonly<{ status: 'revoked' }>;
+
+/** Trusted Main-only adapter that rotates an expiring session via its refresh token. */
+export type SessionRefresher = (
+  session: AuthenticatedAccountSession,
+  signal: AbortSignal
+) => Promise<SessionRefreshResult>;
+
 /** Trusted Main-only adapter for the future OIDC refresh/introspection endpoint. */
 export type OnlineSessionValidator = (
   session: AuthenticatedAccountSession,
@@ -18,7 +29,9 @@ export type OnlineSessionValidator = (
 
 export type AccountSessionServiceOptions = Readonly<{
   vault: AccountSessionVault;
-  validateOnline: OnlineSessionValidator;
+    validateOnline: OnlineSessionValidator;
+  /** Optional refresh-token rotation; without it a session ends at access-token expiry. */
+  refreshSession?: SessionRefresher;
   now?: () => Date;
   /** Maximum age of a successful online validation before protected actions revalidate. */
     onlineValidationMaxAgeMs?: number;
@@ -131,17 +144,36 @@ export const createAccountSessionService = (options: AccountSessionServiceOption
     await options.vault.clear();
   };
 
+        const REFRESH_LEAD_MS=60_000;
+    const attemptRefresh=async(captured:AuthenticatedAccountSession):Promise<boolean>=>{
+      if(options.refreshSession===undefined||captured.refreshToken===undefined)return false;
+      const controller=new AbortController();renewalController=controller;
+      const timer=setTimeout(()=>controller.abort(),15_000);
+      try{
+        const result=await options.refreshSession(captured,controller.signal);
+        if(current!==captured||controller.signal.aborted)return true;
+        if(result.status==='revoked'){await clearInvalidPersistedSession();return true;}
+        await recordVerifiedSession(result.session,'restored');
+        return true;
+      }catch{
+        if(current!==captured)return true;
+        if(!isFuture(captured.expiresAt,now())||!isOnlineValidationFresh(captured.verifiedAt,now(),options.onlineValidationMaxAgeMs)){onlineValidated=false;notify('invalidated');}
+        scheduleRenewal(30_000);
+        return true;
+      }finally{clearTimeout(timer);if(renewalController===controller)renewalController=undefined;}
+    };
     const scheduleRenewal = (retryDelay?:number):void=>{
     if(!options.autoRevalidate||!current||options.onlineValidationMaxAgeMs===undefined)return;
     if(renewalTimer!==undefined)clearTimeout(renewalTimer);
     const captured=current,remaining=Date.parse(captured.expiresAt)-now().getTime();
-    if(remaining<=0)return;
+        if(remaining<=0&&!(options.refreshSession!==undefined&&captured.refreshToken!==undefined))return;
     const lead=Math.min(30_000,Math.max(1,Math.floor(options.onlineValidationMaxAgeMs/5)));
     const due=Date.parse(captured.verifiedAt)+options.onlineValidationMaxAgeMs-lead-now().getTime();
-    const delay=Math.min(remaining,Math.max(1,retryDelay??due),2_147_483_647);
+        const delay=Math.max(1,Math.min(Math.max(remaining,1),Math.max(1,retryDelay??due),2_147_483_647));
     renewalTimer=setTimeout(()=>{
       renewalTimer=undefined;
-      if(current!==captured)return;
+            if(current!==captured)return;
+      if(Date.parse(captured.expiresAt)-now().getTime()<=REFRESH_LEAD_MS&&options.refreshSession!==undefined&&captured.refreshToken!==undefined){void attemptRefresh(captured);return;}
       if(!isFuture(captured.expiresAt,now())){invalidateCurrent();return;}
       const controller=new AbortController();renewalController=controller;
       const timer=setTimeout(()=>controller.abort(),15_000);
@@ -149,7 +181,7 @@ export const createAccountSessionService = (options: AccountSessionServiceOption
         try{
           const result=await options.validateOnline(captured,controller.signal);
           if(current!==captured||controller.signal.aborted)return;
-          if(result.status==='revoked'){await clearInvalidPersistedSession();return;}
+                    if(result.status==='revoked'){if(await attemptRefresh(captured))return;await clearInvalidPersistedSession();return;}
           if(!isFuture(captured.expiresAt,now())){invalidateCurrent();return;}
           // The stored token is unchanged. Restore always validates it online.
           // Avoid a late disk write resurrecting a signed-out session.
@@ -209,13 +241,34 @@ export const createAccountSessionService = (options: AccountSessionServiceOption
       return snapshot();
     }
     const clock = now();
-    if (!isFuture(current.expiresAt, clock)) {
+        if (!isFuture(current.expiresAt, clock)) {
+      if (options.refreshSession !== undefined && current.refreshToken !== undefined) {
+        try {
+          const refreshed = await options.refreshSession(current, signal ?? new AbortController().signal);
+          if (refreshed.status === 'refreshed') return recordVerifiedSession(refreshed.session, 'restored');
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          if (current.offlineLocalOnlyUntil !== undefined && isFuture(current.offlineLocalOnlyUntil, clock)) {
+            notify('restored');
+            scheduleRenewal(15_000);
+            return snapshot();
+          }
+          onlineValidated = false;
+          notify('invalidated');
+          scheduleRenewal(15_000);
+          return snapshot();
+        }
+      }
       await clearInvalidPersistedSession();
       return snapshot();
     }
     try {
       const result = await options.validateOnline(current, signal ?? new AbortController().signal);
-      if (result.status === 'revoked') {
+            if (result.status === 'revoked') {
+        if (options.refreshSession !== undefined && current.refreshToken !== undefined) {
+          const refreshed = await options.refreshSession(current, signal ?? new AbortController().signal);
+          if (refreshed.status === 'refreshed') return recordVerifiedSession(refreshed.session, 'restored');
+        }
         await clearInvalidPersistedSession();
         return snapshot();
       }
@@ -224,6 +277,12 @@ export const createAccountSessionService = (options: AccountSessionServiceOption
       if (signal?.aborted) throw error;
       if (current.offlineLocalOnlyUntil !== undefined && isFuture(current.offlineLocalOnlyUntil, clock)) {
                 notify('restored');
+        scheduleRenewal(15_000);
+        return snapshot();
+      }
+            if (options.refreshSession !== undefined && current.refreshToken !== undefined) {
+        onlineValidated = false;
+        notify('invalidated');
         scheduleRenewal(15_000);
         return snapshot();
       }
