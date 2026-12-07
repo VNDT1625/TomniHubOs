@@ -618,7 +618,7 @@ const WebuiModalContent: React.FC<{ initialTab?: 'webui' | 'channels' | 'mcp' }>
         */}
 
         {/* WebUI 服务卡片 / WebUI Service Card */}
-        <div className='settings-panel'>
+        <div className='settings-panel' data-tomny-guide='settings.webui.status'>
           {/* WebUI 引导提示 / WebUI hint */}
           <div className='settings-inset-panel flex items-start gap-10px'>
             <Earth theme='outline' size='16' className='mt-1px text-[rgb(var(--primary-6))]' />

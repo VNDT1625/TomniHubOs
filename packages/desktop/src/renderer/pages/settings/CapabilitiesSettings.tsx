@@ -133,20 +133,20 @@ const CapabilitiesSettings: React.FC = () => {
           </div>
         </Tabs.TabPane>
         <Tabs.TabPane key='skills' title={t('settings.capabilitiesTab.skills', { defaultValue: 'Skills' })}>
-          <SkillsHubSettings withWrapper={false} />
+          <div data-tomny-guide='settings.capabilities.skills'><SkillsHubSettings withWrapper={false} /></div>
         </Tabs.TabPane>
         <Tabs.TabPane key='hooks' title={t('settings.capabilitiesTab.hooks', { defaultValue: 'Hooks' })}>
-          <HooksPage />
+          <div data-tomny-guide='settings.capabilities.hooks'><HooksPage /></div>
         </Tabs.TabPane>
         <Tabs.TabPane key='plugins' title={t('settings.capabilitiesTab.plugins', { defaultValue: 'Plugins' })}>
-          <PluginsSettingsTab openExternal={rawTab === 'mcp-gateway'} />
+          <div data-tomny-guide='settings.capabilities.plugins'><PluginsSettingsTab openExternal={rawTab === 'mcp-gateway'} /></div>
         </Tabs.TabPane>
         <Tabs.TabPane key='connectors' title={t('settings.capabilitiesTab.connectors', { defaultValue: 'Connectors' })}>
-          <ConnectorsSettingsTab />
+          <div data-tomny-guide='settings.capabilities.connectors'><ConnectorsSettingsTab /></div>
         </Tabs.TabPane>
         <Tabs.TabPane key='extensions' title={t('settings.capabilitiesTab.extensions', { defaultValue: 'Extensions' })}>
           {activeTab === 'extensions' && (
-            <div className='settings-extensions-surface'>
+            <div className='settings-extensions-surface' data-tomny-guide='settings.capabilities.extensions'>
               <ExtensionsSettings />
             </div>
           )}

@@ -155,18 +155,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.listProfiles.mockResolvedValue([savedProfile]);
   mocks.listCatalog.mockResolvedValue(catalog);
-  mocks.createProfile.mockImplementation(async (draft: any) => ({
-    schemaVersion: 1,
-    id: 'harness-new',
-    revision: 1,
-    ...draft,
-  }));
-  mocks.updateProfile.mockImplementation(async ({ id, revision, draft }: any) => ({
-    schemaVersion: 1,
-    id,
-    revision: revision + 1,
-    ...draft,
-  }));
+    mocks.createProfile.mockImplementation(async (draft: any) => {
+    const result = { schemaVersion: 1, id: 'harness-new', revision: 1, ...draft };
+    mocks.listProfiles.mockResolvedValue([savedProfile, result]);
+    return result;
+  });
+  mocks.updateProfile.mockImplementation(async ({ id, revision, draft }: any) => {
+    const result = { schemaVersion: 1, id, revision: revision + 1, ...draft };
+    mocks.listProfiles.mockResolvedValue([result]);
+    return result;
+  });
   mocks.archiveProfile.mockResolvedValue(undefined);
   mocks.mutate.mockResolvedValue(undefined);
 });
@@ -205,6 +203,19 @@ describe('Harness Custom settings', () => {
       }),
     });
     await waitFor(() => expect(mocks.success).toHaveBeenCalledOnce());
+  });
+
+    it('does not claim a successful save when readback disagrees and allows discarding the draft', async () => {
+    mocks.updateProfile.mockImplementationOnce(async ({ id, revision, draft }) => ({ schemaVersion: 1, id, revision: revision + 1, ...draft }));
+    render(<HarnessCenter defaultPipeline={pipeline} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'settings.harnessCenter.version' }));
+    fireEvent.change(screen.getByLabelText('settings.harnessCenter.name'), { target: { value: 'Unsaved change' } });
+    fireEvent.click(screen.getByRole('button', { name: 'settings.harnessCenter.saveHarness' }));
+    await waitFor(() => expect(mocks.error).toHaveBeenCalledOnce());
+    expect(mocks.success).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('settings.harnessCenter.name')).toHaveValue('Unsaved change');
+    fireEvent.click(screen.getByRole('button', { name: 'settings.harnessCenter.discard' }));
+    expect(screen.getByLabelText('settings.harnessCenter.name')).toHaveValue('Code');
   });
 
   it('imports a schema-v1 harness as a draft and does not persist until Save', async () => {

@@ -105,7 +105,7 @@ const DefaultFileAppsSettings: React.FC = () => {
   };
 
   return (
-    <section aria-label='Default file applications' data-testid='default-file-apps' className='settings-panel'>
+    <section aria-label='Default file applications' data-testid='default-file-apps' data-tomny-guide='settings.display.defaultApps' className='settings-panel'>
       <h2 className='settings-panel__heading'>Default apps for files</h2>
       <p style={{ opacity: 0.7, marginBottom: 14 }}>
         Double-click opens Quick View until you choose otherwise. Installing an app never changes your default.

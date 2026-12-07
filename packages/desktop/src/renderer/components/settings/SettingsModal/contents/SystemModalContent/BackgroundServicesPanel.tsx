@@ -93,7 +93,7 @@ const BackgroundServicesPanel: React.FC = () => {
           <span className='text-12px text-t-secondary'>{t('settings.backgroundSleep.automatic')}</span>
         </PreferenceRow>
       </div>
-      <div className='border-t border-border-2 pt-12px space-y-4px'>
+      <div className='border-t border-border-2 pt-12px space-y-4px' data-tomny-guide='settings.system.backgroundSleepMetrics'>
         <div className='text-13px text-t-primary font-600'>{t('settings.backgroundSleep.metricsTitle')}</div>
                 <div className='text-12px text-t-secondary' data-testid='background-saved-mb'>
           {t('settings.backgroundSleep.ramChange')}: {saved}

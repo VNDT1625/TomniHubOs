@@ -69,10 +69,10 @@ const ResourceDashboard: React.FC = () => {
       <TomnyScrollArea className='flex-1 min-h-0 pb-16px' disableOverflow={isPageMode}>
         <div className='flex flex-col gap-24px'>
           {/* System observation — the whole-machine view the user asked for. */}
-          <SystemInsightPanel />
+          <div data-tomny-guide='settings.resource.systemMetrics'><SystemInsightPanel /></div>
 
           {/* Resource coordinator (lease budget + self-balancing). */}
-          <section className='flex flex-col gap-16px'>
+          <section className='flex flex-col gap-16px' data-tomny-guide='settings.resource.state'>
             <header>
               <h3 className='m-0 text-16px font-700 text-t-primary'>{t('resource.coordinatorTitle')}</h3>
               <p className='m-0 mt-2px text-12px text-t-tertiary'>{t('resource.coordinatorSubtitle')}</p>

@@ -128,6 +128,7 @@ const PipelineChatSettings: React.FC = () => {
                 </p>
               </div>
               <Switch
+                data-tomny-guide='settings.pipeline.autoTitle'
                 aria-label={vi ? 'Tự đặt tên cuộc trò chuyện' : 'Automatic conversation titles'}
                 checked={autoTitle}
                 onChange={(value) => {
@@ -144,6 +145,7 @@ const PipelineChatSettings: React.FC = () => {
                 </p>
               </div>
               <Switch
+                data-tomny-guide='settings.pipeline.followUps'
                 aria-label={vi ? 'Đề xuất hội thoại tiếp theo' : 'Suggested follow-ups'}
                 checked={followUps}
                 onChange={(value) => {

@@ -291,7 +291,7 @@ const SystemModalContent: React.FC = () => {
       label: t('settings.startOnBoot'),
       description: startOnBoot.supported ? t('settings.startOnBootDesc') : t('settings.startOnBootUnsupported'),
       component: (
-        <Switch checked={startOnBoot.enabled} onChange={handleStartOnBootChange} disabled={!startOnBoot.supported} />
+        <span data-tomny-guide='settings.system.startOnBoot'><Switch checked={startOnBoot.enabled} onChange={handleStartOnBootChange} disabled={!startOnBoot.supported} /></span>
       ),
     },
     {
@@ -309,6 +309,7 @@ const SystemModalContent: React.FC = () => {
               : t('settings.hardwareAccelerationDesc'),
             component: (
               <Switch
+                data-tomny-guide='settings.system.hardwareAcceleration'
                 checked={gpuStatus.userOverride !== 'force-off' && !gpuStatus.autoDisabled}
                 onChange={handleHardwareAccelerationChange}
               />

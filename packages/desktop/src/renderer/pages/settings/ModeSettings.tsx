@@ -10,6 +10,7 @@ import ModelModalContent from '@/renderer/components/settings/SettingsModal/cont
 import AgentModalContent from '@/renderer/components/settings/SettingsModal/contents/AgentModalContent';
 import { useTranslation } from 'react-i18next';
 import SettingsPageWrapper from './components/SettingsPageWrapper';
+import DefaultAgentModelSettings from './components/DefaultAgentModelSettings';
 
 /**
  * Models & Agents — model connections and gateway management, plus agent configuration.
@@ -27,12 +28,13 @@ const ModeSettings: React.FC = () => {
         className='flex flex-col flex-1 min-h-0 [&>.arco-tabs-content]:pt-0'
       >
                 <Tabs.TabPane key='models' title={t('settings.modelsProvidersTab', { defaultValue: 'Models & Providers' })}>
-                    <div data-tomny-guide='settings.model.providers'>
+                    <DefaultAgentModelSettings />
+          <div data-tomny-guide='settings.model.providers'>
             <ModelModalContent />
           </div>
         </Tabs.TabPane>
         <Tabs.TabPane key='agents' title={t('settings.agentsMeshTab', { defaultValue: 'Agents & Mesh' })}>
-          <AgentModalContent />
+          <div data-tomny-guide='settings.model.agents'><AgentModalContent /></div>
         </Tabs.TabPane>
       </Tabs>
     </SettingsPageWrapper>

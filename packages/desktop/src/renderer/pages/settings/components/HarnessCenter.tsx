@@ -113,14 +113,15 @@ const HarnessCenter: React.FC<{ defaultPipeline: ChatPipelineDefinition | null }
   const load = useCallback(async () => {
     try {
       const next = await ipcBridge.conversation.listHarnessProfiles.invoke();
-      setProfiles(next);
+            setProfiles(next);
       setFailed(false);
       try {
         setCatalog((await ipcBridge.conversation.listHarnessCatalog?.invoke()) ?? { toolsets: [], executions: [] });
         setCatalogFailed(false);
       } catch {
-        setCatalogFailed(true);
+                setCatalogFailed(true);
       }
+      return next;
     } catch {
       setFailed(true);
     } finally {
@@ -163,11 +164,16 @@ const HarnessCenter: React.FC<{ defaultPipeline: ChatPipelineDefinition | null }
     busyRef.current = true;
     setBusy(true);
     try {
-      const next = await work();
-      await load();
+            const next = await work();
+      const persisted = await load();
+      if (!persisted) throw new Error('HARNESS_READBACK_FAILED');
       if (next) {
-        setSelected(next);
-        setDraft(draftOf(next));
+        const actual = persisted.find((profile) => profile.id === next.id);
+        if (!actual || actual.revision !== next.revision || JSON.stringify(draftOf(actual)) !== JSON.stringify(draftOf(next))) {
+          throw new Error('HARNESS_READBACK_MISMATCH');
+        }
+        setSelected(actual);
+        setDraft(draftOf(actual));
       }
       await mutate(HARNESS_PROFILES_SWR_KEY);
       Message.success(h('saved'));
@@ -497,7 +503,8 @@ const HarnessCenter: React.FC<{ defaultPipeline: ChatPipelineDefinition | null }
               >
                 {h('discard')}
               </Button>
-              <Button
+                            <Button
+                data-tomny-guide='settings.pipeline.saveHarness'
                 type='primary'
                 loading={busy}
                 disabled={!dirty || !draft.name.trim() || catalogFailed || !isRunnableHarness(draft, catalog)}
