@@ -67,7 +67,18 @@ async function jsonResponse(res,max=262144,allowError=false){
  try{while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>max)fail(503,'Connector response too large');chunks.push(Buffer.from(value));}}catch(e){await reader.cancel().catch(()=>{});throw e;}finally{reader.releaseLock();}
  return JSON.parse(Buffer.concat(chunks).toString());
 }
-const oauthFailure=(stage,status=503,httpStatus,providerError)=>Object.assign(Error('OAuth exchange failed'),{status,oauthStage:stage,httpStatus,providerError});
+const oauthFailure=(stage,status=503,httpStatus,providerError,grantShape)=>Object.assign(Error('OAuth exchange failed'),{status,oauthStage:stage,httpStatus,providerError,grantShape});
+// Safe grant-shape summary for diagnostics: booleans, a bounded token_type
+// word and granted scope names only. Never token values or provider text.
+const grantShapeOf=v=>({
+ ok:v?.ok===true?true:v?.ok===false?false:undefined,
+ tokenType:typeof v?.token_type==='string'&&/^[a-z_]{1,32}$/.test(v.token_type)?v.token_type:undefined,
+ scopes:String(v?.scope??v?.authed_user?.scope??'').split(/[,\s]+/).filter(s=>/^[a-z0-9_:./-]{1,64}$/.test(s)).slice(0,20),
+ hasAccessToken:typeof v?.access_token==='string'&&v.access_token.length>0,
+ hasAuthedUserToken:typeof v?.authed_user?.access_token==='string'&&v.authed_user.access_token.length>0,
+ hasRefreshToken:typeof v?.refresh_token==='string'&&v.refresh_token.length>0,
+ hasExpiresIn:v?.expires_in!==undefined
+});
 const safeProviderErrors=new Set(['invalid_request','invalid_client','invalid_grant','unauthorized_client','unsupported_grant_type','invalid_scope','access_denied','server_error','temporarily_unavailable','invalid_target','invalid_code','code_already_used','bad_redirect_uri','invalid_client_id','bad_client_secret','invalid_team_for_non_distributed_app','team_added_to_org','invalid_scope','missing_scope','not_authed','invalid_auth','account_inactive','token_revoked','no_permission','org_login_required','ekm_access_denied','missing_charset','invalid_arguments','invalid_arg_name','invalid_charset','invalid_form_data','invalid_post_type','missing_post_type','team_not_found','user_not_found','user_not_visible','users_not_found','channel_not_found','not_in_channel','is_archived','msg_too_long','no_text','rate_limited','as_admin','cant_create_channel','cant_invite_self','already_in_channel','restricted_action','restricted_action_read_only_channel','restricted_action_thread_only_channel','restricted_action_non_threadable_channel','user_is_bot','user_is_ultra_restricted','not_allowed_token_type','no_channel','token_expired','invalid_refresh_token','internal_error','fatal_error','service_unavailable','request_timeout']);
 export async function exchange(p,form,request=fetch){
  const params=new URLSearchParams({...form,client_id:p.clientId});
@@ -86,10 +97,10 @@ export async function exchange(p,form,request=fetch){
  let v;
  try{v=await jsonResponse(r);}catch{throw oauthFailure('TOKEN_RESPONSE_INVALID',503,r.status);}
  if(!v||typeof v!=='object'||Array.isArray(v))throw oauthFailure('TOKEN_RESPONSE_INVALID',503,r.status);
-     if(p.mode==='slack-rest'){try{return slackGrant(p,v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,typeof v.error==='string'&&/^[a-z_]{1,64}$/.test(v.error)?v.error:undefined);}}
-  if(p.mode==='notion-rest'){try{return notionGrant(v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status);}}
-  if(p.mode==='figma-rest'){try{return figmaGrant(v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status);}}
- if(p.mode==='shopify-rest'){try{return shopifyGrant(p,v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status);}}
+          if(p.mode==='slack-rest'){try{return slackGrant(p,v);}catch(e){throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,typeof v.error==='string'&&/^[a-z_]{1,64}$/.test(v.error)?v.error:undefined,{...grantShapeOf(v),reason:typeof e?.grantReason==='string'?e.grantReason:undefined});}}
+     if(p.mode==='notion-rest'){try{return notionGrant(v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,undefined,grantShapeOf(v));}}
+     if(p.mode==='figma-rest'){try{return figmaGrant(v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,undefined,grantShapeOf(v));}}
+   if(p.mode==='shopify-rest'){try{return shopifyGrant(p,v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,undefined,grantShapeOf(v));}}
  if(['outlook-rest','dropbox-rest'].includes(p.mode)&&v.scope!==undefined){
   if(typeof v.scope!=='string')throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
   const granted=v.scope.split(/\s+/).filter(Boolean);
@@ -106,7 +117,7 @@ export async function exchange(p,form,request=fetch){
  if(p.mode==='asana-mcp'){
   if(v.scope!==undefined&&(typeof v.scope!=='string'||v.scope.length>2048||!/^[ -~]*$/.test(v.scope)))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
  }else if(typeof v.scope==='string'&&v.scope.split(/\s+/).filter(Boolean).some(s=>!p.scopes.includes(s)))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
- if(typeof v.access_token!=='string'||v.access_token.length>8192||!v.access_token||/\s/.test(v.access_token)||String(v.token_type).toLowerCase()!=='bearer'||!Number.isSafeInteger(v.expires_in)||v.expires_in<1||v.expires_in>2592000)throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status);
+   if(typeof v.access_token!=='string'||v.access_token.length>8192||!v.access_token||/\s/.test(v.access_token)||String(v.token_type).toLowerCase()!=='bearer'||!Number.isSafeInteger(v.expires_in)||v.expires_in<1||v.expires_in>2592000)throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,undefined,grantShapeOf(v));
  return {access:v.access_token,refresh:typeof v.refresh_token==='string'&&v.refresh_token.length<=8192?v.refresh_token:null,expiresAt:new Date(Date.now()+v.expires_in*1000).toISOString()};
 }
 // Bounded JSON/SSE Streamable HTTP pilot. No server-initiated tools.
@@ -168,7 +179,7 @@ export async function oauthCallback({url,transaction,cfg,request=fetch,diagnosti
   try{verifier=unseal(cfg.key,pendingScope(pending.owner_id,p),pending.verifier_box);}
   catch{report('VERIFIER_UNSEAL_FAILED');return false;}
   try{grant=await exchange(p,{grant_type:'authorization_code',code,redirect_uri:p.redirect,code_verifier:verifier},request);}
-  catch(e){report(e?.oauthStage??'TOKEN_EXCHANGE_FAILED',{status:Number.isInteger(e?.httpStatus)?e.httpStatus:undefined,providerError:safeProviderErrors.has(e?.providerError)?e.providerError:undefined});return false;}
+    catch(e){report(e?.oauthStage??'TOKEN_EXCHANGE_FAILED',{status:Number.isInteger(e?.httpStatus)?e.httpStatus:undefined,providerError:safeProviderErrors.has(e?.providerError)||(typeof e?.providerError==='string'&&/^[a-z][a-z0-9_]{0,63}$/.test(e.providerError))?e.providerError:undefined,...(e?.grantShape?{grantShape:e.grantShape}:{})});return false;}
   await c.query('INSERT INTO hub_oauth_connections(owner_id,connector_id,token_box,expires_at) VALUES($1,$2,$3,$4) ON CONFLICT(owner_id,connector_id) DO UPDATE SET token_box=excluded.token_box,expires_at=excluded.expires_at,updated_at=now()',[pending.owner_id,p.id,seal(cfg.key,scope(pending.owner_id,p),grant),grant.expiresAt]);
   return true;
  }).catch(e=>{if(e?.status!==400)report('CALLBACK_STORAGE_FAILED');throw e;});

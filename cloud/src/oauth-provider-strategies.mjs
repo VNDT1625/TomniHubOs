@@ -76,9 +76,15 @@ export function providerTokenParams(p,params,headers){
 }
 export function slackGrant(p,v){
  const granted=String(v.scope??v.authed_user?.scope??'').split(/[,\s]+/).filter(Boolean);
- if(v.ok!==true||v.token_type!=='user'||typeof v.access_token!=='string'||!v.access_token||v.access_token.length>8192||/\s/.test(v.access_token)||granted.some(x=>!p.scopes.includes(x))||p.scopes.some(x=>!granted.includes(x)))fail(503,'Unsupported Slack user grant');
+ // grantReason is a fixed internal code naming which shape check failed; it
+ // never carries provider text or token material, so diagnostics may log it.
+ const reject=grantReason=>{throw Object.assign(Error('Unsupported Slack user grant'),{status:503,grantReason});};
+ if(v.ok!==true)reject('not_ok');
+ if(v.token_type!=='user')reject('token_type');
+ if(typeof v.access_token!=='string'||!v.access_token||v.access_token.length>8192||/\s/.test(v.access_token))reject('access_token');
+ if(granted.some(x=>!p.scopes.includes(x))||p.scopes.some(x=>!granted.includes(x)))reject('scope_mismatch');
  const seconds=v.expires_in===undefined?2592000:v.expires_in;
- if(!Number.isSafeInteger(seconds)||seconds<1||seconds>2592000||v.expires_in!==undefined&&!(typeof v.refresh_token==='string'&&v.refresh_token.length>0&&v.refresh_token.length<=8192))fail(503,'Unsupported Slack rotation response');
+ if(!Number.isSafeInteger(seconds)||seconds<1||seconds>2592000||v.expires_in!==undefined&&!(typeof v.refresh_token==='string'&&v.refresh_token.length>0&&v.refresh_token.length<=8192))reject('rotation');
  return {access:v.access_token,refresh:typeof v.refresh_token==='string'&&v.refresh_token.length<=8192?v.refresh_token:null,expiresAt:new Date(Date.now()+seconds*1000).toISOString()};
 }
 // Shopify callback validation: shop must equal the vault shop domain and
