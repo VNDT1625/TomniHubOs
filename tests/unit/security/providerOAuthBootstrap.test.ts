@@ -327,6 +327,108 @@ describe('configured provider OAuth bootstrap', () => {
     expect(clients.get('unregistered-provider')).toBeUndefined();
   });
 
+  it('restores a personal registration before the first model lookup and falls back to default only after clear', async () => {
+    process.env.TOMNY_OPENAI_OAUTH_CLIENT_ID = 'deployment-default-0000';
+    const records = new Map([
+      ['codex', { kind: 'codex' as const, clientId: 'personal-client-1234' }],
+    ]);
+    const configVault = {
+      list: vi.fn(async () => [...records.values()]),
+      save: vi.fn(),
+      remove: vi.fn(async (kind: string) => { records.delete(kind); }),
+    };
+    const account = { requireOnlineSession: vi.fn(() => ({ accountId: 'actor-a' })) } as never;
+    const runtime = createProviderOAuthRuntime(account, { clientConfigVault: configVault });
+    const coldDefault = runtime.clients.get('openai-oauth:account-1');
+    expect(coldDefault).toBeDefined();
+    await runtime.ensureLoaded();
+    const personal = runtime.clients.get('openai-oauth:account-1');
+    expect(personal).toBeDefined();
+    expect(personal).not.toBe(coldDefault);
+    expect((await runtime.configuration()).find((p) => p.id === 'codex')).toMatchObject({
+      source: 'saved',
+      maskedClientId: 'pers…1234',
+    });
+    expect(JSON.stringify(await runtime.configuration())).not.toContain('personal-client-1234');
+    await runtime.clearClientConfig('codex');
+    expect(runtime.clients.get('openai-oauth:account-1')).not.toBe(personal);
+    expect((await runtime.configuration()).find((p) => p.id === 'codex')).toMatchObject({
+      source: 'default',
+      maskedClientId: 'depl…0000',
+    });
+  });
+  it('resolves Gemini credential and personal quota project together before any settings screen is opened', async () => {
+    process.env.TOMNY_GOOGLE_OAUTH_CLIENT_ID = 'deployment-client-1234';
+    process.env.TOMNY_GOOGLE_QUOTA_PROJECT = 'deployment-project';
+    const providerId = 'gemini-api-oauth:fixture-1';
+    const configVault = {
+      list: vi.fn(async () => [{ kind: 'gemini-api' as const, clientId: 'personal-client-1234', quotaProject: 'personal-project' }]),
+      save: vi.fn(),
+      remove: vi.fn(),
+    };
+    const tokenVault = {
+      load: vi.fn(async () => ({ providerId, accessToken: 'fixture-access-value', expiresAt: Date.now() + 3600_000, scope: 'fixture-scope' })),
+      save: vi.fn(),
+      remove: vi.fn(),
+    };
+    const runtime = createProviderOAuthRuntime(
+      { requireOnlineSession: () => ({ accountId: 'actor-a' }) } as never,
+      { clientConfigVault: configVault, tokenVault }
+    );
+    await expect(runtime.resolveModelCredential(providerId)).resolves.toEqual({
+      credential: 'fixture-access-value',
+      googleQuotaProject: 'personal-project',
+    });
+    expect(tokenVault.load).toHaveBeenCalledWith(providerId);
+  });
+  it('returns only the active account registration and rejects a retained client after account switch', async () => {
+    delete process.env.TOMNY_OPENAI_OAUTH_CLIENT_ID;
+    let actor = 'actor-a';
+    const configVault = {
+      list: vi.fn(async () => actor === 'actor-a'
+        ? [{ kind: 'codex' as const, clientId: 'personal-client-1234' }]
+        : []),
+      save: vi.fn(),
+      remove: vi.fn(),
+    };
+    const account = { requireOnlineSession: vi.fn(() => ({ accountId: actor })) } as never;
+    const runtime = createProviderOAuthRuntime(account, { clientConfigVault: configVault });
+    await runtime.ensureLoaded();
+    const personal = runtime.clients.get('openai-oauth:account-1')!;
+    expect(personal).toBeDefined();
+    actor = 'actor-b';
+    await runtime.ensureLoaded();
+    expect(runtime.clients.get('openai-oauth:account-1')).toBeUndefined();
+    await expect(personal.status()).rejects.toThrow('PROVIDER_OAUTH_ACCOUNT_CHANGED');
+    expect((await runtime.configuration()).find((p) => p.id === 'codex')?.source).toBe('missing');
+  });
+  it('restores user-owned client registrations for every provider exposing Client ID configuration', async () => {
+    const { OAUTH_PROVIDER_CATALOG, providerOAuthClientFields } = await import('@/common/models/providerOAuthCatalog');
+    const presets = OAUTH_PROVIDER_CATALOG.filter((p) => providerOAuthClientFields(p.id));
+    expect(presets).toHaveLength(13);
+    const entries = presets.map((p) => {
+      const fields = providerOAuthClientFields(p.id)!;
+      return {
+        kind: p.id,
+        clientId: 'personal-' + p.id + '-1234',
+        ...(fields.clientSecret === 'required' ? { clientSecret: 'fixture-secret' } : {}),
+        ...(fields.quotaProject ? { quotaProject: 'test-project-123' } : {}),
+      };
+    });
+    const configVault = { list: vi.fn(async () => entries), save: vi.fn(), remove: vi.fn() };
+    const runtime = createProviderOAuthRuntime(
+      { requireOnlineSession: () => ({ accountId: 'actor-a' }) } as never,
+      { clientConfigVault: configVault }
+    );
+    await runtime.ensureLoaded();
+    const config = await runtime.configuration();
+    for (const p of presets) {
+      expect(config.find((c) => c.providerId === p.id)).toMatchObject({ configured: true, source: 'saved' });
+      expect(runtime.clients.get(p.prefix + ':fixture-1')).toBeDefined();
+    }
+    expect(JSON.stringify(config)).not.toContain('fixture-secret');
+    for (const entry of entries) expect(JSON.stringify(config)).not.toContain(entry.clientId);
+  });
   it('supports per-provider user-supplied OAuth client IDs in the encrypted runtime store', async () => {
     delete process.env.TOMNY_OPENAI_OAUTH_CLIENT_ID;
     let stored: Array<{ kind: string; clientId: string; clientSecret?: string; quotaProject?: string; scope?: string }> = [];

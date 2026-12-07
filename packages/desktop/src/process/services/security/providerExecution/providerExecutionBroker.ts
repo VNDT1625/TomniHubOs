@@ -142,6 +142,9 @@ export type ProviderMediaExecutionResult = Readonly<{
   url?: string;
 }>;
 
+/** Main-owned credential and matching quota project, obtained from one OAuth registration. */
+export type ProviderCredentialResolution = string | Readonly<{ credential: string; googleQuotaProject?: string }>;
+
 export type ProviderExecutionBrokerOptions = Readonly<{
   trustRuntime: FoundationTrustRuntime;
   providerStore: Pick<IProviderStore, 'list' | 'get'>;
@@ -163,7 +166,7 @@ export type ProviderExecutionBrokerOptions = Readonly<{
   /** Main-only per-request confirmation; absence or rejection denies media egress. */
   requestMediaConsent?: (request: ProviderMediaConsentRequest) => Promise<boolean>;
   /** Main-only credential resolver; OAuth providers never expose tokens through IProvider.api_key. */
-  resolveProviderCredential?: (provider: IProvider) => Promise<string | undefined>;
+  resolveProviderCredential?: (provider: IProvider) => Promise<ProviderCredentialResolution | undefined>;
   /** Optional Main-only Cloud v1 lane; never passed to Renderer. */
   hostedModelSource?: TomnyHostedModelSource;
   hostedModelBaseUrl?: string;
@@ -371,8 +374,8 @@ const isGeminiOAuth = (provider: IProvider): boolean =>
 const isMiniMaxOAuth = (provider: IProvider): boolean =>
   matchesOAuthProviderBinding(provider) &&
   ['minimax-code', 'minimax-code-global'].includes(oauthPresetForAccount(provider.id)?.id ?? '');
-const googleProject = (): string => {
-  const project = process.env.TOMNY_GOOGLE_QUOTA_PROJECT?.trim() ?? '';
+const googleProject = (value?: string): string => {
+  const project = value?.trim() ?? '';
   if (!isGoogleProjectId(project)) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
   return project;
 };
@@ -460,7 +463,7 @@ export const formatProviderPayload = (
   return isResponsesEndpoint(provider) ? { model, input: messages, stream: false } : { model, messages, stream: false };
 };
 
-const buildProviderHeaders = (provider: IProvider, apiKey: string, body: string): Record<string, string> => {
+export const buildProviderHeaders = (provider: IProvider, apiKey: string, body: string, googleQuotaProject?: string): Record<string, string> => {
   const platform = provider.platform?.toLowerCase();
   const headers: Record<string, string> = {
     'content-type': 'application/json',
@@ -475,7 +478,7 @@ const buildProviderHeaders = (provider: IProvider, apiKey: string, body: string)
     headers['anthropic-version'] = '2023-06-01';
   } else if (isGeminiOAuth(provider)) {
     if (apiKey) headers.authorization = 'Bearer ' + apiKey;
-    headers['x-goog-user-project'] = googleProject();
+    headers['x-goog-user-project'] = googleProject(googleQuotaProject);
   } else if (platform === 'gemini' || platform === 'gemini-vertex-ai') {
     if (apiKey) headers['x-goog-api-key'] = apiKey;
   } else {
@@ -871,12 +874,14 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
         const sdkBinding =
           sdkLink && isCopilotOAuth(provider) ? await options.resolveCopilotSdkBinding?.(provider) : undefined;
         if (sdkLink && !sdkBinding) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
-        const credential = sdkLink
+        const resolvedCredential = sdkLink
           ? ''
           : isClaudeLinkedCandidate(provider)
             ? options.resolveClaudeLinkedCredential?.(provider)
             : ((await options.resolveProviderCredential?.(provider)) ??
               (provider.auth_type === 'oauth' ? '' : firstProviderApiKey(provider.api_key)));
+        const credential = typeof resolvedCredential === 'object' ? resolvedCredential.credential : resolvedCredential;
+        const googleQuotaProject = typeof resolvedCredential === 'object' ? resolvedCredential.googleQuotaProject : undefined;
         if (!credential && !sdkBinding) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
         if (options.actorId() !== actorId) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
         if (isCopilotOAuth(provider)) {
@@ -899,7 +904,7 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
             )
           : credential;
         if (options.actorId() !== actorId) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
-        const headers = buildProviderHeaders(provider, inferenceCredential, '');
+        const headers = buildProviderHeaders(provider, inferenceCredential, '', googleQuotaProject);
         delete headers['content-length'];
         await authority.assertCurrent(admission);
         assertNotAborted(signal);
@@ -1345,12 +1350,14 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
         const sdkBinding =
           sdkLink && isCopilotOAuth(provider) ? await options.resolveCopilotSdkBinding?.(provider) : undefined;
         if (sdkLink && !sdkBinding) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
-        const apiKey = sdkLink
+        const resolvedCredential = sdkLink
           ? ''
           : isClaudeLinkedCandidate(provider)
             ? options.resolveClaudeLinkedCredential?.(provider)
             : ((await options.resolveProviderCredential?.(provider)) ??
               (provider.auth_type === 'oauth' ? '' : firstProviderApiKey(provider.api_key)));
+        const apiKey = typeof resolvedCredential === 'object' ? resolvedCredential.credential : resolvedCredential;
+        const googleQuotaProject = typeof resolvedCredential === 'object' ? resolvedCredential.googleQuotaProject : undefined;
         if (!apiKey && !sdkBinding) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
         if (options.actorId() !== actorId) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
         await options.destinationAuthority.assertCurrent(destinationAdmission);
@@ -1474,7 +1481,7 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
             );
           }
         }
-        let requestHeaders = buildProviderHeaders(provider, inferenceCredential, serializedPayload);
+        let requestHeaders = buildProviderHeaders(provider, inferenceCredential, serializedPayload, googleQuotaProject);
         if (isGitLabDuoOAuth(provider)) {
           if (destination.href !== GITLAB_DUO_MESSAGES || !isGitLabDuoModel(selected.model))
             throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');

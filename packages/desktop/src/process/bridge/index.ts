@@ -321,6 +321,13 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
   };
   const providerOAuthRuntime = deps.providerOAuthClients ? undefined : createProviderOAuthRuntime(accountSession);
   const providerOAuthClients = deps.providerOAuthClients ?? providerOAuthRuntime!.clients;
+  const readyProviderOAuthClient = async (providerId: string) => {
+    const actor = accountSession.requireOnlineSession().accountId;
+    await providerOAuthRuntime?.ensureLoaded();
+    if (accountSession.requireOnlineSession().accountId !== actor)
+      throw new Error('PROVIDER_OAUTH_ACCOUNT_CHANGED');
+    return providerOAuthClients.get(providerId);
+  };
   const accountModelSelectionVault = createAccountModelSelectionVault();
   let tomnyHostedSource: ReturnType<typeof createTomnyHostedModelSource> | undefined;
   let tomnyHostedBaseUrl: string | undefined;
@@ -861,11 +868,13 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
       ),
       resolveCopilotSdkBinding: async (provider) =>
         isCopilotSdkAccountId(provider.id) && matchesOAuthProviderBinding(provider)
-          ? await providerOAuthClients.get(provider.id)?.storedSdkBinding?.()
+          ? await (await readyProviderOAuthClient(provider.id))?.storedSdkBinding?.()
           : undefined,
       resolveProviderCredential: async (provider) =>
         matchesOAuthProviderBinding(provider)
-          ? await providerOAuthClients.get(provider.id)?.getAccessToken()
+          ? providerOAuthRuntime
+            ? await providerOAuthRuntime.resolveModelCredential(provider.id)
+            : await (await readyProviderOAuthClient(provider.id))?.getAccessToken()
           : undefined,
     });
     configureProviderChatBroker(providerExecutionBroker);
@@ -925,7 +934,7 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
         provider.model_enabled?.[model] === false
       )
         throw new Error('TOMNY_OAUTH_MODEL_UNAVAILABLE');
-      const client = providerOAuthClients.get(providerId);
+      const client = await readyProviderOAuthClient(providerId);
       if (!client || (await client.status()) !== 'active') throw new Error('PROVIDER_OAUTH_REAUTH_REQUIRED');
       const endpoint = await getTomniGatewayEndpoint();
       if (resolveCurrentAccountId() !== actor) throw new Error('PROVIDER_OAUTH_ACCOUNT_CHANGED');

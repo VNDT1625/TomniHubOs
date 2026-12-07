@@ -14,6 +14,7 @@ import {
   codexCatalogRows,
   codexCatalogModelId,
   formatProviderPayload,
+  buildProviderHeaders,
   ProviderExecutionBrokerError,
   PROVIDER_EXECUTION_ORIGIN,
 } from '@process/services/security/providerExecution/providerExecutionBroker';
@@ -1498,6 +1499,21 @@ describe('ProviderExecutionBroker', () => {
     expect(parsedPayload.messages).toEqual([{ role: 'user', content: 'Hello Claude' }]);
   });
 
+  it('uses only the quota project resolved with Gemini OAuth credentials and rejects missing or invalid projects', () => {
+    const current = {
+      ...provider('https://generativelanguage.googleapis.com'),
+      id: 'gemini-api-oauth:fixture',
+      platform: 'gemini',
+      auth_type: 'oauth' as const,
+      is_full_url: false,
+    };
+    const headers = buildProviderHeaders(current, 'fixture-access-value', '{}', 'personal-project');
+    expect(headers.authorization).toBe('Bearer fixture-access-value');
+    expect(headers['x-goog-user-project']).toBe('personal-project');
+    expect(headers['x-goog-api-key']).toBeUndefined();
+    expect(() => buildProviderHeaders(current, 'fixture-access-value', '{}')).toThrow('PROVIDER_EXECUTION_UNAVAILABLE');
+    expect(() => buildProviderHeaders(current, 'fixture-access-value', '{}', '../invalid')).toThrow('PROVIDER_EXECUTION_UNAVAILABLE');
+  });
   it('executes Google Gemini provider requests with correct headers, payload format, and token mapping', async () => {
     let capturedHeaders: Record<string, string | string[] | undefined> = {};
     let capturedBody = '';

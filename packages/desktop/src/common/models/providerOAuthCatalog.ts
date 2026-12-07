@@ -239,6 +239,7 @@ export const providerOAuthClientFields = (kind: OAuthProviderKind): ProviderOAut
       return { clientSecret: 'optional' };
     case 'github':
     case 'gitlab':
+    case 'grok-cli':
     case 'xai':
     case 'nous':
     case 'minimax-code':
@@ -248,10 +249,11 @@ export const providerOAuthClientFields = (kind: OAuthProviderKind): ProviderOAut
     case 'muse':
       return { scope: 'optional' };
     case 'iflow':
-    case 'vertex-ai':
       return { clientSecret: 'required' };
+    case 'vertex-ai':
+      return { clientSecret: 'optional' };
     case 'gemini-api':
-      return { clientSecret: 'required', quotaProject: true };
+      return { clientSecret: 'optional', quotaProject: true };
     default:
       return undefined;
   }

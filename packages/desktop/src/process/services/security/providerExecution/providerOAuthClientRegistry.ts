@@ -12,20 +12,34 @@ export const createProviderOAuthClientRegistry = (
   storedExpiry?: (id: string) => Promise<number | undefined>,
   storedIdentity?: (
     id: string
-  ) => Promise<import('@/common/types/provider/providerOAuthChannels').ProviderOAuthIdentity | undefined>
+  ) => Promise<import('@/common/types/provider/providerOAuthChannels').ProviderOAuthIdentity | undefined>,
+  actorScope?: () => string | undefined
 ): ReadonlyMap<string, ProviderOAuthClient> => {
   if (!Number.isSafeInteger(capacity) || capacity < 1) throw new Error('PROVIDER_OAUTH_INVALID_CAPACITY');
-  type Entry = { client: ProviderOAuthClient; handle: ProviderOAuthClient; active: number };
+  type Entry = {
+    client: ProviderOAuthClient;
+    handle: ProviderOAuthClient;
+    active: number;
+    scope: string | undefined;
+    invalidated: boolean;
+  };
   const entries = new Map<string, Entry>();
   const touch = (id: string, entry: Entry) => {
     entries.delete(id);
     entries.set(id, entry);
   };
   const acquire = (id: string): Entry | undefined => {
+    const scope = actorScope?.();
     const existing = entries.get(id);
     if (existing) {
-      touch(id, existing);
-      return existing;
+      if (!existing.invalidated && existing.scope === scope) {
+        touch(id, existing);
+        return existing;
+      }
+      // Never reuse an adapter built from another Tomny account's client registration.
+      if (existing.active > 0) return undefined;
+      entries.delete(id);
+      handles.delete(id);
     }
     const client = factory(id);
     if (!client) return undefined;
@@ -36,14 +50,23 @@ export const createProviderOAuthClientRegistry = (
       handles.delete(idle[0]);
     }
     const run = async <T>(operation: (current: ProviderOAuthClient) => Promise<T>): Promise<T> => {
+      if (actorScope?.() !== scope) throw new Error('PROVIDER_OAUTH_ACCOUNT_CHANGED');
       const current = acquire(id);
       if (!current) throw new Error('PROVIDER_OAUTH_CLIENT_UNAVAILABLE');
       current.active++;
       try {
-        return await operation(current.client);
+        const result = await operation(current.client);
+        if (actorScope?.() !== scope) throw new Error('PROVIDER_OAUTH_ACCOUNT_CHANGED');
+        if (current.invalidated) throw new Error('PROVIDER_OAUTH_CLIENT_CONFIGURATION_CHANGED');
+        return result;
       } finally {
         current.active--;
-        touch(id, current);
+        if (current.invalidated && current.active === 0) {
+          entries.delete(id);
+          handles.delete(id);
+        } else {
+          touch(id, current);
+        }
       }
     };
     const handle: ProviderOAuthClient = {
@@ -55,7 +78,7 @@ export const createProviderOAuthClientRegistry = (
       ...(storedIdentity ? { storedIdentity: () => run(() => storedIdentity(id)) } : {}),
       disconnect: () => run((c) => c.disconnect()),
     };
-    const entry = { client, handle, active: 0 };
+    const entry = { client, handle, active: 0, scope, invalidated: false };
     entries.set(id, entry);
     handles.set(id, handle);
     return entry;
@@ -66,7 +89,10 @@ export const createProviderOAuthClientRegistry = (
     }
     override delete(id: string): boolean {
       const entry = entries.get(id);
-      if (entry && entry.active > 0) return false;
+      if (entry && entry.active > 0) {
+        entry.invalidated = true;
+        return false;
+      }
       entries.delete(id);
       return super.delete(id);
     }

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ProviderOAuthTokenSet } from '@process/services/security/providerExecution/providerOAuthClient';
-import { createProviderOAuthVault } from '@process/services/security/providerExecution/providerOAuthVault';
+import { createProviderOAuthClientConfigVault, createProviderOAuthVault } from '@process/services/security/providerExecution/providerOAuthVault';
 
 const tokenSet = (providerId: string): ProviderOAuthTokenSet => ({
   providerId,
@@ -93,6 +93,66 @@ describe('provider OAuth vault', () => {
       await vault.remove('provider-a');
       await expect(vault.load('provider-a')).resolves.toBeUndefined();
       await expect(vault.load('provider-b')).resolves.toBeDefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('provider OAuth client configuration vault', () => {
+  it('encrypts user client IDs and secrets, scopes them to the active account, and supports edit/remove', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tomni-provider-oauth-client-'));
+    const filePath = path.join(root, 'clients.json');
+    try {
+      let actorId = 'account-a';
+      const vault = createProviderOAuthClientConfigVault({ filePath, actorId: () => actorId, codec });
+      await vault.save({ kind: 'xai', clientId: 'xai-user-client-123456' });
+      await vault.save({
+        kind: 'gemini-api',
+        clientId: 'google-user-client-123456',
+        clientSecret: 'google-client-secret',
+        quotaProject: 'tomny-project-123',
+      });
+      const raw = await import('node:fs/promises').then(({ readFile }) => readFile(filePath, 'utf8'));
+      expect(raw).not.toContain('xai-user-client-123456');
+      expect(raw).not.toContain('google-user-client-123456');
+      expect(raw).not.toContain('google-client-secret');
+      await expect(vault.list()).resolves.toEqual([
+        { kind: 'xai', clientId: 'xai-user-client-123456' },
+        {
+          kind: 'gemini-api',
+          clientId: 'google-user-client-123456',
+          clientSecret: 'google-client-secret',
+          quotaProject: 'tomny-project-123',
+        },
+      ]);
+
+      await vault.save({ kind: 'xai', clientId: 'xai-replaced-client-654321' });
+      await expect(vault.list()).resolves.toContainEqual({ kind: 'xai', clientId: 'xai-replaced-client-654321' });
+      await expect(vault.list()).resolves.not.toContainEqual({ kind: 'xai', clientId: 'xai-user-client-123456' });
+
+      actorId = 'account-b';
+      await expect(vault.list()).resolves.toEqual([]);
+      actorId = 'account-a';
+      await vault.remove('xai');
+      await expect(vault.list()).resolves.not.toContainEqual({ kind: 'xai', clientId: 'xai-replaced-client-654321' });
+      await expect(vault.list()).resolves.toHaveLength(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses to write client IDs when OS-protected storage is unavailable', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tomni-provider-oauth-client-'));
+    try {
+      const vault = createProviderOAuthClientConfigVault({
+        filePath: path.join(root, 'clients.json'),
+        actorId: () => 'account-a',
+        codec: { ...codec, isAvailable: () => false },
+      });
+      await expect(vault.save({ kind: 'xai', clientId: 'client-id' })).rejects.toThrow(
+        'Secure credential storage is unavailable.'
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -13,7 +13,7 @@ import type {
   ProviderOAuthConfiguration,
 } from '@/common/types/provider/providerOAuthChannels';
 import type { AccountSessionService } from '../accountSession/accountSessionService';
-import { createProviderOAuthClient, type ProviderOAuthClient } from './providerOAuthClient';
+import { createProviderOAuthClient, type ProviderOAuthClient, type ProviderOAuthVault } from './providerOAuthClient';
 import { createProviderOAuthLoopbackTransport } from './providerOAuthLoopbackTransport';
 import {
   createProviderOAuthClientConfigVault,
@@ -68,6 +68,20 @@ const resolveClientCredentials = (
   scope?: string;
 }> | undefined => {
   const user = userConfigs?.get(kind);
+  const fields = providerOAuthClientFields(kind);
+  // A valid personal registration takes precedence over the deployment default.
+  // Do not merge secrets, scopes or project IDs from different registrations.
+  if (fields && user?.clientId &&
+      (fields.clientSecret !== 'required' || user.clientSecret) &&
+      (!fields.quotaProject || (user.quotaProject && isGoogleProjectId(user.quotaProject)))) {
+    return {
+      source: 'user',
+      clientId: user.clientId,
+      ...(fields.clientSecret && user.clientSecret ? { clientSecret: user.clientSecret } : {}),
+      ...(fields.quotaProject && user.quotaProject ? { quotaProject: user.quotaProject } : {}),
+      ...(fields.scope && user.scope ? { scope: user.scope } : {}),
+    };
+  }
   switch (kind) {
     case 'iflow': {
       const envId = configured('TOMNY_IFLOW_OAUTH_CLIENT_ID');
@@ -211,17 +225,18 @@ export type ProviderOAuthRuntime = Readonly<{
   clients: ReadonlyMap<string, ProviderOAuthClient>;
   configuration(): Promise<readonly ProviderOAuthConfiguration[]>;
   ensureLoaded(): Promise<void>;
+  resolveModelCredential(providerId: string): Promise<Readonly<{ credential: string; googleQuotaProject?: string }> | undefined>;
   saveClientConfig(input: ProviderOAuthClientConfigInput): Promise<readonly ProviderOAuthConfiguration[]>;
   clearClientConfig(providerId: OAuthProviderKind): Promise<readonly ProviderOAuthConfiguration[]>;
 }>;
 
 export const createProviderOAuthRuntime = (
   accountSession: AccountSessionService,
-  options?: { clientConfigVault?: ProviderOAuthClientConfigVault }
+  options?: { clientConfigVault?: ProviderOAuthClientConfigVault; tokenVault?: ProviderOAuthVault }
 ): ProviderOAuthRuntime => {
   const actorId = (): string => accountSession.requireOnlineSession().accountId;
   const securityDir = path.join(app.getPath('userData'), 'tomny-security');
-  const vault = createProviderOAuthVault({ rootDir: securityDir, actorId });
+  const vault = options?.tokenVault ?? createProviderOAuthVault({ rootDir: securityDir, actorId });
   const clientConfigVault =
     options?.clientConfigVault ?? createProviderOAuthClientConfigVault({ rootDir: securityDir, actorId });
   const userConfigsByActor = new Map<string, Map<OAuthProviderKind, ProviderOAuthUserClientConfig>>();
@@ -232,14 +247,32 @@ export const createProviderOAuthRuntime = (
       return undefined;
     }
   };
+  const replaceLoadedConfigs = (actor: string, next: Map<OAuthProviderKind, ProviderOAuthUserClientConfig>): void => {
+    const previous = userConfigsByActor.get(actor);
+    userConfigsByActor.set(actor, next);
+    // A cold start may already have cached a deployment-default adapter. Invalidate
+    // only registrations that actually changed; keep unrelated active clients.
+    for (const { id } of OAUTH_PROVIDER_CATALOG) {
+      const before = previous?.get(id);
+      const after = next.get(id);
+      if (before?.clientId !== after?.clientId ||
+          before?.clientSecret !== after?.clientSecret ||
+          before?.quotaProject !== after?.quotaProject ||
+          before?.scope !== after?.scope) evictKind(id);
+    }
+  };
   const ensureLoaded = async (): Promise<void> => {
     const actor = actorId();
     try {
       const list = await clientConfigVault.list();
-      if (actorId() !== actor) return;
-      userConfigsByActor.set(actor, new Map(list.map((c) => [c.kind, c])));
+      if (actorId() !== actor) throw new Error('PROVIDER_OAUTH_ACCOUNT_CHANGED');
+      replaceLoadedConfigs(actor, new Map(list.map((c) => [c.kind, c])));
     } catch (error) {
-      if (error instanceof Error && error.message === 'Secure credential storage is unavailable.') return;
+      if (error instanceof Error && error.message === 'Secure credential storage is unavailable.') {
+        if (actorId() !== actor) throw new Error('PROVIDER_OAUTH_ACCOUNT_CHANGED');
+        replaceLoadedConfigs(actor, new Map());
+        return;
+      }
       throw error;
     }
   };
@@ -528,6 +561,9 @@ export const createProviderOAuthRuntime = (
       )
         return { label: 'ID · ' + account.slice(-Math.min(8, account.length)), kind: 'account-id' };
       return undefined;
+    },
+    () => {
+      try { return actorId(); } catch { return undefined; }
     }
   );
   const evictKind = (kind: OAuthProviderKind): void => {
@@ -540,6 +576,20 @@ export const createProviderOAuthRuntime = (
   return {
     clients,
     ensureLoaded,
+    resolveModelCredential: async (providerId) => {
+      const actor = actorId();
+      await ensureLoaded();
+      if (actorId() !== actor) throw new Error('PROVIDER_OAUTH_ACCOUNT_CHANGED');
+      const preset = oauthPresetForAccount(providerId);
+      const registration = preset?.id === 'gemini-api'
+        ? resolveClientCredentials('gemini-api', activeUserConfigs())
+        : undefined;
+      const client = clients.get(providerId);
+      if (!client) return undefined;
+      const credential = await client.getAccessToken();
+      if (actorId() !== actor) throw new Error('PROVIDER_OAUTH_ACCOUNT_CHANGED');
+      return { credential, ...(registration?.quotaProject ? { googleQuotaProject: registration.quotaProject } : {}) };
+    },
     configuration: async () => {
       await ensureLoaded();
       return providerOAuthConfiguration(activeUserConfigs());
@@ -558,6 +608,8 @@ export const createProviderOAuthRuntime = (
       if (fields.quotaProject && (!quotaProject || !isGoogleProjectId(quotaProject)))
         throw new Error('PROVIDER_OAUTH_PROJECT_INVALID');
       const actor = actorId();
+      await ensureLoaded();
+      if (actorId() !== actor) throw new Error('PROVIDER_OAUTH_ACCOUNT_CHANGED');
       await clientConfigVault.save({
         kind: providerKind,
         clientId,
@@ -582,6 +634,8 @@ export const createProviderOAuthRuntime = (
       if (!isOAuthProviderKind(providerId) || !providerOAuthClientFields(providerId))
         throw new Error('PROVIDER_OAUTH_CLIENT_CONFIG_UNSUPPORTED');
       const actor = actorId();
+      await ensureLoaded();
+      if (actorId() !== actor) throw new Error('PROVIDER_OAUTH_ACCOUNT_CHANGED');
       await clientConfigVault.remove(providerId);
       if (actorId() !== actor) throw new Error('PROVIDER_OAUTH_ACCOUNT_CHANGED');
       const map = userConfigsByActor.get(actor);

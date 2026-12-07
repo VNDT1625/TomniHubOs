@@ -55,6 +55,36 @@ describe('provider OAuth client registry', () => {
     await expect(revived.getAccessToken()).resolves.toBe('a');
     expect(create.mock.calls.filter(([id]) => id === 'a')).toHaveLength(2);
   });
+  it('never reuses a client or retained handle across Tomny accounts', async () => {
+    let actor = 'actor-a';
+    const create = vi.fn((id: string) => make(actor + ':' + id));
+    const registry = createProviderOAuthClientRegistry(create, 2, undefined, undefined, () => actor);
+    const first = registry.get('shared')!;
+    await expect(first.getAccessToken()).resolves.toBe('actor-a:shared');
+    actor = 'actor-b';
+    const second = registry.get('shared')!;
+    expect(second).not.toBe(first);
+    await expect(first.getAccessToken()).rejects.toThrow('PROVIDER_OAUTH_ACCOUNT_CHANGED');
+    await expect(second.getAccessToken()).resolves.toBe('actor-b:shared');
+    expect(create).toHaveBeenCalledTimes(2);
+  });
+  it('rejects results of a pending operation after its registration is replaced', async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    const create = vi.fn((id: string) => ({
+      ...make(id),
+      status: async () => { await gate; return 'active' as const; },
+    }));
+    const registry = createProviderOAuthClientRegistry(create, 2);
+    const first = registry.get('shared')!;
+    const pending = first.status();
+    expect((registry as Map<string, ProviderOAuthClient>).delete('shared')).toBe(false);
+    expect(registry.get('shared')).toBeUndefined();
+    finish();
+    await expect(pending).rejects.toThrow('PROVIDER_OAUTH_CLIENT_CONFIGURATION_CHANGED');
+    expect(registry.get('shared')).not.toBe(first);
+    expect(create).toHaveBeenCalledTimes(2);
+  });
   it('does not evict active operations even when all slots are occupied', async () => {
     let finish!: () => void;
     const gate = new Promise<void>((resolve) => {
