@@ -53,15 +53,20 @@ export class FishingOnline {
     const result=await this.call(op,input);
     if(epoch!==this.epoch)return false;
     this.busy=false;
-    if(!result.ok){this.error=result.code;this.changed();return false;}
+    if(result.ok===false){this.error=result.code;this.changed();return false;}
     if(!apply(result.data)){this.error='INVALID_RESPONSE';this.changed();return false;}
     this.changed();return true;
   }
   refresh():Promise<boolean>{
-    return this.action('events',{},data=>{
+        return this.action('events',{},data=>{
       const d=obj(data);
-      if(!Array.isArray(d.events)||d.events.length>24||!d.events.every(event)||!date(d.serverTime)||!integer(d.remainingAttempts,30)||(d.profile!==null&&!profile(d.profile)))return false;
-      this.checked=true;this.events=d.events;this.profile=d.profile;this.remaining=d.remainingAttempts;this.clockOffset=Date.parse(d.serverTime)-Date.now();return true;
+            const events=d.events,prof=d.profile,serverTime=d.serverTime,remainingAttempts=d.remainingAttempts;
+      if(!Array.isArray(events)||events.length>24||!events.every(event)||!date(serverTime)||!integer(remainingAttempts,30))return false;
+      let profileValue:Profile|null;
+      if(prof===null)profileValue=null;
+      else if(profile(prof))profileValue=prof;
+      else return false;
+      this.checked=true;this.events=events;this.profile=profileValue;this.remaining=remainingAttempts;this.clockOffset=Date.parse(serverTime)-Date.now();return true;
     });
   }
   setProfile(nickname:string,visible:boolean):Promise<boolean>{
@@ -88,11 +93,16 @@ export class FishingOnline {
     if(!this.current||!this.allowed()){this.stop();return;}
     if(this.busy){this.timer=setTimeout(()=>{void this.claim();},2000);return;}
     const epoch=this.epoch,sessionId=this.current.sessionId,requestId=crypto.randomUUID();
-    const apply=(data:unknown):boolean=>{
-      const d=obj(data);if(!caught(d.catch)||(d.session!==null&&!session(d.session)))return false;
-      if(d.session&&d.session.sessionId!==sessionId)return false;
-      this.last=d.catch;this.current=d.session;this.remaining=Math.max(0,this.remaining-1);
-      if(d.catch.serial!==null&&this.activeEvent){this.activeEvent={...this.activeEvent,remaining:Math.max(0,this.activeEvent.remaining-1),dailyRemaining:Math.max(0,this.activeEvent.dailyRemaining-1)};}
+        const apply=(data:unknown):boolean=>{
+            const d=obj(data);const catchValue=d.catch,sess=d.session;
+      if(!caught(catchValue))return false;
+      let sessionValue:Session|null;
+      if(sess===null)sessionValue=null;
+      else if(session(sess))sessionValue=sess;
+      else return false;
+      if(sessionValue&&sessionValue.sessionId!==sessionId)return false;
+      this.last=catchValue;this.current=sessionValue;this.remaining=Math.max(0,this.remaining-1);
+      if(catchValue.serial!==null&&this.activeEvent){this.activeEvent={...this.activeEvent,remaining:Math.max(0,this.activeEvent.remaining-1),dailyRemaining:Math.max(0,this.activeEvent.dailyRemaining-1)};}
       return true;
     };
     let ok=await this.action('claim',{sessionId,requestId},apply);
@@ -122,9 +132,14 @@ export class FishingOnline {
     const input:Record<string,unknown>={type,page};
     if(type==='season'){if(!seasonId)return Promise.resolve(false);input.seasonId=seasonId;}
     if(type==='record')input.species=fish;
-    return this.action('rank',input,data=>{
-      const d=obj(data);if(!Array.isArray(d.items)||d.items.length>20||!d.items.every(rankRow)||(d.self!==null&&!rankRow(d.self)))return false;
-      this.rankType=type;this.page=page;this.rank=d.items;this.self=d.self;return true;
+        return this.action('rank',input,data=>{
+            const d=obj(data);const items=d.items,self=d.self;
+      if(!Array.isArray(items)||items.length>20||!items.every(rankRow))return false;
+      let selfValue:RankRow|null;
+      if(self===null)selfValue=null;
+      else if(rankRow(self))selfValue=self;
+      else return false;
+      this.rankType=type;this.page=page;this.rank=items;this.self=selfValue;return true;
     });
   }
   loadCollection():Promise<boolean>{

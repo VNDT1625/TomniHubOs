@@ -17,7 +17,7 @@ export const MAX_THEME_REVISIONS = 10;
 let queue: Promise<unknown> = Promise.resolve();
 const serial = <T>(run: () => Promise<T>): Promise<T> => {
   const next = queue.then(run, run);
-  queue = next.catch(() => undefined);
+  queue = next.catch((): undefined => undefined);
   return next;
 };
 const snapshot = () => ({

@@ -182,7 +182,7 @@ export class CodexAppServerAdapter implements CoreAdapter {
             if (url.origin !== 'https://auth.openai.com' || url.username || url.password || url.hash) throw new Error('CODEX_LOGIN_URL_INVALID');
             const timer = setTimeout(() => {
               if (this.nativeLogin?.id !== id) return;
-              void this.request('account/login/cancel', { loginId: id }).catch(() => undefined).finally(() => {
+              void this.request('account/login/cancel', { loginId: id }).catch((): undefined => undefined).finally(() => {
                 if (this.nativeLogin?.id === id) this.clearNativeLogin();
               });
             }, 10 * 60_000);
@@ -191,7 +191,7 @@ export class CodexAppServerAdapter implements CoreAdapter {
             await openBrowser(url.href);
             return { status: 'pending' as const };
           } catch {
-            await this.request('account/login/cancel', { loginId: id }).catch(() => undefined);
+            await this.request('account/login/cancel', { loginId: id }).catch((): undefined => undefined);
             this.clearNativeLogin();
             throw new Error('CODEX_LOGIN_BROWSER_FAILED');
           }
@@ -201,9 +201,9 @@ export class CodexAppServerAdapter implements CoreAdapter {
       const account = result.account;
       const identity = typeof account.email === 'string' && account.email.length <= 512 && !/[\x00-\x1f\x7f]/u.test(account.email) ? account.email : undefined;
       const plan = typeof account.planType === 'string' && /^[a-zA-Z0-9_-]{1,64}$/u.test(account.planType) ? account.planType : undefined;
-            const models = await this.discoverModels(target).catch(() => []);
+            const models = await this.discoverModels(target).catch((): ExperimentalCoreModel[] => []);
       // Use only the normalized, documented rate-limit fields; do not expose raw RPC payloads.
-      const usage = await this.request('account/rateLimits/read', {}).catch(() => null);
+      const usage = await this.request('account/rateLimits/read', {}).catch((): null => null);
       const limits = isRecord(usage) && isRecord(usage.rateLimits) ? usage.rateLimits : null;
       const windows = ['primary', 'secondary'].flatMap((key) => {
         const window = limits?.[key];

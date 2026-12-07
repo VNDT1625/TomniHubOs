@@ -28,7 +28,8 @@ const fixtures = vi.hoisted(() => {
     manifest: manifest(id, name, description),
     delivery: 'downloaded-package',
     state: installed ? 'installed' : 'available',
-    installedManifest: installed ? manifest(id, name, description) : undefined,
+        installedManifest: installed ? manifest(id, name, description) : undefined,
+    compatible: true,
     enabled: true,
   });
 

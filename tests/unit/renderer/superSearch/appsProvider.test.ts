@@ -18,7 +18,8 @@ const listing = (
     manifest,
     delivery: 'downloaded-package',
     state: installed ? 'installed' : 'available',
-    installedManifest: installed ? manifest : undefined,
+        installedManifest: installed ? manifest : undefined,
+    compatible: true,
     enabled: true,
     ...extra,
   } as unknown as PackageListing;

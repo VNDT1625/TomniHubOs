@@ -274,5 +274,5 @@ export const runTomnyAppControl = (input:AppControlInput,access:AppControlAccess
   // Read-only snapshots do not acquire the mutation/approval queue.
   if(['status','auth_status','settings_get','guide_status'].includes(input.action))return execute();
   if(appApprovalPending())return Promise.reject(new Error('APP_CONTROL_BUSY'));
-  const run=tail.then(execute);tail=run.catch(()=>undefined);return run;
+  const run=tail.then(execute);tail=run.catch(():undefined=>undefined);return run;
 };

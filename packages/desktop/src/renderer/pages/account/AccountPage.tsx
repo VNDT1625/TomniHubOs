@@ -172,7 +172,7 @@ export const AccountPage: React.FC = () => {
     let active=true;
         setCloudDevice(null);setCloudInbox([]);setCloudResult({});setCloudRecords([]);setWorkspaceDraft('');setWorkspaceEdits({});setWorkspaceKind('note');
     if(user?.id){
-      const refresh=()=>void window.electronAPI?.accountSession?.cloudDeviceStatus?.().then(value=>{if(active)setCloudDevice(value);}).catch(()=>{});
+      const refresh=():void=>{void window.electronAPI?.accountSession?.cloudDeviceStatus?.().then(value=>{if(active)setCloudDevice(value);}).catch(()=>{});};
       refresh();const timer=setInterval(refresh,15000);
       return ()=>{active=false;clearInterval(timer);};
     }

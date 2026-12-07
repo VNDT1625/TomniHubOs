@@ -284,9 +284,9 @@ const ProfileSettings: React.FC = () => {
                 <NotActiveNotice detail={t('settings.notActive.profile')} />
                 {notice && <Alert type={notice.type} closable content={notice.text} onClose={() => setNotice(null)} />}
         {loadFailed && (
-          <Alert
+                    <Alert
             type='error'
-            role='alert'
+
             content={t('settings.profileSettings.loadFailed', {
               defaultValue: 'Could not verify these preferences. Refresh and try again.',
             })}

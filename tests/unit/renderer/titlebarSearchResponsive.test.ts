@@ -21,7 +21,7 @@ describe('titlebar search responsiveness', () => {
     expect(css).toMatch(/@media\s*\(max-width:\s*900px\)[\s\S]*?\.app-titlebar__button\s*\{[\s\S]*?width:\s*32px;[\s\S]*?height:\s*32px;/);
     expect(css).toMatch(/\.app-titlebar--home\s*\{[\s\S]*?--titlebar-height:\s*36px;/);
     expect(css).toMatch(/\.app-titlebar--home\.app-titlebar--desktop:not\(\.app-titlebar--mac\)\s*\{[\s\S]*?height:\s*var\(--titlebar-height\);[\s\S]*?min-height:\s*var\(--titlebar-height\);/);
-        expect(css).toContain('left: calc(var(--titlebar-menu-w, 120px) + (100% - var(--titlebar-menu-w, 120px) - var(--titlebar-toolbar-w, 284px)) / 2);');
+            expect(css).toMatch(/left:\s*calc\(\s*var\(--titlebar-menu-w, 120px\) \+ \(100% - var\(--titlebar-menu-w, 120px\) - var\(--titlebar-toolbar-w, 284px\)\) \/ 2\s*\);/);
     expect(css).toContain('max-width: max(0px, calc(100% - var(--titlebar-menu-w, 120px) - var(--titlebar-toolbar-w, 284px) - 28px));');
     expect(css).toMatch(/\.app-titlebar--home\s+\.app-titlebar__toolbar,[\s\S]*?\.app-titlebar--home\s+\.app-titlebar__menu\s*\{[\s\S]*?height:\s*var\(--titlebar-height\);/);
     expect(css).toMatch(/@media\s*\(min-width:\s*1281px\)[\s\S]*?\.app-titlebar--home\s+\.app-titlebar__search-container\s*\{[\s\S]*?width:\s*clamp\(420px,\s*38vw,\s*760px\);/);

@@ -21,7 +21,7 @@ export interface IConfigStorageRefer {
     'ai.localInference'?: import('./localInference').LocalInference;
   /** Local-first preference: keep account data on this device first; Cloud sync applies it when available. */
   'profile.offlineFirst'?: boolean;
-  /** Privacy choice: when true, local data must not be used for model training. */
+    /** Privacy choice: when true, local data must not be used for model training. */
   'profile.trainingOptOut'?: boolean;
   /** Egress policy: when true (default), destinations outside the allowlist are blocked. */
   'security.egressStrict'?: boolean;
@@ -31,6 +31,7 @@ export interface IConfigStorageRefer {
   'security.secretMasking'?: boolean;
   /** YOLO default: when true, new conversations default to full-auto mode unless a backend mode was chosen. */
   'security.yoloMode'?: boolean;
+
 
   /** Per-extension file associations. Quick View remains the implicit default. */
   'files.defaultApps'?: {
@@ -367,8 +368,10 @@ export type TomnyConversationRuntimeMetadata = {
   backend?: string;
   remote_agent_id?: string;
   sandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access';
-  /** Durable MCP snapshot; create requests use selected_session_mcp_servers. */
+    /** Durable MCP snapshot; create requests use selected_session_mcp_servers. */
   session_mcp_servers?: ISessionMcpServer[];
+  /** MCP servers selected for this conversation; persisted alongside the durable snapshot. */
+  selected_session_mcp_servers?: ISessionMcpServer[];
   /** Skill, plugin and hook choice for this conversation. Missing means manual (the user's lists). */
   capabilityMode?: CapabilityMode;
   applied_plugin_scopes?: string[];

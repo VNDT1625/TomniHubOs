@@ -84,8 +84,8 @@ const securityOutput = {
   riskType: 'none',
   action: 'allow',
   confidence: 1,
-  reasonCode: 'CLEAN',
-  requiresBackendValidation: false,
+  reasonCode: 'NO_SEMANTIC_RISK',
+  requiresBackendValidation: true,
   redactions: [],
 };
 const understandingOutput = {

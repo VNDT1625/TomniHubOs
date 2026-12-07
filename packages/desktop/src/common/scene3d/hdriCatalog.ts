@@ -13,12 +13,13 @@ export const HDRI_CATALOG={
 export const getHdriProfile=(preset:Scene3DEnvironmentPreset):HdriProfile|null=>{
  switch(preset){case 'lab':return 'studio';case 'workshop':return 'workshop';case 'forest':return 'forest';case 'outdoor':case 'launchpad':case 'ocean':case 'desert':return 'outdoor';default:return null;}
 };
-export function getHdriFile(profile:unknown,resolution:unknown){
+export type HdriFile={id:string;profile:HdriProfile;resolution:HdriResolution;url:string;bytes:number;sha256:string;width:number;height:number;sourceUrl:string;credit:string;title:string};
+export function getHdriFile(profile:unknown,resolution:unknown):HdriFile|null{
  if(typeof profile!=='string'||!Object.hasOwn(HDRI_CATALOG,profile)||(resolution!=='1k'&&resolution!=='2k'))return null;
  const entry=HDRI_CATALOG[profile as HdriProfile];const [bytes,sha256]=entry.files[resolution];
  return {id:'hdri.'+profile+'.r'+resolution,profile:profile as HdriProfile,resolution,url:'https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/'+resolution+'/'+entry.slug+'_'+resolution+'.hdr',bytes,sha256,width:resolution==='1k'?1024:2048,height:resolution==='1k'?512:1024,sourceUrl:entry.sourceUrl,credit:entry.credit,title:entry.title};
 }
 export const isApprovedHdriUrl=(url:string)=>Object.keys(HDRI_CATALOG).some(profile=>['1k','2k'].some(resolution=>getHdriFile(profile,resolution)?.url===url));
-export type HdriFile=NonNullable<ReturnType<typeof getHdriFile>>;
+
 export type HdriStatus={phase:'loading'|'ready'|'error';loaded:number;total:number};
 export type HdriResult={url:string;bytes:number;sourceUrl:string;credit:string;title:string}|null;

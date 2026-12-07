@@ -224,7 +224,7 @@ const ProviderAccountsModal: React.FC<{
     const current = () => refreshRun.current === run;
     try {
       const result = await ipcBridge.providerOAuth.configuration.invoke();
-      if (!result.ok) throw new Error(result.error);
+      if (result.ok===false) throw new Error(result.error);
       if (!current()) return;
       applyConfiguration(result.data);
       setConfigurationError(undefined);
@@ -392,7 +392,7 @@ const ProviderAccountsModal: React.FC<{
       if ('error' in result) throw new Error(result.error);
       const verified = await ipcBridge.providerOAuth.status.invoke({ providerId: id });
       if (!verified.ok || verified.data.providerId !== id)
-        throw new Error(verified.ok ? 'PROVIDER_OAUTH_SESSION_NOT_SAVED' : verified.error);
+        throw new Error(verified.ok===true ? 'PROVIDER_OAUTH_SESSION_NOT_SAVED' : verified.error);
       setStatus((old) => ({
         ...old,
         [id]: { status: verified.data.status, expiresAt: verified.data.expiresAt, identity: verified.data.identity },
@@ -449,7 +449,7 @@ const ProviderAccountsModal: React.FC<{
       }
       const verified = await ipcBridge.providerOAuth.status.invoke({ providerId: id });
       if (!verified.ok || verified.data.providerId !== id)
-        throw new Error(verified.ok ? 'PROVIDER_OAUTH_SESSION_NOT_SAVED' : verified.error);
+        throw new Error(verified.ok===true ? 'PROVIDER_OAUTH_SESSION_NOT_SAVED' : verified.error);
       setStatus((old) => ({
         ...old,
         [id]: { status: verified.data.status, expiresAt: verified.data.expiresAt, identity: verified.data.identity },

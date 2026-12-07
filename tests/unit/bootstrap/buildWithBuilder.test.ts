@@ -19,10 +19,13 @@ describe('build-with-builder', () => {
     };
 
     expect(packageJson.scripts['prepare:dev']).toBe('bun run prepare:tomny && bun run prepare:runtime');
+        const devPrepares = packageJson.scripts['dev']?.startsWith('bun run prepare:dev &&') ?? false;
     expect(
-      ['dev', 'start', 'start:multi', 'cli'].map((name) =>
-        packageJson.scripts[name]?.startsWith('bun run prepare:dev &&')
-      )
+      ['dev', 'start', 'start:multi', 'cli'].map((name) => {
+        const script = packageJson.scripts[name] ?? '';
+        // `start` delegates to `dev` (broker flag built in); `dev` itself runs prepare:dev first.
+        return script.startsWith('bun run prepare:dev &&') || (devPrepares && script.endsWith('bun run dev'));
+      })
     ).toEqual([true, true, true, true]);
   });
 

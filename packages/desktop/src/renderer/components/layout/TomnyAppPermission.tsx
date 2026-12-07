@@ -16,7 +16,7 @@ export default function TomnyAppPermission(){
      catch{if(active)setRequest(null);}
      finally{reading=false;}
    };
-   void refresh();const timer=window.setInterval(()=>void refresh(),500);
+   void refresh();const timer=window.setInterval(():void=>{void refresh();},500);
    return()=>{active=false;clearInterval(timer);};
  },[]);
  if(!request)return null;

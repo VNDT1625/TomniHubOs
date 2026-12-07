@@ -420,7 +420,9 @@ Input:
       async ({ id,ids,inspectGeometry }) =>
         bounded('load_3d_model', async (signal) => {
           if(Boolean(id)===Boolean(ids))return textResult('Supply exactly one of id or ids.',true);
-          const prepareOne=async(id:string)=>{
+          type ScenePrepareResult=Awaited<ReturnType<SceneDiscoveryService['prepare']>>;
+          type PrepareOneResult={status:string;id:string;note?:string;model?:unknown;block?:Extract<ScenePrepareResult,{block:unknown}>['block'];geometry?:unknown};
+          const prepareOne=async(id:string):Promise<PrepareOneResult>=>{
           signal.throwIfAborted();
           const known = prepareDiscoveredScene(id);
           const result =

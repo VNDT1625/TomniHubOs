@@ -10,7 +10,17 @@ interface PetConfirmAPI {
   dragEnd: () => void;
 }
 
+interface PetHitAPI {
+  dragStart: () => void;
+  dragEnd: () => void;
+  contextMenu: () => void;
+  click: (payload: { side: 'left' | 'right'; count: number }) => void;
+  setIgnoreMouseEvents: (ignore: boolean, options?: { forward: boolean }) => void;
+  onHitReset?: (callback: () => void) => void;
+}
+
 interface Window {
+  petHitAPI: PetHitAPI;
   petGame?: {
     command: (action: 'pin' | 'minimize' | 'hide' | 'ready' | 'open-notice' | 'dismiss-notice') => void;
         online?: (operation: string, input: Record<string,unknown>) => Promise<unknown>;

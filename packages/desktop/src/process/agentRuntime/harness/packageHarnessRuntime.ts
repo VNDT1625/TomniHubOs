@@ -221,7 +221,7 @@ export async function runPackageHarness(input: CoreRunInput, modules: Modules, g
     const key = digest([requestId, input.harnessTurn.index]).slice(0, 32);
     const runId = [key.slice(0,8),key.slice(8,12),key.slice(12,16),key.slice(16,20),key.slice(20)].join('-');
     const identity = { runId, ownerId: scope, sessionId: digest(input.sessionId),
-      harnessDigest: digest([modules.profile, modules.execution && ref(modules.execution), modules.toolset && ref(modules.toolset)]),
+      harnessDigest: digest([modules.profile, modules.execution && digest(modules.execution), modules.toolset && digest(modules.toolset)]),
       planDigest: digest([input.prompt, input.modelKey, input.permissionMode, input.target.id]) };
     await modules.ensureActive();
     

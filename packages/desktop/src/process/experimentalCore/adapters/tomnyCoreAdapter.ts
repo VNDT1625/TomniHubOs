@@ -1961,7 +1961,7 @@ export class TomnyCoreAdapter implements CoreAdapter {
       child = spawnTarget(target, cwd, modelKey, strictProjectDirectory, surface, toolCatalog, mcpServers, environment);
     } catch (error) {
             lease?.release();
-      await Promise.all(schemaHosts.map(host=>host.close().catch(()=>undefined)));
+      await Promise.all(schemaHosts.map(host=>host.close().catch(():undefined=>undefined)));
       void toolServer.close();
       void toolClient.close();
       throw error;
@@ -1986,7 +1986,7 @@ export class TomnyCoreAdapter implements CoreAdapter {
         runtime.pendingContext?.reject(new Error('Tomny context inspection was interrupted.'));
         if (child.stdin.writable) child.stdin.end();
         if (!child.killed) child.kill();
-                void Promise.all(schemaHosts.map(host=>host.close().catch(()=>undefined)));
+                void Promise.all(schemaHosts.map(host=>host.close().catch(():undefined=>undefined)));
         void toolClient.close();
         void toolServer.close();
       },

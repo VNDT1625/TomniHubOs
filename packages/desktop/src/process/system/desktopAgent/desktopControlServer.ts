@@ -1,7 +1,7 @@
 /** Agent-facing scoped MCP vocabulary for the Windows virtual cursor. */
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import type { DesktopController } from './desktopController';
+import type { DesktopAction, DesktopController } from './desktopController';
 import type { DesktopFiles } from './desktopFiles';
 
 export const DESKTOP_CONTROL_MCP_NAME = 'tomny-desktop-control';
@@ -37,8 +37,36 @@ const batchAction = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('scroll'), x: coordinate, y: coordinate, amount: z.number().int().min(-1200).max(1200).refine(value => value !== 0) }).strict(),
   z.object({ kind: z.literal('type'), text: z.string().min(1).max(2000) }).strict(),
   z.object({ kind: z.literal('key'), key }).strict(),
-  z.object({ kind: z.literal('drag'), fromX: coordinate, fromY: coordinate, toX: coordinate, toY: coordinate, button: z.enum(['left', 'right']).default('left') }).strict(),
+    z.object({ kind: z.literal('drag'), fromX: coordinate, fromY: coordinate, toX: coordinate, toY: coordinate, button: z.enum(['left', 'right']).default('left') }).strict(),
 ]);
+// Zod's output typing marks every property optional without strictNullChecks, so convert each
+// parsed step explicitly; the schema has already validated presence and ranges at runtime.
+const toDesktopAction = (step: z.output<typeof batchAction>): DesktopAction => {
+  switch (step.kind) {
+    case 'click':
+      if (step.x !== undefined && step.y !== undefined)
+        return { kind: 'click', x: step.x, y: step.y, button: step.button ?? 'left', count: step.count ?? 1 };
+      break;
+    case 'move':
+      if (step.x !== undefined && step.y !== undefined) return { kind: 'move', x: step.x, y: step.y };
+      break;
+    case 'scroll':
+      if (step.x !== undefined && step.y !== undefined && step.amount !== undefined)
+        return { kind: 'scroll', x: step.x, y: step.y, amount: step.amount };
+      break;
+    case 'type':
+      if (step.text !== undefined) return { kind: 'type', text: step.text };
+      break;
+    case 'key':
+      if (step.key !== undefined) return { kind: 'key', key: step.key };
+      break;
+    case 'drag':
+      if (step.fromX !== undefined && step.fromY !== undefined && step.toX !== undefined && step.toY !== undefined)
+        return { kind: 'drag', fromX: step.fromX, fromY: step.fromY, toX: step.toX, toY: step.toY, button: step.button ?? 'left' };
+      break;
+  }
+  throw new Error('DESKTOP_BATCH_INVALID_STEP');
+};
 const response = async (call: () => Promise<unknown>) => {
   try {
     return text(await call());
@@ -195,7 +223,8 @@ export const createDesktopControlMcpServer = (
     { steps: z.array(batchAction).min(1).max(4), screenshot: z.boolean().default(true), purpose },
     async ({ steps, screenshot, purpose }, extra) => {
       try {
-        const result = await controller.batch(steps, screenshot, extra.signal, purpose);
+        const parsedSteps = z.array(batchAction).parse(steps).map(toDesktopAction);
+        const result = await controller.batch(parsedSteps, screenshot, extra.signal, purpose);
         const summary = { completed: result.completed, ...(result.error ? { error: result.error } : {}) };
         const content: ({ type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string })[] = [{ type: 'text', text: JSON.stringify(summary) }];
         if (result.png) content.push({ type: 'image', mimeType: 'image/png', data: result.png });

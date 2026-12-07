@@ -266,7 +266,7 @@ const createHost = async (sessionId: string, workspace?: string, identity?: Desk
             await audit('app_control_'+parsed.data.action,'completed');
             return {content:[{type:'text' as const,text:JSON.stringify(result)}]};
           }catch(error){
-            await audit('app_control_'+parsed.data.action,'failed').catch(()=>undefined);
+            await audit('app_control_'+parsed.data.action,'failed').catch(():undefined=>undefined);
             const message=error instanceof Error?error.message:'';
             return {isError:true,content:[{type:'text' as const,text:/^(APP_CONTROL|DESKTOP)_[A-Z0-9_]+$/.test(message)?message:'APP_CONTROL_FAILED'}]};
           }

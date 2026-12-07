@@ -105,7 +105,7 @@ export async function downloadRemoteSceneAsset(entry:SceneAssetEntry,cache:Scene
    }else bytes=prepareRemoteGlb(source,await fetchPart(source.url,source.bytes));
    controller.signal.throwIfAborted();
     const validation=validateGlbSafety(bytes);
-   if(!validation.ok)throw new Error('Model failed safety check: '+validation.reason);
+   if(validation.ok===false)throw new Error('Model failed safety check: '+validation.reason);
    const lod=entry.lods[0];
    if(!lod||lod.hash!==sha256(bytes)||lod.bytes!==bytes.length)throw new Error('Prepared model version mismatch');
    return await cache.put({pack:entry.pack,version:entry.version,assetId:entry.id,lodLevel:0,bytes,sha256:lod.hash,triangles:lod.triangles,signal:controller.signal});

@@ -1,4 +1,5 @@
 import {lstat,mkdir,mkdtemp,readFile,realpath,rename,rm,statfs,writeFile} from 'node:fs/promises';
+import type {Stats} from 'node:fs';
 import path from 'node:path';
 import type {ChromiumComponentStatus} from '@/common/types/platform/componentSetup';
 
@@ -15,7 +16,7 @@ export const createOptionalChromiumManager=(deps:Deps)=>{
   let operation:ChromiumComponentStatus['operation']=null;
     let failed=false;
   let leases=0;
-  const exists=async(p:string)=>lstat(p).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e;});
+  const exists=async(p:string):Promise<Stats|undefined>=>lstat(p).catch((e:NodeJS.ErrnoException):undefined=>{if(e.code==='ENOENT')return undefined;throw e;});
   const checkFolder=async(p:string):Promise<void>=>{
     const info=await exists(p);
     if(info&&(!info.isDirectory()||info.isSymbolicLink()))throw new Error('CHROMIUM_RUNTIME_UNSAFE_DIRECTORY');

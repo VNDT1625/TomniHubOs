@@ -22,7 +22,7 @@ export async function createConnectorSchemaHost(name:string,tools:readonly Tool[
         server.setRequestHandler(CallToolRequestSchema,async()=>({isError:true,content:[{type:'text',text:'Connector execution requires Main authorization.'}]}));
         sessions.set(transport.sessionId,{transport,server});
         transport.onclose=()=>sessions.delete(transport.sessionId);
-        try{await server.connect(transport);}catch{sessions.delete(transport.sessionId);await server.close().catch(()=>undefined);throw Error('CONNECTOR_SCHEMA_HOST_FAILED');}
+        try{await server.connect(transport);}catch{sessions.delete(transport.sessionId);await server.close().catch(():undefined=>undefined);throw Error('CONNECTOR_SCHEMA_HOST_FAILED');}
         return;
       }
       if(req.method==='POST'&&url.pathname==='/message'){
@@ -42,7 +42,7 @@ export async function createConnectorSchemaHost(name:string,tools:readonly Tool[
     server:{name,transport:'sse',url:'http://127.0.0.1:'+port+'/sse',headers:[{name:'Authorization',value:authorization}],deferred:true},
     close:async()=>{
       if(closed)return;closed=true;
-      await Promise.all([...sessions.values()].map(s=>s.server.close().catch(()=>undefined)));
+      await Promise.all([...sessions.values()].map(s=>s.server.close().catch(():undefined=>undefined)));
       sessions.clear();
       listener.closeAllConnections();
       await new Promise<void>(resolve=>listener.close(()=>resolve()));

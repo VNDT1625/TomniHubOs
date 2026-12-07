@@ -4,7 +4,7 @@ export function createModelTestQueue(){
  return {
   enqueue<T>(task:()=>Promise<T>):Promise<T>{
    const next=tail.then(task,task);
-   tail=next.then(()=>undefined,()=>undefined);
+   tail=next.then(():undefined=>undefined,():undefined=>undefined);
    return next;
   }
  };

@@ -973,7 +973,7 @@ describe('HubHome (v3 layout)', () => {
     expect(onNavigate).toHaveBeenCalledWith('/store');
   });
 
-  it('shows live work from any workspace as tiles with start-agent slots', () => {
+    it('shows live work from any workspace as tiles with a custom slot count', () => {
     activityMock.items = [
       activityItem('agent:c1', {
         title: 'Summarize Q3',
@@ -990,10 +990,11 @@ describe('HubHome (v3 layout)', () => {
     expect(tile).toHaveTextContent('Read report');
     expect(screen.getByTestId('hub-agent-tile-schedule:job1')).toBeInTheDocument();
     expect(screen.queryByText('What do you want to accomplish today?')).not.toBeInTheDocument();
-    // Auto mode (default) lets the two agents share the stage without fillers.
+        // Auto mode (default) lets the two agents share the stage without fillers.
     expect(within(screen.getByTestId('hub-agent-grid')).queryAllByText('Start a new agent')).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: '4 tiles' }));
-    expect(within(screen.getByTestId('hub-agent-grid')).getAllByText('Start a new agent')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'guid.hubHome.live.custom' }));
+        expect(screen.getByTestId('hub-agent-grid').querySelector('.hub-agent-grid--fixed')).not.toBeNull();
+    expect(within(screen.getByTestId('hub-agent-grid')).getAllByTestId(/^hub-agent-tile-/)).toHaveLength(2);
     expect(screen.getByTestId('hub-sidebar-running')).toHaveTextContent('1 running');
 
     fireEvent.doubleClick(tile);
@@ -1038,20 +1039,16 @@ describe('HubHome (v3 layout)', () => {
     const sidebar = screen.getByTestId('global-hub-sidebar');
     const explorer = screen.getByTestId('hub-workspace-panel');
 
-    fireEvent.click(screen.getByTestId('hub-open-launcher'));
+        fireEvent.click(screen.getByTestId('hub-open-launcher'));
     const launcher = screen.getByTestId('hub-app-launcher');
-    expect(within(launcher).getByTestId('hub-app-icon-chat')).toBeInTheDocument();
-    expect(within(launcher).getByText('Chat')).toBeInTheDocument();
-    expect(within(launcher).queryByText('guid.hubHome.apps.chat.description')).toBeNull();
-    fireEvent.click(await within(launcher).findByText('Notes'));
-    await new Promise((resolve) => window.setTimeout(resolve, 350));
-    expect(launcher.isConnected).toBe(true);
-    expect(launcher.closest('.arco-modal-wrapper')).toHaveStyle({ display: 'block' });
+    // All Apps lists installed packages only; built-in routes stay in the sidebar.
+    const notesCard = await within(launcher).findByTestId('hub-installed-package-com.tomni.notes');
+    fireEvent.click(within(notesCard).getByRole('button', { name: 'Notes' }));
 
-    expect(onNavigate).toHaveBeenCalledWith('/apps/com.tomni.notes/notes');
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith('/apps/com.tomni.notes/notes'));
     expect(screen.getByTestId('global-hub-sidebar')).toBe(sidebar);
     expect(screen.getByTestId('hub-workspace-panel')).toBe(explorer);
-    await waitFor(() => expect(screen.getByTestId('hub-app-launcher')).toBeVisible());
+    await waitFor(() => expect(screen.queryByTestId('hub-app-launcher')).toBeNull());
   });
 
   it('lists a default app in the sidebar only while its package is installed, enabled and usable', async () => {
@@ -1082,8 +1079,10 @@ describe('HubHome (v3 layout)', () => {
     expect(screen.getByTestId('hub-package-app-com.tomni.browser:browser')).toBeInTheDocument();
     expect(sidebarPackageButtons()).toBe(1);
   });
-  it('opens an enabled web-embed app from the launcher by its package and connection ids', async () => {
-    packageMocks.list.mockResolvedValue([installedPackage('com.community.medisign', 'MediSign', 'medisign')]);
+    it('opens an enabled web-embed app from the launcher by its package and connection ids', async () => {
+    const medisign = installedPackage('com.community.medisign', 'MediSign', 'medisign');
+    const manifest = { ...medisign.manifest, modules: [] };
+    packageMocks.list.mockResolvedValue([{ ...medisign, manifest, installedManifest: manifest }]);
     connectionMocks.list.mockResolvedValue({
       ok: true,
       data: [
@@ -1099,10 +1098,10 @@ describe('HubHome (v3 layout)', () => {
     });
     renderHome();
 
-    fireEvent.click(screen.getByTestId('hub-open-launcher'));
+        fireEvent.click(screen.getByTestId('hub-open-launcher'));
     const launcher = screen.getByTestId('hub-app-launcher');
-    await within(launcher).findByTestId('hub-web-embed-app-icon-web-embed:com.community.medisign:medisign');
-    fireEvent.click(within(launcher).getByTestId('hub-web-embed-app-icon-web-embed:com.community.medisign:medisign'));
+    const medisignCard = await within(launcher).findByTestId('hub-installed-package-com.community.medisign');
+    fireEvent.click(within(medisignCard).getByRole('button', { name: 'MediSign' }));
 
     await waitFor(() =>
       expect(webEmbedMocks.openApp).toHaveBeenCalledWith({
@@ -1131,16 +1130,24 @@ describe('HubHome (v3 layout)', () => {
     });
     renderHome();
 
-    fireEvent.click(screen.getByTestId('hub-open-launcher'));
-    expect(
-      await within(screen.getByTestId('hub-app-launcher')).findByTestId(
-        'hub-web-embed-app-icon-web-embed:com.community.medisign:medisign'
-      )
-    ).toBeInTheDocument();
+        fireEvent.click(screen.getByTestId('hub-open-launcher'));
+    const medisignCard = await within(screen.getByTestId('hub-app-launcher')).findByTestId(
+      'hub-installed-package-com.community.medisign'
+    );
+    expect(medisignCard).toBeInTheDocument();
+    fireEvent.click(within(medisignCard).getByRole('button', { name: 'MediSign' }));
+    await waitFor(() =>
+      expect(webEmbedMocks.openApp).toHaveBeenCalledWith({
+        packageId: 'com.community.medisign',
+        connectionId: 'medisign',
+      })
+    );
   });
 
-  it('shows a translated error when opening a web-embed app fails', async () => {
-    packageMocks.list.mockResolvedValue([installedPackage('com.community.medisign', 'MediSign', 'medisign')]);
+    it('shows a translated error when opening a web-embed app fails', async () => {
+    const medisign = installedPackage('com.community.medisign', 'MediSign', 'medisign');
+    const manifest = { ...medisign.manifest, modules: [] };
+    packageMocks.list.mockResolvedValue([{ ...medisign, manifest, installedManifest: manifest }]);
     connectionMocks.list.mockResolvedValue({
       ok: true,
       data: [
@@ -1158,10 +1165,10 @@ describe('HubHome (v3 layout)', () => {
     const error = vi.spyOn(Message, 'error');
     renderHome();
 
-    fireEvent.click(screen.getByTestId('hub-open-launcher'));
+        fireEvent.click(screen.getByTestId('hub-open-launcher'));
     const launcher = screen.getByTestId('hub-app-launcher');
-    await within(launcher).findByTestId('hub-web-embed-app-icon-web-embed:com.community.medisign:medisign');
-    fireEvent.click(within(launcher).getByTestId('hub-web-embed-app-icon-web-embed:com.community.medisign:medisign'));
+    const medisignCard = await within(launcher).findByTestId('hub-installed-package-com.community.medisign');
+    fireEvent.click(within(medisignCard).getByRole('button', { name: 'MediSign' }));
 
     await waitFor(() => expect(error).toHaveBeenCalledWith('Could not open this app.'));
   });

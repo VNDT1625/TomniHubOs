@@ -59,7 +59,7 @@ const bytes=async(response:Response,limit:number):Promise<Buffer>=>{
   try{
     for(;;){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>limit)throw new Error('YOUTUBE_PREVIEW_LIMIT');chunks.push(value);}
     return Buffer.concat(chunks,total);
-  }finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
+  }finally{await reader.cancel().catch(():undefined=>undefined);reader.releaseLock();}
 };
 type Fetcher=typeof fetch;
 export const createYoutubeVideoSearch=(fetcher:Fetcher=fetch)=>{

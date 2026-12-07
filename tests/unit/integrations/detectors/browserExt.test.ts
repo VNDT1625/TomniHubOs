@@ -295,7 +295,7 @@ describe('browser-ext: Chrome API support table (design 12.3)', () => {
       'nativeMessaging',
       'offscreen',
     ]);
-    expect(items(result, 'needs-runtime')[0]?.note).toContain('declarativeNetRequest');
+    expect(items(result, 'needs-runtime')[0]?.note).toContain('webRequest (Chỉ quan sát kết quả request khi không có DNR');
   });
 });
 

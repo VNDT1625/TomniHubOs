@@ -901,7 +901,7 @@ const SceneStageRuntime:React.FC<SceneStageProps&{resume?:SceneResume;onRelease:
     // No speculative permanent downloads: the scene owns every downloaded asset.
     return ()=>{
       live=false;window.clearInterval(interval);
-      void ipcBridge.sceneAsset.release?.invoke({requestId}).catch(()=>undefined);
+      void ipcBridge.sceneAsset.release?.invoke({requestId}).catch(():undefined=>undefined);
     };
         },[assetIdsKey,retry]);
 

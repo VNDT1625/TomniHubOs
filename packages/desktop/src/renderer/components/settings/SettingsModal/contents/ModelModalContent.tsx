@@ -258,7 +258,7 @@ const ModelModalContent: React.FC = () => {
       const model_health={...latest.model_health,[modelName]:{
         status:result.ok?'healthy' as const:'unhealthy' as const,
         verification:'inference' as const,last_check:observation.checkedAt,latency,
-        error:result.ok?undefined:modelTestFailureText(result.code,result.upstreamStatus)
+        error:result.ok===true?undefined:modelTestFailureText(result.code,result.upstreamStatus)
       }};
       await ipcBridge.mode.updateProvider.invoke({id:platform.id,model_health});
       await mutate();

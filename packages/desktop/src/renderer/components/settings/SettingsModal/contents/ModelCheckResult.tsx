@@ -25,7 +25,8 @@ export function ModelCheckResult({loading,queued,observation,saved}:{loading:boo
  const {t}=useTranslation();
  if(!loading&&!observation&&saved?.verification!=='inference')return null;
  const success=observation?observation.result.ok:saved?.status==='healthy';
- const detail=observation&&!observation.result.ok?modelTestFailureText(observation.result.code,observation.result.upstreamStatus):saved?.error;
+ const testResult=observation?.result;
+ const detail=testResult&&testResult.ok===false?modelTestFailureText(testResult.code,testResult.upstreamStatus):saved?.error;
  const latency=observation?.latency??saved?.latency;
  return <div role='status' aria-live='polite' className='px-8px pb-10px text-12px break-words'>
   {loading?<span className='text-t-secondary'>{queued?t('settings.modelTestQueued',{defaultValue:'Queued — waiting for the previous test…'}):t('settings.modelTestRunning',{defaultValue:'Checking model…'})}</span>:<>

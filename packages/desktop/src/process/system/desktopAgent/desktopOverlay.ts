@@ -74,7 +74,7 @@ export const createDesktopOverlay = (stop: () => void, identity: DesktopOverlayI
     const classes = [idle ? 'idle' : '', flipX ? 'flip-x' : '', flipY ? 'flip-y' : ''].filter(Boolean).join(' ');
     void overlay.webContents.executeJavaScript(
       'document.body.className = ' + JSON.stringify(classes) + '; document.getElementById("action").textContent = ' + JSON.stringify(action) + '; document.getElementById("purpose").textContent = ' + JSON.stringify(currentPurpose) + ';'
-    ).catch(() => undefined);
+    ).catch((): undefined => undefined);
   };
     const setPurpose = (purpose: string): void => {
     currentPurpose = cleanLabel(purpose, 'Desktop control', 80);
@@ -168,7 +168,7 @@ export const createDesktopOverlay = (stop: () => void, identity: DesktopOverlayI
           if (overlay !== current || current.isDestroyed()) return;
           loaded = true;
           syncPresentation();
-        }).catch(() => undefined);
+        }).catch((): undefined => undefined);
         activity('Ready');
                 try { registerStop(stop); ownsShortcut = true; }
         catch (cause) { dispose(); throw cause; }

@@ -63,9 +63,11 @@ describe('adaptive presentation projection and policy', () => {
     expect(selectAutomaticPresentation('feature-list', 0)).toBe('editorial');
     expect(supportedAdaptiveViews('feature-list')).toContain('editorial');
     expect(supportedAdaptiveViews('table')).not.toContain('editorial');
-    expect(Object.keys(presentationRegistry).toSorted()).toEqual([
-      'accordion', 'callouts', 'cards', 'feature-list', 'flow', 'gallery',
-      'knowledge', 'lesson', 'metrics', 'motion', 'motion-scene', 'practice', 'table', 'tabs', 'timeline',
+        expect(Object.keys(presentationRegistry).toSorted()).toEqual([
+      'accordion', 'callouts', 'cards', 'chart', 'diagram', 'feature-list', 'floor-plan', 'flow', 'form',
+      'gallery', 'interactive', 'knowledge', 'layout', 'lesson', 'metrics', 'microsim', 'motion',
+      'motion-scene', 'package-widget', 'practice', 'scene3d', 'system-snapshot', 'table', 'tabs', 'text',
+      'timeline',
     ]);
   });
 });

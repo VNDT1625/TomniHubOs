@@ -196,7 +196,7 @@ const TomnyAgenticSendBox: React.FC<{
     cloudGeneration.current++;setCloudConfigured(false);setCloudJobs([]);setCloudSubmitting(false);cloudRequestRef.current=null;
     if(executionTarget!=='workspace')return;
     void refreshCloud();
-    const timer=window.setInterval(()=>void refreshCloud(),5000);
+    const timer=window.setInterval(():void=>{void refreshCloud();},5000);
     return ()=>{cloudGeneration.current++;window.clearInterval(timer);};
   },[conversation_id,executionTarget,refreshCloud]);
   const beforeLocalSubmit=()=>{
