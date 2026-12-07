@@ -1,18 +1,18 @@
 import { describe,it,expect,vi } from 'vitest';
 const h=vi.hoisted(()=>{
- const values=new Map<string,boolean>();const grants=new Set<string>();
+   const values=new Map<string,unknown>();const grants=new Set<string>();
  let visible=false,minimized=false;
  const window={isDestroyed:()=>false,isVisible:vi.fn(()=>visible),isMinimized:vi.fn(()=>minimized),isFocused:vi.fn(()=>true),hide:vi.fn(()=>{visible=false;}),show:vi.fn(()=>{visible=true;}),focus:vi.fn(),restore:vi.fn(()=>{minimized=false;visible=true;}),flashFrame:vi.fn(),setFixture:(v:boolean,m:boolean)=>{visible=v;minimized=m;}};
- return {values,grants,window,tray:false,dialog:vi.fn(),emit:vi.fn(),changed:vi.fn(),exit:vi.fn(),revision:0};
+   return {values,grants,window,failKey:undefined as string|undefined,tray:false,dialog:vi.fn(),emit:vi.fn(),changed:vi.fn(),settingsChanged:vi.fn(),exit:vi.fn(),revision:0};
 });
 vi.mock('electron',()=>({app:{isPackaged:false},dialog:{showMessageBox:vi.fn()}}));
 vi.mock('@process/system/desktopAgent/appPermissionPrompt',()=>({inAppPermissionPending:()=>false,requestInAppPermission:(options:unknown,parent:unknown)=>h.dialog(parent,options)}));
-vi.mock('@process/utils/initStorage',()=>({ProcessConfig:{get:async(k:string)=>h.values.get(k),set:async(k:string,v:boolean)=>{h.values.set(k,v)}}}));
+vi.mock('@process/utils/initStorage',()=>({ProcessConfig:{get:async(k:string)=>h.values.get(k),set:async(k:string,v:unknown)=>{h.values.set(k,v);if(h.failKey===k){h.failKey=undefined;throw new Error('fixture-write-failure');}},remove:async(k:string)=>{h.values.delete(k)}}}));
 vi.mock('@process/utils/tray',()=>({getCloseToTrayEnabled:()=>h.tray,setCloseToTrayEnabled:(v:boolean)=>{h.tray=v;}}));
 vi.mock('@process/bridge/applicationBridge',()=>({getApplicationMainWindow:()=>h.window}));
 vi.mock('@process/startup/appTermination',()=>({requestAppRestart:h.exit}));
 vi.mock('@process/omni-gateway/auth/omniGatewaySecurityStore',()=>({getAppSettingsConsentStore:()=>({has:(id:string)=>h.grants.has(id),grant:(id:string)=>h.grants.add(id),generation:()=>h.revision,revision:()=>h.revision,subscribe:()=>()=>{}})}));
-vi.mock('@/common',()=>({ipcBridge:{systemSettings:{appGuideChanged:{emit:h.emit},closeToTrayChanged:{emit:h.changed}}}}));
+vi.mock('@/common',()=>({ipcBridge:{systemSettings:{appGuideChanged:{emit:h.emit},closeToTrayChanged:{emit:h.changed},appControlSettingsChanged:{emit:h.settingsChanged},languageChanged:{emit:vi.fn()}}}}));
 import { dialog } from 'electron';
 import { appControlSchema,runTomnyAppControl,reportAppGuide } from '@process/system/desktopAgent/tomnyAppControl';
 describe('Tomny App Control',()=>{
@@ -94,7 +94,8 @@ describe('Tomny App Control',()=>{
   await expect(call({action:'settings_set',key:'autoPreviewOfficeFiles',value:false},{clientId:'client-b',active:()=>true})).resolves.toEqual({key:'autoPreviewOfficeFiles',value:false});
   expect(h.dialog).toHaveBeenCalledTimes(2);
   expect(appControlSchema.safeParse({action:'settings_set',key:'externalMcp.config',value:true}).success).toBe(false);
-  expect(appControlSchema.safeParse({action:'settings_set',key:'closeToTray',value:true,approved:true}).success).toBe(false);
+     expect(appControlSchema.safeParse({action:'settings_set',key:'closeToTray',value:true,approved:true}).success).toBe(false);
+   expect(appControlSchema.safeParse({action:'settings_permission_request',purpose:'change billing'}).success).toBe(false);
   expect(await call({action:'settings_set',key:'closeToTray',value:true})).toEqual({key:'closeToTray',value:true});
   expect(await call({action:'hide_to_tray'})).toEqual({visible:false});
   expect(h.window.hide).toHaveBeenCalledTimes(1);
@@ -126,7 +127,47 @@ describe('Tomny App Control',()=>{
    expect(h.exit).not.toHaveBeenCalled();
   }finally{vi.useRealTimers();}
  });
- it('starts a fixed guide, distinguishes renderer receipt from main state and asks every time for sensitive actions',async()=>{
+   it('exposes a safe settings catalog, validates typed writes, verifies persisted readback and resets through the adapter',async()=>{
+   const a={clientId:'catalog-client',active:()=>true};
+   const call=(input:unknown)=>runTomnyAppControl(appControlSchema.parse(input),a,'fixture',vi.fn());
+   const catalog=await call({action:'settings_catalog',tab:'notification'}) as {count:number;items:Array<{id:string;schema:unknown}>};
+   expect(catalog.count).toBeGreaterThanOrEqual(2);
+   expect(catalog.items.map(item=>item.id)).toContain('notification.enabled');
+   expect(await call({action:'settings_get',id:'notification.enabled'})).toMatchObject({id:'notification.enabled',value:true,sensitivity:'direct'});
+   h.dialog.mockResolvedValueOnce({response:1});
+   const written=await call({action:'settings_set',id:'notification.enabled',value:false});
+   expect(written).toMatchObject({id:'notification.enabled',before:true,after:false,persisted:false,verified:true});
+   expect(h.values.get('system.notificationEnabled')).toBe(false);
+   expect(h.settingsChanged).toHaveBeenCalledWith({key:'system.notificationEnabled',value:false,removed:false});
+   const masked=await call({action:'settings_get',id:'privacy.secretMasking'});
+   expect(masked).toMatchObject({status:'confirmation_required',value:null,persisted:'[REDACTED]'});
+   const before=h.values.get('system.notificationEnabled');
+   await expect(call({action:'settings_batch_set',entries:[
+     {id:'notification.enabled',value:true},
+     {id:'privacy.secretMasking',value:'not-a-boolean'},
+   ]})).rejects.toThrow('APP_CONTROL_SETTINGS_VALIDATION_FAILED');
+   expect(h.values.get('system.notificationEnabled')).toBe(before);
+   await expect(call({action:'settings_set',id:'process.env',value:'x'})).rejects.toThrow('APP_CONTROL_SETTINGS_UNKNOWN_ID');
+   const reset=await call({action:'settings_reset',id:'notification.enabled'});
+   expect(reset).toMatchObject({id:'notification.enabled',after:true,verified:true});
+   expect(h.values.has('system.notificationEnabled')).toBe(false);
+  });
+     it('rolls back both an earlier write and a partially failed backend write',async()=>{
+    const a={clientId:'rollback-client',active:()=>true};
+    h.grants.add(a.clientId);
+    h.values.set('system.notificationEnabled',true);
+    h.values.set('system.cronNotificationEnabled',false);
+    h.failKey='system.cronNotificationEnabled';
+    const call=(input:unknown)=>runTomnyAppControl(appControlSchema.parse(input),a,'fixture',vi.fn());
+    await expect(call({action:'settings_batch_set',entries:[
+      {id:'notification.enabled',value:false},{id:'notification.cronEnabled',value:true}
+    ]})).rejects.toThrow('APP_CONTROL_SETTINGS_WRITE_FAILED');
+    expect(h.values.get('system.notificationEnabled')).toBe(true);
+    expect(h.values.get('system.cronNotificationEnabled')).toBe(false);
+    expect(h.settingsChanged).toHaveBeenCalledWith({key:'system.notificationEnabled',value:true,removed:false});
+    expect(h.settingsChanged).toHaveBeenCalledWith({key:'system.cronNotificationEnabled',value:false,removed:false});
+   });
+   it('starts a fixed guide, distinguishes renderer receipt from main state and asks every time for sensitive actions',async()=>{
   const a={clientId:'client-a',active:()=>true};const direct=vi.fn();
   const call=(input:unknown)=>runTomnyAppControl(appControlSchema.parse(input),a,'fixture',direct);
   const guide=await call({action:'guide_start',flow:'close_to_tray'}) as {id:string};

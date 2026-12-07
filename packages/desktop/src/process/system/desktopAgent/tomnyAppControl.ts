@@ -2,8 +2,18 @@
 import { app } from 'electron';
 import { inAppPermissionPending, requestInAppPermission } from './appPermissionPrompt';
 import { z } from 'zod';
-import { ProcessConfig } from '@process/utils/initStorage';
-import { getCloseToTrayEnabled, setCloseToTrayEnabled } from '@process/utils/tray';
+import { getCloseToTrayEnabled } from '@process/utils/tray';
+import {
+  SETTINGS_TABS,
+  applyAppControlSettings,
+  getAppControlSetting,
+  getAppControlSettingsCatalog,
+  readAppControlSetting,
+  resetAppControlSetting,
+  resolveAppControlSettingId,
+  validateAppControlSettings,
+  writeCloseToTraySetting,
+} from './tomnyAppControlSettings';
 const getApplicationMainWindow = async () => (await import('@process/bridge/applicationBridge')).getApplicationMainWindow();
 import { requestAppRestart } from '@process/startup/appTermination';
 import { getAppSettingsConsentStore } from '@process/omni-gateway/auth/omniGatewaySecurityStore';
@@ -11,19 +21,39 @@ import { ipcBridge } from '@/common';
 import { randomUUID } from 'node:crypto';
 import type { AccountSessionService } from '@process/services/security/accountSession/accountSessionService';
 
+const settingIdSchema = z.string().trim().min(1).max(160);
+const legacySettingKeySchema = z.enum(['closeToTray', 'autoPreviewOfficeFiles']);
+const definedValueSchema = z.unknown().refine((value) => value !== undefined);
+
 export const appControlSchema = z.discriminatedUnion('action', [
-    z.object({action:z.literal('status')}).strict(),
-  z.object({action:z.literal('settings_permission_request')}).strict(),
-  z.object({action:z.literal('auth_status')}).strict(),
-  z.object({action:z.literal('settings_get'),key:z.enum(['closeToTray','autoPreviewOfficeFiles'])}).strict(),
-  z.object({action:z.literal('settings_set'),key:z.enum(['closeToTray','autoPreviewOfficeFiles']),value:z.boolean()}).strict(),
-  z.object({action:z.literal('hide_to_tray')}).strict(),
-  z.object({action:z.literal('show')}).strict(),
-  z.object({action:z.literal('quit')}).strict(),
-  z.object({action:z.literal('guide_start'),flow:z.enum(['close_to_tray','sign_out','sign_in'])}).strict(),
-  z.object({action:z.literal('guide_status')}).strict(),
-  z.object({action:z.literal('guide_cancel')}).strict(),
-  z.object({action:z.literal('direct_start'),purpose:z.string().trim().min(1).max(80)}).strict(),
+  z.object({ action: z.literal('status') }).strict(),
+  z.object({ action: z.literal('settings_permission_request') }).strict(),
+  z.object({ action: z.literal('auth_status') }).strict(),
+  z.object({ action: z.literal('settings_catalog'), tab: z.enum(SETTINGS_TABS).optional(), query: z.string().trim().max(120).optional() }).strict(),
+  z.object({
+    action: z.literal('settings_get'),
+    id: settingIdSchema.optional(),
+    ids: z.array(settingIdSchema).min(1).max(32).optional(),
+    key: legacySettingKeySchema.optional(),
+    }).strict(),
+  z.object({
+    action: z.literal('settings_set'),
+    id: settingIdSchema.optional(),
+    key: legacySettingKeySchema.optional(),
+        value: definedValueSchema,
+  }).strict(),
+  z.object({
+    action: z.literal('settings_batch_set'),
+    entries: z.array(z.object({ id: settingIdSchema, value: definedValueSchema }).strict()).min(1).max(32),
+  }).strict(),
+  z.object({ action: z.literal('settings_reset'), id: settingIdSchema }).strict(),
+  z.object({ action: z.literal('hide_to_tray') }).strict(),
+  z.object({ action: z.literal('show') }).strict(),
+  z.object({ action: z.literal('quit') }).strict(),
+  z.object({ action: z.literal('guide_start'), flow: z.enum(['close_to_tray', 'sign_out', 'sign_in']) }).strict(),
+  z.object({ action: z.literal('guide_status') }).strict(),
+  z.object({ action: z.literal('guide_cancel') }).strict(),
+  z.object({ action: z.literal('direct_start'), purpose: z.string().trim().min(1).max(80) }).strict(),
 ]);
 export type AppControlInput = z.infer<typeof appControlSchema>;
 export type AppControlAccess = {clientId?:string;active:()=>boolean;signal?:AbortSignal;appAllowed?:()=>boolean};
@@ -59,14 +89,7 @@ type ApprovalReceipt = {kind:'settings'|'sensitive';state:'opening'|'awaiting_us
 let approvalReceipt:{clientId?:string;receipt:ApprovalReceipt}|undefined;
 let tail:Promise<unknown>=Promise.resolve();
 
-export const writeCloseToTray = async (enabled:boolean) => {
-  const before=getCloseToTrayEnabled();
-  setCloseToTrayEnabled(enabled);
-  try { await ProcessConfig.set('system.closeToTray',enabled); }
-  catch(e){setCloseToTrayEnabled(before);throw e;}
-  ipcBridge.systemSettings.closeToTrayChanged.emit(getCloseToTrayEnabled());
-  return getCloseToTrayEnabled();
-};
+export const writeCloseToTray = async (enabled: boolean) => writeCloseToTraySetting(enabled);
 
 const liveWindow=async()=>{
   const w=await getApplicationMainWindow();
@@ -213,10 +236,66 @@ export const runTomnyAppControl = (input:AppControlInput,access:AppControlAccess
       return {pid:process.pid,packaged:app.isPackaged,visible:!!w&&!w.isDestroyed()&&w.isVisible(),minimized:!!w&&!w.isDestroyed()&&w.isMinimized(),closeToTray:getCloseToTrayEnabled(),settingsPermission:!!a.clientId&&getAppSettingsConsentStore().has(a.clientId),approval: a.clientId&&approvalReceipt?.clientId===a.clientId?approvalReceipt.receipt:null};
     }
         if(input.action==='settings_permission_request')return requestSettingsPermission(a);
-    if(input.action==='auth_status')return accountStatus();
-    if(input.action==='settings_get'){
-      if(input.key==='autoPreviewOfficeFiles'){const value=(await ProcessConfig.get('system.autoPreviewOfficeFiles'))??true;return {key:input.key,value,persisted:value};}
-      return {key:input.key,value:getCloseToTrayEnabled(),persisted:(await ProcessConfig.get('system.closeToTray'))??false};
+        if(input.action==='auth_status')return accountStatus();
+    if(input.action==='settings_catalog')return getAppControlSettingsCatalog(input.tab, input.query);
+        if(input.action==='settings_get'){
+      if(Number(!!input.id)+Number(!!input.ids)+Number(!!input.key)!==1)throw new Error('APP_CONTROL_SETTINGS_ID_REQUIRED');
+      if(input.key){
+        const id=resolveAppControlSettingId(undefined,input.key);
+        const result=await readAppControlSetting(id);
+        return {key:input.key,value:result.value,persisted:result.persisted};
+      }
+      if(input.id)return readAppControlSetting(input.id);
+      const items=await Promise.all(input.ids!.map(id=>readAppControlSetting(id)));
+      return {count:items.length,items};
+    }
+        if(input.action==='settings_set'){
+      if(Number(!!input.id)+Number(!!input.key)!==1)throw new Error('APP_CONTROL_SETTINGS_ID_REQUIRED');
+      const id=resolveAppControlSettingId(input.id,input.key);
+      const descriptor=getAppControlSetting(id);
+      if(descriptor.sensitivity==='inapp_manual')throw new Error('APP_CONTROL_SETTINGS_MANUAL_REQUIRED');
+      if(descriptor.readOnly||!descriptor.adapter.write)throw new Error('APP_CONTROL_SETTINGS_READ_ONLY');
+      const validated=validateAppControlSettings([{id,value:input.value}]);
+      await authorize(a,descriptor.sensitivity==='confirm'?'sensitive':'settings',
+        'Allow this client to change the Tomny setting '+descriptor.labelKey+'?');
+      check(a);
+      if(id==='system.closeToTray'&&input.value===false){
+        const w=await getApplicationMainWindow();
+        if(w&&!w.isDestroyed()&&!w.isVisible())throw new Error('APP_CONTROL_SHOW_BEFORE_DISABLING_TRAY');
+      }
+      const [result]=await applyAppControlSettings([{id,value:validated[0].value}]);
+      return input.key?{key:input.key,value:result.after}:{...result};
+    }
+    if(input.action==='settings_batch_set'){
+            const entries = input.entries.map(entry => {
+        if (!entry.id || entry.value === undefined) throw new Error('APP_CONTROL_SETTINGS_VALIDATION_FAILED');
+        return { id: entry.id, value: entry.value };
+      });
+      const validated=validateAppControlSettings(entries);
+      if (entries.some(entry => entry.id === 'system.closeToTray' && entry.value === false)) {
+        const w=await getApplicationMainWindow();
+        if(w&&!w.isDestroyed()&&!w.isVisible())throw new Error('APP_CONTROL_SHOW_BEFORE_DISABLING_TRAY');
+      }
+      const requiresConfirmation=validated.some(({descriptor})=>descriptor.sensitivity==='confirm');
+      const summary=validated.map(({descriptor})=>descriptor.labelKey).join(', ');
+      await authorize(a,requiresConfirmation?'sensitive':'settings',
+        'Allow this client to change these Tomny settings: '+summary+'?');
+      check(a);
+      const results=await applyAppControlSettings(entries);
+      return {count:results.length,verified:results.every(item=>item.verified===true),items:results};
+    }
+    if(input.action==='settings_reset'){
+      const descriptor=getAppControlSetting(input.id);
+      if(descriptor.sensitivity==='inapp_manual')throw new Error('APP_CONTROL_SETTINGS_MANUAL_REQUIRED');
+      if(descriptor.readOnly||!descriptor.adapter.reset)throw new Error('APP_CONTROL_SETTINGS_READ_ONLY');
+      await authorize(a,descriptor.sensitivity==='confirm'?'sensitive':'settings',
+        'Allow this client to reset the Tomny setting '+descriptor.labelKey+'?');
+      check(a);
+      if(input.id==='system.closeToTray'){
+        const w=await getApplicationMainWindow();
+        if(w&&!w.isDestroyed()&&!w.isVisible())throw new Error('APP_CONTROL_SHOW_BEFORE_DISABLING_TRAY');
+      }
+      return resetAppControlSetting(input.id);
     }
     if(input.action==='guide_status'){
       if(!guide||guide.owner!==owner)return {state:'none'};
@@ -253,17 +332,8 @@ export const runTomnyAppControl = (input:AppControlInput,access:AppControlAccess
       if(!a.clientId||!(a.appAllowed?.()===true||getAppSettingsConsentStore().has(a.clientId)))throw new Error('APP_CONTROL_DENIED');
       check(a);return directStart(input.purpose);
     }
-    await authorize(a,'settings','Allow this client to change ordinary Tomny preferences and window visibility?');
+        await authorize(a,'settings','Allow this client to change ordinary Tomny preferences and window visibility?');
     check(a);
-    if(input.action==='settings_set'){
-      if(input.key==='autoPreviewOfficeFiles'){
-        await ProcessConfig.set('system.autoPreviewOfficeFiles',input.value);
-        return {key:input.key,value:(await ProcessConfig.get('system.autoPreviewOfficeFiles'))??true};
-      }
-      const w=await getApplicationMainWindow();
-      if(!input.value&&w&&!w.isDestroyed()&&!w.isVisible())throw new Error('APP_CONTROL_SHOW_BEFORE_DISABLING_TRAY');
-      return {key:input.key,value:await writeCloseToTray(input.value)};
-    }
     const w=await liveWindow();
     if(input.action==='hide_to_tray'){
       if(!getCloseToTrayEnabled())throw new Error('APP_CONTROL_TRAY_DISABLED');
@@ -272,7 +342,7 @@ export const runTomnyAppControl = (input:AppControlInput,access:AppControlAccess
     if(w.isMinimized())w.restore();w.show();w.focus();return {visible:w.isVisible()};
     };
   // Read-only snapshots do not acquire the mutation/approval queue.
-  if(['status','auth_status','settings_get','guide_status'].includes(input.action))return execute();
+    if(['status','auth_status','settings_catalog','settings_get','guide_status'].includes(input.action))return execute();
   if(appApprovalPending())return Promise.reject(new Error('APP_CONTROL_BUSY'));
   const run=tail.then(execute);tail=run.catch(():undefined=>undefined);return run;
 };

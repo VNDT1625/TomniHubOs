@@ -89,6 +89,31 @@ describe('configService Native Desktop IPC', () => {
     expect(configService.get('developer.consoleOverlay')).toBe(true);
   });
 
+    it('updates renderer subscribers from Main App Control writes, removals and rollback events without echo writes', async () => {
+    let receive: ((event: {key:string;value:unknown;removed?:boolean}) => void) | undefined;
+    const unsubscribe = vi.fn();
+    vi.spyOn(systemSettings.appControlSettingsChanged, 'on').mockImplementation(callback => {
+      receive = callback;
+      return unsubscribe;
+    });
+    vi.spyOn(systemSettings.getClientConfig, 'invoke').mockResolvedValue({ 'system.notificationEnabled': true });
+    const write = vi.spyOn(systemSettings.setClientConfig, 'invoke');
+    await configService.initialize();
+    const subscriber = vi.fn();
+    configService.subscribe('system.notificationEnabled', subscriber);
+    expect(receive).toBeTypeOf('function');
+    receive!({key:'system.notificationEnabled',value:false});
+    expect(configService.get('system.notificationEnabled')).toBe(false);
+    receive!({key:'system.notificationEnabled',value:true});
+    expect(configService.get('system.notificationEnabled')).toBe(true);
+    receive!({key:'system.notificationEnabled',value:null,removed:true});
+    expect(configService.get('system.notificationEnabled')).toBeUndefined();
+    expect(subscriber.mock.calls).toEqual([[false],[true],[undefined]]);
+    expect(write).not.toHaveBeenCalled();
+    configService.reset();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
   it('persists set() through native systemSettings.setClientConfig IPC', async () => {
     const setSpy = vi.spyOn(systemSettings.setClientConfig, 'invoke').mockResolvedValue(undefined);
     const subscriber = vi.fn();

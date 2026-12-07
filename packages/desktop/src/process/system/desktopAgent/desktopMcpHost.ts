@@ -249,8 +249,19 @@ const createHost = async (sessionId: string, workspace?: string, identity?: Desk
       };
             const mcp = createDesktopControlMcpServer(controller, auditedLaunch, files);
       if (controlAccess) mcp.tool('tomny_app_control',
-        'Control Tomny itself. status/auth_status/settings_get are read-only; settings_permission_request opens an in-app persistent permission request without changing settings; settings_set/hide_to_tray/show need app-settings consent; quit schedules graceful restart and direct_start uses the existing authenticated app grant, without a duplicate native prompt. guide_start supports close_to_tray, sign_out, sign_in; guide is user-visible and never reads credentials. No arbitrary config or script access.',
-        { action:z.enum(['status','auth_status','settings_permission_request','settings_get','settings_set','hide_to_tray','show','quit','guide_start','guide_status','guide_cancel','direct_start']),key:z.enum(['closeToTray','autoPreviewOfficeFiles']).optional(),value:z.boolean().optional(),flow:z.enum(['close_to_tray','sign_out','sign_in']).optional(),purpose:z.string().max(80).optional() },
+                'Control Tomny itself. settings_catalog/settings_get are read-only. settings_set/settings_batch_set/settings_reset only accept registered, schema-validated setting IDs; direct settings require the client settings grant, confirm settings require a local approval every time, and in-app-only/secret values are never sent to the agent. Legacy closeToTray/autoPreviewOfficeFiles keys remain supported. settings_permission_request opens the persistent ordinary-settings grant without changing settings. hide_to_tray/show need app-settings consent; quit schedules graceful restart and direct_start uses the existing authenticated app grant. guide_start supports close_to_tray, sign_out, sign_in; guide never reads credentials. No arbitrary config key, secret, script or IPC access.',
+        {
+          action:z.enum(['status','auth_status','settings_permission_request','settings_catalog','settings_get','settings_set','settings_batch_set','settings_reset','hide_to_tray','show','quit','guide_start','guide_status','guide_cancel','direct_start']),
+          key:z.enum(['closeToTray','autoPreviewOfficeFiles']).optional(),
+          id:z.string().min(1).max(160).optional(),
+          ids:z.array(z.string().min(1).max(160)).min(1).max(32).optional(),
+          tab:z.enum(['profile','billing','personal','model','capabilities','pipeline','aiconfig','display','notification','webui','resource','privacy','system','about']).optional(),
+          query:z.string().max(120).optional(),
+          value:z.unknown().optional(),
+          entries:z.array(z.object({id:z.string().min(1).max(160),value:z.unknown()})).min(1).max(32).optional(),
+          flow:z.enum(['close_to_tray','sign_out','sign_in']).optional(),
+          purpose:z.string().max(80).optional()
+        },
         async (args,extra)=>{
           const parsed=appControlSchema.safeParse(args);
           if(!parsed.success)return {isError:true,content:[{type:'text' as const,text:'APP_CONTROL_INVALID_INPUT'}]};

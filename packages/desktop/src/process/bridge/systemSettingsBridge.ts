@@ -49,11 +49,28 @@ import type { SleepMetricsMonitor } from '@process/system/backgroundMedia/sleepM
 let backgroundSleepMetrics: SleepMetricsMonitor | undefined;
 /** Bind read-only sleep measurements without creating a second metrics sampler. */
 export const registerSleepMetricsMonitor = (monitor: SleepMetricsMonitor): void => {
-  backgroundSleepMetrics = monitor;
+    backgroundSleepMetrics = monitor;
+};
+
+export const getBackgroundSleepMetrics = () => {
+  if (!backgroundSleepMetrics) throw new Error('APP_CONTROL_BACKGROUND_SLEEP_UNAVAILABLE');
+  return backgroundSleepMetrics.snapshot();
 };
 
 // Keep-awake power blocker state
 let _keepAwakeBlockerId: number | null = null;
+
+/** Persist the keep-awake preference and apply its live OS power blocker. */
+export const applyKeepAwakeSetting = async (enabled: boolean): Promise<void> => {
+  await ProcessConfig.set('system.keepAwake', enabled);
+  const power = getPlatformServices().power;
+  if (enabled && _keepAwakeBlockerId === null) {
+    _keepAwakeBlockerId = power.preventDisplaySleep();
+  } else if (!enabled && _keepAwakeBlockerId !== null) {
+    power.allowSleep(_keepAwakeBlockerId);
+    _keepAwakeBlockerId = null;
+  }
+};
 
 type LanguageChangeListener = (language: string) => void;
 let _languageChangeListener: LanguageChangeListener | null = null;
@@ -141,10 +158,7 @@ export function initSystemSettingsBridge(): void {
     await getDefaultWorkspaceManager().forgetRemembered(folder);
   });
 
-  ipcBridge.systemSettings.getBackgroundSleepMetrics.provider(() => {
-    if (!backgroundSleepMetrics) throw new Error('Background sleep metrics are unavailable.');
-    return Promise.resolve(backgroundSleepMetrics.snapshot());
-  });
+    ipcBridge.systemSettings.getBackgroundSleepMetrics.provider(async () => getBackgroundSleepMetrics());
 
   // Set "keep awake" — toggle prevent-display-sleep blocker.
   // getKeepAwake is served by the backend via HTTP; only the setter remains
@@ -176,15 +190,8 @@ export function initSystemSettingsBridge(): void {
     return (await ProcessConfig.get('system.keepAwake')) ?? false;
   });
 
-  ipcBridge.systemSettings.setKeepAwake.provider(async ({ enabled }) => {
-    await ProcessConfig.set('system.keepAwake', enabled);
-    const power = getPlatformServices().power;
-    if (enabled && _keepAwakeBlockerId === null) {
-      _keepAwakeBlockerId = power.preventDisplaySleep();
-    } else if (!enabled && _keepAwakeBlockerId !== null) {
-      power.allowSleep(_keepAwakeBlockerId);
-      _keepAwakeBlockerId = null;
-    }
+    ipcBridge.systemSettings.setKeepAwake.provider(async ({ enabled }) => {
+    await applyKeepAwakeSetting(enabled);
   });
 
   ipcBridge.systemSettings.getSaveUploadToWorkspace.provider(async () => {

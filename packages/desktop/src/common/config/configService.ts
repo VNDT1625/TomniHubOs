@@ -47,13 +47,26 @@ async function fetchJson<T>(method: string, path: string, body?: unknown): Promi
 class ConfigServiceImpl {
   private cache = new Map<string, unknown>();
   private subscribers = new Map<string, Set<Subscriber>>();
-  private initialized = false;
+    private initialized = false;
   private initPromise: Promise<void> | null = null;
+      private stopAppControlSync?: () => void;
+
+  private connectAppControlSync(): void {
+    if (!hasNativeIpc() || this.stopAppControlSync) return;
+    this.stopAppControlSync = systemSettings.appControlSettingsChanged.on(({ key, value, removed }) => {
+      const next = removed ? undefined : value;
+      if (configValuesEqual(this.cache.get(key), next)) return;
+      if (removed) this.cache.delete(key);
+      else this.cache.set(key, value);
+      this.notify(key as ConfigKey, next);
+    });
+  }
 
   // Idempotent: concurrent callers share the same in-flight promise, and a
   // resolved init returns immediately. Modules that need persisted settings on
   // module load (theme/colorScheme/language) await whenReady() before reading.
-  initialize(): Promise<void> {
+    initialize(): Promise<void> {
+    this.connectAppControlSync();
     if (this.initPromise) return this.initPromise;
     this.initPromise = (async () => {
       if (hasNativeIpc()) {
@@ -187,7 +200,9 @@ class ConfigServiceImpl {
     return this.initialized;
   }
 
-  reset(): void {
+    reset(): void {
+    this.stopAppControlSync?.();
+    this.stopAppControlSync = undefined;
     this.cache.clear();
     this.subscribers.clear();
     this.initialized = false;
