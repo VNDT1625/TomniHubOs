@@ -43,19 +43,22 @@ describe('desktop purpose visibility', () => {
   });
   afterEach(() => { ui.dispose(); vi.useRealTimers(); });
 
-  it('hides the idle pointer but keeps the purpose for the full 30 seconds', () => {
+  it('hides only the idle pointer and keeps the action line after the purpose expires', () => {
     ui.setPurpose?.('Open settings');
     ui.activity?.('Click');
     vi.advanceTimersByTime(2200);
     expect(latest()).toContain('className = "idle"');
     expect(latest()).toContain('Open settings');
+    expect(latest()).toContain('document.getElementById("action").textContent = "Idle"');
     vi.advanceTimersByTime(27_799);
     expect(latest()).not.toContain('purpose-expired');
     vi.advanceTimersByTime(1);
     expect(latest()).toContain('idle purpose-expired');
+    expect(latest()).toContain('document.getElementById("action").textContent = "Idle"');
     const html = buildDesktopOverlayHtml();
     expect(html).toContain('body.idle .tip{display:none}');
-    expect(html).toContain('body.idle.purpose-expired .card{display:none}');
+    expect(html).toContain('body.purpose-expired .purpose{display:none}');
+    expect(html).not.toContain('body.idle.purpose-expired .card{display:none}');
   });
 
   it('replaces the purpose immediately and starts a new 30 second period', () => {

@@ -47,7 +47,7 @@ body{--accent:${color}}
 .purpose{margin-top:4px;color:#cbd5e1;font-size:12px;line-height:16px;white-space:normal;overflow-wrap:anywhere;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-height:32px}
 .stop{margin-top:4px;color:#94a3b8;font-size:9px;white-space:nowrap}
 body.idle .tip{display:none}
-body.idle.purpose-expired .card{display:none}
+body.purpose-expired .purpose{display:none}
 body.flip-x .tip{left:auto;right:8px}
 body.flip-x .card{left:auto;right:35px}
 body.flip-y .tip{top:auto;bottom:12px}
