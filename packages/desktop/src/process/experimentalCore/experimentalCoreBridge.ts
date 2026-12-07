@@ -651,7 +651,8 @@ export const registerExperimentalCoreBridge = (
   // Chat agents write and edit through the same lease table as IDE agents, saved via MTUI.
   registerCoreWorkspaceMutationPort(
     createTeamMutationPort(() => getTeamEditService(), {
-      isBlocked: options.isAgentTargetBlocked,
+            isBlocked: options.isAgentTargetBlocked,
+      astGuard: true,
     })
   );
   // One placeholder store and gate per conversation: the Laya send path and the Tomny gate share them (AP-17).

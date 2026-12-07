@@ -17,7 +17,10 @@ import type {
   CoreWorkspaceMutationPort,
 } from '@process/agentRuntime/agentMesh/mcp/coreWorkspaceServer';
 
+import { assertHarnessAstChange, isAstGuardSource } from '@process/agentRuntime/harness/astEditGuard';
+
 type TeamLease = { relPath: string; agentId: string; intent?: string };
+type ValidateSource = (before: string, after: string) => void;
 
 /** The part of the team-edit service the core needs; kept structural so the core owns no package type. */
 export type TeamMutationService = Readonly<{
@@ -25,7 +28,8 @@ export type TeamMutationService = Readonly<{
     rootPath: string,
     agentId: string,
     relPath: string,
-    data: string
+         data: string,
+    validate?: ValidateSource
   ) => Promise<
     | { ok: true; bytes: number }
     | { ok: false; reason: 'held'; lease: TeamLease }
@@ -36,7 +40,8 @@ export type TeamMutationService = Readonly<{
     agentId: string,
     relPath: string,
     oldText: string,
-    newText: string
+         newText: string,
+    validate?: ValidateSource
   ) => Promise<
     | { ok: true; matches: number }
     | { ok: false; reason: 'held'; lease: TeamLease }
@@ -58,7 +63,8 @@ const fail = (message: string): CoreMutationOutcome => ({ ok: false, message });
  * Main-owned (a shared `ExplorerBlockStore`), never supplied by the model.
  */
 export type TeamMutationPortOptions = Readonly<{
-  isBlocked?: (workspace: string, relPath: string) => Promise<boolean>;
+    isBlocked?: (workspace: string, relPath: string) => Promise<boolean>;
+  astGuard?: boolean;
 }>;
 
 const blockedMessage = (relPath: string): CoreMutationOutcome =>
@@ -74,14 +80,16 @@ export const createTeamMutationPort = (
 ): CoreWorkspaceMutationPort => ({
   write: async ({ workspace, agentId, relPath, content }) => {
     if (options.isBlocked && (await options.isBlocked(workspace, relPath))) return blockedMessage(relPath);
-    const result = await getTeam().write(workspace, agentId, relPath, content);
+        const validate: ValidateSource | undefined = options.astGuard && isAstGuardSource(relPath) ? (before,after)=>assertHarnessAstChange(relPath,before,after) : undefined;
+    const result = await getTeam().write(workspace, agentId, relPath, content, ...(validate ? [validate] as const : []));
     if (result.ok === true) return { ok: true, message: `Wrote ${relPath} (${result.bytes} bytes) via MTUI.` };
     if (result.reason === 'held') return fail(heldMessage(result.lease, 'write'));
     return fail(`Write failed: ${result.error}`);
   },
   editReplace: async ({ workspace, agentId, relPath, oldText, newText }) => {
     if (options.isBlocked && (await options.isBlocked(workspace, relPath))) return blockedMessage(relPath);
-    const result = await getTeam().editReplace(workspace, agentId, relPath, oldText, newText);
+        const validate: ValidateSource | undefined = options.astGuard && isAstGuardSource(relPath) ? (before,after)=>assertHarnessAstChange(relPath,before,after) : undefined;
+    const result = await getTeam().editReplace(workspace, agentId, relPath, oldText, newText, ...(validate ? [validate] as const : []));
     if (result.ok === true)
       return { ok: true, message: `Edited ${relPath} (${result.matches} match replaced) via MTUI.` };
     if (result.reason === 'held') return fail(heldMessage(result.lease, 'edit'));

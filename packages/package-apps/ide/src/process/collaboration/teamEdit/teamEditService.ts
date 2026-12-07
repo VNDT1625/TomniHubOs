@@ -227,7 +227,7 @@ export type TeamEditService = {
    * holds the file the write is refused (returns the holder); otherwise the
    * writer's lease is auto-acquired/renewed and the bytes are written via MTUI.
    */
-  write: (rootPath: string, agentId: string, relPath: string, data: string) => Promise<GuardedWriteResult>;
+    write: (rootPath: string, agentId: string, relPath: string, data: string, validate?: (before: string, after: string) => void) => Promise<GuardedWriteResult>;
   /**
    * Collaboratively edit a file by replacing an EXACT anchor text, guarded by
    * the lease AND by MTUI's anchor/stale-edit checks. Two agents editing
@@ -240,7 +240,8 @@ export type TeamEditService = {
     agentId: string,
     relPath: string,
     oldText: string,
-    newText: string
+        newText: string,
+    validate?: (before: string, after: string) => void
   ) => Promise<GuardedEditResult>;
   /** Create or update a workspace task. */
   saveTask: (rootPath: string, input: IdeTeamTaskInput) => IdeTeamTask;
@@ -408,7 +409,8 @@ export const createTeamEditService = (deps: TeamEditServiceDeps = {}): TeamEditS
     rootPath: string,
     agentId: string,
     relPath: string,
-    data: string
+         data: string,
+    validate?: (before: string, after: string) => void
   ): Promise<GuardedWriteResult> => {
     const c = coordinatorFor(rootPath);
     const rel = toRel(rootPath, relPath);
@@ -430,7 +432,9 @@ export const createTeamEditService = (deps: TeamEditServiceDeps = {}): TeamEditS
     const newlyAcquired = !claimed.renewed;
     emitChange(rootPath);
     try {
-      const result = await writeFile(resolveAbs(rootPath, relPath), data);
+            const target = resolveAbs(rootPath, relPath);
+      if(validate)validate(existsSync(target)?readFileSync(target,'utf8'):'',data);
+      const result = await writeFile(target, data);
       if (!result.ok) {
         if (newlyAcquired) c.release(agentId, rel);
         emitChange(rootPath);
@@ -458,7 +462,8 @@ export const createTeamEditService = (deps: TeamEditServiceDeps = {}): TeamEditS
     agentId: string,
     relPath: string,
     oldText: string,
-    newText: string
+         newText: string,
+    validate?: (before: string, after: string) => void
   ): Promise<GuardedEditResult> => {
     const c = coordinatorFor(rootPath);
     const rel = toRel(rootPath, relPath);
@@ -472,7 +477,14 @@ export const createTeamEditService = (deps: TeamEditServiceDeps = {}): TeamEditS
     const newlyAcquired = !claimed.renewed;
     emitChange(rootPath);
     try {
-      const result = await editReplaceFile(resolveAbs(rootPath, relPath), oldText, newText);
+            const target = resolveAbs(rootPath, relPath);
+      if(validate){
+        const before=readFileSync(target,'utf8');
+        const index=before.indexOf(oldText);
+        if(index<0 || before.indexOf(oldText,index+1)>=0)throw Error('HARNESS_AST_ANCHOR_NOT_EXACT');
+        validate(before,before.slice(0,index)+newText+before.slice(index+oldText.length));
+      }
+      const result = await editReplaceFile(target, oldText, newText);
       if (result.ok) {
         const matches = typeof result.matches === 'number' ? result.matches : 1;
         c.noteWrite(agentId, rel, 'edit');
