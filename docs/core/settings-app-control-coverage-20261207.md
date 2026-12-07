@@ -146,3 +146,58 @@ Phần này thay thế số liệu trạng thái cũ ở mục 1–6, giữ các
 - OAuth: form duy nhất dùng providerId, masked input, metadata source/maskedClientId, overwrite/default/clear; bỏ chỉ dẫn biến môi trường/restart Codex, thêm hướng dẫn Google và GitHub. Main registry hiện chưa cung cấp client fields cho grok-cli và glm (project token), chuyển Desktop-1; chưa xác minh đăng nhập thật. Test mock logo vì vendor asset không có trong worktree; không coi đây là xác minh build thật.
 - Harness Settings: `HarnessCenter` dùng IPC `list/create/update/archive`; create/update đọc lại danh sách và chỉ báo thành công khi id/revision/nội dung khớp. Mismatch/readback failure giữ draft và báo lỗi; model mặc định hội thoại Tomny có save/readback/retry và giữ lựa chọn đã lưu dù model tạm không còn trong catalog. App Control source có `harness.list/get/catalog/create/rename/archive`; `harness.get` chỉ trả id/name/revision/toolsetId/executionId/stageCount, không trả pipeline hay mechanismOverrides; `harness.rename` chỉ cập nhật tên qua backend. Vì vậy chưa thể kiểm chứng readback đầy đủ hoặc lưu tùy chọn custom qua App Control. Không có `tomny_app_control` tool trong danh sách MCP hiện tại nên không thực hiện live read/write; cần App Control bổ sung `harness_profile_get` (full safe draft) + `harness_profile_update(id, revision, fullDraft)` có xác nhận và readback. Chưa kiểm chứng chạy pipeline/harness thật.
 - Test lượt này: OAuth + cutover 20/20; Harness, Local AI, System, default model, Guide 23/23; chạy lại 5 suite có anchor mới 18/18. Các lượt chồng lặp không cộng thành số test độc lập. Cảnh báo React autoSize từ mock Harness và một số lint có sẵn không ngăn test; chưa chạy typecheck/build toàn dự án. Không có ảnh mới trong lượt này.
+
+## 9. Cập nhật Desktop-3 — 08/12/2026, Mốc 4 (kiểm tra live runtime)
+
+### Snapshot runtime
+
+- PID `5112`, `packaged=false`, `visible=true`, `minimized=false`, `closeToTray=false`, `settingsPermission=true`.
+- `auth_status`: `unauthenticated`; không thực hiện OAuth hoặc thao tác yêu cầu tài khoản online.
+- Catalog đọc trực tiếp từ App Control: `settings_catalog=42` descriptors; `settings_actions_catalog=29` manual workflows; `settings_entity_catalog=30` operations; `audit_log_get_masked` có sẵn. Đây là các loại catalog khác nhau, có thể chồng lặp; tuyệt đối không cộng thành số chức năng duy nhất hoặc coi là đủ 234.
+- Source guide ghi 24 entity operations tại checkpoint 01:20, nhưng runtime hiện trả 30. Dùng kết quả runtime làm bằng chứng live và giữ chênh lệch 24/30 làm việc cần đối soát source/build.
+
+### Phủ theo 14 tab — catalog và route thật
+
+`settings_navigate(tabId)` đã được gọi riêng cho từng tab; `guide_status` đều trả `rendererReported=displayed`; mỗi guide được hủy sau khi xác nhận.
+
+| # | Tab | Settings descriptors | Manual workflows | Route |
+|---:|---|---:|---:|---|
+| 1 | Profile | 3 | 0 | PASS |
+| 2 | Billing | 0 | 2 | PASS |
+| 3 | Personal | 0 | 1 | PASS |
+| 4 | Models | 2 | 4 | PASS |
+| 5 | Capabilities | 0 | 2 | PASS |
+| 6 | Harness / Pipeline | 0 | 0 | PASS |
+| 7 | AI Config | 1 | 1 | PASS |
+| 8 | Display | 10 | 0 | PASS |
+| 9 | Notification | 3 | 0 | PASS |
+| 10 | WebUI | 4 | 8 | PASS |
+| 11 | Resource | 6 | 0 | PASS |
+| 12 | Privacy | 4 | 0 | PASS |
+| 13 | System | 9 | 8 | PASS |
+| 14 | About | 0 | 3 | PASS |
+| **Tổng** | | **42** | **29** | **14/14** |
+
+### Kiểm tra thay đổi → đọc lại → khôi phục
+
+| Descriptor | Giá trị ban đầu | Thử nghiệm và readback | Khôi phục |
+|---|---|---|---|
+| `display.zoomFactor` | `1`, `persisted=null` | Set `1.05`, `verified=true`; `settings_get=1.05` | `settings_reset` → `1`, `persisted=null`, `verified=true`; đọc lại khớp |
+| `system.autoPreviewOfficeFiles` | `true`, `persisted=true` | Set `false`, `verified=true`; `settings_get=false` | Set lại `true`, `verified=true`; đọc lại `true`, `persisted=true` |
+
+Không để lại thay đổi cấu hình thử nghiệm.
+
+### Entity, audit và giới hạn kiểm thử
+
+- Runtime entity catalog có 30 operation: Harness 6; Personal 3; MCP 3; Provider 3; Agent 2; Assistant 5; 9Router 2; Provider OAuth 2; Model Consumer 4.
+- Harness: `harness.list` trả `[]`; có `harness.get` nhưng không có `harness.update`. Không thể kiểm thử lưu/đọc lại/khôi phục full Pipeline, Toolset và mechanism overrides qua App Control. Không sửa file App Control.
+- Audit aggregate: `allow=11`, `rewrite=0`, `block=0`, `sampleSize=11`, `truncated=false`. Chỉ nhận số tổng hợp, không đọc log cá nhân.
+- `guide_validate(tabId=profile)` được yêu cầu nhưng `rendererReported=null` sau khi poll; đã hủy. Vì vậy 14/14 PASS chỉ chứng minh route được renderer hiển thị, chưa chứng minh đủ anchor/control DOM hoặc 234 chức năng.
+- Đã tìm trong repository: chỉ thấy tham chiếu đến yêu cầu canonical inventory 234 ở `app-control-agent-guide-20261207.md`; không có danh sách ID→tên đầy đủ và không có registry Tomny Check ghi được cho nodes 357–364. Không thể tạo 234 dòng bằng suy đoán.
+
+### Kết luận Mốc 4
+
+- PASS: 14/14 tab route; 2/2 phép thử setting live đổi/đọc lại/khôi phục; audit aggregate đọc được.
+- Có catalog runtime: 42 descriptors, 29 workflows, 30 entity operations; không coi các nhóm là 101 chức năng duy nhất.
+- CHƯA ĐẠT: bảng đối chiếu từng chức năng trong inventory 234; DOM exact-anchor validation; Harness full-draft update/readback; OAuth live do runtime chưa đăng nhập.
+- Không dùng desktop input/screenshot, không thay đổi privacy/security policy, remote exposure, billing, OAuth credential, resource policy hoặc dữ liệu cá nhân.
