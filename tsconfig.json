@@ -21,6 +21,8 @@
       "@package-apps/browser/*": ["./packages/package-apps/browser/src/*"],
       "@package-apps/company/*": ["./packages/package-apps/company/src/*"],
       "@package-apps/shared/*": ["./packages/package-apps/shared/*"],
+      "@tomny/web-host": ["./packages/web-host/src/index.ts"],
+      "@tomny/web-host/*": ["./packages/web-host/src/*"],
       "@/*": ["./packages/desktop/src/*"],
       "@process/*": ["./packages/desktop/src/process/*"],
       "@renderer/*": ["./packages/desktop/src/renderer/*"],

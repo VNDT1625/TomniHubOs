@@ -104,7 +104,7 @@ export const createWebCliPackageApiHandler = ({
           headers: { cookie: request.headers.cookie ?? '' },
         });
         if (!response.ok) return false;
-        const payload = await response.json().catch(() => undefined);
+        const payload = await response.json().catch((): undefined => undefined);
         const principal = parseAuthenticatedPrincipal(payload);
         if (principal) authenticatedMutationOwners.set(request, packageMutationOwner(principal));
         return true;

@@ -201,10 +201,10 @@ async function runStart(flags: Map<string, string | true>): Promise<void> {
     if (handle.networkUrl) console.log(`  Network: ${handle.networkUrl}`);
     if (autoOpenBrowser) {
       const openResult = openBrowserUrl(handle.localUrl);
-      if (openResult.ok) {
-        console.log(`[tomny-web] opened ${handle.localUrl} in your browser.`);
-      } else {
+      if ('reason' in openResult) {
         console.warn(`[tomny-web] could not open the browser automatically: ${openResult.reason}`);
+      } else {
+        console.log(`[tomny-web] opened ${handle.localUrl} in your browser.`);
       }
     }
     console.log('');
@@ -267,10 +267,10 @@ async function runStart(flags: Map<string, string | true>): Promise<void> {
 
     if (autoOpenBrowser) {
       const openResult = openBrowserUrl(handle.localUrl);
-      if (openResult.ok) {
-        console.log(`[tomny-web] opened ${handle.localUrl} in your browser.`);
-      } else {
+      if ('reason' in openResult) {
         console.warn(`[tomny-web] could not open the browser automatically: ${openResult.reason}`);
+      } else {
+        console.log(`[tomny-web] opened ${handle.localUrl} in your browser.`);
       }
     }
 
@@ -483,6 +483,6 @@ Environment variables:
 
 main().catch((err: Error) => {
   console.error('[tomny-web] fatal:', err.message);
-  if (currentHandle) void currentHandle.stop().catch(() => undefined);
+  if (currentHandle) void currentHandle.stop().catch((): undefined => undefined);
   process.exit(1);
 });

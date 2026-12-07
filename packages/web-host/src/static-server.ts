@@ -119,13 +119,13 @@ function cloudUnavailable(res: ServerResponse): void {
 
 function forwardToCloud(req: IncomingMessage, res: ServerResponse, port: number | undefined): void {
   if (!port) { req.resume(); cloudUnavailable(res); return; }
-  const headers: http.OutgoingHttpHeaders = {};
+  const headers: Record<string, http.OutgoingHttpHeader> = {};
   for (const name of CLOUD_REQUEST_HEADERS) {
     const value = req.headers[name];
     if (value !== undefined) headers[name] = value;
   }
   const proxy = http.request({
-    hostname: '127.0.0.1', port, path: req.url, method: req.method, headers,
+    hostname: '127.0.0.1', port, path: req.url, method: req.method, headers: headers as http.OutgoingHttpHeaders,
   }, upstream => {
     proxy.setTimeout(0); // SSE may remain open without producing bytes.
     const contentType = String(upstream.headers['content-type'] ?? '').toLowerCase();
