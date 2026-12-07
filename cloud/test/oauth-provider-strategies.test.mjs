@@ -6,7 +6,7 @@ import {resolveProviderCredentials} from '../src/local-connector-vault.mjs';
 const base={clientId:'fixture-mcp',clientSecret:'fixture-only',authorize:'https://app.asana.com/-/oauth_authorize',token:'https://app.asana.com/-/oauth_token'};
 const mcp={...base,id:'asana',resource:'https://mcp.asana.com/v2/mcp',scopes:['default'],tools:['get_me']};
 const api={...base,id:'asana-api',clientId:'fixture-api',resource:'https://app.asana.com/api/1.0/',scopes:['users:read','tasks:read'],tools:['get_me','get_task']};
-const slack={...base,id:'slack',clientId:'fixture-slack',authorize:'https://slack.com/oauth/v2_user/authorize',token:'https://slack.com/api/oauth.v2.user.access',resource:'https://slack.com/api/',scopes:['channels:read'],tools:['auth_test','list_channels']};
+const slack={...base,id:'slack',clientId:'fixture-slack',authorize:'https://slack.com/oauth/v2/authorize',token:'https://slack.com/api/oauth.v2.access',resource:'https://slack.com/api/',scopes:['channels:read'],tools:['auth_test','list_channels']};
 const discord={...base,id:'discord',clientId:'fixture-discord',authorize:'https://discord.com/oauth2/authorize',token:'https://discord.com/api/oauth2/token',resource:'https://discord.com/api/v10/',scopes:['identify','guilds','guilds.members.read','connections'],tools:['get_me','list_guilds','get_guild_member','list_connections']};
 const trello={...base,id:'trello',clientId:'fixture-trello',authorize:'https://auth.atlassian.com/authorize',token:'https://auth.atlassian.com/oauth/token',resource:'https://trello.com/1/',scopes:['read:member:trello','read:board:trello','read:organization:trello','offline_access'],tools:['get_me','list_boards','list_lists','list_cards','list_workspaces']};
 const telegramToken='123456789:AAEfixturetoken_1234567890abcd';
@@ -26,22 +26,24 @@ test('Asana authorizations have separate resource audiences',()=>{
  assert.equal(b.searchParams.has('resource'),false);
  assert.equal(b.searchParams.get('scope'),'users:read tasks:read');
 });
-test('Slack top-level user token with nested scopes, denies bot or expanded scope',async()=>{
- const p=get(slack),v={ok:true,token_type:'user',access_token:'fixture-user',authed_user:{scope:'channels:read'}};
+test('Slack authed_user token with nested scopes, denies bot-only or expanded scope',async()=>{
+ const p=get(slack),v={ok:true,token_type:'bot',access_token:'fixture-bot',authed_user:{access_token:'fixture-user',scope:'channels:read'}};
  const x=await exchange(p,{grant_type:'authorization_code'},async(url,opt)=>{
   assert.equal(url,slack.token);assert.equal(opt.redirect,'error');assert.match(opt.headers.authorization,/^Basic /);return Response.json(v);
  });
  assert.equal(x.access,'fixture-user');
- for(const bad of [{...v,ok:false},{...v,token_type:'bot'},{...v,authed_user:{scope:'channels:read,chat:write'}},{...v,authed_user:{scope:''}}])await assert.rejects(exchange(p,{},async()=>Response.json(bad)),{status:503});
+  for(const bad of [{...v,ok:false},{...v,authed_user:{scope:'channels:read'}},{...v,authed_user:{access_token:'fixture-user',scope:'channels:read,chat:write'}},{...v,authed_user:{access_token:'fixture-user',scope:''}}])await assert.rejects(exchange(p,{},async()=>Response.json(bad)),{status:503});
 });
 test('Slack authorization and token exchange omit PKCE parameters',async()=>{
  const p=get(slack);
  const a=new URL(authorization(p,'state','verifier'));
  assert.equal(a.searchParams.has('code_challenge'),false);
- assert.equal(a.searchParams.has('code_challenge_method'),false);
+  assert.equal(a.searchParams.has('code_challenge_method'),false);
+ assert.equal(a.searchParams.has('scope'),false);
+ assert.equal(a.searchParams.get('user_scope'),'channels:read');
  await exchange(p,{grant_type:'authorization_code',code_verifier:'verifier'},async(url,opt)=>{
   assert.equal(new URLSearchParams(opt.body).has('code_verifier'),false);
-    return Response.json({ok:true,token_type:'user',access_token:'fixture-user',authed_user:{scope:'channels:read'}});
+        return Response.json({ok:true,token_type:'bot',access_token:'fixture-bot',authed_user:{access_token:'fixture-user',scope:'channels:read'}});
  });
 });
 test('Asana REST fixed routes, no arbitrary URL or extra args',async()=>{

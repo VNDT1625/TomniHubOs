@@ -37,8 +37,8 @@
   {
     "id": "slack",
     "credentialRef": "slack",
-    "authorize": "https://slack.com/oauth/v2_user/authorize",
-    "token": "https://slack.com/api/oauth.v2.user.access",
+        "authorize": "https://slack.com/oauth/v2/authorize",
+        "token": "https://slack.com/api/oauth.v2.access",
     "resource": "https://slack.com/api/",
     "scopes": [
       "channels:read",
@@ -109,6 +109,15 @@
     "resource": "https://graph.microsoft.com/v1.0/",
     "scopes": ["User.Read", "Mail.ReadBasic", "offline_access"],
     "tools": ["get_me", "list_messages"]
+  },
+    {
+    "id": "onedrive",
+    "credentialRef": "onedrive",
+    "authorize": "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize",
+    "token": "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+    "resource": "https://graph.microsoft.com/v1.0/",
+    "scopes": ["User.Read", "Files.Read", "offline_access"],
+    "tools": ["get_me", "list_drive_items", "get_drive_item"]
   },
   {
     "id": "dropbox",

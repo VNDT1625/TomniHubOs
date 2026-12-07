@@ -8,7 +8,7 @@ const definitions={
  hubspot:{authorize:'https://app.hubspot.com/oauth/authorize',token:'https://api.hubapi.com/oauth/2026-03/token',resource:'https://api.hubapi.com/',scopes:['oauth',...['contacts','companies','deals','tickets'].flatMap(o=>['read','write'].map(a=>'crm.objects.'+o+'.'+a))],tools:[],mode:'hubspot-rest'},
  asana:{authorize:'https://app.asana.com/-/oauth_authorize',token:'https://app.asana.com/-/oauth_token',resource:'https://mcp.asana.com/v2/mcp',audience:'https://mcp.asana.com/v2',scopes:['default'],tools:['get_me','get_my_tasks','get_task','get_projects','get_project','get_tasks'],mode:'asana-mcp'},
  'asana-api':{authorize:'https://app.asana.com/-/oauth_authorize',token:'https://app.asana.com/-/oauth_token',resource:'https://app.asana.com/api/1.0/',scopes:['users:read','tasks:read','projects:read','workspaces:read'],tools:['get_me','get_task','list_projects','list_tasks'],mode:'asana-rest'},
-  slack:{authorize:'https://slack.com/oauth/v2_user/authorize',token:'https://slack.com/api/oauth.v2.user.access',resource:'https://slack.com/api/',scopes:['channels:read','channels:history'],tools:['auth_test','list_channels','read_channel_history'],mode:'slack-rest'},
+  slack:{authorize:'https://slack.com/oauth/v2/authorize',token:'https://slack.com/api/oauth.v2.access',resource:'https://slack.com/api/',scopes:['channels:read','channels:history'],tools:['auth_test','list_channels','read_channel_history'],mode:'slack-rest'},
  discord:{authorize:'https://discord.com/oauth2/authorize',token:'https://discord.com/api/oauth2/token',resource:'https://discord.com/api/v10/',scopes:['identify','guilds','guilds.members.read','connections'],tools:['get_me','list_guilds','get_guild_member','list_connections'],mode:'discord-rest'},
  trello:{authorize:'https://auth.atlassian.com/authorize',token:'https://auth.atlassian.com/oauth/token',resource:'https://trello.com/1/',scopes:['read:member:trello','read:board:trello','read:organization:trello','offline_access'],tools:['get_me','list_boards','list_lists','list_cards','list_workspaces'],mode:'trello-rest'},
  telegram:{resource:'https://api.telegram.org/',scopes:[],tools:['get_me','get_chat','get_chat_member_count','get_chat_administrators'],mode:'telegram-bot'}
@@ -37,9 +37,10 @@ export function providerAuthParams(p,params){
  else if(p.audience)params.set('resource',p.audience);
    if(['hubspot-rest','slack-rest'].includes(p.mode)){params.delete('code_challenge');params.delete('code_challenge_method');}
  if(['asana-mcp','hubspot-mcp'].includes(p.mode))params.delete('scope');
-  else params.set('scope',p.scopes.join(['slack-rest','shopify-rest'].includes(p.mode)?',':' '));
+    else params.set('scope',p.scopes.join(['slack-rest','shopify-rest'].includes(p.mode)?',':' '));
+   if(p.mode==='slack-rest'){params.delete('scope');params.set('user_scope',p.scopes.join(','));}
   if(p.mode==='trello-rest')params.set('prompt','consent');
- if(p.mode==='outlook-rest')params.set('response_mode','query');
+  if(['outlook-rest','onedrive-rest'].includes(p.mode))params.set('response_mode','query');
  if(p.mode==='dropbox-rest')params.set('token_access_type','offline');
   if(p.mode==='notion-rest'){params.delete('scope');params.delete('code_challenge');params.delete('code_challenge_method');params.set('owner','user');}
   if(p.mode==='zoom-rest'){params.delete('scope');params.delete('code_challenge');params.delete('code_challenge_method');}
@@ -75,17 +76,22 @@ export function providerTokenParams(p,params,headers){
  }else if(p.clientSecret)params.set('client_secret',p.clientSecret);
 }
 export function slackGrant(p,v){
- const granted=String(v.scope??v.authed_user?.scope??'').split(/[,\s]+/).filter(Boolean);
+  const user=(v.authed_user&&typeof v.authed_user==='object')?v.authed_user:null;
+ const userToken=user?.access_token;
+ const access=typeof userToken==='string'&&userToken?userToken:(v.token_type==='user'?v.access_token:undefined);
+ const granted=String(user?.scope??(v.token_type==='user'?v.scope:'')??'').split(/[,\s]+/).filter(Boolean);
  // grantReason is a fixed internal code naming which shape check failed; it
  // never carries provider text or token material, so diagnostics may log it.
  const reject=grantReason=>{throw Object.assign(Error('Unsupported Slack user grant'),{status:503,grantReason});};
  if(v.ok!==true)reject('not_ok');
- if(v.token_type!=='user')reject('token_type');
- if(typeof v.access_token!=='string'||!v.access_token||v.access_token.length>8192||/\s/.test(v.access_token))reject('access_token');
+  if(typeof access!=='string'||!access||access.length>8192||/\s/.test(access))reject('token_type');
  if(granted.some(x=>!p.scopes.includes(x))||p.scopes.some(x=>!granted.includes(x)))reject('scope_mismatch');
- const seconds=v.expires_in===undefined?2592000:v.expires_in;
- if(!Number.isSafeInteger(seconds)||seconds<1||seconds>2592000||v.expires_in!==undefined&&!(typeof v.refresh_token==='string'&&v.refresh_token.length>0&&v.refresh_token.length<=8192))reject('rotation');
- return {access:v.access_token,refresh:typeof v.refresh_token==='string'&&v.refresh_token.length<=8192?v.refresh_token:null,expiresAt:new Date(Date.now()+seconds*1000).toISOString()};
+  const expiresIn=user?.expires_in??v.expires_in;
+ const refreshToken=user?.refresh_token??v.refresh_token;
+ if(refreshToken!==undefined)v.refresh_token=refreshToken;
+ const seconds=expiresIn===undefined?2592000:expiresIn;
+ if(!Number.isSafeInteger(seconds)||seconds<1||seconds>2592000||expiresIn!==undefined&&!(typeof v.refresh_token==='string'&&v.refresh_token.length>0&&v.refresh_token.length<=8192))reject('rotation');
+ return {access,refresh:typeof v.refresh_token==='string'&&v.refresh_token.length<=8192?v.refresh_token:null,expiresAt:new Date(Date.now()+seconds*1000).toISOString()};
 }
 // Shopify callback validation: shop must equal the vault shop domain and
 // hmac must match HMAC-SHA256(client secret) over the remaining query
