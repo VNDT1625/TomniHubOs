@@ -27,6 +27,7 @@ import {
   SOCIAL_MODULE_ID,
   SOCIAL_PACKAGE_PERMISSIONS,
 } from '../../packages/desktop/src/common/packages/socialPackage';
+import { SOCIAL_AI_ACCESS_DECLARATION } from '../../packages/package-apps/social/src/aiAccess';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const OUTPUT_ROOT = path.resolve(process.env.TOMNI_PACKAGE_OUTPUT_ROOT ?? path.join(REPO_ROOT, 'store-artifacts'));
@@ -93,6 +94,7 @@ const definitions: PackageDefinition[] = [
     bundleKind: 'single',
     permissions: [...SOCIAL_PACKAGE_PERMISSIONS],
     tags: ['social', 'feed', 'reels', 'messaging'],
+    aiAccess: SOCIAL_AI_ACCESS_DECLARATION,
     surfaceModuleId: SOCIAL_MODULE_ID,
     modules: [
       {
