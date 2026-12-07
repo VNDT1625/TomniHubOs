@@ -5,6 +5,7 @@
 - Workspace MCP dùng `C:\NDT\PJ`; mọi đường dẫn repo trong lượt này đặt dưới `TomniHubOS\...`.
 - Backup remote hiện tại: `d949a3436b497b3700177f623ff948dbd58e6057`; `git ls-remote` xác nhận đúng hash.
 - Bốn file được yêu cầu không còn thiếu trên backup: `ModelModalContent.tsx` nằm trong commit `23b31e83eeabf8179c97ef4ad2b399818b9f64a5`; `SystemModalContent/index.tsx`, hai locale Settings, file sinh i18n key và DOM test nằm trong commit `d38f22c0edc11e89209ef4e0329d19b28d1ce19d`. Cả hai commit đều là tổ tiên của remote backup. Không tạo commit trùng.
+- Delta còn lại của đúng 4 file trong main worktree (ModelModalContent, SystemModalContent, en-US/settings.json, vi-VN/settings.json) đã được đối chiếu, commit chọn lọc trong `7abd24327cfe6fff487f8f0a0ae51dffe8a96566` và push thành công. Không stage file khác; `i18n-keys.d.ts` đã có trong commit `d38f22c0`.
 - App Control hiện chỉ có hai key Cài đặt có thể đọc/ghi: `closeToTray` và `autoPreviewOfficeFiles`. Không có thao tác điều hướng tab. Các chức năng còn lại được đánh dấu CHƯA THỂ KIỂM THỬ qua App Control, không đánh đồng với PASS.
 - Quyền điều khiển cửa sổ cục bộ không được dùng làm đường vòng. Không chạy desktop input/screenshot trong lượt này.
 
