@@ -152,7 +152,22 @@ describe('Tomny App Control',()=>{
    expect(reset).toMatchObject({id:'notification.enabled',after:true,verified:true});
    expect(h.values.has('system.notificationEnabled')).toBe(false);
   });
-     it('rolls back both an earlier write and a partially failed backend write',async()=>{
+        it('registers unique service descriptors and rejects standalone operations from transactional batches before authorization',async()=>{
+    const a={clientId:'service-catalog-client',active:()=>true};
+    const call=(input:unknown)=>runTomnyAppControl(appControlSchema.parse(input),a,'fixture',vi.fn());
+    const all=await call({action:'settings_catalog'}) as {count:number;items:Array<{id:string;guideTarget:string;batchable:boolean;resettable:boolean;readOnly:boolean}>};
+    expect(all.count).toBe(42);
+    expect(new Set(all.items.map(i=>i.id)).size).toBe(all.count);
+    expect(all.items.every(i=>i.guideTarget.startsWith('settings.'))).toBe(true);
+    const resource=await call({action:'settings_catalog',tab:'resource'}) as {count:number;items:Array<{id:string;batchable:boolean;resettable:boolean}>};
+    expect(resource.count).toBe(6);
+    expect(resource.items.find(i=>i.id==='resource.mode')).toMatchObject({batchable:false,resettable:false});
+    const previous=h.dialog.mock.calls.length;
+    await expect(call({action:'settings_batch_set',entries:[{id:'resource.mode',value:'suggest'}]})).rejects.toThrow('APP_CONTROL_SETTINGS_BATCH_UNSUPPORTED');
+    await expect(call({action:'settings_set',id:'webui.status',value:true})).rejects.toThrow('APP_CONTROL_SETTINGS_READ_ONLY');
+    expect(h.dialog.mock.calls.length).toBe(previous);
+   });
+   it('rolls back both an earlier write and a partially failed backend write',async()=>{
     const a={clientId:'rollback-client',active:()=>true};
     h.grants.add(a.clientId);
     h.values.set('system.notificationEnabled',true);

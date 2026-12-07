@@ -3,6 +3,7 @@ import { ipcBridge } from '@/common';
 import type { ConfigKey, ConfigKeyMap } from '@/common/config/configKeys';
 import { ProcessConfig } from '@process/utils/initStorage';
 import { getCloseToTrayEnabled, setCloseToTrayEnabled } from '@process/utils/tray';
+import { SERVICE_SETTINGS } from './tomnyAppControlServiceSettings';
 
 export const SETTINGS_TABS = [
   'profile', 'billing', 'personal', 'model', 'capabilities', 'pipeline', 'aiconfig',
@@ -12,6 +13,7 @@ export type SettingsTab = (typeof SETTINGS_TABS)[number];
 export type SettingsSensitivity = 'direct' | 'confirm' | 'inapp_manual';
 
 export type SettingSnapshot = { value: unknown; persisted: unknown };
+export type StandaloneSettingResult = { before: unknown; after: unknown; persisted: unknown; verified: true; rollbackSupported: false };
 export type AppControlSettingDescriptor = {
   id: string;
   tab: SettingsTab;
@@ -29,7 +31,11 @@ export type AppControlSettingDescriptor = {
   readback: () => Promise<SettingSnapshot>;
   guideTarget: string;
   sideEffect?: string;
-  readOnly?: boolean;
+    readOnly?: boolean;
+  /** Confirmed service operations may expose vetted, non-secret status fields. */
+  readPublic?: boolean;
+  /** Operations that cannot be transactionally undone must never enter batch/reset. */
+  standalone?: (value: unknown) => Promise<StandaloneSettingResult>;
   legacyKey?: 'closeToTray' | 'autoPreviewOfficeFiles';
 };
 
@@ -288,7 +294,8 @@ const liveSettings = [
 ];
 
 export const APP_CONTROL_SETTINGS: AppControlSettingDescriptor[] = [
-  ...liveSettings,
+    ...liveSettings,
+  ...SERVICE_SETTINGS,
   closeToTray,
   configSetting({
     id: 'system.autoPreviewOfficeFiles', tab: 'system', labelKey: 'settings.system.autoPreviewOfficeFiles',
@@ -492,7 +499,9 @@ export const getAppControlSettingsCatalog = (tab?: SettingsTab, query?: string) 
     sensitivity: descriptor.sensitivity,
     guideTarget: descriptor.guideTarget,
     sideEffect: descriptor.sideEffect ?? null,
-    readOnly: descriptor.readOnly ?? false,
+        readOnly: descriptor.readOnly ?? false,
+    batchable: !!descriptor.adapter.write && !descriptor.standalone && descriptor.sensitivity !== 'inapp_manual',
+    resettable: !!descriptor.adapter.reset && descriptor.sensitivity !== 'inapp_manual',
   }));
   return { count: items.length, items };
 };
@@ -500,7 +509,7 @@ export const getAppControlSettingsCatalog = (tab?: SettingsTab, query?: string) 
 export const readAppControlSetting = async (id: string) => {
   const descriptor = getAppControlSetting(id);
   const snapshot = await descriptor.adapter.read();
-  if (descriptor.sensitivity !== 'direct') {
+    if (descriptor.sensitivity !== 'direct' && !descriptor.readPublic) {
     return {
       id, status: descriptor.sensitivity === 'confirm' ? 'confirmation_required' : 'manual_required',
       sensitivity: descriptor.sensitivity, configured: snapshot.persisted !== null && snapshot.persisted !== undefined,
@@ -517,7 +526,8 @@ export const validateAppControlSettings = (entries: Array<{ id: string; value: u
     if (seen.has(id)) throw new Error('APP_CONTROL_SETTINGS_DUPLICATE_ID');
     seen.add(id);
     const descriptor = getAppControlSetting(id);
-    if (descriptor.readOnly || !descriptor.adapter.write) throw new Error('APP_CONTROL_SETTINGS_READ_ONLY');
+        if (descriptor.readOnly || (!descriptor.adapter.write && !descriptor.standalone)) throw new Error('APP_CONTROL_SETTINGS_READ_ONLY');
+    if (entries.length > 1 && descriptor.standalone) throw new Error('APP_CONTROL_SETTINGS_BATCH_UNSUPPORTED');
     if (descriptor.sensitivity === 'inapp_manual') throw new Error('APP_CONTROL_SETTINGS_MANUAL_REQUIRED');
     const parsed = descriptor.schema.safeParse(value);
     if (!parsed.success) throw new Error('APP_CONTROL_SETTINGS_VALIDATION_FAILED');
@@ -526,7 +536,12 @@ export const validateAppControlSettings = (entries: Array<{ id: string; value: u
 };
 
 export const applyAppControlSettings = async (entries: Array<{ id: string; value: unknown }>) => {
-  const prepared = validateAppControlSettings(entries);
+    const prepared = validateAppControlSettings(entries);
+  const standalone = prepared[0];
+  if (standalone.descriptor.standalone) {
+    const result = await standalone.descriptor.standalone(standalone.value);
+    return [{ id: standalone.descriptor.id, ...result, sensitivity: standalone.descriptor.sensitivity, guideTarget: standalone.descriptor.guideTarget }];
+  }
   const snapshots = await Promise.all(prepared.map(async ({ descriptor }) => ({
     descriptor, before: await descriptor.adapter.read(),
   })));

@@ -254,10 +254,10 @@ export const runTomnyAppControl = (input:AppControlInput,access:AppControlAccess
       const id=resolveAppControlSettingId(input.id,input.key);
       const descriptor=getAppControlSetting(id);
       if(descriptor.sensitivity==='inapp_manual')throw new Error('APP_CONTROL_SETTINGS_MANUAL_REQUIRED');
-      if(descriptor.readOnly||!descriptor.adapter.write)throw new Error('APP_CONTROL_SETTINGS_READ_ONLY');
+      if(descriptor.readOnly||(!descriptor.adapter.write&&!descriptor.standalone))throw new Error('APP_CONTROL_SETTINGS_READ_ONLY');
       const validated=validateAppControlSettings([{id,value:input.value}]);
       await authorize(a,descriptor.sensitivity==='confirm'?'sensitive':'settings',
-        'Allow this client to change the Tomny setting '+descriptor.labelKey+'?');
+                'Allow this client to change the Tomny setting '+descriptor.labelKey+(descriptor.standalone && descriptor.readPublic ? ' to '+JSON.stringify(validated[0].value) : '')+'?');
       check(a);
       if(id==='system.closeToTray'&&input.value===false){
         const w=await getApplicationMainWindow();
@@ -271,22 +271,24 @@ export const runTomnyAppControl = (input:AppControlInput,access:AppControlAccess
         if (!entry.id || entry.value === undefined) throw new Error('APP_CONTROL_SETTINGS_VALIDATION_FAILED');
         return { id: entry.id, value: entry.value };
       });
-      const validated=validateAppControlSettings(entries);
-      if (entries.some(entry => entry.id === 'system.closeToTray' && entry.value === false)) {
-        const w=await getApplicationMainWindow();
-        if(w&&!w.isDestroyed()&&!w.isVisible())throw new Error('APP_CONTROL_SHOW_BEFORE_DISABLING_TRAY');
-      }
+            const validated=validateAppControlSettings(entries);
+      if(validated.some(({descriptor})=>!!descriptor.standalone))throw new Error('APP_CONTROL_SETTINGS_BATCH_UNSUPPORTED');
       const requiresConfirmation=validated.some(({descriptor})=>descriptor.sensitivity==='confirm');
       const summary=validated.map(({descriptor})=>descriptor.labelKey).join(', ');
       await authorize(a,requiresConfirmation?'sensitive':'settings',
         'Allow this client to change these Tomny settings: '+summary+'?');
-      check(a);
+            check(a);
+      if (entries.some(entry => entry.id === 'system.closeToTray' && entry.value === false)) {
+        const w=await getApplicationMainWindow();
+        if(w&&!w.isDestroyed()&&!w.isVisible())throw new Error('APP_CONTROL_SHOW_BEFORE_DISABLING_TRAY');
+      }
       const results=await applyAppControlSettings(entries);
       return {count:results.length,verified:results.every(item=>item.verified===true),items:results};
     }
     if(input.action==='settings_reset'){
       const descriptor=getAppControlSetting(input.id);
       if(descriptor.sensitivity==='inapp_manual')throw new Error('APP_CONTROL_SETTINGS_MANUAL_REQUIRED');
+      if(descriptor.standalone)throw new Error('APP_CONTROL_SETTINGS_RESET_UNSUPPORTED');
       if(descriptor.readOnly||!descriptor.adapter.reset)throw new Error('APP_CONTROL_SETTINGS_READ_ONLY');
       await authorize(a,descriptor.sensitivity==='confirm'?'sensitive':'settings',
         'Allow this client to reset the Tomny setting '+descriptor.labelKey+'?');
