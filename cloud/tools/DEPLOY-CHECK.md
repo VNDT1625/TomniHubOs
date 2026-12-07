@@ -129,14 +129,15 @@ Apply only in this order, using the dedicated migration owner and reviewed schem
 
 | Order | File | Changes | Re-run / rollback status |
 |---:|---|---|---|
-| 1 | `020_reminder_cancel.sql` | Schedule request ID/fingerprint/deletion tombstone; durable job-cancel intent table; RLS and public revoke | Draft: `cloud/tools/020_reminder_cancel-rollback.sql`; not PostgreSQL-verified |
-| 2 | `021_job_stream.sql` | Durable sequence, stream sequence columns, trigger/function, existing-job backfill and lookup index | Draft: `cloud/tools/021_job_stream-rollback.sql`; not PostgreSQL-verified |
-| 3 | `022_stream_push.sql` | Partial result, partial-stream trigger/function, device platform constraint, push provider column | Draft: `cloud/tools/022_stream_push-rollback.sql`; restores pre-022 platform set; not PostgreSQL-verified |
+| 1 | `020_reminder_cancel.sql` | Schedule request ID/fingerprint/deletion tombstone; durable job-cancel intent table; RLS and public revoke | Draft: `cloud/tools/020_reminder_cancel-rollback.sql`; disposable PostgreSQL catalog verified; production unverified |
+| 2 | `021_job_stream.sql` | Durable sequence, stream sequence columns, trigger/function, existing-job backfill and lookup index | Draft: `cloud/tools/021_job_stream-rollback.sql`; disposable PostgreSQL catalog verified; production unverified |
+| 3 | `022_stream_push.sql` | Partial result, partial-stream trigger/function, device platform constraint, push provider column | Draft: `cloud/tools/022_stream_push-rollback.sql`; restores pre-022 platform set; disposable PostgreSQL catalog verified; production unverified |
 
-**Rollback drafts now exist, but are NOT VERIFIED.** All three files below are
-drafts only and carry the required warning: "BẢN NHÁP — CHƯA KIỂM CHỨNG TRÊN
-POSTGRESQL THẬT, chờ Docker". No migration or rollback has been executed against
-PostgreSQL in this round.
+**Rollback drafts passed a disposable PostgreSQL 16 rehearsal on 2026-12-07.**
+They remain draft operational scripts, not approved production rollback scripts.
+The original draft warning is retained in each SQL file. The rehearsal applied
+020–022, rejected rollback 022 while an Android fixture existed, rolled back
+022–020, matched the pre-020 catalog, and repeated rollback successfully.
 
 | Reverse order | Draft file | Objects removed or restored |
 |---:|---|---|
@@ -181,10 +182,12 @@ tokens. Their indentation is now normalized. The new
 DO/IF blocks, dollar-quote delimiters, parentheses, transaction boundaries,
 reverse dependency order and critical drop ordering. No usable PostgreSQL parser
 is installed: `psql`, `pg_format`, `sqlfluff`, and the checked Node PostgreSQL
-parser packages are unavailable. This remains structural static validation, not
-PostgreSQL parser/runtime proof: actual PostgreSQL syntax, idempotence, dependency
-behavior, lock behavior and data preservation remain
-**NOT VERIFIED — WAITING FOR DOCKER AND A DISPOSABLE POSTGRESQL DATABASE**.
+parser packages are unavailable. The structural suite is supplemented by the live disposable PostgreSQL suite
+`test/migration-rollback-postgres.test.mjs`, which passed 1/1 (exit 0).
+It compares relations, columns, constraints, indexes, functions, triggers, RLS
+policies and ACLs before 020 and after rollback, then repeats rollback.
+Production data restoration, lock contention, and representative post-migration
+data preservation remain unverified; dropping migration-owned data is destructive.
 
 ## PostgreSQL-only proof boundary for migrations 020–022
 
@@ -210,10 +213,11 @@ database only**:
    production or a database containing user data.
 
 This is a separate database gate. A WebUI origin Branch A (local non-Docker
-service) does **not** mean PostgreSQL is available. In this preparation pass
-the Docker Engine is unavailable, so this gate remains **NOT RUN**. The
-`database.test.mjs` and `fishing.test.mjs` integration suites remain skipped
-until the approved disposable PostgreSQL lane is available.
+service) does **not** mean PostgreSQL is available. On 2026-12-07 Docker Engine
+29.6.1 and cached postgres:16-alpine were available. The loopback-only disposable
+test lane passed database 1/1, fishing 5/5 and migration rollback 1/1 with zero
+skips and exit 0 for each. No production database was used. Lock contention and
+representative unrelated-data preservation still require additional tests.
 
 ## Environment variable inventory (names only)
 
@@ -255,15 +259,14 @@ authenticated path and must not expose the service credential in shell history.
 
 ## Docker-gated PostgreSQL and runtime acceptance
 
-Current gate: rechecked 2026-12-07 in the preparation pass. Docker Engine is
-unavailable; the Docker API named pipe
-`npipe:////./pipe/dockerDesktopLinuxEngine` was not found. No container was
-started and no image was pulled. `psql`, `pg_format`, `sqlfluff`, the checked
-Node PostgreSQL parser packages, Python `pglast` and `sqlglot` are unavailable.
-Do not start Docker or pull an image automatically. If the Engine later becomes
-available but the image is not cached, stop and request approval to obtain it.
-Image build, real migration execution, and live API/Worker/Runtime health remain
-**NOT RUN** until Docker and the required approvals are available.
+Current gate (2026-12-07): Docker Engine 29.6.1 is available and
+postgres:16-alpine was cached. Disposable PostgreSQL tests and rollback passed.
+The Cloud API compose configuration still fails: `cloud/.env` is missing.
+Do not create placeholder production credentials or pull images automatically.
+Image build and live Cloud API/Worker/Runtime health remain NOT RUN until the
+operator supplies approved environment configuration and required approvals.
+The isolated round-A container was stopped after testing; removal was denied by
+the MTUI command guard. No custom network was created or changed.
 
 Run the following PowerShell from the repository root. It uses a disposable local
 database with test-only trust authentication bound to host loopback only; it never
@@ -304,8 +307,10 @@ try {
   $env:TOMNY_CLOUD_TEST_DATABASE_URL = 'postgresql://tomny_test@127.0.0.1:55432/tomny_test'
   node --test --test-reporter=spec test/database.test.mjs
   if ($LASTEXITCODE -ne 0) { throw 'database.test.mjs failed' }
-  node --test --test-reporter=spec test/fishing.test.mjs
+    node --test --test-reporter=spec test/fishing.test.mjs
   if ($LASTEXITCODE -ne 0) { throw 'fishing.test.mjs failed' }
+  node --test --test-reporter=spec test/migration-rollback-postgres.test.mjs
+  if ($LASTEXITCODE -ne 0) { throw 'migration rollback rehearsal failed' }
 }
 finally {
   Remove-Item Env:TOMNY_CLOUD_TEST_DATABASE_URL -ErrorAction SilentlyContinue
@@ -320,10 +325,24 @@ does not substitute for a separately approved production migration rehearsal.
 
 ## WebUI 502 origin decision tree — branches A/B/C
 
-**Current state (2026-12-07): WAITING FOR THE OWNER TO PROVIDE THE EXACT
-Cloudflare Dashboard ingress row for `webui.omni-mcp.xyz`.** No ingress target
-has been inferred. No tunnel, DNS, route, production service or deployment was
-changed. The known MCP hostname is not proof of the WebUI origin.
+**Current state (2026-12-07): CONTRACT NOT MET — BRANCH A CONFIRMED.**
+The owner confirmed the WebUI ingress Service target is
+`http://127.0.0.1:25809` (Desktop dev WebUI, not Cloud API).
+The WebUI routing fix forwards /health and /v1/* to loopback Cloud API port 8080
+before SPA fallback, preserving the caller's Bearer and SSE while excluding
+Desktop cookies and internal authority headers. GET /login serves the SPA;
+POST /login still reaches Desktop auth. Only the managed WebUI dev service was
+reloaded using `node scripts/dev/index.cjs restart webui`; Electron Gateway
+was not restarted. No tunnel, DNS or ingress was changed.
+
+Public and local probes now return HTML 200 for /, /app, /chat and /login.
+The three Cloud API probes return JSON 503 CLOUD_API_UNAVAILABLE because
+8080 is not listening and compose reports missing cloud/.env. This is a safe
+failure, not a healthy Cloud contract. The WebUI routing unit suite passed 16/16.
+The owner must provide protected Cloud API configuration before full acceptance.
+Required configuration names include TOMNY_SUPABASE_URL,
+TOMNY_SUPABASE_ANON_KEY, TOMNY_HUB_DATABASE_URL and TOMNY_CLOUD_ORIGIN.
+No values or real credentials are recorded here.
 
 Before choosing a branch, record from Cloudflare Dashboard (values only; never
 send tunnel tokens or credentials):
@@ -400,7 +419,7 @@ or when the target does not match the service expected by the deployment files.
 | Evidence | Expected |
 |---|---|
 | `/`, `/app`, `/chat`, `/login` | HTTP 200 and valid app shell |
-| `/v1/client-config` | HTTP 200 and valid public config; no secrets |
+| `/v1/client-config` | HTTP 200 with valid public JSON config, or JSON 401 if authentication is required; never HTML |
 | `/health` | HTTP 200 with the service's documented health schema |
 | `/v1/workspace/records` unauthenticated | HTTP 401; never public data |
 | `web-public-monitor` | All seven WebUI URL checks pass; report public-site redirects separately |

@@ -100,7 +100,11 @@ test('DEPLOY-CHECK records A/B/C origin gates and preserves the approval boundar
   for (const marker of ['Branch A — local non-Docker origin', 'Branch B — Docker/Compose origin', 'Branch C — remote origin, ingress mismatch or upstream 5xx']) {
     assert.ok(deployCheck.includes(marker), 'missing ' + marker);
   }
-  assert.match(deployCheck, /WAITING FOR THE OWNER TO PROVIDE THE EXACT/);
+    assert.match(deployCheck, /CONTRACT NOT MET — BRANCH A CONFIRMED/);
+  assert.match(deployCheck, /http:\/\/127\.0\.0\.1:25809/);
+  assert.match(deployCheck, /JSON 503 CLOUD_API_UNAVAILABLE/);
+  assert.match(deployCheck, /cloud\/\.env/);
+  assert.match(deployCheck, /disposable PostgreSQL suite/);
   assert.match(deployCheck, /Do not edit\s+tunnel, DNS or ingress/);
   assert.match(deployCheck, /A code commit or green unit suite does not\s+authorize deployment/);
     assert.match(deployCheck, /OAUTH-APP-REGISTRATION-CHECKLIST\.md/);
