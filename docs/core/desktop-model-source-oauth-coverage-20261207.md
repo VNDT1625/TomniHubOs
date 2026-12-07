@@ -294,6 +294,7 @@ At 20:48, Windows reported approximately 2,707 MB free physical memory out of 16
 - Cherry-picked only Desktop-1 commit `11c2e435b` onto that updated backup, producing `d867d6eed2254b68398e52ccda4f4e58af1d3e7b`.
 - Push succeeded: `0977afd17..d867d6eed HEAD -> backup/desktop-20261207`.
 - Independent `git ls-remote` returned exact SHA `d867d6eed2254b68398e52ccda4f4e58af1d3e7b`; `git log` showed the same commit at HEAD; clean checkpoint worktree status was clean.
+- Final documentation-only checkpoint: `059f9637b` (`docs(desktop): record hosted integration backup checkpoint`). Latest `git ls-remote` returned `059f9637ba406d34c49fe9db1fa7e079b4fd717d`; `git log` and clean worktree status matched after the second push.
 - No force-push; no Social, Mobile, Cloud or Desktop-3 uncommitted changes were staged into this commit.
 - Wave-2 provider test files for iFlow, KiloCode, Cline, GitLab Duo, CodeBuddy and Kimchi pre-existed in shared snapshot `31e2d3e94`; their tests are provider-specific files, but this continuation did not rewrite the shared history into six provider-specific commits. The additional Muse/MiniMax/Nous preset test is in `d867d6eed`. Keep this distinction visible in the handoff.
 
