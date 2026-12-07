@@ -12,3 +12,11 @@ export const nextGatewayKeychainRetryDelay = (error: unknown, attempt: number): 
   if (!Number.isInteger(attempt) || attempt < 0 || attempt >= GATEWAY_KEYCHAIN_RETRY_DELAYS_MS.length) return null;
   return GATEWAY_KEYCHAIN_RETRY_DELAYS_MS[attempt];
 };
+
+/** Safe, actionable UI message; never suggests plaintext fallback or bypassing OS encryption. */
+export const describeGatewayStartupError = (error: unknown): string => {
+  if (error instanceof Error && error.message === 'OS credential encryption is unavailable') {
+    return 'OS secure credential storage is unavailable. Unlock or sign in to your device, then retry. Tomny will retry briefly; the gateway stays stopped until secure storage is ready.';
+  }
+  return error instanceof Error ? error.message : String(error);
+};

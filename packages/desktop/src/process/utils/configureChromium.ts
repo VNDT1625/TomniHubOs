@@ -11,6 +11,7 @@ import * as path from 'path';
 import os from 'os';
 import { getDevAppName } from '@/common/platform';
 import { applyGpuRecoveryFlags } from './gpuRecovery';
+import { resolveChromiumUserDataPath } from './configureChromiumProfile';
 
 // ============ Environment Separation ============
 // Set app name before any getPath() call so userData is isolated from production.
@@ -18,21 +19,21 @@ import { applyGpuRecoveryFlags } from './gpuRecovery';
 // in case Rollup loads initStorage's chunk before this module runs.
 // 开发模式下设置独立 app 名称，userData 目录将与正式版隔离，允许同时运行
 // Release verifier profiles must be isolated before any storage path is resolved.
-const cleanMachineProfile = process.env.TOMNY_CLEAN_MACHINE_PROFILE_DIR;
-if (process.env.TOMNY_CLEAN_MACHINE === '1' && cleanMachineProfile) {
-  if (!path.isAbsolute(cleanMachineProfile) || cleanMachineProfile.includes('\0')) {
-    throw new Error('TOMNY_CLEAN_MACHINE_PROFILE_DIR must be an absolute path.');
-  }
-  app.setPath('userData', path.resolve(cleanMachineProfile));
-}
+const cleanMachineProfile = process.env.TOMNY_CLEAN_MACHINE === '1'
+  ? process.env.TOMNY_CLEAN_MACHINE_PROFILE_DIR
+  : undefined;
 
 if (!app.isPackaged) {
   const devAppName = getDevAppName();
   app.setName(devAppName);
   // In Electron 28+, setName alone no longer updates userData path on macOS.
-  // Explicitly override userData to the dev directory.
-  const appSupportDir = path.dirname(app.getPath('userData'));
-  app.setPath('userData', path.join(appSupportDir, devAppName));
+  // Apply the explicit clean profile after setName so Dev cannot overwrite it.
+  app.setPath('userData', resolveChromiumUserDataPath(app.getPath('userData'), devAppName, cleanMachineProfile));
+} else if (cleanMachineProfile) {
+  if (!path.isAbsolute(cleanMachineProfile) || cleanMachineProfile.includes('\0')) {
+    throw new Error('TOMNY_CLEAN_MACHINE_PROFILE_DIR must be an absolute path.');
+  }
+  app.setPath('userData', path.resolve(cleanMachineProfile));
 }
 
 // app.disableHardwareAcceleration() must run before app is ready.

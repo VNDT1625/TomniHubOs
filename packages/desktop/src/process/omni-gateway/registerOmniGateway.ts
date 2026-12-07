@@ -38,7 +38,7 @@ import { createOmniBlenderMainBridge } from './omniBlenderMain';
 import { createOmniCapabilityMainBridge } from './omniCapabilityMain';
 import { STORAGE_CLEANUP_TOOL } from '@/common/types/platform/storageCleanupTool';
 
-import { nextGatewayKeychainRetryDelay } from './omniGatewayStartupRetry';
+import { describeGatewayStartupError, nextGatewayKeychainRetryDelay } from './omniGatewayStartupRetry';
 import { createOmniSecurityStore, getCapabilityConsentStore, revokeAllDesktopControlConsents, revokeCapabilityClientConsents, type IOmniSecurityStore } from './auth/omniGatewaySecurityStore';
 import { SHARED_CAPABILITY_GROUPS, type SharedCapabilityGroup } from '@/common/types/platform/sharedCapabilityGroups';
 import { createOmniOAuthStore, type OmniOAuthStore } from './auth/omniGatewayOAuthStore';
@@ -395,10 +395,8 @@ export const ensureOmniGatewayStarted = async (): Promise<boolean> => {
   } catch (error) {
     if (error instanceof OmniGatewayAddressInUseError) {
       lastError = `Port ${error.port} is already in use. Pick a different port in External MCP Gateway settings.`;
-    } else if (error instanceof Error) {
-      lastError = error.message;
-    } else {
-      lastError = String(error);
+        } else {
+      lastError = describeGatewayStartupError(error);
     }
         // Never bypass OS encryption or rotate secrets automatically. Retry only while
     // settings still require an enabled gateway; the next attempt reads config again.
@@ -424,7 +422,7 @@ export const getOmniGatewayStatus = async (): Promise<OmniGatewayStatus> => {
     // Settings should remain inspectable while the OS keychain is still unlocking.
     // Other vault errors are not transient and must not be masked.
     if (!isEncryptionUnavailable(error)) throw error;
-    lastError = error.message;
+        lastError = describeGatewayStartupError(error);
   }
   const securityState = await security().load();
   const oauthClients = await oauth().listClients();
