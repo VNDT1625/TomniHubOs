@@ -16,6 +16,10 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
+vi.mock('@/renderer/components/Markdown', () => ({
+  default: ({ children }: { children: string }) => React.createElement('div', null, children),
+}));
+
 function createThinkingMessage(
   createdAt: number,
   msgId = 'msg-1',
@@ -86,5 +90,45 @@ describe('MessageThinking', () => {
 
     expect(screen.getByText('Thought complete · 5s')).toBeInTheDocument();
     expect(screen.queryByText(/15s/u)).not.toBeInTheDocument();
+  });
+
+  it('renders the provider-visible thinking content and exposes a collapsed/expanded toggle', () => {
+    const { container } = render(<MessageThinking message={createThinkingMessage(Date.now(), 'msg-1', 'done', 1200)} />);
+    const toggle = container.querySelector('[role="button"]') as HTMLDivElement;
+    const body = container.querySelector('[id="thinking-thinking-1"]');
+
+    expect(screen.getByText('analyzing')).toBeInTheDocument();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(body?.className).toMatch(/bodyCollapsed/u);
+
+    act(() => toggle.click());
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(body?.className).toMatch(/bodyExpanded/u);
+
+    act(() => toggle.click());
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(body?.className).toMatch(/bodyCollapsed/u);
+  });
+
+  it('does not render an empty completed thinking block when the provider returns no thinking', () => {
+    const { container } = render(<MessageThinking message={{ ...createThinkingMessage(Date.now(), 'msg-1', 'done', 0), content: { content: '', status: 'done', duration: 0 } }} />);
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('shows the provider-supplied thinking summary while the live content remains expanded', () => {
+    render(<MessageThinking message={{ ...createThinkingMessage(Date.now()), content: { content: 'short provider summary', status: 'thinking', subject: 'Planning' } }} />);
+    expect(screen.getByText('Planning · 0s')).toBeInTheDocument();
+    expect(screen.getByText('short provider summary')).toBeInTheDocument();
+    expect(document.querySelector('[role="button"]')).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('supports keyboard toggling for the thinking disclosure', () => {
+    render(<MessageThinking message={createThinkingMessage(Date.now())} />);
+    const toggle = document.querySelector('[role="button"]') as HTMLDivElement;
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    act(() => toggle.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    act(() => toggle.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
   });
 });

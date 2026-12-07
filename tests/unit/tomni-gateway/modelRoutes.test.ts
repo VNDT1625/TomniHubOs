@@ -87,6 +87,52 @@ describe('Tomny model gateway route', () => {
     const withoutThinking = await post(server, { ...validBody, stream: true });
     expect(await withoutThinking.text()).not.toContain('reasoning_content');
   });
+  it('streams provider reasoning summaries as Responses API reasoning items without inventing summaries', async () => {
+    const server = await harness({
+      authorize: async () => ({ consumerId: 'consumer-1' }),
+      supportsTextStreaming: true,
+      chatCompletions: async ({ model, onTextDelta, onThinkingDelta }) => {
+        if (model === 'thinking-after-text' || model === 'text-first') {
+          await onTextDelta?.('answer');
+          await onThinkingDelta?.('late summary');
+        } else {
+          if (model === 'with-thinking') await onThinkingDelta?.('provider summary');
+          await onTextDelta?.('answer');
+        }
+        return { model, content: 'answer' };
+      },
+    });
+    const request = (model: string) => fetch(server.url + '/v1/responses', {
+      method: 'POST',
+      headers: { origin: ORIGIN, 'content-type': 'application/json', authorization: 'Bearer ' + CONSUMER_CREDENTIAL },
+      body: JSON.stringify({ model, input: 'hello', stream: true }),
+    });
+    const withThinking = await (await request('with-thinking')).text();
+    expect(withThinking).toContain('response.reasoning_summary_text.delta');
+    expect(withThinking).toContain('provider summary');
+    expect(withThinking).toContain('"type":"reasoning"');
+    expect(withThinking).toContain('"output_index":1');
+    expect(withThinking).toContain('"type":"response.completed"');
+
+    const thinkingAfterText = await (await request('thinking-after-text')).text();
+    expect(thinkingAfterText).toContain('"output_index":1');
+    const completedLine = thinkingAfterText.split(/\r?\n/u).find((line) => line.startsWith('data: {"type":"response.completed"'));
+    const completedEvent = completedLine
+      ? JSON.parse(completedLine.slice(6)) as { type?: string; response?: { output?: Array<{ type: string }> } }
+      : undefined;
+    expect(completedEvent?.response?.output?.map((item) => item.type)).toEqual(['message', 'reasoning']);
+
+    const textFirst = await (await request('text-first')).text();
+    expect(textFirst).toContain('"type":"response.output_text.delta","sequence_number":3');
+    expect(textFirst).toContain('"type":"response.reasoning_summary_text.delta","sequence_number":6');
+    expect(textFirst).toContain('"output_index":1');
+    expect(textFirst).toContain('"output":[{"id":"msg-');
+
+    const withoutThinking = await (await request('plain-model')).text();
+    expect(withoutThinking).not.toContain('reasoning_summary_text');
+    expect(withoutThinking).toContain('"type":"response.output_text.delta"');
+  });
+
   it('lists only the authenticated consumer model IDs', async () => {
     const listModels = vi.fn(async () => ['allowed-model']);
     const server = await harness({

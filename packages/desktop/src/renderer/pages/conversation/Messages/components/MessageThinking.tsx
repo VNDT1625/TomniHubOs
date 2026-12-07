@@ -90,6 +90,13 @@ const MessageThinking: React.FC<{ message: IMessageThinking }> = ({ message }) =
     setExpanded((v) => !v);
   };
 
+  const handleToggleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    handleToggle();
+  };
+
   const handleCopy = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!text) return;
@@ -109,7 +116,15 @@ const MessageThinking: React.FC<{ message: IMessageThinking }> = ({ message }) =
 
   return (
     <div className={styles.container}>
-      <div className={styles.header} onClick={handleToggle}>
+      <div
+        className={styles.header}
+        role='button'
+        tabIndex={0}
+        aria-expanded={expanded}
+        aria-controls={`thinking-${message.id}`}
+        onClick={handleToggle}
+        onKeyDown={handleToggleKeyDown}
+      >
         <span className={styles.headerIcon}>{!isDone ? <Spin size={12} /> : <Brain theme='outline' size='14' />}</span>
         <span className={styles.summary}>{summaryText}</span>
         <span className={`${styles.arrow} ${expanded ? styles.arrowExpanded : ''}`}>
@@ -127,7 +142,11 @@ const MessageThinking: React.FC<{ message: IMessageThinking }> = ({ message }) =
           </Tooltip>
         ) : null}
       </div>
-      <div ref={bodyRef} className={`${styles.bodyWrapper} ${expanded ? styles.bodyExpanded : styles.bodyCollapsed}`}>
+      <div
+        id={`thinking-${message.id}`}
+        ref={bodyRef}
+        className={`${styles.bodyWrapper} ${expanded ? styles.bodyExpanded : styles.bodyCollapsed}`}
+      >
         <div className={styles.body}>
           <MarkdownView>{text}</MarkdownView>
         </div>

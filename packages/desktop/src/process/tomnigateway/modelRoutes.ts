@@ -290,10 +290,16 @@ export const handleModelRoute = async (input: {
   const responses = url.pathname === RESPONSES_ROUTE;
   const streamId = (responses ? 'resp-' : 'chatcmpl-') + randomUUID();
   const itemId = 'msg-' + randomUUID();
+  const reasoningItemId = 'reasoning-' + randomUUID();
   const created = Math.floor(Date.now() / 1000);
   let streamOpened = false;
+  let reasoningItemOpened = false;
+  let textItemOpened = false;
+  let reasoningOutputIndex = 0;
+  let textOutputIndex = 0;
   let seq = 0;
   let streamedText = '';
+  let streamedThinking = '';
   const send = async (value: unknown) => {
     if (controller.signal.aborted || response.destroyed) throw new Error('MODEL_REQUEST_CANCELLED');
     const line = typeof value === 'string' ? value : JSON.stringify(value);
@@ -306,22 +312,67 @@ export const handleModelRoute = async (input: {
     if (streamOpened) return;
     streamOpened = true;
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...(origin ? { 'access-control-allow-origin': origin, vary: 'Origin' } : {}) });
-    if (responses) {
-      await event('response.created', { response: responseEnvelope('in_progress', []) });
-      await event('response.output_item.added', { output_index: 0, item: { id: itemId, type: 'message', role: 'assistant', status: 'in_progress', content: [] } });
-      await event('response.content_part.added', { item_id: itemId, output_index: 0, content_index: 0, part: { type: 'output_text', text: '', annotations: [] } });
-    } else await send(chunk({ role: 'assistant', content: '' }));
+    if (responses) await event('response.created', { response: responseEnvelope('in_progress', []) });
+    else await send(chunk({ role: 'assistant', content: '' }));
+  };
+  const openReasoningItem = async () => {
+    if (!responses || reasoningItemOpened) return;
+    reasoningOutputIndex = textItemOpened ? 1 : 0;
+    if (!textItemOpened) textOutputIndex = 1;
+    reasoningItemOpened = true;
+    await event('response.output_item.added', {
+      output_index: reasoningOutputIndex,
+      item: { id: reasoningItemId, type: 'reasoning', status: 'in_progress', summary: [] },
+    });
+    await event('response.reasoning_summary_part.added', {
+      item_id: reasoningItemId,
+      output_index: reasoningOutputIndex,
+      summary_index: 0,
+      part: { type: 'summary_text', text: '' },
+    });
+  };
+  const openTextItem = async () => {
+    if (!responses || textItemOpened) return;
+    textItemOpened = true;
+    textOutputIndex = reasoningItemOpened ? 1 : 0;
+    if (!reasoningItemOpened) reasoningOutputIndex = 1;
+    await event('response.output_item.added', {
+      output_index: textOutputIndex,
+      item: { id: itemId, type: 'message', role: 'assistant', status: 'in_progress', content: [] },
+    });
+    await event('response.content_part.added', {
+      item_id: itemId,
+      output_index: textOutputIndex,
+      content_index: 0,
+      part: { type: 'output_text', text: '', annotations: [] },
+    });
   };
   const onTextDelta = async (text: string) => {
     await openStream();
     streamedText += text;
-    if (responses) await event('response.output_text.delta', { item_id: itemId, output_index: 0, content_index: 0, delta: text });
-    else await send(chunk({ content: text }));
+    if (responses) {
+      await openTextItem();
+      await event('response.output_text.delta', {
+        item_id: itemId,
+        output_index: textOutputIndex,
+        content_index: 0,
+        delta: text,
+      });
+    } else await send(chunk({ content: text }));
   };
-    const onThinkingDelta = async (text: string) => {
+  const onThinkingDelta = async (text: string) => {
     if (!text) return;
     await openStream();
-    await send(chunk({ reasoning_content: text }));
+    streamedThinking += text;
+    if (responses) {
+      await openReasoningItem();
+      await event('response.reasoning_summary_text.delta', {
+        item_id: reasoningItemId,
+        output_index: reasoningOutputIndex,
+        summary_index: 0,
+        delta: text,
+      });
+    } else await send(chunk({ reasoning_content: text }));
   };
   try {
     const result = await service.chatCompletions({
@@ -331,20 +382,52 @@ export const handleModelRoute = async (input: {
       signal: controller.signal,
       requestId: `model-request-${randomUUID()}`,
             sessionId: `model-consumer-${admission.consumerId}`,
-            ...(streaming ? { onTextDelta, ...(!responses ? { onThinkingDelta } : {}) } : {}),
+      ...(streaming ? { onTextDelta, onThinkingDelta } : {}),
     });
     if (controller.signal.aborted || response.writableEnded) return true;
         if (streaming) {
       if (streamedText !== result.content) throw new Error('MODEL_STREAM_INCOMPLETE');
       await openStream();
       if (responses) {
+        await openTextItem();
+        const outputItems: { index: number; item: unknown }[] = [];
+        if (reasoningItemOpened) {
+          const summaryPart = { type: 'summary_text', text: streamedThinking };
+          const reasoningItem = { id: reasoningItemId, type: 'reasoning', status: 'completed', summary: [summaryPart] };
+          await event('response.reasoning_summary_text.done', {
+            item_id: reasoningItemId,
+            output_index: reasoningOutputIndex,
+            summary_index: 0,
+            text: streamedThinking,
+          });
+          await event('response.reasoning_summary_part.done', {
+            item_id: reasoningItemId,
+            output_index: reasoningOutputIndex,
+            summary_index: 0,
+            part: summaryPart,
+          });
+          await event('response.output_item.done', { output_index: reasoningOutputIndex, item: reasoningItem });
+          outputItems.push({ index: reasoningOutputIndex, item: reasoningItem });
+        }
         const part = { type: 'output_text', text: result.content, annotations: [] as unknown[] };
         const item = { id: itemId, type: 'message', role: 'assistant', status: 'completed', content: [part] };
-        await event('response.output_text.done', { item_id: itemId, output_index: 0, content_index: 0, text: result.content });
-        await event('response.content_part.done', { item_id: itemId, output_index: 0, content_index: 0, part });
-        await event('response.output_item.done', { output_index: 0, item });
+        await event('response.output_text.done', {
+          item_id: itemId,
+          output_index: textOutputIndex,
+          content_index: 0,
+          text: result.content,
+        });
+        await event('response.content_part.done', {
+          item_id: itemId,
+          output_index: textOutputIndex,
+          content_index: 0,
+          part,
+        });
+        await event('response.output_item.done', { output_index: textOutputIndex, item });
+        outputItems.push({ index: textOutputIndex, item });
+        const output = outputItems.sort((left, right) => left.index - right.index).map((entry) => entry.item);
         const usage = result.usage ? { input_tokens: result.usage.prompt_tokens, output_tokens: result.usage.completion_tokens, total_tokens: result.usage.total_tokens } : undefined;
-        await event('response.completed', { response: responseEnvelope('completed', [item], usage) });
+        await event('response.completed', { response: responseEnvelope('completed', output, usage) });
       } else {
         await send(chunk({}, 'stop'));
         if (result.usage) await send({ ...chunk({}), choices: [], usage: result.usage });
