@@ -62,10 +62,13 @@ describe('persistent development services', () => {
       webLogPath: 'C:\\logs\\web.log',
       mcpLogPath: 'C:\\logs\\mcp.log',
     };
-    const specs = manager.buildServiceSpecs(config, {}) as { renderer: { args: string[] } };
+    const specs = manager.buildServiceSpecs(config, { NODE_OPTIONS: '--max-old-space-size=2048' }) as {
+      renderer: { args: string[]; env: NodeJS.ProcessEnv };
+    };
 
     expect(specs.renderer.args).toContain('vite');
     expect(specs.renderer.args).not.toContain('electron-vite');
+    expect(specs.renderer.env.NODE_OPTIONS).toBe('--max-old-space-size=2048 --import=tsx');
   });
 
   it('starts MCP through the lifecycle-preserving sidecar shim', () => {

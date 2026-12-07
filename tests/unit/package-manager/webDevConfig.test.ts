@@ -39,7 +39,13 @@ describe('Web renderer package API parity', () => {
     const source = await readFile('packages/desktop/electron.vite.config.ts', 'utf8');
     expect(source).toContain("from './src/common/packages/catalog'");
     expect(source).not.toContain("from './src/common/packages';");
-    expect(source).toContain("const packageApiModule = './src/process/extensions/package-manager/packageHttpApi';");
+    expect(source).toContain("import { pathToFileURL } from 'node:url';");
+    expect(source).toContain("const packageApiModule = pathToFileURL(resolve(__dirname, 'src/process/extensions/package-manager/packageHttpApi.ts')).href;");
+    expect(source).toContain("const packageManagerServiceModule = pathToFileURL(resolve(__dirname, 'src/process/extensions/package-manager/PackageManagerService.ts')).href;");
+    expect(source).toContain("const remoteCatalogModule = pathToFileURL(resolve(__dirname, 'src/process/extensions/package-manager/remoteCatalog.ts')).href;");
+    expect(source).toContain('const importDevModule = async (specifier: string) => {');
+    expect(source).toContain("return defaultExports && typeof defaultExports === 'object' ? { ...loaded, ...defaultExports } : loaded;");
+    expect(source).toContain('importDevModule(packageApiModule)');
   });
   it('does not load the web-only Package API plugin for Electron development', () => {
     delete process.env.TOMNI_WEB_DEV_PROXY;

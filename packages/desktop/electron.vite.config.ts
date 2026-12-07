@@ -3,6 +3,7 @@ import { execSync } from 'child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
 import { isAbsolute, join, relative, resolve, sep } from 'path';
+import { pathToFileURL } from 'node:url';
 import { sentryVitePlugin } from '@sentry/vite-plugin';
 import UnoCSS from 'unocss/vite';
 import unoConfig from '../../uno.config.ts';
@@ -75,9 +76,15 @@ function extensionShimPreloadPlugin(): Plugin {
 
 
 
-const packageApiModule = './src/process/extensions/package-manager/packageHttpApi';
-const packageManagerServiceModule = './src/process/extensions/package-manager/PackageManagerService';
-const remoteCatalogModule = './src/process/extensions/package-manager/remoteCatalog';
+const packageApiModule = pathToFileURL(resolve(__dirname, 'src/process/extensions/package-manager/packageHttpApi.ts')).href;
+const packageManagerServiceModule = pathToFileURL(resolve(__dirname, 'src/process/extensions/package-manager/PackageManagerService.ts')).href;
+const remoteCatalogModule = pathToFileURL(resolve(__dirname, 'src/process/extensions/package-manager/remoteCatalog.ts')).href;
+
+const importDevModule = async (specifier: string) => {
+  const loaded = await import(specifier);
+  const defaultExports = loaded.default;
+  return defaultExports && typeof defaultExports === 'object' ? { ...loaded, ...defaultExports } : loaded;
+};
 
 function devPackageApiPlugin(): Plugin {
   let activePort: number | undefined;
@@ -106,9 +113,9 @@ function devPackageApiPlugin(): Plugin {
         { createPackageManagerService },
         { createRemotePackageCatalogLoader },
       ] = await Promise.all([
-        import(packageApiModule),
-        import(packageManagerServiceModule),
-        import(remoteCatalogModule),
+        importDevModule(packageApiModule),
+        importDevModule(packageManagerServiceModule),
+        importDevModule(remoteCatalogModule),
       ]);
       const remoteCatalogLoader = createRemotePackageCatalogLoader({
         url: process.env.TOMNI_STORE_CATALOG_URL ?? DEFAULT_PACKAGE_CATALOG_URL,

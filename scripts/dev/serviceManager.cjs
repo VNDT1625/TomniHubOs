@@ -124,6 +124,7 @@ async function terminateTree(pid) {
 function buildServiceSpecs(config, env = process.env) {
   const executable = process.platform === 'win32' ? 'bun.exe' : 'bun';
   const nodeExecutable = process.platform === 'win32' ? 'node.exe' : 'node';
+  const rendererNodeOptions = [env.NODE_OPTIONS, '--import=tsx'].filter(Boolean).join(' ');
   return {
     webui: {
       command: executable,
@@ -161,6 +162,7 @@ function buildServiceSpecs(config, env = process.env) {
       logPath: path.join(config.stateDir, 'renderer.log'),
       env: {
         ...env,
+        NODE_OPTIONS: rendererNodeOptions,
         TOMNI_WEB_DEV_PROXY: `http://127.0.0.1:${config.webuiPort}`,
         TOMNI_DEV_RENDERER_PORT: String(config.rendererPort),
       },
