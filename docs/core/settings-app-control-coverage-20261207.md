@@ -28,6 +28,7 @@ Hai giá trị cuối cùng đã trở về đúng giá trị ban đầu. Không
 - `guide_start(flow=close_to_tray)` trả `state=requested`; `guide_status` trả `rendererReported=displayed`.
 - Guide được hủy ngay sau khi xác nhận.
 - Guide hiện có các flow `close_to_tray`, `sign_in`, `sign_out`; không có route/tab navigation. Vì vậy chưa chứng minh được Guide mở được 14 tab Cài đặt.
+- Ngoại lệ trực quan Display: sau khi `desktop_request_permission` trả `granted=true`, `desktop_session_start` tạo phiên trực tiếp cho cửa sổ Tomny PID 33952. Ảnh nền cho thấy đang ở Cấu hình AI. Dùng desktop click chỉ để kiểm tra trang Giao diện (không có Guide navigation); sidebar chuyển highlight sang Giao diện nhưng tiêu đề/nội dung vẫn là Cấu hình AI ở hai ảnh liên tiếp. Đánh dấu điều hướng/nội dung Display **FAIL**; không đổi theme/avatar. Gọi `desktop_session_stop`, xác nhận `desktop_session_status.active=false`.
 
 ### Phạm vi schema App Control hiện có
 
@@ -90,4 +91,4 @@ Nguồn thứ tự tab: `SettingsSider.BUILTIN_TAB_IDS`. Nội dung mục thử 
 
 ## 7. Giới hạn an toàn
 
-Không dùng `quit`, `direct_start`, restart, GPU restart, startup mutation, file association, cleanup, tải model, OAuth thật, public port, thay đổi whitelist thật hoặc revoke workspace trong lượt này. Không dùng desktop mouse/screenshot làm đường thay thế cho App Control. Các mục cần ảnh thật (theme/avatar) vẫn chờ thao tác được phê duyệt riêng.
+Không dùng `quit`, `direct_start`, restart, GPU restart, startup mutation, file association, cleanup, tải model, OAuth thật, public port, thay đổi whitelist thật hoặc revoke workspace trong lượt này. Desktop mouse/screenshot chỉ được dùng một lần cho kiểm tra trực quan Display sau khi desktop permission được cấp; không dùng thay thế App Control cho các phép đọc/ghi Settings. Theme/avatar không bị thay đổi.
