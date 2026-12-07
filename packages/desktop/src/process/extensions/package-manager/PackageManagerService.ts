@@ -618,10 +618,11 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
       state: transient ?? installed?.state ?? 'available',
       ...(installed?.version ? { installedVersion: installed.version } : {}),
       ...(installed?.manifest ? { installedManifest: structuredClone(installed.manifest) } : {}),
-      ...(installed?.trust ? { installedTrust: installed.trust } : {}),
+            ...(installed?.trust ? { installedTrust: installed.trust } : {}),
       ...(installed?.publicationReview
         ? { installedPublicationReview: structuredClone(installed.publicationReview) }
         : {}),
+      ...(installed?.provenance ? { installedProvenance: structuredClone(installed.provenance) } : {}),
       ...(installed?.previousVersion ? { previousVersion: installed.previousVersion } : {}),
       updateAvailable: installed?.state === 'installed' && semver.gt(entry.manifest.version, installed.version),
       compatible: isPackageCompatible(entry.manifest, deps.appVersion),

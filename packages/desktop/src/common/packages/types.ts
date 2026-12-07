@@ -626,9 +626,11 @@ export type PackageListing = {
   installedVersion?: string;
   installedManifest?: PackageManifest;
   /** Trust assertion for the exact installed artifact, not the latest catalog entry. */
-  installedTrust?: PackageTrust;
+    installedTrust?: PackageTrust;
   /** Signed review bound to the exact installed artifact, not a newer catalog version. */
   installedPublicationReview?: PackagePublicationReview;
+  /** Verified provenance for the exact installed artifact, not the current catalog entry. */
+  installedProvenance?: PackageInstallProvenance;
   previousVersion?: string;
   updateAvailable: boolean;
   compatible: boolean;

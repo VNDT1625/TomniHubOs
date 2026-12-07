@@ -7,6 +7,7 @@
 
 import path from 'node:path';
 import { SOCIAL_PACKAGE_ID, canActivateSocialPackage } from '@/common/packages/socialPackage';
+import { hasVerifiedDevSignedPackageProvenance } from '@/common/packages/provenance';
 import { createHash, randomUUID } from 'node:crypto';
 import { open, readFile, type FileHandle } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
@@ -2371,12 +2372,15 @@ export const createC4SurfaceAiOperationDispatcher = async (
   const { readiness } = input;
   const listing = await input.service.status(readiness.selection.surface.packageId);
   const manifest = listing.state === 'installed' && listing.enabled ? listing.installedManifest : undefined;
-  if (
+    if (
     !manifest ||
     !manifest.artifact ||
-    !listing.installedPublicationReview ||
     listing.revoked ||
-    (listing.installedTrust !== 'signed-first-party' && listing.installedTrust !== 'signed-store') ||
+    !(
+      ((listing.installedTrust === 'signed-first-party' || listing.installedTrust === 'signed-store') &&
+        Boolean(listing.installedPublicationReview)) ||
+      hasVerifiedDevSignedPackageProvenance(listing)
+    ) ||
     !samePackageIdentity(readiness.selection.surface, {
       packageId: manifest.id,
       packageVersion: manifest.version,
@@ -2419,10 +2423,13 @@ export const createC4SurfaceAiOperationDispatcher = async (
         if (
           current.state !== 'installed' ||
           !current.enabled ||
-          current.revoked ||
+                    current.revoked ||
           !current.installedManifest ||
-          !current.installedPublicationReview ||
-          (current.installedTrust !== 'signed-first-party' && current.installedTrust !== 'signed-store') ||
+          !(
+            ((current.installedTrust === 'signed-first-party' || current.installedTrust === 'signed-store') &&
+              Boolean(current.installedPublicationReview)) ||
+            hasVerifiedDevSignedPackageProvenance(current)
+          ) ||
           current.installedManifest.artifact?.integrity !== readiness.runtime.artifactIntegrity ||
           !samePackageIdentity(surface, {
             packageId: current.installedManifest.id,
