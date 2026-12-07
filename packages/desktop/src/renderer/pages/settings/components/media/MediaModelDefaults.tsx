@@ -83,9 +83,16 @@ export default function MediaModelDefaults(): React.JSX.Element {
     busy.current = true;
     setState('saving');
     try {
-      await configService.set(CONFIG_KEY, parseMediaDefaults(next));
+            const expected = parseMediaDefaults(next);
+      await configService.set(CONFIG_KEY, expected);
+      const confirmed = parseMediaDefaults(await configService.refresh(CONFIG_KEY));
+      if (JSON.stringify(confirmed) !== JSON.stringify(expected)) {
+        configService.setLocal(CONFIG_KEY, confirmed);
+        if (mounted.current) { setDefaults(confirmed); setState('saveError'); }
+        return;
+      }
       if (mounted.current) {
-        setDefaults(next);
+        setDefaults(confirmed);
         setState('saved');
       }
     } catch {
@@ -102,9 +109,9 @@ export default function MediaModelDefaults(): React.JSX.Element {
     <section aria-label={t('settings.mediaDefaults.title', { defaultValue: 'Media model defaults' })}>
       <h3>{t('settings.mediaDefaults.title', { defaultValue: 'Media model defaults' })}</h3>
       <p>
-        {t('settings.mediaDefaults.notice', {
+        {t('settings.mediaDefaults.transportNotice', {
           defaultValue:
-            'Configuration only. These choices do not enable image, video, audio generation, TTS or STT transports. Configured models are not verified for these capabilities.',
+            'Image generation supports compatible OpenAI-style chat providers returning PNG, with explicit permission. Video, audio, TTS and STT remain preferences only. Catalog membership does not verify media support.',
         })}
       </p>
       {(state === 'loading' || (!data && !catalogError)) && (

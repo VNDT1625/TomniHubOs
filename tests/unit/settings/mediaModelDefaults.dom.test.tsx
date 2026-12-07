@@ -76,6 +76,19 @@ describe('media model defaults', () => {
     expect(configService.get('ai.mediaModelDefaults')).toEqual(previous);
   });
 
+    it('does not report success when a write is acknowledged but readback differs', async () => {
+    const previous = { image: { providerId: 'a', modelId: 'shared' } };
+    mocks.read.mockResolvedValue({ 'ai.mediaModelDefaults': previous });
+    render(<MediaModelDefaults />);
+    await waitFor(() => expect(screen.getByLabelText('Image')).toHaveValue('["a","shared"]'));
+    fireEvent.change(screen.getByLabelText('Image'), { target: { value: '["b","shared"]' } });
+    await screen.findByRole('alert');
+    expect(screen.queryByText('Model defaults saved.')).toBeNull();
+    expect(screen.getByLabelText('Image')).toHaveValue('["a","shared"]');
+    expect(configService.get('ai.mediaModelDefaults')).toEqual(previous);
+    expect(screen.getByText(/with explicit permission/)).toBeTruthy();
+  });
+
   it('keeps missing saved references visible without inventing catalog options', async () => {
     mocks.read.mockResolvedValue({ 'ai.mediaModelDefaults': { video: { providerId: 'gone', modelId: 'old' } } });
     render(<MediaModelDefaults />);
