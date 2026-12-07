@@ -23,7 +23,6 @@ BEGIN
       RAISE EXCEPTION
         'Rollback 022 blocked: hub_devices contains platform values outside the pre-022 constraint (desktop, ios, web)';
     END IF;
-          END IF;
   END IF;
 END
 $rollback_preflight$;
@@ -33,7 +32,7 @@ DO $drop_partial_trigger$
 BEGIN
   IF to_regclass('hub_cloud_jobs') IS NOT NULL THEN
     EXECUTE 'DROP TRIGGER IF EXISTS hub_job_partial_stream_change ON hub_cloud_jobs';
-        END IF;
+  END IF;
 END
 $drop_partial_trigger$;
 DROP FUNCTION IF EXISTS hub_assign_partial_stream_seq();
@@ -54,7 +53,7 @@ BEGIN
     ALTER TABLE hub_devices
       ADD CONSTRAINT hub_devices_platform_check
       CHECK (platform IN ('desktop', 'ios', 'web'));
-        END IF;
+          END IF;
 END
 $restore_platform_constraint$;
 

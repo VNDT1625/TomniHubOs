@@ -173,9 +173,14 @@ provider assignments. Because the forward migrations use `IF NOT EXISTS` and
 a rollback that would drop a same-named object that existed before its migration.
 The 022 rollback is blocked if Android rows exist. Unexpected dependent objects
 or lock timeouts should abort the transaction for review. Do not run any draft
-against production. Static review is not PostgreSQL syntax/runtime proof: actual
-execution, idempotence, dependency behavior, lock behavior and data preservation
-remain **NOT VERIFIED — WAITING FOR DOCKER AND A DISPOSABLE POSTGRESQL DATABASE**.
+against production. A later manual structural pass found and corrected one
+extra `END IF` in the 022 preflight block; the DO blocks were then re-read for
+matching IF/END IF pairs, balanced parentheses and paired dollar-quote delimiters.
+No usable SQL parser is installed: `psql`, `pg_format`, `sqlfluff`, and the checked
+Node PostgreSQL parser packages are unavailable. This is still a manual static
+review, not PostgreSQL syntax/runtime proof: actual execution, idempotence,
+dependency behavior, lock behavior and data preservation remain
+**NOT VERIFIED — WAITING FOR DOCKER AND A DISPOSABLE POSTGRESQL DATABASE**.
 
 ## Environment variable inventory (names only)
 

@@ -18,7 +18,7 @@ BEGIN
   END IF;
   IF to_regclass('hub_cloud_jobs') IS NOT NULL THEN
     EXECUTE 'DROP TRIGGER IF EXISTS hub_job_stream_change ON hub_cloud_jobs';
-        END IF;
+          END IF;
 END
 $drop_stream_triggers$;
 
