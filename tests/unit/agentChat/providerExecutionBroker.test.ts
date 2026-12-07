@@ -203,6 +203,133 @@ const startMediaProvider = async (
 };
 
 describe('ProviderExecutionBroker', () => {
+  it('routes the exact account-selected Tomny-hosted model through Trust and semantic egress before Main-only invoke', async () => {
+    const current = provider('http://127.0.0.1:45678/v1/chat/completions');
+    const hostedResult = {
+      ok: true as const,
+      model: { id: 'hosted-reasoner' },
+      output: { role: 'assistant' as const, content: 'hosted answer' },
+      usage: { inputTokens: 4, outputTokens: 3, totalTokens: 7 },
+      charge: {
+        currency: 'TOM' as const,
+        unit: 'TOM/1K_TOTAL_TOKENS' as const,
+        reservedTOM: 0.01,
+        chargedTOM: 0.001,
+        refundedTOM: 0.009,
+        balanceTOM: 2.499,
+      },
+    };
+    const hostedSource = { invoke: vi.fn(async () => hostedResult) };
+    const audit = { append: vi.fn(async () => undefined) };
+    const destinationAuthority = createProviderDestinationAuthority({
+      actorId: () => 'account-1',
+      providerStore: {
+        getDestinationBinding: vi.fn(async () => ({
+          providerId: current.id,
+          endpoint: current.base_url,
+          isFullUrl: true,
+          version: 1,
+          platform: current.platform,
+        })),
+      },
+    });
+    let id = 0;
+    const broker = createProviderExecutionBroker({
+      trustRuntime: createRuntime(),
+      providerStore: {
+        list: vi.fn(async () => [current]),
+        get: vi.fn(async () => current),
+      },
+      actorId: () => 'account-1',
+      destinationAuthority,
+      hostedModelSource: hostedSource as never,
+      resolveHostedModelSelection: async () => 'hosted-reasoner',
+      hostedModelBaseUrl: 'https://127.0.0.1:45678/',
+      semanticEgressAuditSink: audit,
+      newId: () => 'hosted-' + (++id),
+    });
+    const onTextDelta = vi.fn(async () => undefined);
+    const result = await broker.execute({
+      model: 'tomny-hosted:hosted-reasoner',
+      messages: [{ role: 'user', content: 'hello hosted' }],
+      requireExactModel: true,
+      onTextDelta,
+    });
+    expect(result).toMatchObject({
+      providerId: 'tomny-hosted',
+      content: 'hosted answer',
+      usage: { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7 },
+    });
+    expect(hostedSource.invoke).toHaveBeenCalledWith({
+      modelId: 'hosted-reasoner',
+      messages: [{ role: 'user', content: 'hello hosted' }],
+      maxOutputTokens: 2048,
+      idempotencyKey: 'hosted-3',
+    });
+    expect(onTextDelta).toHaveBeenCalledWith('hosted answer');
+    expect(audit.append).toHaveBeenCalledOnce();
+  });
+
+  it('denies hosted chat when the persisted selection does not match the requested model', async () => {
+    const current = provider('http://127.0.0.1:45678/v1/chat/completions');
+    const hostedSource = { invoke: vi.fn() };
+    const destinationAuthority = createProviderDestinationAuthority({
+      actorId: () => 'account-1',
+      providerStore: { getDestinationBinding: vi.fn(async () => undefined) },
+    });
+    const broker = createProviderExecutionBroker({
+      trustRuntime: createRuntime(),
+      providerStore: { list: vi.fn(async () => [current]), get: vi.fn(async () => current) },
+      actorId: () => 'account-1',
+      destinationAuthority,
+      hostedModelSource: hostedSource as never,
+      resolveHostedModelSelection: async () => 'another-model',
+      hostedModelBaseUrl: 'https://127.0.0.1:45678/',
+      semanticEgressAuditSink: { append: async () => undefined },
+    });
+    await expect(broker.execute({
+      model: 'tomny-hosted:hosted-reasoner',
+      messages: [{ role: 'user', content: 'hello' }],
+      requireExactModel: true,
+    })).rejects.toThrow('PROVIDER_EXECUTION_UNAVAILABLE');
+    expect(hostedSource.invoke).not.toHaveBeenCalled();
+  });
+
+  it('preserves the hosted insufficient-TOM status and safe balance details', async () => {
+    const current = provider('http://127.0.0.1:45678/v1/chat/completions');
+    const hostedSource = {
+      invoke: vi.fn(async () => {
+        throw Object.assign(new Error('insufficient'), {
+          code: 'TOM_INSUFFICIENT_BALANCE',
+          details: { balanceTOM: 0.001, estimatedPriceTOM: 0.002 },
+        });
+      }),
+    };
+    const destinationAuthority = createProviderDestinationAuthority({
+      actorId: () => 'account-1',
+      providerStore: { getDestinationBinding: vi.fn(async () => undefined) },
+    });
+    const broker = createProviderExecutionBroker({
+      trustRuntime: createRuntime(),
+      providerStore: { list: vi.fn(async () => [current]), get: vi.fn(async () => current) },
+      actorId: () => 'account-1',
+      destinationAuthority,
+      hostedModelSource: hostedSource as never,
+      hostedModelBaseUrl: 'https://127.0.0.1:45678/',
+      resolveHostedModelSelection: async () => 'hosted-reasoner',
+      semanticEgressAuditSink: { append: async () => undefined },
+    });
+    await expect(broker.execute({
+      model: 'tomny-hosted:hosted-reasoner',
+      messages: [{ role: 'user', content: 'hello' }],
+      requireExactModel: true,
+    })).rejects.toMatchObject({
+      code: 'TOM_INSUFFICIENT_BALANCE',
+      upstreamStatus: 402,
+      details: { balanceTOM: 0.001, estimatedPriceTOM: 0.002 },
+    });
+  });
+
   it('dispatches exact image modality through the same Trust and egress gates and returns bounded embedded PNG',async()=>{
     const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jvL8AAAAASUVORK5CYII=','base64');
     const server=await startProvider({choices:[{message:{images:[{type:'image_url',image_url:{url:'data:image/png;base64,'+png.toString('base64')}}]}}]});

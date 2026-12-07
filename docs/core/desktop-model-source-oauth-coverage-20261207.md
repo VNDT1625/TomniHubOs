@@ -114,32 +114,55 @@ Legend:
 | 2 | Codex | Wave 1 — adapter + provider mock | PKCE preset and first-wave token endpoint mock; approved public client ID/optional secret still required |
 | 3 | xAI | Wave 1 — adapter + provider mock | PKCE preset and first-wave token mock; approved xAI client ID required |
 | 4 | Grok CLI | Wave 1 — adapter + provider mock | Separate device flow and first-wave mock; distinct approved Grok CLI client ID required; never reuse xAI API OAuth client |
-| 5 | Muse | Wave 2 — adapter + suite coverage | Device preset; approved Meta/Muse client and eligibility required; no live validation |
+| 5 | Muse | Wave 2 — adapter + suite coverage | Device preset verified; provider-specific preset test added in `providerWave2DevicePresetCoverage.test.ts` (3 assertions across the file); approved Meta/Muse client and eligibility required; no live validation |
 | 6 | Gemini CLI | Native / restricted | Use official Gemini CLI agent or Gemini API; no third-party Code Assist OAuth relay |
 | 7 | Antigravity | Native / restricted | Official harness only; do not export OAuth entitlement to raw model API |
-| 8 | iFlow | Wave 2 — adapter + provider test | Browser adapter and `iflowOAuthClient.test.ts`; client ID + secret/approval required |
+| 8 | iFlow | Wave 2 — adapter + provider test (3/3 PASS) | `iflowOAuthClient.test.ts`; approved client ID + secret/approval required; suite currently lives in shared snapshot `31e2d3e94` rather than a separate per-provider commit |
 | 9 | Qoder | Native ACP | Official Qoder ACP sign-in, not generic model OAuth |
 | 10 | Qoder CN | Native ACP | Separate official CN ACP sign-in, not generic model OAuth |
 | 11 | GitHub Copilot | Wave 1 — adapter + provider mock | Device flow, first-wave mock, GitHub identity validation; GitHub OAuth App client ID and Device Flow enablement required |
 | 12 | Kiro | Native / restricted | Supported Kiro native/ACP interface only; no subscription-token relay |
 | 13 | Cursor | Native ACP | Official Cursor CLI/ACP sign-in; not raw model OAuth |
 | 14 | Kimi | Wave 1 — adapter + provider mock | Device preset and first-wave token mock; provider-approved third-party client needed; otherwise API key |
-| 15 | KiloCode | Wave 2 — adapter + provider test | Device adapter and `kiloDeviceOAuthClient.test.ts`; provider approval required for external device flow |
-| 16 | Cline | Wave 2 — adapter + provider test | Device adapter and `clineOAuthClient.test.ts`; live account entitlement/inference deferred |
+| 15 | KiloCode | Wave 2 — adapter + provider test (2/2 PASS) | `kiloDeviceOAuthClient.test.ts`; provider approval required for external device flow; suite currently lives in shared snapshot `31e2d3e94` rather than a separate per-provider commit |
+| 16 | Cline | Wave 2 — adapter + provider test (5/5 PASS) | Official SDK device flow and `clineOAuthClient.test.ts`; live account entitlement/inference deferred; suite currently lives in shared snapshot `31e2d3e94` rather than a separate per-provider commit |
 | 17 | ClinePass | Wave 2 — conditional adapter | Catalog preset exists; provider reference reports inference HTTP 401 for this extension OAuth lane. Keep disabled pending provider fix/approval |
-| 18 | GitLab Duo | Wave 2 — adapter + provider test | PKCE adapter and `gitlabDuoOAuthClient.test.ts`; Duo chat REST is not a general third-party model relay API |
-| 19 | CodeBuddy CN | Wave 2 — adapter + provider test | Browser adapter and `codeBuddyBrowserOAuthClient.test.ts`; current reference supports conditional regional API-key routing, not personal browser OAuth approval |
-| 20 | CodeBuddy International | Wave 2 — adapter + provider test | Separate browser config/test; provider approval required, not personal browser OAuth parity |
-| 21 | Kimchi | Wave 2 — adapter + provider test | Browser adapter and `kimchiBrowserOAuthClient.test.ts`; provider-issued token semantics/refresh require live validation |
+| 18 | GitLab Duo | Wave 2 — adapter + provider test (4/4 PASS) | PKCE + identity + inference grant checks in `gitlabDuoOAuthClient.test.ts`; Duo chat REST is not a general third-party model relay API; suite currently lives in shared snapshot `31e2d3e94` |
+| 19 | CodeBuddy CN | Wave 2 — adapter + provider test (5/5 combined suite) | `codeBuddyBrowserOAuthClient.test.ts`; current reference supports conditional regional API-key routing, not personal browser OAuth approval; shared snapshot `31e2d3e94` |
+| 20 | CodeBuddy International | Wave 2 — adapter + provider test (5/5 combined suite) | Separate regional browser config in `codeBuddyBrowserOAuthClient.test.ts`; provider approval required, not personal browser OAuth parity; shared snapshot `31e2d3e94` |
+| 21 | Kimchi | Wave 2 — adapter + provider test (3/3 PASS) | `kimchiBrowserOAuthClient.test.ts`; provider-issued token semantics/refresh require live validation; suite currently lives in shared snapshot `31e2d3e94` rather than a separate per-provider commit |
 | 22 | Trae | Native ACP | Official TraeCode CN ACP preset; no approved third-party model contract |
 | 23 | Windsurf | Native ACP | Devin CLI successor ACP preset; no legacy Windsurf subscription/model OAuth parity |
 | 24 | Zed | API key / Gateway client | Can use a scoped Tomny Gateway key; not Zed-hosted model OAuth |
 | 25 | Z.ai GLM Coding | Wave 1 — conditional adapter + provider test | Project-token adapter and `glmProjectOAuthClient.test.ts`; provider approval + existing dedicated project key required; do not mint/copy key |
-| 26 | MiniMax Code CN | Wave 2 — adapter + suite coverage | Device preset; shared device flow covered; CN client registration and live validation required |
-| 27 | MiniMax Code Global | Wave 2 — adapter + suite coverage | Separate global device preset; separate client registration; do not mix regional credentials |
-| 28 | Nous Portal | Wave 2 — adapter + suite coverage | Device preset; shared device flow covered; registered Nous client and live validation required |
+| 26 | MiniMax Code CN | Wave 2 — adapter + suite + preset test | CN device preset test confirms `.cn` endpoint; shared device suite covers PKCE/device-code polling; client registration and live validation required |
+| 27 | MiniMax Code Global | Wave 2 — adapter + suite + preset test | Global device preset test confirms `.io` endpoint differs from CN; separate client registration; do not mix regional credentials |
+| 28 | Nous Portal | Wave 2 — adapter + suite + preset test | Nous-specific catalog preset test added; shared device flow covers polling and inference-key minting; registered Nous client and live validation required |
 | 29 | ChatGPT | Wave 1 — existing adapter + prior acceptance | PKCE adapter; prior acceptance recorded 31/31 across four suites (7/7, 11/11, 9/9, 4/4); no live re-consent in this round |
 | 30 | Gemini API | Wave 1 — adapter + provider mock | PKCE preset and first-wave token mock; Google Cloud OAuth client ID, client secret and quota project required |
+
+### Out-of-matrix decision — Microsoft / Azure
+
+- **Microsoft Graph OAuth is not a model-provider adapter**: it authorizes access to Microsoft 365 data and does not grant a general model-inference endpoint.
+- **Azure OpenAI is technically supportable as a separate adapter**, but only when a specific Azure resource is selected and supplied: resource endpoint, deployment name, API version, tenant/app registration and the required Azure role/scope (or an Azure OpenAI API key). This is not generic Microsoft-account OAuth and must not reuse Microsoft 365 Copilot subscription tokens.
+- Decision for this 30-entry matrix: **no generic Microsoft model OAuth row and no adapter enabled**. Revisit as a distinct Azure OpenAI provider only after Thuận selects an Azure resource and supplies its approved configuration.
+
+### OAuth wave 2 verification — 2026-12-07 21:xx
+
+- Six provider-specific suites re-run together: **6 files, 22/22 PASS** — iFlow 3/3, KiloCode 2/2, Cline 5/5, GitLab Duo 4/4, CodeBuddy CN + International 5/5 combined, Kimchi 3/3.
+- The six provider-specific test files currently originate from the existing shared snapshot commit `31e2d3e94`; they are separate test files but **were not first introduced as six separate commits**. This loop does not rewrite that shared history. Per-provider incremental fixes from this checkpoint must be committed separately going forward.
+- Additional device preset checks added for Muse, MiniMax CN/Global and Nous. These validate provider-specific catalog identity/endpoints; they do not replace live provider sign-in or inference.
+- ClinePass remains disabled. No provider app registration, approval, consent or live token exchange was performed.
+
+### Hosted Desktop integration — implementation checkpoint
+
+- Main-only Cloud v1 source is registered behind a typed Main IPC bridge for catalog, balance and selection. Chat invoke stays inside the existing Main provider execution broker (there is deliberately no direct Renderer-to-hosted-invoke channel). Every exposed IPC operation checks the trusted renderer sender and the current online Tomny account.
+- Hosted model selection is stored in the account-bound model-selection vault under target `tomny-hosted`; on chat restore, the saved model is checked against the current Cloud catalog before selection is restored.
+- The chat model selector now shows the hosted model name, price per 1K total tokens, current TOM balance, balance-unavailable state and the explicit `no-approved-models` state.
+- Chat execution recognizes the exact `tomny-hosted:<modelId>` route inside the Main provider execution broker. It requires the persisted selection, performs Trust authorization + semantic egress inspection + durable audit before invoke, and uses only the Main-owned account session. No bearer token is sent to Renderer.
+- Hosted chat currently accepts text-only system/user/assistant messages, uses a 2,048 output-token cap, and returns one completed text response (not streamed). Vision, tools and provider-supplied thinking are not yet supported by the current Cloud invoke schema; do not advertise those hosted capabilities as complete.
+- A Cloud 402 `TOM_INSUFFICIENT_BALANCE` now remains a distinct safe broker error with balance/estimated-price details instead of being flattened into a network failure. There is deliberately no direct renderer-callable invoke IPC; chat invokes through the Main provider broker after Trust and semantic egress checks.
+- Cloud contract remains frozen and matches the Cloud-owned v1 contract. No live catalog, balance or invoke was called in this loop; Cloud still needs an approved production model and authorized test account.
 
 ### OAuth registration checklist — owner is Thuận
 
@@ -210,6 +233,60 @@ At 20:48, Windows reported approximately 2,707 MB free physical memory out of 16
 - No real OAuth token exchange or provider inference was performed. The OAuth app registrations/client IDs and user consent listed above remain prerequisites; mocks do not count as live acceptance.
 - No production hosted model is configured (Cloud catalog is intentionally empty); no live hosted invoke, balance read, reservation, or TOM debit was attempted. Real hosted billing acceptance remains blocked until an approved model and test-account authorization exist.
 - The only real execution in this continuation was local test execution against repository code and fixtures. This is not a substitute for provider/Cloud TEST THẬT.
+
+## Desktop-1 continuation — 2026-12-07 21:57 +07
+
+### Time-box and delivered work
+
+| Task | Start | Deadline | Result |
+|---|---:|---:|---|
+| OAuth wave 2 provider audit + regression | 21:00 | 22:15 | 6 provider suites rerun; provider preset tests added |
+| Hosted Main IPC + selector + chat route | 21:28 | 22:15 | Implemented and unit-tested; live Cloud acceptance remains blocked by empty production catalog |
+| Full-project typecheck | 21:36 | 22:20 status checkpoint | Not green; repeated heap exhaustion and another active tsc process observed |
+| Final checkpoint + backup push | Before 22:30 | 22:30 | Pending this commit/push |
+
+### Hosted Desktop tests and exact boundary
+
+- Canonical request helper now emits `JSON.stringify({modelId, messages, maxOutputTokens})` in that exact top-level key order, normalizes each message to `role` then `content`, and computes lowercase SHA-256 hex. The invoke body uses the same normalized messages. Test pins the exact canonical JSON and known digest.
+- Main hosted IPC bridge tests cover trusted sender/online account, empty catalog, balance error, account-bound selection save/read, invoke only for selected model, insufficient TOM details and handler disposal.
+- Provider broker tests cover exact selected hosted model, Trust + semantic egress + audit before invoke, wrong-selection denial and distinct 402 insufficient-balance mapping.
+- Latest verification: **10 files, 92/92 PASS across the combined run plus one isolated retry**. The combined run initially timed out only on Cline's installed-SDK import (20-second per-test default); the isolated Cline suite rerun passed 5/5 with a 60-second test timeout:
+  - iFlow 3/3
+  - KiloCode 2/2
+  - Cline 5/5
+  - GitLab Duo 4/4
+  - CodeBuddy CN + International 5/5 combined
+  - Kimchi 3/3
+  - Muse/MiniMax CN+Global/Nous preset coverage 3/3
+  - ProviderExecutionBroker 49 tests
+  - Hosted source 12 tests
+  - Hosted Main IPC bridge 6 tests
+- Core hosted TypeScript subset: **PASS**, `tsconfig.desktop1-hosted-core-check.json`, exit 0. This pass occurred before removing the direct renderer invoke channel; that final change only removes IPC DTO/handler code.
+- Broader targeted typecheck including renderer selector, shared IPC and Main bridge: no diagnostics in the new hosted files after fixes, but it still reports two unrelated workspace diagnostics: missing module/type declaration for `@/renderer/assets/tomny-agentic-icon.svg` in `renderer/utils/model/agentLogo.ts`, and an existing `string | string[]` header type mismatch in `packages/web-host/src/static-server.ts`.
+- Full-project typecheck attempt with a 3,072 MB Node heap exited 134 after 89,774 ms with V8 heap OOM. A later tool-level timeout left a separate `node ... tsc --noEmit --pretty false` process visible at 21:57; Windows had 2,482 MB free RAM. No other process was stopped and no concurrent full-project typecheck was launched. **Full-project typecheck is not green and remains a blocker for the beta gate.**
+
+### Hosted demo capability and remaining limits
+
+- Implemented: account-bound persistent hosted selection; model list, price and TOM balance in chat selector; empty-catalog and balance-unavailable states; Main-only credentials; text chat through the existing provider execution broker; Trust/semantic egress gates; canonical request helper; 402 insufficient-TOM error with safe details.
+- Not yet supported by this Hosted v1 chat route: vision input, tool calls, streaming, or hosted thinking output. Current route is text-only and uses a fixed 2,048 output-token cap. Do not claim these capabilities in the beta demo.
+- The selector's balance is fetched when its component mounts; refresh-after-each-hosted-invoke still needs verification/implementation. No live hosted invocation was possible because Cloud's production catalog remains empty.
+- Hosted IPC catalog/balance/invoke are Main-owned; no Supabase bearer credential crosses the renderer bridge.
+
+### Microsoft / Azure decision
+
+- No generic Microsoft model OAuth adapter. Microsoft Graph OAuth is a data connector, not model inference.
+- Azure OpenAI is technically feasible as a separate provider adapter only with a selected Azure resource, endpoint, deployment, API version, tenant/app registration and Azure role/scope (or an Azure OpenAI API key). Microsoft 365 Copilot subscription tokens are not a general model API credential.
+- Keep Microsoft outside the 30-row matrix; do not create a generic Microsoft OAuth app. Revisit Azure OpenAI only when Thuận selects and supplies a concrete Azure resource.
+
+### Remaining before demo beta 08/12
+
+1. Real OAuth registrations/consent and one real inference per enabled provider; the 22/22 wave-2 results are mocks only.
+2. Cloud deploy with approved hosted model + test account; verify catalog/balance/invoke, 402, replay/409, reserve/settle/refund and no double debit.
+3. Refresh hosted balance after invoke and show insufficient-TOM details in the user-facing chat error surface.
+4. Add Hosted streaming/thinking, vision and tool support only after the Cloud contract explicitly provides those fields/capabilities.
+5. Resolve full-project typecheck OOM and the two targeted workspace diagnostics.
+6. Run the full end-to-end beta acceptance after Thuận's 23:00 restart; fix regressions and publish the 08/12 demo build.
+
 
 ## Final reconciliation and typecheck retry note — 2026-12-07 21:13 +07
 

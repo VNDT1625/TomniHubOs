@@ -9,6 +9,7 @@ import { configService } from '@/common/config/configService';
 import { ROUTER9_REASONING_EFFORTS, TOMNI_GATEWAY_PROVIDER_ID, type Router9ReasoningEffort } from '@/common/router9';
 import { useGoogleAuthModels } from '@/renderer/hooks/agent/useGoogleAuthModels';
 import { useProvidersQuery } from '@/renderer/hooks/agent/useModelProviderList';
+import { tomnyHostedModelChannels } from '@/common/types/provider/tomnyHostedModelChannels';
 import { getGuidReasoningEfforts, hasAvailableModels } from '../utils/modelUtils';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -86,6 +87,27 @@ export const useGuidModelSelection = (agentKey: ProviderAgentKey = 'tomnyagentic
 
   useEffect(() => {
     const restore = async () => {
+      const saved = configService.get(storageKey);
+      if (
+        saved && typeof saved === 'object' && 'id' in saved &&
+        saved.id === 'tomny-hosted' && typeof (saved as StoredModelSelection).use_model === 'string' &&
+        (saved as StoredModelSelection).use_model.startsWith('tomny-hosted:')
+      ) {
+        const modelId = (saved as StoredModelSelection).use_model.slice('tomny-hosted:'.length);
+        const hosted = await tomnyHostedModelChannels.catalog.invoke();
+        if (hosted.ok && hosted.data.catalog.models.some((model) => model.id === modelId)) {
+          const selected = await tomnyHostedModelChannels.select.invoke({ modelId });
+          if (selected.ok) {
+            await setCurrentModel({
+              id: 'tomny-hosted',
+              name: 'Tomny Hosted',
+              platform: 'tomny-hosted',
+              use_model: 'tomny-hosted:' + modelId,
+            } as TProviderWithModel);
+            return;
+          }
+        }
+      }
       if (!modelList.length) return;
       const agentChanged = prevStorageKeyRef.current !== null && prevStorageKeyRef.current !== storageKey;
       prevStorageKeyRef.current = storageKey;
@@ -96,7 +118,6 @@ export const useGuidModelSelection = (agentKey: ProviderAgentKey = 'tomnyagentic
         return;
       }
 
-      const saved = configService.get(storageKey);
       if (saved && typeof saved === 'object' && 'id' in saved) {
         const selection = saved as StoredModelSelection;
         if (selection.id === 'auto' || selection.use_model === 'auto') {

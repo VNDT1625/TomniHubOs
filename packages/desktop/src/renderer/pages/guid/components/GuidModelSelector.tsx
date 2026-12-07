@@ -18,6 +18,8 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { useProvidersQuery } from '@/renderer/hooks/agent/useModelProviderList';
+import { tomnyHostedModelChannels } from '@/common/types/provider/tomnyHostedModelChannels';
+import type { TomnyHostedCatalogSnapshot } from '@/common/types/provider/tomnyHostedModelChannels';
 
 type ProviderLogoProps = { platform?: string };
 const ProviderLogo: React.FC<ProviderLogoProps> = ({ platform }) => {
@@ -70,6 +72,14 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
 
   // 获取模型配置数据（包含健康状态）
   const { data: modelConfig } = useProvidersQuery();
+  const [hostedCatalog, setHostedCatalog] = React.useState<TomnyHostedCatalogSnapshot | null>(null);
+  React.useEffect(() => {
+    let active = true;
+    void tomnyHostedModelChannels.catalog.invoke().then((result) => {
+      if (active && result.ok) setHostedCatalog(result.data);
+    }).catch((error) => console.warn('Hosted model catalog is unavailable:', error));
+    return () => { active = false; };
+  }, []);
 
   // 过滤掉被禁用的 provider
   const enabledModelList = React.useMemo(() => {
@@ -79,11 +89,16 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
   const autoModelLabel = t('guid.hubHome.status.automatic', { defaultValue: 'Tự động (Auto)' });
   const isAutoGemini = !current_model || current_model.use_model === 'auto' || current_model.id === 'auto';
 
+  const isHostedModel = current_model?.id === 'tomny-hosted' && current_model.use_model.startsWith('tomny-hosted:');
+  const hostedModelId = isHostedModel ? current_model!.use_model.slice('tomny-hosted:'.length) : undefined;
   const geminiSelectedLabel = React.useMemo(() => {
     if (isAutoGemini) return `${autoModelLabel} (Laya Decision)`;
+    if (isHostedModel && hostedModelId) {
+      return hostedCatalog?.catalog.models.find((model) => model.id === hostedModelId)?.name ?? hostedModelId;
+    }
     if (!current_model?.use_model) return '';
     return current_model.use_model;
-  }, [current_model?.use_model, isAutoGemini, autoModelLabel]);
+  }, [current_model?.use_model, isAutoGemini, autoModelLabel, isHostedModel, hostedModelId, hostedCatalog]);
 
   const geminiButtonLabel = React.useMemo(() => {
     if (isAutoGemini) return `${autoModelLabel} (Laya Decision)`;
@@ -217,6 +232,60 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
                     {t('settings.addModel')}
                   </Menu.Item>,
                 ]}
+            {hostedCatalog && (
+              <Menu.ItemGroup
+                title={
+                  <span className='guid-provider-heading'>
+                    <ProviderLogo platform='tomny-hosted' />
+                    Tomny Hosted
+                    {hostedCatalog.balance
+                      ? <span className='text-t-secondary ml-6px'>{hostedCatalog.balance.balanceTOM.toFixed(6)} TOM</span>
+                      : null}
+                  </span>
+                }
+                key='tomny-hosted'
+              >
+                {hostedCatalog.availability === 'no-approved-models' && (
+                  <Menu.Item key='tomny-hosted-empty' disabled>
+                    No approved hosted models yet
+                  </Menu.Item>
+                )}
+                {hostedCatalog.balanceError && (
+                  <Menu.Item key='tomny-hosted-balance-error' disabled>
+                    Balance unavailable: {hostedCatalog.balanceError}
+                  </Menu.Item>
+                )}
+                {hostedCatalog.catalog.models.map((model) => (
+                  <Menu.Item
+                    key={'tomny-hosted:' + model.id}
+                    className={hostedModelId === model.id ? '!bg-2' : ''}
+                    onClick={() => {
+                      void tomnyHostedModelChannels.select.invoke({ modelId: model.id }).then((result) => {
+                        if (result.ok === false) {
+                          console.warn('Hosted model selection failed:', result.error.code);
+                          return;
+                        }
+                        setCurrentModel({
+                          id: 'tomny-hosted',
+                          name: 'Tomny Hosted',
+                          platform: 'tomny-hosted',
+                          use_model: 'tomny-hosted:' + model.id,
+                        } as TProviderWithModel).catch((error) => {
+                          console.error('Failed to persist hosted model selection:', error);
+                        });
+                      }).catch((error) => console.error('Hosted model selection failed:', error));
+                    }}
+                  >
+                    <div className='flex flex-col w-full'>
+                      <span>{model.name}</span>
+                      <span className='text-11px text-t-secondary'>
+                        {model.pricing.priceTOM.toFixed(6)} TOM / 1K total tokens
+                      </span>
+                    </div>
+                  </Menu.Item>
+                ))}
+              </Menu.ItemGroup>
+            )}
           </Menu>
         }
       >

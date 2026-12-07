@@ -40,6 +40,7 @@ import {
   type ProviderDnsLookup,
 } from '@process/services/security/providerDiscovery/providerDiscoveryBridge';
 import type { ChatMessageInput } from '@process/services/agentChat/types';
+import type { TomnyHostedModelSource, TomnyHostedMessage } from '@process/services/tomnyHostedModelSource';
 import { createSemanticEgressGuard, type SemanticEgressGuard } from '@process/services/security/semanticEgressGuard';
 import type {
   ProviderDiscoveryReceipt,
@@ -47,6 +48,7 @@ import type {
 } from '@process/services/security/semanticEgressAuditSink';
 
 const PROVIDER_EXECUTION_ORIGIN = 'tomny://provider-execution';
+const TOMNY_HOSTED_MODEL_PREFIX = 'tomny-hosted:';
 const PROVIDER_EXECUTION_TIMEOUT_MS = 90_000;
 const MAX_PROVIDER_REQUEST_BYTES = 1_048_576;
 const MAX_PROVIDER_RESPONSE_BYTES = 1_048_576;
@@ -62,13 +64,15 @@ export type ProviderExecutionBrokerErrorCode =
   | 'PROVIDER_EXECUTION_TIMEOUT'
   | 'PROVIDER_EXECUTION_RESPONSE_INVALID'
   | 'PROVIDER_EXECUTION_UNAVAILABLE'
+  | 'TOM_INSUFFICIENT_BALANCE'
   | Extract<PublicProviderFailure, `PROVIDER_EXECUTION_${string}`>;
 
 /** Only this stable, redacted error can cross a provider execution boundary. */
 export class ProviderExecutionBrokerError extends Error {
   public constructor(
     public readonly code: ProviderExecutionBrokerErrorCode,
-    public readonly upstreamStatus?: number
+    public readonly upstreamStatus?: number,
+    public readonly details?: Readonly<{ balanceTOM?: number; estimatedPriceTOM?: number }>
   ) {
     super(code);
     this.name = 'ProviderExecutionBrokerError';
@@ -160,6 +164,10 @@ export type ProviderExecutionBrokerOptions = Readonly<{
   requestMediaConsent?: (request: ProviderMediaConsentRequest) => Promise<boolean>;
   /** Main-only credential resolver; OAuth providers never expose tokens through IProvider.api_key. */
   resolveProviderCredential?: (provider: IProvider) => Promise<string | undefined>;
+  /** Optional Main-only Cloud v1 lane; never passed to Renderer. */
+  hostedModelSource?: TomnyHostedModelSource;
+  hostedModelBaseUrl?: string;
+  resolveHostedModelSelection?: () => Promise<string | undefined>;
   /** Only the deployment-bound Claude billing route may receive the Main session credential. */
   resolveClaudeLinkedCredential?: (provider: IProvider) => string | undefined;
   timeoutMs?: number;
@@ -221,6 +229,30 @@ const isUsableProvider = (provider: IProvider): boolean =>
   Boolean(provider.base_url) &&
   Array.isArray(provider.models) &&
   provider.models.length > 0;
+
+const toTomnyHostedMessages = (messages: readonly ChatMessageInput[]): readonly TomnyHostedMessage[] => {
+  if (messages.length < 1 || messages.length > 64) {
+    throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+  }
+  return messages.map((message) => {
+    if (!['system', 'user', 'assistant'].includes(message.role)) {
+      throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+    }
+    let content: string;
+    if (typeof message.content === 'string') {
+      content = message.content;
+    } else {
+      if (message.content.some((part) => part.type !== 'text')) {
+        throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+      }
+      content = message.content.map((part) => part.type === 'text' ? part.text : '').join('');
+    }
+    if (!content.trim() || content.length > 100_000) {
+      throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+    }
+    return { role: message.role as TomnyHostedMessage['role'], content };
+  });
+};
 
 const selectProvider = (
   providers: readonly IProvider[],
@@ -993,6 +1025,132 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
         options.trustRuntime.trustBroker.authorize(preflightRequest).decision !== 'allow'
       ) {
         throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+      }
+
+      if (request.model.startsWith(TOMNY_HOSTED_MODEL_PREFIX)) {
+        const hostedModelId = request.model.slice(TOMNY_HOSTED_MODEL_PREFIX.length);
+        const source = options.hostedModelSource;
+        const baseUrlValue = options.hostedModelBaseUrl;
+        if (
+          !request.requireExactModel ||
+          request.imageGeneration ||
+          request.modelTest ||
+          request.onThinkingDelta ||
+          !source ||
+          !options.resolveHostedModelSelection ||
+          !/^[a-z0-9][a-z0-9._-]{0,79}$/u.test(hostedModelId) ||
+          !baseUrlValue
+        ) {
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+        }
+        let destination: URL;
+        try {
+          destination = new URL(baseUrlValue);
+        } catch {
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_INVALID_DESTINATION');
+        }
+        if (destination.protocol !== 'https:' || destination.username || destination.password || destination.search || destination.hash) {
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_INVALID_DESTINATION');
+        }
+        const selectedHostedModel = await options.resolveHostedModelSelection();
+        if (selectedHostedModel !== hostedModelId || options.actorId() !== actorId) {
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+        }
+        const hostedMessages = toTomnyHostedMessages(request.messages);
+        const maxOutputTokens = 2_048;
+        const serializedPayload = JSON.stringify({
+          modelId: hostedModelId,
+          messages: hostedMessages,
+          maxOutputTokens,
+        });
+        const hostedTrustRequest = {
+          ...preflightRequest,
+          targetId: 'provider:tomny-hosted',
+          requestedCapabilities: ['provider.execute', 'secret.use'],
+          reason: 'Execute the user-selected Tomny-hosted model',
+          networkHost: destination.hostname,
+        };
+        const grant = await options.trustRuntime.trustBroker.requestCapability(
+          hostedTrustRequest,
+          PROVIDER_EXECUTION_ORIGIN
+        );
+        if (grant.decision !== 'allow' || !grant.grantId) {
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+        }
+        try {
+          const semantic = await semanticEgressGuard.inspect({
+            serializedPayload,
+            origin: PROVIDER_EXECUTION_ORIGIN,
+            destination: destination.hostname,
+            policyVersion: options.trustRuntime.policyVersion,
+            modelVersion: semanticModelVersion,
+            semanticPolicy: {
+              route: 'external',
+              destinationAuthorized: true,
+              capabilityGranted: true,
+              scopeAuthorized: true,
+              confirmation: 'not_required',
+              allowedRiskTypes: ['none'],
+            },
+          });
+          if (!options.semanticEgressAuditSink || semantic.decision === 'block' || semantic.serializedPayload === undefined) {
+            throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+          }
+          await options.semanticEgressAuditSink.append({
+            ...semantic.audit,
+            origin: PROVIDER_EXECUTION_ORIGIN,
+            recordedAt: new Date().toISOString(),
+          });
+          const egress = await options.trustRuntime.trustBroker.inspectFinalEgress({
+            ...hostedTrustRequest,
+            origin: PROVIDER_EXECUTION_ORIGIN,
+            grantId: grant.grantId,
+            serializedPayload: semantic.serializedPayload ?? serializedPayload,
+          });
+          if (egress.decision !== 'allow') throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+          assertNotAborted(request.signal);
+          if (options.actorId() !== actorId || await options.resolveHostedModelSelection() !== hostedModelId) {
+            throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+          }
+          const result = await source.invoke({
+            modelId: hostedModelId,
+            messages: hostedMessages,
+            maxOutputTokens,
+            idempotencyKey: newId(),
+          });
+          assertNotAborted(request.signal);
+          if (options.actorId() !== actorId) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+          await request.onTextDelta?.(result.output.content);
+          return {
+            providerId: 'tomny-hosted',
+            content: result.output.content,
+            evidenceRef: 'tomny-hosted-egress:' + newId(),
+            usage: {
+              prompt_tokens: result.usage.inputTokens,
+              completion_tokens: result.usage.outputTokens,
+              total_tokens: result.usage.totalTokens,
+            },
+          };
+        } catch (error) {
+          if (error instanceof ProviderExecutionBrokerError) throw error;
+          const hostedError = error !== null && typeof error === 'object' ? error as Record<string, unknown> : {};
+          if (hostedError.code === 'TOM_INSUFFICIENT_BALANCE') {
+            const rawDetails = hostedError.details !== null && typeof hostedError.details === 'object'
+              ? hostedError.details as Record<string, unknown>
+              : {};
+            throw new ProviderExecutionBrokerError('TOM_INSUFFICIENT_BALANCE', 402, {
+              ...(typeof rawDetails.balanceTOM === 'number' && Number.isFinite(rawDetails.balanceTOM)
+                ? { balanceTOM: rawDetails.balanceTOM }
+                : {}),
+              ...(typeof rawDetails.estimatedPriceTOM === 'number' && Number.isFinite(rawDetails.estimatedPriceTOM)
+                ? { estimatedPriceTOM: rawDetails.estimatedPriceTOM }
+                : {}),
+            });
+          }
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_NETWORK_FAILED');
+        } finally {
+          await options.trustRuntime.trustBroker.revoke(grant.grantId, 'tomny-hosted-execution-finished');
+        }
       }
 
       const selected = selectProvider(await options.providerStore.list(), request.model, request.requireExactModel);

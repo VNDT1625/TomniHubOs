@@ -130,6 +130,8 @@ import { applyConnectorPlan } from '@process/router9/router9Applier';
 import { router9ConfigSession } from '@process/router9/router9Lifecycle';
 import { registerPricingBridge } from '@process/pricing/pricingBridge';
 import { getReadyProviderStore, registerProviderBridge } from '@process/services/tomnyProviderBridge';
+import { createTomnyHostedModelSource, readTomnyHostedApiBaseUrl } from '@process/services/tomnyHostedModelSource';
+import { registerTomnyHostedModelBridge } from '@process/services/tomnyHostedModelBridge';
 import { registerProviderDiscoveryBridge } from '@process/services/security/providerDiscovery/providerDiscoveryBridge';
 import { registerProviderModelTestBridge } from '@process/services/security/providerDiscovery/providerModelTestBridge';
 import { registerMcpRegistryBridge } from '@process/resources/mcpRegistry';
@@ -320,6 +322,23 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
   const providerOAuthRuntime = deps.providerOAuthClients ? undefined : createProviderOAuthRuntime(accountSession);
   const providerOAuthClients = deps.providerOAuthClients ?? providerOAuthRuntime!.clients;
   const accountModelSelectionVault = createAccountModelSelectionVault();
+  let tomnyHostedSource: ReturnType<typeof createTomnyHostedModelSource> | undefined;
+  let tomnyHostedBaseUrl: string | undefined;
+  try {
+    tomnyHostedBaseUrl = readTomnyHostedApiBaseUrl();
+    if (tomnyHostedBaseUrl) {
+      tomnyHostedSource = createTomnyHostedModelSource({ accountSession, baseUrl: tomnyHostedBaseUrl });
+    }
+  } catch (error) {
+    console.info('[HostedModel] Cloud v1 is not configured; hosted model controls remain unavailable.', error);
+  }
+  registerTomnyHostedModelBridge({
+    ipcMain,
+    accountSession,
+    selectionVault: accountModelSelectionVault,
+    source: tomnyHostedSource,
+    verifySender: (event) => foundationTrustedOrigin(event) !== undefined,
+  });
   const browserOidcClient =
     oidcConfiguration === undefined
       ? undefined
@@ -802,6 +821,13 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
         get: async (providerId) => (await getReadyProviderStore()).get(providerId),
       },
       actorId: resolveCurrentAccountId,
+      hostedModelSource: tomnyHostedSource,
+      hostedModelBaseUrl: tomnyHostedBaseUrl,
+      resolveHostedModelSelection: async () => {
+        const accountId = accountSession.requireOnlineSession().accountId;
+        const selection = await accountModelSelectionVault.load(accountId);
+        return selection?.targetId === 'tomny-hosted' ? selection.modelKey : undefined;
+      },
       destinationAuthority: providerDestinationAuthority,
       semanticEgressGuard,
       semanticModelVersion: 'unavailable',

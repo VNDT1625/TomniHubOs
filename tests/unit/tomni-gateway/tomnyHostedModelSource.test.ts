@@ -3,6 +3,8 @@ import type { AccountSessionService } from '@process/services/security/accountSe
 import {
   createTomnyHostedIdempotencyKey,
   createTomnyHostedModelSource,
+  hashTomnyHostedCanonicalRequest,
+  serializeTomnyHostedCanonicalRequest,
   getTomnyHostedCatalogAvailability,
   readTomnyHostedApiBaseUrl,
   toTomMicroUnits,
@@ -54,6 +56,24 @@ describe('Tomny-hosted model source — frozen Cloud v1 contract', () => {
     expect(key).toMatch(/^[\x21-\x7e]{8,128}$/u);
     expect(key).toHaveLength(36);
   });
+  it('serializes and hashes the exact Cloud v1 canonical request in frozen key order', () => {
+    const canonical = {
+      modelId: 'tomny-reasoner',
+      messages: [{ role: 'user' as const, content: 'hello' }],
+      maxOutputTokens: 512,
+    };
+    expect(serializeTomnyHostedCanonicalRequest(canonical)).toBe(
+      '{"modelId":"tomny-reasoner","messages":[{"role":"user","content":"hello"}],"maxOutputTokens":512}'
+    );
+    expect(hashTomnyHostedCanonicalRequest(canonical)).toBe(
+      '60ea5c24a0ff3c2d16efd3629944c4420a0376bf6935fecb094498dbd6928441'
+    );
+    expect(hashTomnyHostedCanonicalRequest({
+      ...canonical,
+      messages: [{ role: 'user', content: 'hello!' }],
+    })).not.toBe(hashTomnyHostedCanonicalRequest(canonical));
+  });
+
   it('reads only a configured HTTPS Cloud origin and fails closed on unsafe or missing configuration', () => {
     expect(readTomnyHostedApiBaseUrl({})).toBeUndefined();
     expect(readTomnyHostedApiBaseUrl({ TOMNY_HOSTED_API_URL: 'https://cloud.tomny.test' })).toBe('https://cloud.tomny.test/');

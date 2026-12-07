@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { AccountSessionService } from './security/accountSession/accountSessionService';
 
 export const TOMNY_HOSTED_PRICING_UNIT = 'TOM/1K_TOTAL_TOKENS' as const;
@@ -19,6 +19,33 @@ export const toTomMicroUnits = (amountTOM: number): number => {
 
 /** Generate once per logical invoke; retain the value unchanged for exact retries. */
 export const createTomnyHostedIdempotencyKey = (): string => randomUUID();
+
+export type TomnyHostedCanonicalRequest = Readonly<{
+  modelId: string;
+  messages: readonly TomnyHostedMessage[];
+  maxOutputTokens: number;
+}>;
+
+/**
+ * Cloud v1 canonical request: object keys are deliberately emitted in this
+ * order. Each message is normalized to role then content, matching the wire
+ * contract and keeping retry hashing stable across renderer object shapes.
+ */
+export const createTomnyHostedCanonicalRequest = (
+  input: TomnyHostedCanonicalRequest
+): TomnyHostedCanonicalRequest => ({
+  modelId: input.modelId,
+  messages: input.messages.map((message) => ({ role: message.role, content: message.content })),
+  maxOutputTokens: input.maxOutputTokens,
+});
+
+export const serializeTomnyHostedCanonicalRequest = (
+  input: TomnyHostedCanonicalRequest
+): string => JSON.stringify(createTomnyHostedCanonicalRequest(input));
+
+/** SHA-256 lowercase hex digest used by Cloud v1 for idempotency replay matching. */
+export const hashTomnyHostedCanonicalRequest = (input: TomnyHostedCanonicalRequest): string =>
+  createHash('sha256').update(serializeTomnyHostedCanonicalRequest(input), 'utf8').digest('hex');
 
 export type TomnyHostedModel = Readonly<{
   id: string;
@@ -213,12 +240,13 @@ const parseInvokeResult = (value: unknown, requestedModel: string): TomnyHostedI
 };
 
 const mapHttpError = (status: number, payload: unknown): TomnyHostedModelError => {
-  const code = isObject(payload) && typeof payload.error === 'string' ? payload.error : '';
+  const payloadRecord = isObject(payload) ? payload : {};
+  const code = typeof payloadRecord.error === 'string' ? payloadRecord.error : '';
   if (status === 401 || code === 'UNAUTHORIZED') return new TomnyHostedModelError('TOMNY_HOSTED_AUTH_REQUIRED', 401);
   if (status === 402 || code === 'TOM_INSUFFICIENT_BALANCE') {
     return new TomnyHostedModelError('TOM_INSUFFICIENT_BALANCE', 402, {
-      ...(finiteNonNegative(isObject(payload) ? payload.balanceTOM : undefined) ? { balanceTOM: payload.balanceTOM as number } : {}),
-      ...(finiteNonNegative(isObject(payload) ? payload.estimatedPriceTOM : undefined) ? { estimatedPriceTOM: payload.estimatedPriceTOM as number } : {}),
+      ...(finiteNonNegative(payloadRecord.balanceTOM) ? { balanceTOM: payloadRecord.balanceTOM } : {}),
+      ...(finiteNonNegative(payloadRecord.estimatedPriceTOM) ? { estimatedPriceTOM: payloadRecord.estimatedPriceTOM } : {}),
     });
   }
   if (status === 400) return new TomnyHostedModelError('TOMNY_HOSTED_REQUEST_INVALID', 400);
@@ -319,10 +347,14 @@ export const createTomnyHostedModelSource = (options: TomnyHostedModelSourceOpti
             typeof message.content !== 'string' || !message.content.length || message.content.length > 100_000)) {
         throw new TomnyHostedModelError('TOMNY_HOSTED_REQUEST_INVALID', 400);
       }
-      const payload = await request('/v1/models/tomny-hosted/' + encodeURIComponent(input.modelId) + '/invoke', {
+      const canonicalRequest = createTomnyHostedCanonicalRequest(input);
+      const payload = await request('/v1/models/tomny-hosted/' + encodeURIComponent(canonicalRequest.modelId) + '/invoke', {
         method: 'POST',
         headers: { 'Idempotency-Key': input.idempotencyKey },
-        body: JSON.stringify({ messages: input.messages, maxOutputTokens: input.maxOutputTokens }),
+        body: JSON.stringify({
+          messages: canonicalRequest.messages,
+          maxOutputTokens: canonicalRequest.maxOutputTokens,
+        }),
       });
       return parseInvokeResult(payload, input.modelId);
     },
