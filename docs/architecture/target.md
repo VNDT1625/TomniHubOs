@@ -8,6 +8,10 @@ TomniHubOS ships a small trusted base that owns governance and an open package p
 
 The target is not a rewrite of every subsystem. It is a consolidation of the strongest existing components behind one boundary, followed by physical removal of optional application code from the base artifact.
 
+## Adaptive resource lifecycle (TARGET)
+
+Reuse the existing ResourceCoordinator, lifecycle pool, bounded worker pools and process supervisors as the shared ownership boundary. Optional core capabilities are lazy registered; activation acquires an accountable lease, idle resources release their retained capacity, and pressure reclaims warm resources before delaying interactive work. Only isolated, trusted and restartable operations may be recovered automatically; never replay an unknown external effect. Keep active jobs and user-owned data protected. Do not embed optional application implementations in the trusted base merely to share a lifecycle. Actual process CPU, working set, event-loop delay, cold/warm startup and crash recovery require a same-build packaged benchmark before performance claims. A unified telemetry feed from Monitor Computer and optional Laya advice are a later integration stage, not a dependency for the deterministic resource policy.
+
 ## Background Sleep and Satellite runtime (TARGET)
 
 - **Close to Tray** pauses every owned media surface, applies safe render/timer throttling to idle package tabs, and leaves governed active jobs untouched. Hub opening restores the UI without restarting paused media.

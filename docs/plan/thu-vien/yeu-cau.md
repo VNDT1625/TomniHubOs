@@ -20,7 +20,9 @@
 - CURRENT: mở mục điều hướng qua `fileViewerPath({ kind: 'library', id })`.
 - CURRENT: trang có trạng thái tải, lỗi, rỗng và không có kết quả.
 - PARTIAL: bề mặt quản lý thư viện đã có nhưng chưa chứng minh lưu bền và toàn bộ quyền.
-- Chưa xác minh: index persistent, tìm nội dung, tags, ingest và xóa nội dung.
+- CURRENT (2026-12-04, working tree): người dùng có thể tìm nội dung text/Office cục bộ qua File Viewer (tối đa 100 tệp, 250.000 ký tự/tệp, có hủy), tìm tiếng Việt không dấu và chỉnh thẻ từng mục. Main kiểm tra sender và giới hạn tối đa 20 thẻ, 48 ký tự/thẻ; thẻ lưu bền qua restart và repick, không sao chép file. `libraryStore.ts` tuần tự hóa toàn giao dịch, chỉ cập nhật bộ nhớ sau khi ghi bền. Schema v1 giữ nguyên danh sách entry, thẻ nằm trong metadata cấp ngoài; client cũ ghi lại file có thể mất thẻ nhưng không mất entry. Test: `tests/unit/integrations/library/library.test.ts`, `tests/unit/renderer/integrations/libraryPage.dom.test.tsx`.
+- CURRENT (2026-12-04): lọc chính xác theo thẻ, đổi tên/hợp nhất và gỡ thẻ toàn thư viện qua IPC có kiểm tra sender, schema giới hạn và xác nhận người dùng; Main ghi tất cả thay đổi trong một giao dịch. Xóa thẻ không xóa tài liệu hoặc file gốc.
+- PARTIAL (2026-12-04): chỉ mục nội dung cục bộ lưu mã băm từ (không phải mã hóa), sau xác nhận native từng tệp; tối đa 100 tệp, 256 KiB văn bản và 2.048 từ khác nhau/tệp, tìm từ đầy đủ không dấu. Kiểm tra lại quyền đọc và định danh/trạng thái file mỗi lần tìm; repick/remove xóa chỉ mục; có xóa từng hoặc toàn bộ chỉ mục. Có cập nhật theo yêu cầu khi tìm, tối đa 10 tệp còn đúng định danh; tệp bị thay thế cần xác nhận lại. Chưa có hàng đợi ingest dài hạn tự chạy nền, OCR/PDF hoặc kiểm thử Electron đóng gói.
 - Chưa xác minh không có nghĩa là không tồn tại; không đánh dấu CURRENT từ tên file.
 - Chú thích trang nói lưu theo vị trí, không copy; đây chưa phải bằng chứng hành vi main.
 - Không suy từ việc có nút mở sang kết luận preview an toàn hoặc hỗ trợ mọi định dạng.

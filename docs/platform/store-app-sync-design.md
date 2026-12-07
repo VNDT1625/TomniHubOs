@@ -24,6 +24,8 @@ This document changes no code. Tasks are in section 11. Test plan is in section 
 
 ## 2. Baseline
 
+**CURRENT narrow import UI checkpoint (2026-12-04, working tree):** `StoreControls.tsx` prevents overlapping imports in one mounted surface, ignores stale results after unmount, and preserves a successful import receipt when the subsequent catalog refresh fails. `tests/unit/renderer/hub/StoreControls.dom.test.tsx` covers the successful-import/failed-refresh distinction. This does not establish live account sync, remote paid entitlement, or packaged release readiness.
+
 Status labels follow [AGENTS.md](../../AGENTS.md) section 2.
 
 | ID | Concern | Evidence | Status |
@@ -109,7 +111,7 @@ No file holds a token, a path or a permission.
 
 1. No onboarding row means brand-new.
 2. Show the first-login chooser with `DEFAULT_ONBOARDING_APPS`. Available = verified, compatible, not revoked. Unavailable rows are disabled with a reason. Apps already on this device show as "Đã cài trên máy" and are not reinstalled.
-3. Default: available apps checked (Q3).
+3. **CURRENT source (2026-12-03):** One onboarding dialog owns both app selection and system inventory. Quick Setup preselects all available missing defaults and retains existing AI settings; Custom Setup permits changing app selections and exposes Component Center and LocalVoicePanel actions inside the dialog. Optional AI downloads retain their existing explicit confirmation and prerequisite checks, and are not silently batched with app installs. The separate Layout QuickSetup modal and third Local AI Setup mode are removed. Unavailable app rows can be refreshed; failures are reported inline, and installed apps are not downloaded again on retry. Existing account restore suggestions and declines retain their separate decision semantics. Scope is first-login after successful authenticated account and package inventory reads; offline account failure does not create a new account. Cross-device onboarding write and packaged-machine verification remain PARTIAL.
 4. Confirm: install the checked apps as in 4.2.6, then write `user_package_onboarding` (`installed`). Skip writes `skipped`.
 5. An unreachable catalog or account keeps the onboarding unwritten. The account is never marked decided by a failure.
 

@@ -27,7 +27,7 @@ Use these labels in design and status work:
 
 Code is evidence for current behavior. Canonical documents define intended boundaries. If they conflict, report the conflict and update the document or implementation in the same change; never silently choose one.
 
-Do not create competing plans, session logs, memory files, duplicate READMEs, or new rule systems. Update the canonical document that owns the topic. Generated reports must live in an explicitly generated output directory and must not become normative documentation.
+Keep root `README.md` and `README.vi.md` synchronized in structure and product claims. They summarize and link to canonical owners; they are not competing specifications. Do not create competing plans, session logs, memory files, duplicate READMEs, or new rule systems. Update the canonical document that owns the topic. Generated reports must live in an explicitly generated output directory and must not become normative documentation.
 
 ## 3. Required working method
 
@@ -38,7 +38,9 @@ mtui --json map intent "<task>"
 mtui --json map folder <path>
 ```
 
-Use MTUI context or compass operations to narrow the source set. Every repository file creation, edit, patch, rename, or deletion must go through an MTUI write command. Review the MTUI diff before handoff. Do not bypass MTUI with shell redirection or ad-hoc scripts.
+Use MTUI context or compass operations to narrow the source set. Route tool work by the current task: no tool for a direct answer; one direct tool for one action; one `workflow_run` for two or more predictable authorized actions (start with the next 2–5 useful actions, not a speculative full plan). Use dependencies for ordered work and bounded delivery for large results; retrieve only omitted evidence needed via `workflow_result_get`. Workflow does not grant permissions or replace team-lease/MTUI writes. If a result, permission or model decision is missing, inspect or ask rather than guessing. See [tool vocabulary](docs/core/tool-vocabulary.md).
+
+Every repository file creation, edit, patch, rename, or deletion must go through an MTUI write command. Review the MTUI diff before handoff. Do not bypass MTUI with shell redirection or ad-hoc scripts.
 
 Preserve unrelated work in a dirty worktree. Inspect git status before and after work. Never rewrite or delete user changes outside the assigned scope.
 

@@ -1,140 +1,85 @@
-# TomniHubOS
+# TomniHubOS (Tomny)
 
-<p align="right"><a href="readme.md">English</a> · <strong>Tiếng Việt</strong></p>
+![Tomny](resources/tomny_readme_header_0807.png)
 
-<p align="center">
-  <img src="resources/tomny-agentic-logo.png" alt="TomniHubOS" width="160" />
-</p>
+[English](README.md) · **Tiếng Việt**
 
-<p align="center">
-  <strong>Không gian làm việc desktop-first cho AI agent, coding tool, local model, cloud provider, MCP và phát triển phần mềm dựa trên ngữ cảnh repository.</strong>
-</p>
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-0b7285.svg)](LICENSE)
+[![Status: pre-MVP](https://img.shields.io/badge/status-pre--MVP-f59f00.svg)](#trạng-thái-dự-án)
 
-TomniHubOS hợp nhất hội thoại AI, coding agent, workspace, terminal, IDE, automation, remote access và capability package trong một ứng dụng Electron. Kiến trúc provider-neutral cho phép người dùng kết nối cloud API, coding CLI được giám sát, MCP server hoặc local runtime tương thích OpenAI thay vì bị khóa vào một nhà cung cấp model.
+Tomny là Agent OS ưu tiên máy tính: môi trường kết nối mô hình AI, coding agent, công cụ và ứng dụng có thể cài thêm, giúp thực hiện mục tiêu của người dùng với quyền hạn, bằng chứng và khả năng khôi phục rõ ràng. Tomny chạy trên hệ điều hành hiện có, không phải nhân hệ điều hành hay ứng dụng chat phụ thuộc một nhà cung cấp.
 
-> [!IMPORTANT]
-> Dự án đang được phát triển tích cực. Repository có nhiều implementation và test hoạt động, nhưng một số luồng package, isolation, remote và release vẫn đang được harden. Các tài liệu trong `docs/prds/` mô tả định hướng, không phải bằng chứng mọi target capability đã hoàn thiện.
+## Sản phẩm
 
-## Demo sản phẩm
+Hai trách nhiệm lõi và một hướng phát triển nền tảng song song:
 
-<p align="center">
-  <img src="docs/assets/readme/tomnihubos-agent-workspace.gif" alt="Agent workspace desktop của TomniHubOS" width="900" />
-</p>
-<p align="center"><em>Agent workspace desktop-first với provider trung lập, context tách biệt và local tool có giám sát.</em></p>
+| Thành phần | Trách nhiệm |
+| --- | --- |
+| Hub Agent OS | Tìm năng lực, chọn nơi thực thi, lập kế hoạch, thực hiện, kiểm chứng và khôi phục. |
+| Trust & User Intelligence | Kiểm soát danh tính, quyền, thông tin bí mật, dữ liệu gửi ra ngoài, ngữ cảnh riêng tư và sở thích. Dữ liệu học được không cấp quyền. |
+| Store & Packages | Khám phá, cài đặt, cập nhật và gỡ ứng dụng hoặc năng lực mở rộng thông qua hợp đồng khai báo. |
 
-<p align="center">
-  <img src="docs/assets/readme/tomnihubos-orchestration.gif" alt="Dashboard điều phối đa agent của TomniHubOS" width="900" />
-</p>
-<p align="center"><em>Mission Control hiển thị lane ownership, tiến độ thực thi, tool activity và permission boundary.</em></p>
+[Tầm nhìn sản phẩm](docs/product/vision.md) · [Kiến trúc hiện tại](docs/architecture/current.md) · [Kiến trúc mục tiêu](docs/architecture/target.md)
 
-<p align="center">
-  <img src="docs/assets/readme/tomnihubos-mtui-context.gif" alt="Benchmark context compaction của MTUI" width="900" />
-</p>
-<p align="center"><em>IDE Understanding tóm tắt repository trước; MTUI tiếp tục chọn và nén evidence liên quan đến nhiệm vụ.</em></p>
+![Không gian Agent](docs/assets/readme/tomnihubos-agent-workspace.gif)
 
-> [!NOTE]
-> Các bản ghi dùng đúng layout desktop 16:10 và dữ liệu demo không nhạy cảm. Số liệu trong màn hình MTUI được mô tả và có thể tái lập ở phần benchmark bên dưới.
-
-## Điểm nổi bật
-
-- **Multi-provider AI workspace:** provider adapter, model discovery, session history, file attachment, artifact và assistant tùy chỉnh.
-- **Coding agent:** ACP-compatible agent, supervised CLI, Codex app-server, custom agent, terminal session và MCP tool.
-- **Desktop IDE:** workspace tree, editor, terminal, Git, preview, planning, repository Understanding và nền tảng team edit.
-- **MTUI:** bounded read, deterministic search/compaction, safe edit, history, undo, verification và semantic navigation.
-- **Local-first:** local sidecar/runtime và loopback OpenAI-compatible endpoint giúp một số inference path chạy trên máy người dùng.
-- **Remote và automation:** WebUI, remote channel, scheduled workflow, company/team collaboration và notification integration.
-- **Capability package:** manifest, catalog, install lifecycle, permission và contribution point đang được phát triển thành platform boundary.
-
-## Kiến trúc
+## Cách hoạt động
 
 ```mermaid
-flowchart LR
-    U[Người dùng] --> R[React Renderer]
-    R -->|Typed IPC| P[Electron Preload]
-    P --> M[Electron Main Process]
-
-    M --> A[Agent và Provider Adapters]
-    M --> W[Workspace / IDE / Automation]
-    M --> K[Package và MCP Capabilities]
-    M --> D[(Local Application Data)]
-
-    A --> L[Local Model / Sidecar]
-    A --> C[Cloud API / Coding CLI]
-    A --> X[Remote Agent]
-    W --> T[MTUI]
-    W --> G[IDE Understanding Graph]
-    G --> T
+flowchart TD
+    U[Người dùng hoặc AI bên ngoài] --> H[Hub / Omni Gateway]
+    H --> T[Chính sách quyền và năng lực]
+    T --> R[Agent runtime]
+    R --> W[Workflow / thực thi công cụ]
+    R --> P[Cloud API / AI local / coding CLI / remote agent]
+    W --> M[MTUI và IDE Understanding]
+    W --> C[MCP và package được cấp quyền]
+    L[Laya - AI quyết định cục bộ] -. bằng chứng ngữ nghĩa .-> T
+    L -. quyết định giới hạn .-> W
+    W --> E[Kết quả và bằng chứng]
+    P --> E
 ```
 
-Renderer không có quyền Node.js không giới hạn. Native process, credential, persistence, filesystem operation, provider call và package lifecycle được sở hữu bởi main process và đi qua preload/IPC contract cụ thể. Output từ model, tool, package và remote service phải được xem là input không đáng tin cậy.
+Đây là sơ đồ logic, không khẳng định mọi đường thực thi đã thống nhất thành một runtime hoàn chỉnh. Electron Main sở hữu thao tác hệ thống và thông tin bí mật; renderer truy cập qua hợp đồng preload/IPC rõ ràng.
 
-## MTUI và IDE Understanding
+## Năng lực chính
 
-MTUI—**Memory Terminal UI**—là lớp thao tác repository viết bằng Rust tại [`packages/mtui`](packages/mtui). Cơ chế tiết kiệm context gồm hai đường độc lập.
+| Thành phần | Vai trò |
+| --- | --- |
+| Agent runtime | Kết nối API cloud, mô hình local tương thích OpenAI, coding CLI và remote agent mà không phụ thuộc một nhà cung cấp. |
+| Laya | Bộ quyết định AI cục bộ để phân loại rủi ro, ý định và ngữ nghĩa trong phạm vi giới hạn; host quyết định quyền cuối cùng. Kiến trúc mục tiêu dùng LLM API để điều phối sinh nội dung. |
+| MTUI + IDE Understanding | Đọc có giới hạn, tìm kiếm, nén dữ liệu xác định, chỉnh sửa an toàn và tìm theo ngữ nghĩa khi bản đồ mã nguồn còn mới. |
+| Workflow | Thực thi nhiều bước công cụ đã được cấp quyền trong một yêu cầu, hỗ trợ song song, phụ thuộc, điều kiện và giới hạn dữ liệu trả về. |
+| Omni Gateway | Cho AI bên ngoài dùng MCP theo phiên và quyền được cấp, bao gồm luồng IDE Workflow. |
+| Store + RepoToPackage | Khám phá, xác minh, cài đặt package và chuyển repository thành package; việc tách ứng dụng tùy chọn vẫn đang tiếp tục. |
 
-### Thao tác trực tiếp, xác định
+### Workflow và hiểu mã nguồn
 
-`read`, `search`, `stats`, `compact`, `diff`, edit/patch, `history`, `undo`, `verify` và `compass read` làm việc trực tiếp trên file hoặc command output. Chúng không cần AI summary.
+Không dùng tool nếu có thể trả lời trực tiếp; dùng một tool trực tiếp cho một thao tác; dùng `workflow_run` khi có từ hai thao tác đã xác định và được cấp quyền. Bước độc lập có thể chạy song song; bước có phụ thuộc hoặc điều kiện chạy theo quan hệ đã khai báo. Với dữ liệu lớn, giới hạn kết quả và chỉ lấy phần cần qua `workflow_result_get`. Mỗi bước vẫn phải qua kiểm tra quyền của host. Luồng Workflow chỉ đọc của gateway bên ngoài tách biệt với chỉnh sửa MTUI được cấp quyền. Laya có thể từ chối quyết định và chuyển lại cho agent, không thể cấp quyền.
 
-Các command này giảm context không cần thiết bằng:
+MTUI trực tiếp không cần AI tóm tắt. IDE Understanding dùng dấu vết nội dung và bản tóm tắt đã lưu để tìm theo ngữ nghĩa; khi dữ liệu cũ hoặc thiếu, cần làm mới hoặc đọc trực tiếp.
 
-- giới hạn số dòng/ký tự và output JSON ổn định;
-- đánh dấu rõ output đã nén hoặc lossy;
-- giữ line range, source path và lệnh đọc raw evidence tiếp theo;
-- stale-edit protection, history, backup và undo;
-- deterministic compaction cho log, test output và traceback.
+[Hợp đồng công cụ và Workflow](docs/core/tool-vocabulary.md) · [AI runtime](docs/core/ai-runtime.md) · [Benchmark MTUI](packages/mtui/benchmarks/token-efficiency/README.md)
 
-### Thao tác semantic dựa trên Understanding
+![Demo ngữ cảnh mã nguồn](docs/assets/readme/tomnihubos-mtui-context.gif)
 
-Các command như `summary`, `context`, `map` và `info` có thể sử dụng dữ liệu do IDE Understanding xuất ra:
+## Trạng thái dự án
 
-```text
-repository files
-    ↓
-structural analysis và fingerprint
-    ↓
-LLM summary được cấu hình hoặc deterministic fallback
-    ↓
-.tomni/understand/summary.json
-    ↓
-MTUI chọn context nhỏ, phù hợp với task
-```
+**Pre-MVP (chưa hoàn thiện bản sản phẩm tối thiểu).** CURRENT: có đường chạy hoặc test được xác minh; PARTIAL: còn thiếu tích hợp, độ bao phủ hoặc bằng chứng phát hành; TARGET: thiết kế mục tiêu; BLOCKED: có điều kiện cản trở cụ thể.
 
-Mỗi file summary ghi nhận nguồn là LLM hay fallback. Khi fingerprint không đổi, summary cũ có thể được tái sử dụng để tránh tốn token tạo lại. MTUI cũng báo cache stale hoặc thiếu để agent refresh Understanding hoặc quay về bounded source read.
+| Thành phần | Trạng thái |
+| --- | --- |
+| Electron desktop và công cụ mã nguồn | CURRENT trên các đường đã chứng minh |
+| Provider adapter, vòng đời thực thi, Trust và User Intelligence | PARTIAL |
+| Workflow và MCP bên ngoài | Có đường chạy và test riêng; kiểm chứng bản đóng gói và đa provider là bước khác |
+| Store, package tùy chọn và RepoToPackage | PARTIAL |
+| AI/cloud do Tomny quản lý | TARGET / kiểm soát độc lập |
 
-Vì vậy, MTUI direct tooling vẫn hoạt động khi không có Understanding; còn semantic ranking chất lượng cao phụ thuộc cache Understanding mới và khớp revision hiện tại. Xem [tài liệu MTUI](packages/mtui/README.md) để biết đầy đủ command.
-
-## Trạng thái benchmark
-
-Repository có [fix-bug evaluation harness](benchmarks/fix-bug) để ghi wall time, input/output token, tool call, nghiên cứu lặp lại, file đã đọc, test, quality và pass/fail giữa các agent tool.
-
-Scorecard được track hiện chưa có comparison row hoàn chỉnh. Do đó README không tuyên bố Tomni nhanh hơn Claude Code, Codex, Kiro hoặc IDE khác, và không công bố một tỷ lệ tiết kiệm token phổ quát cho MTUI.
-
-Một benchmark thuyết phục cần:
-
-- cố định commit, model, prompt và acceptance test;
-- so sánh cold cache, fresh Understanding cache và direct tooling;
-- tính chi phí indexing/summary và mức độ tái sử dụng cache;
-- chạy paired trials nhiều lần;
-- đo đồng thời token, thời gian và chất lượng sửa lỗi.
-
-## Công nghệ
-
-| Lớp                     | Công nghệ chính                                               |
-| ----------------------- | ------------------------------------------------------------- |
-| Desktop                 | Electron, electron-vite, TypeScript, React 19                 |
-| UI/Editor               | Arco Design, CodeMirror, Monaco, xterm.js, React Flow         |
-| Agent/Model             | ACP, MCP, OpenAI, Anthropic, Google GenAI, AWS Bedrock        |
-| Repository intelligence | Rust, tree-sitter, MTUI, IDE Understanding                    |
-| Local services          | Express, WebSocket, better-sqlite3, supervised child process  |
-| Quality                 | Vitest, Testing Library, Playwright, Bun tests, Oxlint, Oxfmt |
-| Distribution            | Bun workspaces, electron-builder, GitHub Actions              |
-
-Dependency tồn tại trong package không đồng nghĩa mọi integration liên quan đã được bật hoặc release-proven.
+Xem [bằng chứng hiện tại](docs/architecture/current.md), [trạng thái tính năng](docs/FEATURE_STATUS.md) và [kế hoạch phát hành](docs/execution/mvp-plan.md). Benchmark chỉ có ý nghĩa trong phạm vi bộ dữ liệu, phiên bản mã nguồn và phương pháp đo; giảm lượt gọi tool không đồng nghĩa giảm token hoặc thời gian tương ứng. [Bộ đánh giá sửa lỗi](benchmarks/fix-bug) hỗ trợ so sánh theo cặp; không tuyên bố ưu thế hiệu năng phổ quát.
 
 ## Chạy nhanh
 
-Yêu cầu Node.js `>=22 <25`, Bun, Git và native Electron build prerequisites:
+Yêu cầu: Node.js >=22 <25, [Bun](https://bun.sh/), Git và công cụ build native Electron theo hệ điều hành.
 
 ```sh
 git clone https://github.com/VNDT1625/tomni-hub-agent-os.git
@@ -143,44 +88,38 @@ bun install
 bun run start
 ```
 
-Các chế độ development hữu ích:
+Phát triển: `bun run start:fast` sau khi chuẩn bị thành công; `bun run start:multi` để chạy phiên riêng; `bun run dev:services` và `bun run dev:web` để phát triển dịch vụ hỗ trợ và web.
 
-```sh
-bun run start:fast
-bun run start:multi
-bun run dev:services
-bun run dev:web
-```
+Cấu hình provider trong Settings. Dùng endpoint loopback rõ ràng cho AI local của người dùng. Không đưa thông tin bí mật vào renderer hoặc Git. Việc tìm thấy MCP hay đề xuất của AI không đồng nghĩa được cấp quyền. Kiểm tra nguồn gốc, quyền và loại runtime của package trước khi kích hoạt.
 
-Credential nên được cấu hình trong application settings hoặc local environment file không commit. Không đưa service credential vào renderer code.
-
-## Validation
+## Phát triển và kiểm chứng
 
 ```sh
 bun run lint
 bun run format:check
 bunx tsc --noEmit
 bun run test
-bun run test:integration
-bun run test:e2e
 ```
 
-Mock test không chứng minh real model, remote service, native process, signed package hoặc clean-machine release path.
+Chạy thêm contract, integration và E2E test phù hợp. Kiểm tra AI local thật bằng `bun run test:release:local` với `TOMNI_LOCAL_OPENAI_URL` và `TOMNI_LOCAL_OPENAI_MODEL` trỏ tới engine/model đã cài. Mock test không chứng minh package đã ký, AI thật hay bản phát hành trên máy sạch. Xem [kiểm thử và phát hành](docs/engineering/testing-and-release.md).
 
-## Giới hạn hiện tại
+| Đường dẫn | Trách nhiệm |
+| --- | --- |
+| `packages/desktop` | Electron Main, preload và React renderer |
+| `packages/mtui` | Công cụ mã nguồn viết bằng Rust |
+| `packages/package-apps` | Mã nguồn năng lực có thể cài thêm |
+| `packages/store-api`, `packages/cloud-relay`, `packages/web-host`, `packages/web-cli` | Dịch vụ nền tảng và kết nối từ xa |
+| `tests`, `benchmarks`, `scripts` | Kiểm chứng, đánh giá và công cụ phát triển |
+| `docs` | Tài liệu chuẩn về sản phẩm, kiến trúc và kỹ thuật |
 
-- Nhiều platform area vẫn đang hội tụ; PRD có thể chứa target behavior chưa được wiring end-to-end.
-- Local, cloud, CLI, MCP và remote path có yêu cầu vận hành khác nhau và cần được validate độc lập.
-- Permission/isolation của package đang tiếp tục được harden theo từng hệ điều hành.
-- Cần fresh end-to-end benchmark để định lượng chính xác token và tốc độ fix bug của MTUI kết hợp Understanding.
+Công nghệ: Electron, React 19, TypeScript, Rust, tree-sitter, SQLite, Express, WebSocket, MCP/ACP, Vitest và Playwright.
 
 ## Tài liệu và đóng góp
 
-- Bắt đầu từ [documentation index](docs/README.md) và [codebase guide](docs/CODEBASE_GUIDE.md).
-- Đọc [CONTRIBUTING.md](CONTRIBUTING.md) và [AGENTS.md](AGENTS.md) trước khi thay đổi repository.
+Bắt đầu từ [mục lục tài liệu](docs/README.md), sau đó đọc [AGENTS.md](AGENTS.md) và [CONTRIBUTING.md](CONTRIBUTING.md). Chi tiết kiến trúc và trạng thái nằm trong tài liệu chuẩn, không sao chép vào nhiều README. Báo cáo lỗ hổng bảo mật riêng cho chủ repository.
 
-## Ghi nhận và license
+## Ghi nhận và giấy phép
 
-TomniHubOS kế thừa một phần công việc trước đây từ AionUi. Lịch sử Git công khai bắt đầu tại mốc nền Tomni/Omni được tạo ngày 15/06/2026; các commit AionUi thượng nguồn trước thời điểm này được chủ động loại khỏi lịch sử, trong khi phần ghi nhận nguồn và các giấy phép bên thứ ba liên quan vẫn được bảo toàn. IDE Understanding tham khảo ý tưởng của [Understand Anything](https://github.com/Lum1104/Understand-Anything) theo MIT License.
+TomniHubOS kế thừa một phần công việc từ AionUi. Lịch sử Git công khai bắt đầu từ nền Tomni/Omni ngày 15/06/2026; lịch sử thượng nguồn trước đó được chủ động loại bỏ, trong khi ghi nhận nguồn và thông báo giấy phép liên quan được giữ lại. IDE Understanding tham khảo ý tưởng của [Understand Anything](https://github.com/Lum1104/Understand-Anything) theo MIT. Thành phần bên thứ ba giữ giấy phép tương ứng.
 
-Dự án được phát hành theo [Apache License 2.0](LICENSE).
+[Apache License 2.0](LICENSE).
