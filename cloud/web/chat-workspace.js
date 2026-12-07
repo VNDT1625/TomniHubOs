@@ -246,6 +246,8 @@ export function shouldRefreshChat({hasSession,sessionExpired,online,history,loca
 }
 // Strictly numbered cumulative snapshots, never executable HTML.
 export function createJobEventParser(conversationId,onEvent,initialCursor=0){
+ // PostgreSQL UUIDs in Cloud snapshots are canonical lowercase.
+ conversationId=String(conversationId).toLowerCase();
  let buffer='',fields=[],size=0,cursor=initialCursor;
  function line(raw){
   const s=raw.endsWith('\r')?raw.slice(0,-1):raw;
@@ -273,6 +275,7 @@ export function createJobStream({request=fetch,onEvent,onMode=()=>{},onAuth=()=>
  function stop(){epoch++;key='';credential='';controller?.abort();controller=null;if(timer!==null)unschedule(timer);timer=null;cursor=0;delay=baseDelay;unsupported=false;report('idle');}
  function sync(conversationId,access,enabled){
   if(!enabled||!uuid.test(conversationId??'')||!access){if(key)stop();return;}
+   conversationId=conversationId.toLowerCase();
   if(key===conversationId&&credential===access)return;
   stop();key=conversationId;credential=access;const g=epoch;
   async function connect(){
