@@ -884,7 +884,7 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
     const expireWhenDue = () => {
       if (handle === undefined || this.leaseTimers.get(lease.id) !== handle || this.disposed) return;
       const current = this.state.active.find((active) => active.id === lease.id);
-      if (!current || current.expiresAt !== lease.expiresAt) return;
+      if (!current || current.expiresAt === undefined || current.expiresAt !== lease.expiresAt) return;
       if (current.expiresAt > this.now()) {
         this.replaceLeaseExpiryTimer(current);
         return;

@@ -893,6 +893,39 @@ describe('ResourceCoordinator correctness', () => {
     expect(secondDisposed).toBe(true);
   });
 
+  it('does not expire a lease when an old callback runs after heartbeat renewal', async () => {
+    let now = 0;
+    let nextHandle = 0;
+    const callbacks = new Map<number, () => void>();
+    const scheduler: Scheduler = {
+      setInterval: vi.fn(() => 1),
+      clearInterval: vi.fn(),
+      setTimeout: (handler) => {
+        const handle = ++nextHandle;
+        callbacks.set(handle, handler);
+        return handle;
+      },
+      clearTimeout: vi.fn(),
+    };
+    const coordinator = create({ now: () => now, scheduler });
+    await coordinator.init();
+    const lease = await coordinator.requestLease({ kind: 'agent', estCostMB: 1, ttlMs: 100 });
+    const originalExpiryHandle = nextHandle;
+
+    now = 50;
+    expect(coordinator.renewLease(lease.id)).toBe(true);
+    const renewedExpiryHandle = nextHandle;
+    expect(renewedExpiryHandle).not.toBe(originalExpiryHandle);
+
+    now = 100;
+    callbacks.get(originalExpiryHandle)?.();
+    expect(coordinator.getState().active).toContainEqual(expect.objectContaining({ id: lease.id }));
+
+    now = 150;
+    callbacks.get(renewedExpiryHandle)?.();
+    expect(coordinator.getState().active).toHaveLength(0);
+  });
+
   it('ignores stale deadline and idle callbacks after their handles are replaced', async () => {
     let nextHandle = 0;
     const callbacks = new Map<number, () => void>();
