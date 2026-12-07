@@ -2,10 +2,12 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
+import {assertDisposableDatabaseUrl} from './disposable-database-url.mjs';
 
 const url=process.env.TOMNY_CLOUD_TEST_DATABASE_URL;
 test('PostgreSQL disposable rollback 020–022 restores pre-020 catalog',{skip:!url,timeout:30000},async()=>{
- const target=new URL(url);
+    assertDisposableDatabaseUrl(url);
+  const target=new URL(url);
  assert.equal(target.hostname,'127.0.0.1','loopback test database only');
  assert.equal(target.pathname,'/tomny_test','dedicated test database only');
  assert.equal(target.username,'tomny_test','dedicated test account only');

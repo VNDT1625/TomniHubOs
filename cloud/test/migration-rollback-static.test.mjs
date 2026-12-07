@@ -100,14 +100,15 @@ test('DEPLOY-CHECK records A/B/C origin gates and preserves the approval boundar
   for (const marker of ['Branch A — local non-Docker origin', 'Branch B — Docker/Compose origin', 'Branch C — remote origin, ingress mismatch or upstream 5xx']) {
     assert.ok(deployCheck.includes(marker), 'missing ' + marker);
   }
-    assert.match(deployCheck, /CONTRACT NOT MET — BRANCH A CONFIRMED/);
-  assert.match(deployCheck, /http:\/\/127\.0\.0\.1:25809/);
-  assert.match(deployCheck, /JSON 503 CLOUD_API_UNAVAILABLE/);
-  assert.match(deployCheck, /cloud\/\.env/);
-  assert.match(deployCheck, /disposable PostgreSQL suite/);
+          assert.match(deployCheck, /CONTRACT NOT MET — BRANCH A CONFIRMED/);
+  assert.match(deployCheck, /TEST THẬT — deferred to final comprehensive acceptance/);
+      for (const button of ['230', '231', '232']) assert.ok(deployCheck.includes('| ' + button + ' |'), 'missing TEST THẬT button ' + button);
+    assert.match(deployCheck, /Mocked-upstream routing and static configuration checks/);
+  assert.match(deployCheck, /127\.0\.0\.1:25809\/health/);
+    assert.match(deployCheck, /GET `http:\/\/127\.0\.0\.1:25809\/health` and `\/login`/);
   assert.match(deployCheck, /Do not edit\s+tunnel, DNS or ingress/);
   assert.match(deployCheck, /A code commit or green unit suite does not\s+authorize deployment/);
-    assert.match(deployCheck, /OAUTH-APP-REGISTRATION-CHECKLIST\.md/);
+      assert.match(deployCheck, /OAUTH-APP-REGISTRATION-CHECKLIST\.md/);
   assert.match(deployCheck, /PostgreSQL-only proof boundary for migrations 020–022/);
   assert.match(deployCheck, /WebUI origin Branch A \(local non-Docker\s+service\) does \*\*not\*\* mean PostgreSQL is available/);
 });

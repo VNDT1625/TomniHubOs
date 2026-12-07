@@ -113,7 +113,7 @@ performed by this checklist.
 
 | Image | Base image | Build inputs and steps | User | Port | Entrypoint |
 |---|---|---|---|---:|---|
-| Cloud API | `node:22-alpine` | `npm ci --omit=dev --ignore-scripts`; copy `src/`, the runtime worker/token clients, `migrations/`, and `web/` | `node` | 8080 | `node src/server.mjs` |
+| Cloud API | Build: `oven/bun:1.3.9-alpine`; runtime: `node:22-alpine` | Copy `package.json` + `bun.lock`; `bun install --production --frozen-lockfile --ignore-scripts`; copy production `node_modules` into Node runtime, then `src/`, runtime worker/token clients, `migrations/`, and `web/` | `node` | 8080 | `node src/server.mjs` |
 | Isolated Runtime | `node:22-bookworm-slim` | Install CA/OpenSSL/SQLite/GCC/C++ runtime libraries; copy runner/service/stream modules and prepared `release/`; chmod Core/CLI; execute both `--version` checks | `node` | 8090 | `node service.mjs` |
 
 The Runtime build context must be the prepared Linux release directory containing
@@ -435,4 +435,23 @@ no app registrations, provider secrets, DPAPI entries or Cloud secrets are
 created by this checklist. Outlook, Dropbox and Notion use the pinned D-067
 callback; Discord and Trello use the current Cloud origin callback; Telegram is
 BotFather token authentication and has no OAuth redirect.
+
+## TEST THẬT — deferred to final comprehensive acceptance
+
+This development round is limited to code and unit tests. Do not run Docker,
+Compose, Cloud API, public URL probes, PostgreSQL integration tests or live
+migration/rollback. Mocked-upstream routing and static configuration checks
+are unit evidence only and do not complete the live acceptance gates.
+
+| Button | TEST THẬT work reserved for the final comprehensive pass | Required evidence |
+|---|---|---|
+| 230 | Recheck the local WebUI health/login smoke and measure all seven public WebUI URLs | GET `http://127.0.0.1:25809/health` and `/login`; public status and Content-Type for `/`, `/app`, `/chat`, `/login`, `/v1/client-config`, `/health`, and unauthenticated `/v1/workspace/records` |
+| 231 | Docker Engine, image/build, Compose Cloud API and origin integration | Engine state; image build result; approved local Compose config; Cloud API GET `/health` returns JSON; WebUI proxy reaches the real Cloud API; no production deployment |
+| 232 | Disposable PostgreSQL database, fishing and rollback rehearsal | `database.test.mjs`, `fishing.test.mjs`, and `migration-rollback-postgres.test.mjs`; apply 020→021→022, test Android guard, rollback 022→021→020, compare the pre-020 catalog, and clean up only the disposable test container/schema |
+
+The current WebUI process is a development origin. The last local smoke recorded
+`GET /login` = 200 HTML and `GET /health` = 503 JSON `CLOUD_API_UNAVAILABLE`.
+That confirms safe proxy failure when Cloud API is absent; it is not a healthy
+Cloud API acceptance. No public measurement or Docker/PostgreSQL execution is
+performed in this code/unit round.
 

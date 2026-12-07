@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
+import {assertDisposableDatabaseUrl} from './disposable-database-url.mjs';
 import {workspaceRoute} from '../src/workspace.mjs';
 import {intelligenceRoute,tickJobs} from '../src/intelligence.mjs';
 import {processEventJob,eventFingerprint} from '../src/event-headless.mjs';
@@ -13,7 +14,8 @@ import {syncRoute} from '../src/sync.mjs';
 import {assignmentRoute,deviceInboxRoute} from '../src/device-inbox.mjs';
 const url=process.env.TOMNY_CLOUD_TEST_DATABASE_URL;
 test('real PostgreSQL schema, tenant queries, conflict, worker and recurring reminder',{skip:!url,timeout:30000},async()=>{
- const pool=new pg.Pool({connectionString:url,max:1,connectionTimeoutMillis:5000});
+         assertDisposableDatabaseUrl(url);
+  const pool=new pg.Pool({connectionString:url,max:1,connectionTimeoutMillis:5000});
  const db=await pool.connect(),schema='cloud_test_'+randomUUID().replaceAll('-','');
  const owner=randomUUID(),other=randomUUID(),id=randomUUID();
  const transaction=async fn=>{await db.query('BEGIN');try{const result=await fn(db);await db.query('COMMIT');return result;}catch(e){await db.query('ROLLBACK');throw e;}};

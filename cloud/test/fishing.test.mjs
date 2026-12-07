@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
+import {assertDisposableDatabaseUrl} from './disposable-database-url.mjs';
 import {fishingRoute,rollLimited,validateNickname,windowOpen,SPECIES} from '../src/fishing.mjs';
 
 test('limited rates are exact and do not increase when unavailable',()=>{
@@ -32,7 +33,8 @@ test('client cannot provide points, fish, RNG, timestamp or owner fields',async(
 });
 const url=process.env.TOMNY_CLOUD_TEST_DATABASE_URL;
 test('PostgreSQL: two accounts competing for last fish, replay, multi-device, hidden rank, daily limit', {skip:!url,timeout:30000},async()=>{
- const pool=new pg.Pool({connectionString:url,max:4,connectionTimeoutMillis:5000});
+     assertDisposableDatabaseUrl(url);
+  const pool=new pg.Pool({connectionString:url,max:4,connectionTimeoutMillis:5000});
  const schema='fishing_test_'+randomUUID().replaceAll('-','');
  const admin=await pool.connect();
  const owner=randomUUID(),other=randomUUID(),season=randomUUID(),event=randomUUID(),secondEvent=randomUUID();
