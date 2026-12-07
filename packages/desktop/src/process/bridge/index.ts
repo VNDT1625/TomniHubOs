@@ -131,7 +131,7 @@ import { router9ConfigSession } from '@process/router9/router9Lifecycle';
 import { registerPricingBridge } from '@process/pricing/pricingBridge';
 import { getReadyProviderStore, registerProviderBridge } from '@process/services/tomnyProviderBridge';
 import { createTomnyHostedModelSource, readTomnyHostedApiBaseUrl } from '@process/services/tomnyHostedModelSource';
-import { tomnyHostedModelChannels } from '@/common/types/provider/tomnyHostedModelChannels';
+import { tomnyHostedModelChannels, type TomnyHostedBalanceUpdate } from '@/common/types/provider/tomnyHostedModelChannels';
 import { registerTomnyHostedModelBridge } from '@process/services/tomnyHostedModelBridge';
 import { registerProviderDiscoveryBridge } from '@process/services/security/providerDiscovery/providerDiscoveryBridge';
 import { registerProviderModelTestBridge } from '@process/services/security/providerDiscovery/providerModelTestBridge';
@@ -338,7 +338,10 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
       tomnyHostedSource = createTomnyHostedModelSource({
         accountSession,
         baseUrl: tomnyHostedBaseUrl,
-        onBalanceUpdated: (update) => tomnyHostedModelChannels.balanceUpdated.emit(update),
+        onBalanceUpdated: (update: TomnyHostedBalanceUpdate) => {
+          const emit = tomnyHostedModelChannels.balanceUpdated.emit as (payload: TomnyHostedBalanceUpdate) => void;
+          emit(update);
+        },
       });
     }
   } catch (error) {

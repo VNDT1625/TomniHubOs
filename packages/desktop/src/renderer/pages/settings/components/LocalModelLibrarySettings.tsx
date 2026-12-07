@@ -36,7 +36,7 @@ export default function LocalModelLibrarySettings(): React.JSX.Element {
     {error && <p role='alert' className='text-t-primary'>{error}</p>}
     <div className='flex flex-wrap gap-8px'>
       <Button disabled={busy} onClick={()=>void run({action:'get'})}>{t('Refresh','Làm mới')}</Button>
-      {busy && <Button onClick={()=>void ipcBridge.systemSettings.localModelLibrary.invoke({action:'cancel'}).catch(()=>undefined)}>{t('Cancel active operation','Hủy thao tác đang chạy')}</Button>}
+      {busy && <Button onClick={()=>void ipcBridge.systemSettings.localModelLibrary.invoke({action:'cancel'}).catch((): undefined => undefined)}>{t('Cancel active operation','Hủy thao tác đang chạy')}</Button>}
     </div>
     {library?.enabled && <>
       <div className='flex flex-col gap-6px'>

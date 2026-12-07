@@ -41,7 +41,7 @@ export async function lookupHuggingFace(repo: string, signal: AbortSignal, fetch
       if (bytes > 2 * 1024 * 1024) throw Error('HF_METADATA_TOO_LARGE');
       chunks.push(value);
     }
-  } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+  } finally { await reader.cancel().catch((): undefined => undefined); reader.releaseLock(); }
   const info = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
     sha?:string; private?:boolean; gated?:boolean|string; cardData?:{license?:unknown}; tags?:unknown[];
     siblings?:{rfilename?:string; size?:number; lfs?:{sha256?:string; size?:number}}[];
@@ -108,7 +108,7 @@ export async function downloadGguf(folder: string, input: HuggingFaceModelReques
     if (bytes !== request.bytes || hash.digest('hex') !== request.sha256 || magic.toString('ascii') !== 'GGUF') throw Error('HF_MODEL_VERIFICATION_FAILED');
     await link(partial, target); // no overwrite, even if the destination races
     return {id, name: path.basename(request.filename, '.gguf'), file: target, bytes, sha256: request.sha256, source:'huggingface'};
-  } finally { await unlink(partial).catch(() => undefined); }
+  } finally { await unlink(partial).catch((): undefined => undefined); }
 }
 
 /** Publish only to a user-owned loopback Ollama daemon; no executable or remote model code. */

@@ -16,14 +16,19 @@ async function read(): Promise<LocalModelLibrary> {
 }
 async function snapshot(): Promise<LocalModelLibrary> {
     const value = await read();
-    const [decision, localSource] = await Promise.all([getDecisionModelStatus().catch(() => undefined),source.listModels()]);
+    const [decision, localSource] = await Promise.all([getDecisionModelStatus().catch((): undefined => undefined), source.listModels()]);
   return {...value,decision,localSource};
 }
 async function save(value: LocalModelLibrary): Promise<LocalModelLibrary> {
     await ProcessConfig.set(KEY, {enabled:value.enabled,folder:value.folder,models:value.models,defaultModel:value.defaultModel});
   return snapshot();
 }
-const source = ollamaLocalModelSource(read,async modelId => { await save({...await read(),defaultModel:modelId}); });
+const source: ReturnType<typeof ollamaLocalModelSource> = ollamaLocalModelSource(
+  read,
+  async (modelId: string): Promise<void> => {
+    await save({ ...await read(), defaultModel: modelId });
+  }
+);
 async function approve(title: string, message: string): Promise<boolean> {
   const result = await dialog.showMessageBox({type:'question', title, message, buttons:['Cancel / Hủy','Continue / Tiếp tục'], defaultId:0, cancelId:0});
   return result.response === 1;

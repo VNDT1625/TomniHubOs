@@ -14,6 +14,9 @@ export type TomnyHostedCatalogDto = Readonly<{
   models: readonly TomnyHostedModelDto[];
 }>;
 export type TomnyHostedBalanceDto = Readonly<{ balanceTOM: number; currency: 'TOM'; updatedAt: string }>;
+export type TomnyHostedBalanceUpdate =
+  | Readonly<{ status: 'refreshed'; balance: TomnyHostedBalanceDto }>
+  | Readonly<{ status: 'unavailable'; error: Readonly<{ code: string }> }>;
 export type TomnyHostedBridgeError = Readonly<{ code: string }>;
 export type TomnyHostedBridgeResult<T> =
   | Readonly<{ ok: true; data: T }>
@@ -32,7 +35,10 @@ export const TOMNY_HOSTED_MODEL_CHANNELS = {
   catalog: 'tomny-hosted-model.catalog',
   selection: 'tomny-hosted-model.selection',
   select: 'tomny-hosted-model.select',
+  balanceUpdated: 'tomny-hosted-model.balance-updated',
 } as const;
+
+const balanceUpdatedEmitter = bridge.buildEmitter<unknown>(TOMNY_HOSTED_MODEL_CHANNELS.balanceUpdated);
 
 export const tomnyHostedModelChannels = {
   catalog: bridge.buildProvider<TomnyHostedBridgeResult<TomnyHostedCatalogSnapshot>, void>(
@@ -44,4 +50,12 @@ export const tomnyHostedModelChannels = {
   select: bridge.buildProvider<TomnyHostedBridgeResult<TomnyHostedSelection>, { modelId: string }>(
     TOMNY_HOSTED_MODEL_CHANNELS.select
   ),
+  balanceUpdated: {
+    on(callback: (update: TomnyHostedBalanceUpdate) => void): () => void {
+      return balanceUpdatedEmitter.on((payload) => callback(payload as TomnyHostedBalanceUpdate));
+    },
+    emit(update: TomnyHostedBalanceUpdate): void {
+      balanceUpdatedEmitter.emit(update);
+    },
+  },
 };

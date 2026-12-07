@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AccountSessionService } from '@process/services/security/accountSession/accountSessionService';
+import type { TomnyHostedBalanceUpdate } from '@/common/types/provider/tomnyHostedModelChannels';
 import {
   createTomnyHostedIdempotencyKey,
   createTomnyHostedModelSource,
@@ -197,6 +198,30 @@ describe('Tomny-hosted model source — frozen Cloud v1 contract', () => {
     });
     await vi.waitFor(() => expect(onBalanceUpdated).toHaveBeenCalledWith({ status: 'refreshed', balance }));
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('emits a typed unavailable balance update when the post-invoke refresh fails', async () => {
+    const updates: TomnyHostedBalanceUpdate[] = [];
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(json(invokeResult))
+      .mockRejectedValueOnce(new Error('offline'));
+    const source = createTomnyHostedModelSource({
+      accountSession: accountSession(),
+      baseUrl: 'https://cloud.tomny.test',
+      fetchImpl: fetchImpl as typeof fetch,
+      onBalanceUpdated: (update: TomnyHostedBalanceUpdate): void => { updates.push(update); },
+    });
+
+    await expect(source.invoke({
+      modelId: 'tomny-reasoner',
+      messages: [{ role: 'user', content: 'hello' }],
+      maxOutputTokens: 64,
+      idempotencyKey: 'request-123456',
+    })).resolves.toEqual(invokeResult);
+    await vi.waitFor(() => expect(updates).toEqual([{
+      status: 'unavailable',
+      error: { code: 'TOMNY_HOSTED_NETWORK_FAILED' },
+    }]));
   });
 
   it('maps the frozen 401, 402, 400, 404 and 409 Cloud errors without losing insufficient-balance details', async () => {
