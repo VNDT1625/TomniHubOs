@@ -34,6 +34,16 @@ test('Slack top-level user token with nested scopes, denies bot or expanded scop
  assert.equal(x.access,'fixture-user');
  for(const bad of [{...v,ok:false},{...v,token_type:'bot'},{...v,authed_user:{scope:'channels:read,chat:write'}},{...v,authed_user:{scope:''}}])await assert.rejects(exchange(p,{},async()=>Response.json(bad)),{status:503});
 });
+test('Slack authorization and token exchange omit PKCE parameters',async()=>{
+ const p=get(slack);
+ const a=new URL(authorization(p,'state','verifier'));
+ assert.equal(a.searchParams.has('code_challenge'),false);
+ assert.equal(a.searchParams.has('code_challenge_method'),false);
+ await exchange(p,{grant_type:'authorization_code',code_verifier:'verifier'},async(url,opt)=>{
+  assert.equal(new URLSearchParams(opt.body).has('code_verifier'),false);
+    return Response.json({ok:true,token_type:'user',access_token:'fixture-user',authed_user:{scope:'channels:read'}});
+ });
+});
 test('Asana REST fixed routes, no arbitrary URL or extra args',async()=>{
  const p=get(api),run=(input,request)=>restSession(p,'fixture','call',input,request,r=>r.json());
  const result=await run({name:'get_task',arguments:{task_gid:'123'},confirm:true},async(url,opt)=>{
