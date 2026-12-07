@@ -57,16 +57,12 @@
     "token": "https://discord.com/api/oauth2/token",
     "resource": "https://discord.com/api/v10/",
     "scopes": [
-      "identify",
-      "guilds",
-      "guilds.members.read",
-      "connections"
+            "identify",
+      "guilds"
     ],
         "tools": [
-      "get_me",
-      "list_guilds",
-      "get_guild_member",
-      "list_connections"
+            "get_me",
+      "list_guilds"
     ]
   },
   {

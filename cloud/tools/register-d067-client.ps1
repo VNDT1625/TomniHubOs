@@ -3,7 +3,7 @@
 [CmdletBinding(DefaultParameterSetName='Register')]
 param(
  [Parameter(Mandatory=$true,ParameterSetName='Register')]
- [ValidateSet('outlook','dropbox','notion')][string]$Provider,
+ [ValidateSet('outlook','dropbox','notion','discord','trello','telegram')][string]$Provider,
  [Parameter(ParameterSetName='Register')][switch]$Replace,
  [Parameter(Mandatory=$true,ParameterSetName='SelfTest')][switch]$SelfTest
 )
@@ -24,8 +24,10 @@ function Read-Vault([string]$Path){
  }finally{if($null -ne $plain){[Array]::Clear($plain,0,$plain.Length)}}
 }
 function Save-Entry([string]$Path,[string]$Id,[string]$ClientId,[string]$ClientSecret,[bool]$AllowReplace){
- if($Id -cnotin @('outlook','dropbox','notion')){throw 'Invalid provider'}
- if([string]::IsNullOrWhiteSpace($ClientId) -or $ClientId.Length -gt 512 -or $ClientId -match '\s' -or $ClientSecret.Length -lt 12 -or $ClientSecret.Length -gt 1024 -or $ClientSecret -match '\s'){throw 'Invalid credentials'}
+  if($Id -cnotin @('outlook','dropbox','notion','discord','trello','telegram')){throw 'Invalid provider'}
+ if($Id -eq 'telegram'){
+  if($ClientId -ne '' -or $ClientSecret.Length -gt 256 -or $ClientSecret -cnotmatch '^[0-9]{5,16}:[A-Za-z0-9_-]{30,}$'){throw 'Invalid bot credential'}
+ }elseif([string]::IsNullOrWhiteSpace($ClientId) -or $ClientId.Length -gt 512 -or $ClientId -match '\s' -or $ClientSecret.Length -lt 12 -or $ClientSecret.Length -gt 1024 -or $ClientSecret -match '\s'){throw 'Invalid credentials'}
  $dir=[IO.Path]::GetDirectoryName($Path)
  [IO.Directory]::CreateDirectory($dir)|Out-Null
  $lock=$null;$plain=$null;$tmp=$null;$backup=$null
@@ -36,7 +38,7 @@ function Save-Entry([string]$Path,[string]$Id,[string]$ClientId,[string]$ClientS
   $v=Read-Vault $Path
   $old=$v.entries.PSObject.Properties[$Id]
   if($null -ne $old -and !$AllowReplace){throw 'Entry already exists'}
-  $entry=[pscustomobject]@{clientId=$ClientId;clientSecret=$ClientSecret}
+    $entry=if($Id -eq 'telegram'){[pscustomobject]@{botToken=$ClientSecret}}else{[pscustomobject]@{clientId=$ClientId;clientSecret=$ClientSecret}}
   if($null -eq $old){$v.entries|Add-Member -NotePropertyName $Id -NotePropertyValue $entry}else{$old.Value=$entry}
   $plain=$utf8.GetBytes(($v|ConvertTo-Json -Compress -Depth 32))
   $encrypted=[Security.Cryptography.ProtectedData]::Protect($plain,$null,$scope)
@@ -44,7 +46,9 @@ function Save-Entry([string]$Path,[string]$Id,[string]$ClientId,[string]$ClientS
   $tmp=$Path+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
   [IO.File]::WriteAllBytes($tmp,$encrypted)
   $verified=Read-Vault $tmp
-  if($verified.entries.PSObject.Properties[$Id].Value.clientId -cne $ClientId -or $verified.entries.PSObject.Properties[$Id].Value.clientSecret -cne $ClientSecret){throw 'Verification failed'}
+    $saved=$verified.entries.PSObject.Properties[$Id].Value
+  if($Id -eq 'telegram'){if($saved.botToken -cne $ClientSecret -or $saved.PSObject.Properties.Count -ne 1){throw 'Verification failed'}}
+  elseif($saved.clientId -cne $ClientId -or $saved.clientSecret -cne $ClientSecret){throw 'Verification failed'}
   if($existed){
    if(![IO.File]::Exists($Path) -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($Path)) -cne $before){throw 'Vault changed; stop'}
    $backup=$Path+'.'+[Guid]::NewGuid().ToString('N')+'.encrypted-backup'
@@ -87,7 +91,17 @@ if($SelfTest){
   $blob=[IO.File]::ReadAllBytes($p)
     Assert-True ($v.entries.fixture_other.clientSecret -ceq $first -and $v.entries.fixture_other.extra -ceq 'keep')
   Assert-True (![Text.Encoding]::ASCII.GetString($blob).Contains($first))
-  $blocked=$false;try{Save-Entry $p 'telegram' $id $first $false}catch{$blocked=$true};Assert-True $blocked
+    Save-Entry $p 'discord' $id $first $false
+  Save-Entry $p 'trello' $id $second $false
+  $bot=('12345'+':'+[Guid]::NewGuid().ToString('N'))
+  Save-Entry $p 'telegram' '' $bot $false
+  $v=Read-Vault $p
+  Assert-True ($v.entries.discord.clientSecret -ceq $first -and $v.entries.trello.clientSecret -ceq $second -and $v.entries.telegram.botToken -ceq $bot)
+  Assert-True ($null -eq $v.entries.telegram.PSObject.Properties['clientId'] -and $null -eq $v.entries.telegram.PSObject.Properties['clientSecret'])
+  $blocked=$false;try{Save-Entry $p 'telegram' $id $first $true}catch{$blocked=$true};Assert-True $blocked
+  $blocked=$false;try{Save-Entry $p 'telegram' '' 'invalid' $true}catch{$blocked=$true};Assert-True $blocked
+  $blocked=$false;try{Save-Entry $p 'telegram' '' $bot $false}catch{$blocked=$true};Assert-True $blocked
+  Assert-True (![Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($p)).Contains($bot))
   $blocked=$false;try{Save-Entry $p 'notion' $id 'short' $true}catch{$blocked=$true};Assert-True $blocked
   $bad=Join-Path $dir 'corrupt.dpapi';[IO.File]::WriteAllBytes($bad,[byte[]]@(1,2,3))
   $blocked=$false;try{Save-Entry $bad 'notion' $id $first $false}catch{$blocked=$true};Assert-True $blocked
@@ -100,9 +114,14 @@ if($SelfTest){
 $maskedId=$null;$maskedSecret=$null;$clientId=$null;$clientSecret=$null
 try{
  $path=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'TomnyPublisher\connector-clients-v1.dpapi'
- $maskedId=Read-Host 'Client ID / App key (masked)' -AsSecureString
- $maskedSecret=Read-Host 'Client secret / App secret (masked)' -AsSecureString
- $clientId=Reveal-Masked $maskedId;$clientSecret=Reveal-Masked $maskedSecret
+  if($Provider -eq 'telegram'){
+  $clientId='';$maskedSecret=Read-Host 'Bot token (masked)' -AsSecureString
+ }else{
+  $maskedId=Read-Host 'Client ID / App key (masked)' -AsSecureString
+  $maskedSecret=Read-Host 'Client secret / App secret (masked)' -AsSecureString
+  $clientId=Reveal-Masked $maskedId
+ }
+ $clientSecret=Reveal-Masked $maskedSecret
  Save-Entry $path $Provider.ToLowerInvariant() $clientId $clientSecret ([bool]$Replace)
  Write-Output ('PASS '+$Provider+' saved to CurrentUser DPAPI; broker reload required separately')
 }catch{Write-Output 'Registration not confirmed. Check input, existing entry, vault health and concurrent writer locally; never print credentials.';exit 1}

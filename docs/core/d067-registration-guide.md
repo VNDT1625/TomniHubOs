@@ -87,6 +87,9 @@ Nguồn: https://developers.notion.com/guides/get-started/public-connections
 
 ## 4. Lưu thông tin xác thực bằng DPAPI (chỉ trên máy Thuận)
 
+Script cũng hỗ trợ Discord, Trello và Telegram. Xem
+[guide đăng ký bổ sung](discord-trello-telegram-registration.md).
+
 Mở Windows PowerShell trực tiếp, cùng Windows user đang chạy broker, không dùng
 MCP, remote shell, livestream, ghi transcript hoặc chia sẻ màn hình. Tắt clipboard
 history/sync nếu dùng clipboard; xóa clipboard sau khi nhập. Không truyền giá trị
