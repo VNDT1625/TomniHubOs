@@ -6,6 +6,7 @@ import { ExtensionMcpContributionSource } from './extensionMcpSource';
 import { readLegacyMcpSources } from './legacyMcpImport';
 import { McpRegistry, type McpServerDraft, type McpServerImport } from './mcpRegistry';
 import { configureCapabilityRegistrySource } from '@process/toolselect/wiring';
+import { bindAppControlMcp } from '@process/system/desktopAgent/tomnyAppControlEntities';
 
 export const MCP_REGISTRY_CHANNELS = {
   list: 'mcp-registry.list',
@@ -58,6 +59,15 @@ export const registerMcpRegistryBridge = (
 ): void => {
   let ready: Promise<void> | undefined;
   const whenReady = (): Promise<void> => (ready ??= ensureLegacyMcpImported(service));
+    bindAppControlMcp({
+    list:async()=>{await whenReady();return (await service.list()).map(({id,name,enabled,builtin,extension})=>({id,name,enabled,builtin:builtin===true||!!extension}));},
+    disable:async id=>{
+      await whenReady();
+      const record=(await service.list()).find(item=>item.id===id);
+      if(!record||record.builtin||record.extension)throw new Error('APP_CONTROL_ENTITY_MANUAL_REQUIRED');
+      await service.update(id,{enabled:false});
+    }
+  });
   mcpRegistryChannels.list.provider(async () => (await whenReady(), service.list()));
   mcpRegistryChannels.extensionList.provider(() => extensionSource.list());
   mcpRegistryChannels.create.provider(async (draft) => (await whenReady(), service.create(draft)));

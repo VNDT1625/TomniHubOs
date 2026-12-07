@@ -5,6 +5,7 @@
  */
 
 import { bridge } from '@office-ai/platform';
+import { bindAppControlPersonal } from '@process/system/desktopAgent/tomnyAppControlEntities';
 import '@/common/adapter/bridgeErrorWrapper';
 import {
     conversation as conversationChannels,
@@ -1246,6 +1247,18 @@ export const registerExperimentalCoreBridge = (
   registerAuthenticated(channels.resolveOrchestrationProposal, ({ proposalId, approved }) =>
     runtime.resolveOrchestrationProposal(proposalId, approved)
   );
+    bindAppControlPersonal({
+    account:()=>options.accountId?.(),
+    requireAccount:()=>{if(!options.requireAuthenticatedAccount)throw new Error('APP_CONTROL_ACCOUNT_UNAVAILABLE');options.requireAuthenticatedAccount();},
+    get:getPersonalProfile,
+    setPaused:async paused=>{
+      const account=options.accountId?.();
+      const coordinator=await getPersonalLearning();
+      options.requireAuthenticatedAccount?.();
+      if(!account||options.accountId?.()!==account)throw new Error('APP_CONTROL_ACCOUNT_CHANGED');
+      return coordinator.setPaused(paused);
+    }
+  });
   registerAuthenticated(channels.personalGet, () => getPersonalProfile());
   registerAuthenticated(channels.personalSave, async ({ profile }) =>
     (await getPersonalMutations()).saveProfile(profile)

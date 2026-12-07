@@ -66,6 +66,7 @@ import {
 import { clearAutoPluginScopes, effectivePluginScopes } from '@process/integrations/pluginScopes';
 import { createPipelineDefinitionStore, sanitizePipelineDefinition, withRequiredStages } from './pipelineDefinitionStore';
 import { createHarnessProfileStore, selectHarnessAutomatically, validateHarnessDraft } from './harnessProfileStore';
+import { bindAppControlHarness } from '@process/system/desktopAgent/tomnyAppControlEntities';
 import { createHash } from 'node:crypto';
 import { materializeHarnessPipeline, type HarnessSelection } from '@/common/types/harness';
 import { configureHarnessConversationSource, listHarnessPackageCatalog, resolvePackageHarness, syncHarnessStages, configureHarnessStageReads, configureHarnessExecutionReads, createHarnessCapabilityRank, composeHarnessDataContext } from '@process/agentRuntime/harness/packageHarnessRuntime';
@@ -681,6 +682,16 @@ export const registerNativeConversationBridge = (input: {
     if (input.accountId?.() !== account) throw new Error('HARNESS_ACCOUNT_CHANGED');
     return validateHarnessDraft(draft, catalog, id => pipelineRegistry.getStage(id)?.phase);
   };
+    bindAppControlHarness({
+    account:()=>input.accountId?.(),
+    requireAccount:()=>{if(!input.requireAuthenticatedAccount)throw new Error('APP_CONTROL_ACCOUNT_UNAVAILABLE');input.requireAuthenticatedAccount();},
+    list:()=>harnessStore().list(),get:id=>harnessStore().get(id),
+    catalog:()=>listHarnessPackageCatalog(),
+    defaultDraft:name=>({name,pipeline:pipelineRegistry.createDefaultDefinition(),toolsetId:'builtin:chat-default',executionId:'builtin:tomny'}),
+    create:async draft=>{const store=harnessStore();return store.create(await validateSavedHarness(draft));},
+    update:async(id,revision,draft)=>{const store=harnessStore();return store.update(id,revision,await validateSavedHarness(draft));},
+    archive:(id,revision)=>{const store=harnessStore();if(store.get(id)?.revision!==revision)throw new Error('APP_CONTROL_ENTITY_REVISION_CONFLICT');store.archive(id);}
+  });
   ipcBridge.conversation.createHarnessProfile.provider(authenticated(async (draft) => {
     const store = harnessStore();
     return store.create(await validateSavedHarness(draft));

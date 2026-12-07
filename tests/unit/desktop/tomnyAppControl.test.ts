@@ -167,6 +167,33 @@ describe('Tomny App Control',()=>{
     await expect(call({action:'settings_set',id:'webui.status',value:true})).rejects.toThrow('APP_CONTROL_SETTINGS_READ_ONLY');
     expect(h.dialog.mock.calls.length).toBe(previous);
    });
+      it('opens allowlisted settings guides and validates a bounded target inventory',async()=>{
+    const access={clientId:'guide-target-client',active:()=>true};
+    const call=(input:unknown)=>runTomnyAppControl(appControlSchema.parse(input),access,'fixture',vi.fn());
+    await expect(call({action:'guide_start',targetId:'settings.unknown.click'})).rejects.toThrow('APP_CONTROL_GUIDE_UNKNOWN_TARGET');
+    const nav=await call({action:'settings_navigate',tabId:'profile',childId:'language'}) as {id:string;route:string};
+    expect(nav.route).toBe('/settings/system');
+    await call({action:'guide_cancel'});
+    const receipt=await call({action:'guide_validate',tabId:'billing'}) as {id:string};
+    const sent=h.emit.mock.calls.at(-1)![0] as {targetIds:Array<{targetId:string;fallbackTarget:string}>};
+    reportAppGuide({id:receipt.id,state:'validated',validation:{routeMatches:true,targets:[{targetId:'unknown',count:1,fallbackCount:1}]}});
+    expect(await call({action:'guide_status'})).not.toMatchObject({state:'validated'});
+    reportAppGuide({id:receipt.id,state:'validated',validation:{routeMatches:true,targets:sent.targetIds.map(t=>({targetId:t.targetId,count:1,fallbackCount:1}))}});
+    expect(await call({action:'guide_status'})).toMatchObject({state:'validated',validation:{routeMatches:true}});
+   });
+   it('manual action catalog is explicit, rejects unknown inputs and does not claim execution',async()=>{
+    const access={clientId:'manual-action-client',active:()=>true};
+    const call=(input:unknown)=>runTomnyAppControl(appControlSchema.parse(input),access,'fixture',vi.fn());
+    expect(await call({action:'settings_actions_catalog'})).toMatchObject({count:29});
+    await expect(call({action:'settings_action',actionId:'exec.shell'})).rejects.toThrow('APP_CONTROL_UNKNOWN_ACTION');
+    expect(appControlSchema.safeParse({action:'settings_action',actionId:'providerOAuth.begin',secret:'no'}).success).toBe(false);
+    h.dialog.mockResolvedValueOnce({response:0});
+    const started=await call({action:'settings_action',actionId:'billing.payment'}) as {id:string};
+    expect(started).toMatchObject({flow:'settings_action',route:'/settings/billing',executionVerified:false});
+    reportAppGuide({id:started.id,state:'completed'});
+    expect(await call({action:'guide_status'})).toMatchObject({state:'guide_completed',executionVerified:false});
+    expect(await call({action:'settings_action_status',actionId:'billing.payment'})).toMatchObject({available:false,executionVerified:false});
+   });
    it('rolls back both an earlier write and a partially failed backend write',async()=>{
     const a={clientId:'rollback-client',active:()=>true};
     h.grants.add(a.clientId);

@@ -5,11 +5,8 @@ import { ProcessConfig } from '@process/utils/initStorage';
 import { getCloseToTrayEnabled, setCloseToTrayEnabled } from '@process/utils/tray';
 import { SERVICE_SETTINGS } from './tomnyAppControlServiceSettings';
 
-export const SETTINGS_TABS = [
-  'profile', 'billing', 'personal', 'model', 'capabilities', 'pipeline', 'aiconfig',
-  'display', 'notification', 'webui', 'resource', 'privacy', 'system', 'about',
-] as const;
-export type SettingsTab = (typeof SETTINGS_TABS)[number];
+import type { SettingsTab } from '@/common/config/settingsGuideRegistry';
+export { SETTINGS_TABS, type SettingsTab } from '@/common/config/settingsGuideRegistry';
 export type SettingsSensitivity = 'direct' | 'confirm' | 'inapp_manual';
 
 export type SettingSnapshot = { value: unknown; persisted: unknown };

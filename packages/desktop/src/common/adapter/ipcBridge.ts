@@ -1170,7 +1170,7 @@ export const systemSettings = {
 
   getBackgroundSleepMetrics: bridge.buildProvider<import('@/common/types/platform/backgroundSleep').BackgroundSleepMetrics, void>('system-settings:get-background-sleep-metrics'),
   getCloseToTray: bridge.buildProvider<boolean, void>('system-settings:get-close-to-tray'),
-    appGuideChanged: bridge.buildEmitter<{id:string;flow:'close_to_tray'|'sign_out'|'sign_in';expiresAt:number}|null>('system-settings:app-guide-changed'),
+    appGuideChanged: bridge.buildEmitter<import('@/common/config/settingsGuideRegistry').AppGuide|null>('system-settings:app-guide-changed'),
   /** Main-process App Control writes a vetted config key and broadcasts the new value to renderer caches. */
   appControlSettingsChanged: bridge.buildEmitter<{ key: string; value: unknown; removed?: boolean }>('system-settings:app-control-settings-changed'),
   // buildEmitter's conditional distributes over boolean (emit param collapses to never); pin the real boolean payload type.
@@ -1178,7 +1178,7 @@ export const systemSettings = {
     on(callback: (enabled: boolean) => void): () => void;
     emit(enabled: boolean): void;
   },
-  appGuideReport: bridge.buildProvider<void,{id:string;state:'displayed'|'paused'|'manual'|'skipped'|'completed'|'target_missing'}>('system-settings:app-guide-report'),
+  appGuideReport: bridge.buildProvider<void,import('@/common/config/settingsGuideRegistry').GuideReport>('system-settings:app-guide-report'),
   setCloseToTray: bridge.buildProvider<void, { enabled: boolean }>('system-settings:set-close-to-tray'),
   getNotificationEnabled: bridge.buildProvider<boolean, void>('system-settings:get-notification-enabled'),
   setNotificationEnabled: bridge.buildProvider<void, { enabled: boolean }>('system-settings:set-notification-enabled'),

@@ -4,7 +4,8 @@ import { inAppPermissionPending, requestInAppPermission } from './appPermissionP
 import { z } from 'zod';
 import { getCloseToTrayEnabled } from '@process/utils/tray';
 import {
-  SETTINGS_TABS,
+    SETTINGS_TABS,
+  APP_CONTROL_SETTINGS,
   applyAppControlSettings,
   getAppControlSetting,
   getAppControlSettingsCatalog,
@@ -20,6 +21,9 @@ import { getAppSettingsConsentStore } from '@process/omni-gateway/auth/omniGatew
 import { ipcBridge } from '@/common';
 import { randomUUID } from 'node:crypto';
 import type { AccountSessionService } from '@process/services/security/accountSession/accountSessionService';
+import { SETTINGS_MANUAL_ACTIONS, findSettingsManualAction, settingsGuideRoute, settingsGuideFallback, settingsRoute, tabGuideTarget, type AppGuide, type GuideReport, type GuideReportState, type GuideValidation } from '@/common/config/settingsGuideRegistry';
+export type { AppGuide } from '@/common/config/settingsGuideRegistry';
+import { ENTITY_OPERATIONS, appControlEntityRequestSchema, entityNeedsConfirmation, entityConfirmationText, runAppControlEntity } from './tomnyAppControlEntities';
 
 const settingIdSchema = z.string().trim().min(1).max(160);
 const legacySettingKeySchema = z.enum(['closeToTray', 'autoPreviewOfficeFiles']);
@@ -50,16 +54,44 @@ export const appControlSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('hide_to_tray') }).strict(),
   z.object({ action: z.literal('show') }).strict(),
   z.object({ action: z.literal('quit') }).strict(),
-  z.object({ action: z.literal('guide_start'), flow: z.enum(['close_to_tray', 'sign_out', 'sign_in']) }).strict(),
+    z.object({ action: z.literal('guide_start'), flow: z.enum(['close_to_tray', 'sign_out', 'sign_in']).optional(), targetId:settingIdSchema.optional() }).strict(),
+  z.object({ action:z.literal('settings_navigate'), tabId:z.enum(SETTINGS_TABS), childId:settingIdSchema.optional() }).strict(),
+  z.object({ action:z.literal('guide_validate'), tabId:z.enum(SETTINGS_TABS) }).strict(),
+  z.object({ action:z.literal('settings_actions_catalog') }).strict(),
+  z.object({ action:z.literal('settings_action'), actionId:settingIdSchema }).strict(),
+  z.object({ action:z.literal('settings_action_status'), actionId:settingIdSchema }).strict(),
+    z.object({ action:z.literal('audit_log_get_masked') }).strict(),
+  z.object({ action:z.literal('settings_entity_catalog') }).strict(),
+  z.object({ action:z.literal('settings_entity'), request:appControlEntityRequestSchema }).strict(),
   z.object({ action: z.literal('guide_status') }).strict(),
   z.object({ action: z.literal('guide_cancel') }).strict(),
   z.object({ action: z.literal('direct_start'), purpose: z.string().trim().min(1).max(80) }).strict(),
 ]);
 export type AppControlInput = z.infer<typeof appControlSchema>;
 export type AppControlAccess = {clientId?:string;active:()=>boolean;signal?:AbortSignal;appAllowed?:()=>boolean};
-export type AppGuide = {id:string;flow:'close_to_tray'|'sign_out'|'sign_in';expiresAt:number};
-type GuideReport='displayed'|'paused'|'manual'|'skipped'|'completed'|'target_missing';
-let guide: {value:AppGuide; owner:string; state:'requested'|'cancelled'; rendererReported?:GuideReport; completion?:'auth_signed_out'|'auth_signed_in'; unsubscribe?:()=>void}|undefined;
+let guide: {value:AppGuide; owner:string; state:'requested'|'cancelled'; rendererReported?:GuideReportState; validation?:GuideValidation; completion?:'auth_signed_out'|'auth_signed_in'; unsubscribe?:()=>void}|undefined;
+
+const knownGuideTargets = () => [
+  ...SETTINGS_TABS.map(tab=>({id:tabGuideTarget(tab)!,route:settingsRoute(tab),fallbackTarget:tabGuideTarget(tab)!})),
+  ...APP_CONTROL_SETTINGS.map(d=>({id:d.guideTarget,route:settingsGuideRoute(d.guideTarget,d.tab),fallbackTarget:settingsGuideFallback(d.guideTarget,d.tab)})),
+  ...SETTINGS_MANUAL_ACTIONS.map(d=>({id:d.targetId,route:d.route,fallbackTarget:tabGuideTarget(d.tab)!})),
+];
+const resolveGuideTarget = (id:string) => {
+  const descriptor = APP_CONTROL_SETTINGS.find(d=>d.id===id);
+  const target = knownGuideTargets().find(d=>d.id===(descriptor?.guideTarget??id));
+  if(!target)throw new Error('APP_CONTROL_GUIDE_UNKNOWN_TARGET');
+  return target;
+};
+const safeManualStatus = async (actionId:string) => {
+  if(!findSettingsManualAction(actionId))throw new Error('APP_CONTROL_UNKNOWN_ACTION');
+  const map:Record<string,string>={'webui.start':'webui.status','webui.stop':'webui.status'};
+  const id=map[actionId];
+  if(id) {
+    const value=await readAppControlSetting(id);
+    return {actionId,available:true,status:value,executionVerified:false};
+  }
+  return {actionId,available:false,executionVerified:false,reason:'Manual action status must be checked in the app; no completion is inferred from guide receipts.'};
+};
 let accountAuthority:AccountSessionService|undefined;
 let accountUnsubscribe:(()=>void)|undefined;
 let lastAccountEvent:{reason:string;phase:string;observedAt:string}|undefined;
@@ -218,12 +250,19 @@ const requestSettingsPermission=async(access:AppControlAccess)=>{
   }catch(error){receipt.state='presentation_failed';finish();throw error;}
 };
 const ownerKey=(a:AppControlAccess,session:string)=>a.clientId??session;
-export const getAppGuide = ():AppGuide|null => guide&&guide.state==='requested'&&guide.value.expiresAt>Date.now()&&!guide.completion&&!['completed','skipped'].includes(guide.rendererReported??'')?guide.value:null;
+export const getAppGuide = ():AppGuide|null => guide&&guide.state==='requested'&&guide.value.expiresAt>Date.now()&&!guide.completion&&!['completed','skipped','validated'].includes(guide.rendererReported??'')?guide.value:null;
 // Renderer reports are presentation receipts only, not authorization or authentication evidence.
-export const reportAppGuide = (payload:{id:string;state:GuideReport})=>{
-  if(!guide||!getAppGuide()||payload?.id!==guide.value.id||!['displayed','paused','manual','skipped','completed','target_missing'].includes(payload.state))return;
+export const reportAppGuide = (payload:GuideReport)=>{
+  if(!guide||!getAppGuide()||payload?.id!==guide.value.id||!['displayed','paused','manual','skipped','completed','target_missing','validated'].includes(payload.state))return;
+  if(payload.state==='validated'){
+    if(guide.value.flow!=='settings_validate'||!payload.validation||typeof payload.validation.routeMatches!=='boolean'||!Array.isArray(payload.validation.targets))return;
+    const expected=guide.value.targetIds??[];
+    const submitted=payload.validation.targets;
+    if(submitted.length!==expected.length||expected.some((e,i)=>submitted[i]?.targetId!==e.targetId||!Number.isInteger(submitted[i].count)||submitted[i].count<0||submitted[i].count>1000||!Number.isInteger(submitted[i].fallbackCount)||submitted[i].fallbackCount<0||submitted[i].fallbackCount>1000))return;
+    guide.validation={routeMatches:payload.validation.routeMatches,targets:submitted.map(({targetId,count,fallbackCount})=>({targetId,count,fallbackCount}))};
+  }
   guide.rendererReported=payload.state;
-  if(payload.state==='completed'||payload.state==='skipped'){guide.unsubscribe?.();guide.unsubscribe=undefined;}
+  if(['completed','skipped','validated'].includes(payload.state)){guide.unsubscribe?.();guide.unsubscribe=undefined;}
 };
 
 export const runTomnyAppControl = (input:AppControlInput,access:AppControlAccess|undefined,session:string,directStart:(purpose:string)=>Promise<unknown>)=>{
@@ -237,7 +276,20 @@ export const runTomnyAppControl = (input:AppControlInput,access:AppControlAccess
     }
         if(input.action==='settings_permission_request')return requestSettingsPermission(a);
         if(input.action==='auth_status')return accountStatus();
-    if(input.action==='settings_catalog')return getAppControlSettingsCatalog(input.tab, input.query);
+        if(input.action==='settings_catalog')return getAppControlSettingsCatalog(input.tab, input.query);
+        if(input.action==='settings_actions_catalog')return {count:SETTINGS_MANUAL_ACTIONS.length,items:SETTINGS_MANUAL_ACTIONS};
+    if(input.action==='settings_entity_catalog')return {count:ENTITY_OPERATIONS.length,items:ENTITY_OPERATIONS};
+    if(input.action==='settings_entity'){
+      if(entityNeedsConfirmation(input.request))await authorize(a,'sensitive','Allow this exact service operation? '+entityConfirmationText(input.request));
+      check(a);
+      return runAppControlEntity(input.request,a.active);
+    }
+    if(input.action==='settings_action_status')return safeManualStatus(input.actionId);
+    if(input.action==='audit_log_get_masked'){
+      const {readSemanticEgressSummary}=await import('@process/services/security/readSemanticEgressSummary');
+      const path=await import('node:path');
+      return readSemanticEgressSummary(path.join(app.getPath('userData'),'tomny-security','semantic-egress-audit.jsonl'));
+    }
         if(input.action==='settings_get'){
       if(Number(!!input.id)+Number(!!input.ids)+Number(!!input.key)!==1)throw new Error('APP_CONTROL_SETTINGS_ID_REQUIRED');
       if(input.key){
@@ -301,25 +353,47 @@ export const runTomnyAppControl = (input:AppControlInput,access:AppControlAccess
     }
     if(input.action==='guide_status'){
       if(!guide||guide.owner!==owner)return {state:'none'};
-      return {id:guide.value.id,flow:guide.value.flow,state:guide.state==='cancelled'?'cancelled':guide.completion??(guide.rendererReported==='skipped'?'skipped':guide.rendererReported==='completed'&&guide.value.flow==='close_to_tray'&&getCloseToTrayEnabled()?'setting_enabled':guide.value.expiresAt<=Date.now()?'expired':'requested'),rendererReported:guide.rendererReported??null,closeToTray:getCloseToTrayEnabled(),...(guide.value.flow==='close_to_tray'?{}:{auth:accountStatus()})};
+            const v=guide.value;
+      const state=guide.state==='cancelled'?'cancelled':guide.completion??(guide.rendererReported==='validated'?'validated':guide.rendererReported==='skipped'?'skipped':guide.rendererReported==='completed'?(v.flow==='close_to_tray'&&getCloseToTrayEnabled()?'setting_enabled':v.flow.startsWith('settings_')?'guide_completed':'requested'):v.expiresAt<=Date.now()?'expired':'requested');
+      return {id:v.id,flow:v.flow,state,rendererReported:guide.rendererReported??null,closeToTray:getCloseToTrayEnabled(),...(v.flow==='sign_in'||v.flow==='sign_out'?{auth:accountStatus()}:{}),...(v.route?{route:v.route,targetId:v.targetId??null}:{}),...(guide.validation?{validation:guide.validation}:{}),...(v.actionId?{actionId:v.actionId,executionVerified:false}: {})};
     }
     if(input.action==='guide_cancel'){
       if(guide?.owner===owner){guide.state='cancelled';guide.unsubscribe?.();ipcBridge.systemSettings.appGuideChanged.emit(null);}
       return {cancelled:true};
     }
-    if(input.action==='guide_start'){
+        if(input.action==='guide_start'||input.action==='settings_navigate'||input.action==='guide_validate'||input.action==='settings_action'){
       if(getAppGuide())throw new Error('APP_CONTROL_GUIDE_BUSY');
-      // Sensitive account actions are manual-only; the actual user clicks their normal UI.
-      if(input.flow==='sign_out')await authorize(a,'sensitive','Start a guide for signing out of Tomny?');
+      let details:Omit<AppGuide,'id'|'expiresAt'>;
+      if(input.action==='settings_action'){
+        const action=findSettingsManualAction(input.actionId);
+        if(!action)throw new Error('APP_CONTROL_UNKNOWN_ACTION');
+        await authorize(a,'sensitive','Open this manual workflow in Tomny? '+action.description);
+        details={flow:'settings_action',route:action.route,targetId:action.targetId,fallbackTarget:tabGuideTarget(action.tab),instruction:action.description,actionId:action.id};
+      }else if(input.action==='guide_validate'){
+        const route=settingsRoute(input.tabId);
+        const targets=knownGuideTargets().filter(t=>t.route===route);
+        const targetIds=[...new Map(targets.map(t=>[t.id,{targetId:t.id,fallbackTarget:t.fallbackTarget}])).values()];
+        details={flow:'settings_validate',route,targetIds};
+      }else if(input.action==='settings_navigate'||input.targetId){
+        if(input.action==='guide_start'&&input.flow)throw new Error('APP_CONTROL_INVALID_INPUT');
+        const id=input.action==='settings_navigate'?(input.childId?(input.childId.includes('.')?input.childId:'settings.'+input.tabId+'.'+input.childId):tabGuideTarget(input.tabId)!):input.targetId!;
+        const target=resolveGuideTarget(id);
+        if(input.action==='settings_navigate'&&target.route!==settingsRoute(input.tabId)&&!target.id.startsWith('settings.'+input.tabId+'.'))throw new Error('APP_CONTROL_GUIDE_TAB_MISMATCH');
+        details={flow:'settings_target',route:target.route,targetId:target.id,fallbackTarget:target.fallbackTarget};
+      }else{
+        if(!input.flow)throw new Error('APP_CONTROL_INVALID_INPUT');
+        if(input.flow==='sign_out')await authorize(a,'sensitive','Start a guide for signing out of Tomny?');
+        details={flow:input.flow};
+      }
       check(a);
       const w=await liveWindow();
-      const value:AppGuide={id:randomUUID(),flow:input.flow,expiresAt:Date.now()+5*60_000};
+      const value:AppGuide={id:randomUUID(),...details,expiresAt:Date.now()+5*60_000};
       guide?.unsubscribe?.();
       guide={value,owner,state:'requested'};
       if(a.clientId)guide.unsubscribe=getAppSettingsConsentStore().subscribe(a.clientId,()=>{if(guide?.value.id===value.id){guide.state='cancelled';ipcBridge.systemSettings.appGuideChanged.emit(null);}});
       if(w.isMinimized())w.restore();w.show();w.focus();
       ipcBridge.systemSettings.appGuideChanged.emit(value);
-      return {id:value.id,flow:value.flow,state:'requested',expiresAt:value.expiresAt};
+            return {id:value.id,flow:value.flow,state:'requested',expiresAt:value.expiresAt,...(value.route?{route:value.route,targetId:value.targetId??null}:{}),...(value.actionId?{actionId:value.actionId,executionVerified:false}:{})};
     }
     if(input.action==='quit'){
       // Ordinary authorized app-control may restart Tomny; never mark the supervisor stopped.
@@ -344,7 +418,7 @@ export const runTomnyAppControl = (input:AppControlInput,access:AppControlAccess
     if(w.isMinimized())w.restore();w.show();w.focus();return {visible:w.isVisible()};
     };
   // Read-only snapshots do not acquire the mutation/approval queue.
-    if(['status','auth_status','settings_catalog','settings_get','guide_status'].includes(input.action))return execute();
+    if(['status','auth_status','settings_catalog','settings_get','guide_status','settings_actions_catalog','settings_action_status','audit_log_get_masked','settings_entity_catalog'].includes(input.action))return execute();
   if(appApprovalPending())return Promise.reject(new Error('APP_CONTROL_BUSY'));
   const run=tail.then(execute);tail=run.catch(():undefined=>undefined);return run;
 };
