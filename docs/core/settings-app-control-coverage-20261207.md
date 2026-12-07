@@ -55,7 +55,7 @@ Nguồn thứ tự tab: `SettingsSider.BUILTIN_TAB_IDS`. Nội dung mục thử 
 | 13 | Cấu hình chung: closeToTray; autoPreviewOfficeFiles; language; startOnBoot; GPU; prompt/idle timeout; save upload; workDir/logDir; inventory | Một phần | PASS thật: closeToTray và autoPreviewOfficeFiles, gồm hide/show cùng PID và khôi phục. Các mục còn lại chưa có key/API App Control, chưa test | Mở rộng `settings_get/set` cho `language`, `startOnBoot`, `hardwareAcceleration`, `promptTimeout`, `agentIdleTimeout`, `saveUploadToWorkspace`; thêm `system_info_get`, `system_inventory_get`, `settings_navigate(system)` |
 | 14 | Giới thiệu: version/build metadata; prerelease fixture; update modal nhận cấu hình; không tải/cài update | Chưa có | Chưa thể chạy; không có about/update-settings operation | `about_version_get`, `update_channel_get/set_fixture`, `update_modal_preview`, `settings_navigate(about)` |
 
-**Tổng phủ App Control:** 2/14 tab có ít nhất một mục đã kiểm tra live; chỉ 2 key Settings có đủ đổi/đọc lại/khôi phục. Tab System còn các mục con chưa được hỗ trợ. 13 tab còn lại chưa có thao tác App Control tương ứng. Đây là giới hạn công cụ, không phải kết luận các trang UI bị lỗi.
+**Tổng phủ App Control:** 1/14 tab có mục đã kiểm tra live (System); trong tab đó có 2 key Settings đã đủ đổi/đọc lại/khôi phục. 13 tab còn lại chưa có thao tác App Control tương ứng. Đây là giới hạn công cụ, không phải kết luận các trang UI bị lỗi.
 
 ## 4. Đối chiếu Tomny Check 316–350 và 353
 
