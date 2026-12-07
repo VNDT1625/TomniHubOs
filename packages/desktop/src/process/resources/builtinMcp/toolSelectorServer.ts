@@ -62,7 +62,9 @@ export type ToolSelectorServerDeps = {
   /** Re-check the conversation's current Skill scope before discovery or reading. */
   skillScope?: (conversationId: string | undefined) => Promise<(name: string) => boolean>;
   /** Refreshes the short catalog before discovery so newly installed skills appear. */
-  refreshCatalog?: () => Promise<void>;
+    refreshCatalog?: () => Promise<void>;
+  /** Main-owned snapshot of package hosts currently eligible for discovery. */
+  availablePackageServers?: () => Promise<ReadonlySet<string>>;
   /** Fallback step 2-3 of auto select: the `plugin` tool's map and connect, bound to a conversation. */
   capabilityFallback?: CapabilityFallback;
   /** Hard bound for one tool call. Defaults to {@link TOOL_CALL_DEADLINE_MS}. */
@@ -150,7 +152,7 @@ Returns a JSON array of { id, name, source, score, reason }.`,
                 {
                   results: [],
                   note: 'No tool matched this query. Pick an exact name below and pass it to ToolSearch. If none fits, call the plugin tool with action "map", then action "connect" or skills_read.',
-                  guide: renderToolNameGuide(undefined, allowedPatterns),
+                                     guide: renderToolNameGuide(undefined, allowedPatterns, await deps.availablePackageServers?.()),
                 },
                 null,
                 2
@@ -179,7 +181,7 @@ Input:
         .optional()
         .describe('desktop, ide, browser, office, agents or testing; omit for all.'),
     },
-    async ({ group }) => textResult(renderToolNameGuide(group ? [group] : undefined, allowedPatterns))
+        async ({ group }) => textResult(renderToolNameGuide(group ? [group] : undefined, allowedPatterns, await deps.availablePackageServers?.()))
   );
 
   server.tool(

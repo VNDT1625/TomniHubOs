@@ -8,6 +8,8 @@ import { PACKAGE_TOOL_CATALOG, PACKAGE_TOOL_CALL } from '@/common/types/platform
 
 import { SHARED_CAPABILITY_GROUPS, capabilityGroupPermission, requiresDedicatedCleanup, projectCapabilityToolSchema, capabilityToolBelongsToGroup, type SharedCapabilityGroup } from '@/common/types/platform/sharedCapabilityGroups';
 
+import { PACKAGE_CAPABILITY_OWNERS, packageCapabilityReady, packageCapabilityError, type PackageCapabilityAvailability } from './packageCapabilityAvailability';
+
 export type OmniCapabilityGroup = SharedCapabilityGroup;
 export const OMNI_CAPABILITY_GROUPS = Object.fromEntries(
   Object.entries(SHARED_CAPABILITY_GROUPS).map(([id, group]) => [id, group.description])
@@ -19,6 +21,7 @@ export type OmniCapabilityBridge = {
     active: () => boolean, signal: AbortSignal, permission: (name: string) => boolean | undefined,
     operation?: 'describe' | 'call') => Promise<CallToolResult>;
   listPackageCatalog?: (session: OmniSession, active: () => boolean, permission: (name: string) => boolean | undefined) => Promise<unknown>;
+    availability?: (group: OmniCapabilityGroup) => Promise<PackageCapabilityAvailability>;
   list: (session: OmniSession, group: OmniCapabilityGroup, active: () => boolean) => Promise<Tool[]>;
   call: (session: OmniSession, group: OmniCapabilityGroup, tool: string, input: Record<string, unknown>,
     active: () => boolean, signal: AbortSignal, desktopAccess?: DesktopGroupAccess) => Promise<CallToolResult>;
@@ -45,7 +48,13 @@ const safeCapabilityFailure = (cause: unknown): string =>
 
 export function registerOmniCapabilityTools(server: McpServer, deps: Registration): void {
   if (!deps.bridge) return; // Node-only rescue must not impersonate the Electron Main process.
-  const bridge = deps.bridge;
+    const bridge = deps.bridge;
+  const availability = async (group: OmniCapabilityGroup): Promise<PackageCapabilityAvailability> => {
+    const packageId = PACKAGE_CAPABILITY_OWNERS[group];
+    if (!packageId) return { state: 'system' };
+    try { return await bridge.availability?.(group) ?? { state: 'unavailable', packageId }; }
+    catch { return { state: 'unavailable', packageId }; }
+  };
   const allowed = (sessionId: string, action: string, group?: OmniCapabilityGroup, tool?: string) => {
     if (!deps.authenticated() || deps.getToolPermission(action) === false ||
         (group && deps.getToolPermission(capabilityGroupPermission(group)) === false) ||
@@ -94,11 +103,16 @@ export function registerOmniCapabilityTools(server: McpServer, deps: Registratio
     async ({ sessionId }) => {
       if (!allowed(sessionId, 'omni_capability_groups')) return invalid();
       deps.state.touch(sessionId);
-      return result(Object.entries(OMNI_CAPABILITY_GROUPS).map(([id, description]) => ({
-        id, description, enabled: deps.getToolPermission(capabilityGroupPermission(id as OmniCapabilityGroup)) !== false,
-        approvalRequired: false,
-         configured: deps.getToolPermission(capabilityGroupPermission(id as OmniCapabilityGroup)) ?? null,
-      })));
+            const groups = await Promise.all(Object.entries(OMNI_CAPABILITY_GROUPS).map(async ([id, description]) => {
+        const status = await availability(id as OmniCapabilityGroup);
+        const permission = deps.getToolPermission(capabilityGroupPermission(id as OmniCapabilityGroup));
+        const ready = packageCapabilityReady(status);
+        return { id, description, ...status, enabled: ready && permission !== false,
+          approvalRequired: permission !== true, configured: ready ? permission ?? null : false,
+          ...(!ready ? { guidance: packageCapabilityError(status).message } : {}) };
+      }));
+      if (!allowed(sessionId, 'omni_capability_groups')) return invalid();
+      return result(groups);
     });
   server.tool('omni_capability_tools',
     'List live tool names and exact input schemas for one capability group. Some groups require an installed, active package.',
@@ -108,7 +122,9 @@ export function registerOmniCapabilityTools(server: McpServer, deps: Registratio
       const session = allowed(sessionId, 'omni_capability_tools', group);
       if (!session || !active()) return invalid();
       try {
+                if (!packageCapabilityReady(await availability(group))) return result([]);
         const tools = await bridge.list(session, group, active);
+        if (!packageCapabilityReady(await availability(group))) return result([]);
         if (!active()) return invalid();
         deps.state.touch(sessionId);
         return result(tools.filter(tool => capabilityToolBelongsToGroup(group, tool.name) && deps.getToolPermission(tool.name) !== false)
@@ -130,6 +146,9 @@ export function registerOmniCapabilityTools(server: McpServer, deps: Registratio
       let failed = true;
       let output: CallToolResult | undefined;
       try {
+                const status = await availability(group);
+        if (!packageCapabilityReady(status)) return result(packageCapabilityError(status), true);
+        if (!active()) return invalid();
         output = await bridge.call(session, group, tool, input, active, extra.signal, {
           configured: () => deps.getToolPermission(capabilityGroupPermission(group)),
            toolConfigured: () => deps.getToolPermission(tool),
@@ -149,7 +168,11 @@ export function registerOmniCapabilityTools(server: McpServer, deps: Registratio
                 if (!active()) { output = undefined; return invalid(); }
         failed = output.isError === true;
         return output;
-            } catch (cause) { return result({ error: safeCapabilityFailure(cause), group, tool }, true); }
+                        } catch (cause) {
+        const status = await availability(group);
+        if (!packageCapabilityReady(status)) return result(packageCapabilityError(status), true);
+        return result({ error: safeCapabilityFailure(cause), group, tool }, true);
+      }
       finally {
         if (failed) deps.state.failTool(sessionId);
         done?.(failed, output ? previewOmniToolOutput(output) : undefined);

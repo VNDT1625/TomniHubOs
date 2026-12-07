@@ -32,7 +32,9 @@ export type CatalogDeps = {
   /** Loader for skill entries. */
   loadSkills: SkillCatalogLoader;
   /** Loader for MCP tool entries. */
-  loadMcpTools: McpToolCatalogLoader;
+    loadMcpTools: McpToolCatalogLoader;
+  /** Package lifecycle may change between two requests; do not reuse stale metadata. */
+  liveMcpTools?: boolean;
   /** Optional persistence hook (e.g. write `tool-catalog.json`). */
   persist?: (entries: CatalogEntry[]) => Promise<void>;
 };
@@ -92,7 +94,7 @@ export const createCatalog = (deps: CatalogDeps): ICatalog => {
   };
 
   const list: ICatalog['list'] = async () => {
-    if (!cache) cache = await build();
+        if (!cache || deps.liveMcpTools) cache = await build();
     return cache;
   };
 

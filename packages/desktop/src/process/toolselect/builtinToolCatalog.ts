@@ -1,5 +1,6 @@
 /** Searchable short metadata for built-in MCP tools available on Core surfaces. */
 import type { CatalogEntry } from './catalogTypes';
+import { groupForPackageHost } from '@process/omni-gateway/packageCapabilityAvailability';
 import { SHARED_TOOL_DEFINITIONS } from '@/common/types/platform/sharedToolCatalog';
 import type { CoreMcpServer, CoreToolCatalogPolicy } from '@process/experimentalCore/adapters/coreAdapter';
 
@@ -829,7 +830,7 @@ const GUIDE_GROUPS = [
  * it, so this is what it falls back on. `groups` accepts capability ids or short aliases (`ide`, `browser`,
  * `office`, `agents`, `testing`); nothing or nothing recognised lists every group.
  */
-export const renderToolNameGuide = (groups?: readonly string[], allowedPatterns?: readonly string[]): string => {
+export const renderToolNameGuide = (groups?: readonly string[], allowedPatterns?: readonly string[], availableServers: ReadonlySet<string> = new Set()): string => {
   const wanted = new Set((groups ?? []).map((group) => group.trim().toLowerCase()).filter(Boolean));
   const matched = GUIDE_GROUPS.filter(
     (group) =>
@@ -844,7 +845,7 @@ export const renderToolNameGuide = (groups?: readonly string[], allowedPatterns?
     .map((group) => {
       const own = 'names' in group ? new Set<string>(group.names) : undefined;
       const names = BUILTIN_MCP_TOOL_CATALOG.filter((entry) =>
-        own ? own.has(entry.name) : entry.server === group.server && !claimed.has(entry.name)
+                (!groupForPackageHost(entry.server ?? '') || availableServers.has(entry.server ?? '')) && (own ? own.has(entry.name) : entry.server === group.server && !claimed.has(entry.name))
       )
         .map((entry) => entry.name)
         .filter((name) => !allowedPatterns || toolNameAllowed(name, allowedPatterns));
@@ -883,10 +884,10 @@ const purposeOf = (description: string): string => {
  * the system prompt, so it must be stable for a given surface: the same patterns always give the same text.
  * A model that knows the name of a tool can load it in one step; one that does not has to guess a query.
  */
-export const renderSurfaceToolGuide = (patterns: readonly string[]): string => {
+export const renderSurfaceToolGuide = (patterns: readonly string[], availableServers: ReadonlySet<string> = new Set()): string => {
   const wanted = patterns.map((pattern) => pattern.trim()).filter(Boolean);
   const entries = BUILTIN_MCP_TOOL_CATALOG.filter((entry) =>
-    wanted.some((pattern) => matchesToolPattern(entry.name, pattern))
+        (!groupForPackageHost(entry.server ?? '') || availableServers.has(entry.server ?? '')) && wanted.some((pattern) => matchesToolPattern(entry.name, pattern))
   );
   if (entries.length === 0) return '';
   const labels = new Map<string, string>(GUIDE_GROUPS.map((group) => [group.server, group.label]));
@@ -915,7 +916,7 @@ export const renderComposedToolGuide = (
   policy: CoreToolCatalogPolicy,
   servers: readonly CoreMcpServer[] = []
 ): string => {
-  const builtin = renderSurfaceToolGuide(policy.patterns);
+    const builtin = renderSurfaceToolGuide(policy.patterns, new Set(servers.map(server => server.name)));
   const seen = new Set(
     BUILTIN_MCP_TOOL_CATALOG.filter((entry) => toolNameAllowed(entry.name, policy.patterns)).map((entry) => entry.name)
   );

@@ -13,6 +13,8 @@ import { getCapabilityConsentStore } from './auth/omniGatewaySecurityStore';
 import { usesCapabilityGroupConsent } from './omniCapabilityConsentPolicy';
 import { SHARED_CAPABILITY_GROUPS, requiresDedicatedCleanup, projectCapabilityToolSchema, capabilityToolBelongsToGroup } from '@/common/types/platform/sharedCapabilityGroups';
 
+import { capabilityAvailability, packageCapabilityReady, packageCapabilityError, type ReadPackageStatus } from './packageCapabilityAvailability';
+
 type Host = { url: string; headers?: Array<{ name: string; value: string }>; close?: () => Promise<void> };
 type Connection = { client: Client; close: () => Promise<void>; lastUsed: number };
 
@@ -34,7 +36,12 @@ type TransportTrust = Pick<import('../foundation/runKernel').FoundationTrustRunt
 const resolveTrust = async (): Promise<TransportTrust | undefined> =>
   (await import('../bridge/foundationBridge')).getConfiguredFoundationTrustRuntime();
 
-export const createOmniCapabilityMainBridge = (getTrust: () => Promise<TransportTrust | undefined> = resolveTrust): OmniCapabilityBridge => {
+export const createOmniCapabilityMainBridge = (getTrust: () => Promise<TransportTrust | undefined> = resolveTrust, readPackage?: ReadPackageStatus): OmniCapabilityBridge => {
+  const availability = (group: OmniCapabilityGroup) => capabilityAvailability(group, readPackage);
+  const assertAvailable = async (group: OmniCapabilityGroup) => {
+    const status = await availability(group);
+    if (!packageCapabilityReady(status)) throw new Error(packageCapabilityError(status).error);
+  };
     const registry = createElectronSurfaceCapabilityHosts();
   const executePackageTool = createMainPackageToolExecutor();
   const connections = new Map<string, Promise<Connection>>();
@@ -254,7 +261,9 @@ export const createOmniCapabilityMainBridge = (getTrust: () => Promise<Transport
     busy.add(key);
     try {
       const trusted = await authorizeTransport(session, group, active);
+            await assertAvailable(group);
       const connection = await get(session, group, connectionActive(session, group, trusted));
+      await assertAvailable(group);
       if (!trusted()) throw new Error('CAPABILITY_ACCESS_DENIED');
       const output = await fn(connection, trusted);
       if (!trusted()) throw new Error('CAPABILITY_ACCESS_DENIED');
@@ -267,7 +276,8 @@ export const createOmniCapabilityMainBridge = (getTrust: () => Promise<Transport
   };
   const timer = setInterval(() => { void sweep().catch((): undefined => undefined); }, 30000);
   timer.unref();
-  return {
+    return {
+    availability,
             callPackageTool: async (session, registryId, tool, input, active, signal, permission, operation) => {
       const trusted = await authorizeTransport(session, 'packages', active);
       return executePackageTool({ registryId, tool, input, operation, sessionId: session.sessionId, active: trusted, signal, permission,
@@ -280,7 +290,10 @@ export const createOmniCapabilityMainBridge = (getTrust: () => Promise<Transport
       if (!trusted()) throw new Error('CAPABILITY_ACCESS_DENIED');
       return projectExternalPackageCatalog(entries, permission);
     },
-    list: (session, group, active) => run(session, group, active, connection => enumerate(connection, group)),
+        list: async (session, group, active) => {
+      if (!packageCapabilityReady(await availability(group))) return [];
+      return run(session, group, active, connection => enumerate(connection, group));
+    },
     call: (session, group, tool, input, active, signal, desktopAccess) => run(session, group, active, async (connection, trusted) => {
             if (requiresDedicatedCleanup(group, tool, input)) return error('USE_CANONICAL_STORAGE_CLEANUP_TOOL');
       if (!permittedTool(group, tool) || !(await enumerate(connection, group)).some(item => item.name === tool))
@@ -311,6 +324,8 @@ export const createOmniCapabilityMainBridge = (getTrust: () => Promise<Transport
       if (reading) desktopReadGrants.set(session, stillGranted);
       if (group === 'desktop') desktopControlGrants.set(session, { clientId: desktopAccess?.oauthClientId, active: stillGranted, appAllowed: () => !!desktopAccess?.oauthClientId && desktopAccess.configured() === true, requestFullDesktopConsent: desktopAccess?.requestFullDesktopConsent });
       try {
+                await assertAvailable(group);
+        if (!stillGranted()) return error('CAPABILITY_PERMISSION_DENIED');
         const output = await connection.client.callTool({ name: tool, arguments: input }, CallToolResultSchema,
           { signal, timeout: 120000 });
         return CallToolResultSchema.parse(output);

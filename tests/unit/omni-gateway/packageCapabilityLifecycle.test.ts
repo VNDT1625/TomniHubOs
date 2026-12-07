@@ -1,0 +1,83 @@
+import { describe, expect, it, vi } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { PackageListing } from '@/common/packages';
+import { capabilityAvailability, PACKAGE_CAPABILITY_OWNERS, type ReadPackageStatus } from '@process/omni-gateway/packageCapabilityAvailability';
+import { ElectronSurfaceCapabilityHosts } from '@process/experimentalCore/electronSurfaceCapabilityHosts';
+import { createCatalog } from '@process/toolselect/catalog';
+import { registerOmniCapabilityTools, type OmniCapabilityBridge } from '@process/omni-gateway/omniCapabilityTools';
+import { createOmniGatewayState } from '@process/omni-gateway/omniGatewayState';
+
+const listing = (id: string) => ({ manifest: {id}, installedManifest: {id,publisherId:'com.tomni'}, installedVersion:'1.0.1', installedTrust:'signed-first-party', enabled:true, compatible:true,state:'installed' } as PackageListing);
+describe('package-owned gateway capabilities', () => {
+  it.each(Object.entries(PACKAGE_CAPABILITY_OWNERS))('%s tracks install, disable and uninstall', async (name,id) => {
+    const group = name as keyof typeof PACKAGE_CAPABILITY_OWNERS;
+    let row: PackageListing | undefined;
+    const read: ReadPackageStatus = async () => row;
+    expect(await capabilityAvailability(group,read)).toEqual({state:'not-installed',packageId:id});
+    row = listing(id);
+    expect(await capabilityAvailability(group,read)).toMatchObject({state:'ready'});
+    row.enabled=false;
+    expect(await capabilityAvailability(group,read)).toMatchObject({state:'inactive'});
+    row.enabled=true; row.installedTrust='unsigned-revoked';
+    expect(await capabilityAvailability(group,read)).toMatchObject({state:'inactive'});
+    row=undefined;
+    expect(await capabilityAvailability(group,read)).toMatchObject({state:'not-installed'});
+  });
+    it('does not reuse package host or selector metadata after uninstall', async () => {
+    let installed = false;
+    const registry = new ElectronSurfaceCapabilityHosts(async name => name !== 'tomny-browser-control' || installed);
+    const server = { name:'tomny-browser-control',url:'http://127.0.0.1:1234/sse' };
+    const start = vi.fn(async()=>server);
+    registry.register(server.name,start);
+    const catalog = createCatalog({ liveMcpTools:true,loadSkills:async()=>[],loadMcpTools:async()=>installed?[{id:'browser',name:'browser_open',source:'mcpTool',description:'Browser',server:server.name}]:[] });
+    expect(await registry.resolve([server.name],[server])).toEqual([]);
+    expect(await catalog.list()).toEqual([]);
+    expect(start).not.toHaveBeenCalled();
+    installed=true;
+    expect(await registry.resolve([server.name])).toEqual([server]);
+    expect(await catalog.list()).toHaveLength(1);
+    installed=false;
+    expect(await registry.resolve([server.name],[server])).toEqual([]);
+    expect(await catalog.list()).toEqual([]);
+    expect(await catalog.get('browser')).toBeUndefined();
+  });
+  it('same authenticated session discovers only installed browser tools and rejects stale calls after uninstall',async()=>{
+    let row: PackageListing | undefined;
+    const state=createOmniGatewayState({now:Date.now,newId:()=> 's',sessionTtlMs:60000});
+    state.issueSession({rootPath:'C:/workspace',allowDangerous:false});
+    const list=vi.fn(async()=>[{name:'browser_open',inputSchema:{type:'object' as const}}]);
+    const call=vi.fn(async()=>({content:[{type:'text' as const,text:'ok'}]}));
+    const permission:Record<string,boolean>={};
+    const bridge: OmniCapabilityBridge={availability:group=>capabilityAvailability(group,async()=>row),list,call,close:async()=>{}};
+    const server=new McpServer({name:'fixture',version:'1.0.0'});
+    registerOmniCapabilityTools(server,{state,bridge,authenticated:()=>true,getToolPermission:name=>permission[name]});
+    const client=new Client({name:'fixture',version:'1.0.0'});
+    const [ct,st]=InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(st),client.connect(ct)]);
+    const args={sessionId:'s',group:'browser'};
+    const discover=()=>client.callTool({name:'omni_capability_tools',arguments:args});
+    const invoke=()=>client.callTool({name:'omni_capability_call',arguments:{...args,tool:'browser_open',input:{}}});
+    const groups=async()=>JSON.parse(((await client.callTool({name:'omni_capability_groups',arguments:{sessionId:'s'}})).content as Array<{text:string}>)[0].text);
+    try {
+      expect((await groups()).find((x:{id:string})=>x.id==='browser')).toMatchObject({state:'not-installed',enabled:false,configured:false});
+      expect(JSON.stringify(await discover())).not.toContain('browser_open');
+      expect(JSON.stringify(await invoke())).toContain('PACKAGE_NOT_INSTALLED');
+      expect(list).not.toHaveBeenCalled();expect(call).not.toHaveBeenCalled();
+      row=listing('com.tomni.browser');
+      expect((await groups()).find((x:{id:string})=>x.id==='browser')).toMatchObject({state:'ready',enabled:true});
+      expect(JSON.stringify(await discover())).toContain('browser_open');
+      permission.browser_open=false;
+      expect(JSON.stringify(await discover())).not.toContain('browser_open');
+      expect((await invoke()).isError).toBe(true);
+      delete permission.browser_open;
+      expect((await invoke()).isError).not.toBe(true);
+      row=undefined;
+      expect(JSON.stringify(await discover())).not.toContain('browser_open');
+      expect(JSON.stringify(await invoke())).toContain('PACKAGE_NOT_INSTALLED');
+      expect(call).toHaveBeenCalledTimes(1);
+      expect((await groups()).find((x:{id:string})=>x.id==='desktop')).toMatchObject({state:'system',enabled:true});
+    } finally {await client.close();await server.close();}
+  });
+});

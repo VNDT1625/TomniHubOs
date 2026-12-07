@@ -15,6 +15,7 @@ import { BUILTIN_OFFICE_EDITOR_NAME } from '@process/resources/builtinMcp/office
 import { BUILTIN_NOTIFICATION_HUB_NAME } from '@process/system/hubActivity/notificationInsights/notificationMcpServer';
 
 import type { CoreCapabilityHostContext, CoreMcpServer } from './adapters';
+import { capabilityAvailability, groupForPackageHost, packageCapabilityReady } from '../omni-gateway/packageCapabilityAvailability';
 
 export type SurfaceCapabilityHostFactory = (context?: CoreCapabilityHostContext) => Promise<CoreMcpServer>;
 
@@ -26,7 +27,8 @@ type SurfaceCapabilityHostRegistration = {
 /** Dynamic host registry: adding a future surface does not require adapter changes. */
 export class ElectronSurfaceCapabilityHosts {
   private readonly factories = new Map<string, SurfaceCapabilityHostRegistration>();
-  private readonly active = new Map<string, Promise<CoreMcpServer>>();
+    private readonly active = new Map<string, Promise<CoreMcpServer>>();
+  public constructor(private readonly hostAvailable: (name: string) => Promise<boolean> = async () => true) {}
 
   public register(serverName: string, factory: SurfaceCapabilityHostFactory, replace = false, cache = true): void {
     const name = serverName.trim();
@@ -46,7 +48,9 @@ export class ElectronSurfaceCapabilityHosts {
     sessionServers: CoreMcpServer[] = [],
     context?: CoreCapabilityHostContext
   ): Promise<CoreMcpServer[]> {
-    const requestedNames = serverNames.map((name) => name.trim()).filter(Boolean);
+        const candidates = [...new Set([...serverNames, ...sessionServers.map(server => server.name)].map(name => name.trim()).filter(Boolean))];
+    const availability = new Map(await Promise.all(candidates.map(async name => [name, await this.hostAvailable(name)] as const)));
+    const requestedNames = serverNames.map((name) => name.trim()).filter(name => name && availability.get(name));
     const allowedManagedNames = new Set(requestedNames.map((name) => name.toLowerCase()));
     const attachedManagedNames = sessionServers
       .map((server) => server.name.trim())
@@ -72,7 +76,7 @@ export class ElectronSurfaceCapabilityHosts {
     const selected = sessionServers.filter((server) => {
       const name = server.name.trim();
       const key = name.toLowerCase();
-      if (!key || names.has(key)) return false;
+            if (!key || names.has(key) || availability.get(name) === false) return false;
       if (this.factories.has(name) && !allowedManagedNames.has(key)) return false;
       names.add(key);
       return true;
@@ -93,7 +97,10 @@ export const createElectronSurfaceCapabilityHosts = (
   if (vault) {
     configureSecretContextVault(vault);
   }
-    const registry = new ElectronSurfaceCapabilityHosts();
+        const registry = new ElectronSurfaceCapabilityHosts(async name => {
+      const group = groupForPackageHost(name);
+      return !group || packageCapabilityReady(await capabilityAvailability(group));
+    });
     // Workflow is assembled by the runtime ONLY after it has resolved the already-granted
   // child hosts. A standalone registry resolve must not create an unscoped workflow.
   registry.register('tomny-workflow', async () => {

@@ -48,6 +48,13 @@ describe('composed per-toolset guide map', () => {
     expect(guide).toContain('mcp__connector-gmail__get_message');
     expect(guide).not.toContain('send_message');
   });
+    it('advertises Browser and Office only when their hosts are attached to the turn', () => {
+    const policy = { mode: 'surface' as const, patterns: ['browser_*', 'office_*'] };
+    expect(renderComposedToolGuide(policy, [])).toBe('');
+    expect(renderComposedToolGuide(policy, [{ name: 'tomny-browser-control', url:'http://127.0.0.1:1234/sse' }])).toContain('browser_open');
+    expect(renderComposedToolGuide(policy, [{ name: 'tomny-browser-control', url:'http://127.0.0.1:1234/sse' }])).not.toContain('office_read_document');
+    expect(renderComposedToolGuide(policy, [])).not.toContain('browser_open');
+  });
   it('does not advertise unregistered or out-of-scope toolsets', () => {
     expect(renderComposedToolGuide({ mode: 'surface', patterns: [] }, servers)).toBe('');
   });

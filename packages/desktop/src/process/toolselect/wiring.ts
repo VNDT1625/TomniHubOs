@@ -40,6 +40,7 @@ import type { ToolSelectorServerDeps } from '@process/resources/builtinMcp/toolS
 import { registryToolEntries } from '@process/capabilityMap/registryCatalog';
 import { createCatalog } from './catalog';
 import { listBuiltinMcpToolCatalog } from './builtinToolCatalog';
+import { capabilityAvailability, groupForPackageHost, packageCapabilityReady } from '@process/omni-gateway/packageCapabilityAvailability';
 import { createSelectionLog } from './selectionLog';
 import { createToolSelector } from './toolSelector';
 import { buildConnectedConnectorTurn } from './connectedConnectorGuide';
@@ -504,10 +505,17 @@ export const getToolSelectorServices = (): ToolSelectorServerDeps => {
     // Keep searchable metadata for built-in surface tools. Full schemas still
     // come from the live ToolMap, so discovery stays small without claiming the
     // IDE or Agent Orchestrator is unavailable.
-    loadMcpTools: async () => [
-      ...listBuiltinMcpToolCatalog(),
-      ...registryToolEntries(capabilityRegistrySource ? (await capabilityRegistrySource()).filter(server => !server.extension?.pluginScope) : []),
-    ],
+        loadMcpTools: async () => {
+      const builtin = listBuiltinMcpToolCatalog();
+      const registered = capabilityRegistrySource ? (await capabilityRegistrySource()).filter(server => !server.extension?.pluginScope) : [];
+      const names = [...new Set([...builtin.map(entry => entry.server ?? ''), ...registered.map(server => server.name)])];
+      const available = new Map(await Promise.all(names.map(async name => {
+        const group = groupForPackageHost(name);
+        return [name, !group || packageCapabilityReady(await capabilityAvailability(group))] as const;
+      })));
+      return [...builtin.filter(entry => available.get(entry.server ?? '')), ...registryToolEntries(registered.filter(server => available.get(server.name)))];
+    },
+    liveMcpTools: true,
   });
   const selectionLog = createSelectionLog({
     filePath: path.join(app.getPath('userData'), 'tomny-core', 'selection-log.json'),
@@ -527,8 +535,12 @@ export const getToolSelectorServices = (): ToolSelectorServerDeps => {
       return name => known.has(skillKey(name)) && allowed(name);
     },
     readSkill: (name, resource) => skills.read(name, resource),
-    refreshCatalog: async () => {
+        refreshCatalog: async () => {
       await catalog.refresh();
+    },
+    availablePackageServers: async () => {
+      const entries = await catalog.list();
+      return new Set(entries.filter(entry => entry.server && groupForPackageHost(entry.server)).map(entry => entry.server!));
     },
     capabilityFallback: createCapabilityFallback(loadCandidatesById),
   };
