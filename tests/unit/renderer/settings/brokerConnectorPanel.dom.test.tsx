@@ -51,7 +51,10 @@ describe('broker connector panel',()=>{
   render(<BrokerConnectorPanel/>);const row=screen.getByTestId('broker-slack');
    fireEvent.click(screen.getByRole('button',{name:'Refresh status'}));
    await waitFor(()=>expect(within(row).getByRole('button',{name:'Connect'})).not.toBeDisabled());
-  fireEvent.click(within(row).getByRole('button',{name:'Connect'}));fireEvent.click(await screen.findByRole('button',{name:'Open browser'}));
+     fireEvent.click(within(row).getByRole('button',{name:'Connect'}));
+   expect(await screen.findByText(/User Token Scopes/)).toBeInTheDocument();
+   expect(screen.getByText(/bot_token_only/)).toBeInTheDocument();
+   fireEvent.click(await screen.findByRole('button',{name:'Open browser'}));
   await waitFor(()=>expect(row).toHaveTextContent('Awaiting authorization'));
   fireEvent.click(within(row).getByRole('button',{name:'Verify connection'}));
   await screen.findByText(/BROKER_AUTHORIZATION_PENDING/);  expect(row).not.toHaveTextContent('Ready in Agent');

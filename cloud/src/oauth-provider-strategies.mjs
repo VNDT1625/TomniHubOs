@@ -83,8 +83,12 @@ export function slackGrant(p,v){
  // grantReason is a fixed internal code naming which shape check failed; it
  // never carries provider text or token material, so diagnostics may log it.
  const reject=grantReason=>{throw Object.assign(Error('Unsupported Slack user grant'),{status:503,grantReason});};
- if(v.ok!==true)reject('not_ok');
-  if(typeof access!=='string'||!access||access.length>8192||/\s/.test(access))reject('token_type');
+  if(v.ok!==true)reject('not_ok');
+  // A bot token without an authed_user token means the Slack app returned a
+  // bot install: its User Token Scopes are missing or the app was not
+  // reinstalled after a scope change. Name it so the fix is unambiguous.
+  const botOnly=!userToken&&v.token_type!=='user'&&typeof v.access_token==='string'&&!!v.access_token;
+  if(typeof access!=='string'||!access||access.length>8192||/\s/.test(access))reject(botOnly?'bot_token_only':'token_type');
  if(granted.some(x=>!p.scopes.includes(x))||p.scopes.some(x=>!granted.includes(x)))reject('scope_mismatch');
   const expiresIn=user?.expires_in??v.expires_in;
  const refreshToken=user?.refresh_token??v.refresh_token;

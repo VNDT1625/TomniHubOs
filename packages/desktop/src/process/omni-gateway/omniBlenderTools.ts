@@ -89,7 +89,7 @@ export const registerOmniBlenderTools = (server: McpServer, deps: ToolContext): 
           return answer as { content: Array<{ type: 'text'; text: string }> };
         return result(answer);
       } catch (failure) {
-                const blocked=await unavailable().catch(()=>undefined);if(blocked)return failed(JSON.stringify(blocked));
+                const blocked=await unavailable().catch((): undefined => undefined);if(blocked)return failed(JSON.stringify(blocked));
         const reason = failure instanceof Error ? failure.message : 'BLENDER_CALL_FAILED';
         // Error messages from a child process or Blender may contain paths/secrets; only send known codes.
         return failed(/^(?:BLENDER_[A-Z_]+|APPROVAL_REQUIRED|CONNECTOR_[A-Z_]+)$/.test(reason) ? reason : 'BLENDER_CALL_FAILED');

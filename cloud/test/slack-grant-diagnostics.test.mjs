@@ -11,7 +11,8 @@ test('slackGrant names the failed shape check without provider text',()=>{
  assert.equal(slackGrant(p,good).access,'xoxp-fixture-token');
  for(const [grant,reason] of [
   [{...good,ok:false,error:'invalid_code'},'not_ok'],
-  [{...good,token_type:'bot'},'token_type'],
+     [{...good,token_type:'bot'},'bot_token_only'],
+   [{ok:true,token_type:'bot',access_token:'fixture-bot',scope:'channels:read,chat:write',authed_user:{id:'U1',scope:'channels:read'}},'bot_token_only'],
      [{...good,access_token:''},'token_type'],
   [{...good,scope:'channels:read'},'scope_mismatch'],
   [{...good,scope:'channels:read,channels:history,chat:write'},'scope_mismatch'],
