@@ -13,6 +13,7 @@ export * from './dependencyResolver';
 export * from './designViu';
 export * from './federatedCatalog';
 export * from './manifest';
+export * from './provenance';
 export * from './studioCompatibility';
 export * from './types';
 export * from './repoClassifier';

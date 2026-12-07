@@ -15,6 +15,41 @@ const manifest = parsePackageManifest({
   tags: ['social'],
 });
 const installed = { state: 'installed', enabled: true, compatible: true, revoked: false, installedTrust: 'signed-first-party', installedManifest: manifest } as unknown as PackageListing;
+const buildProvenance = {
+  sourceRepository: 'https://github.com/VNDT1625/TomniHubOs',
+  commitHash: 'a'.repeat(40),
+  buildTime: '2026-12-07T14:00:00.000Z',
+  builder: 'tomny-package-apps-build@1',
+  verificationChain: [
+    'source-repository-resolved',
+    'commit-hash-resolved',
+    'artifact-integrity-computed',
+    'signature-verified',
+  ],
+} as const;
+const artifactIntegrity = `sha256-${'c'.repeat(64)}`;
+const devManifest = parsePackageManifest({
+  ...manifest,
+  buildProvenance,
+  artifact: {
+    integrity: artifactIntegrity,
+    sizeBytes: 42,
+    signature: { algorithm: 'ed25519', keyId: 'tomni-store-dev-local', value: 'c2lnbmF0dXJl' },
+  },
+});
+const devInstalled = {
+  ...installed,
+  installedTrust: 'dev-signed',
+  installedVersion: '1.0.0',
+  installedManifest: devManifest,
+  installedProvenance: {
+    source: 'store',
+    scope: 'optional',
+    version: '1.0.0',
+    integrity: artifactIntegrity,
+    buildProvenance,
+  },
+} as unknown as PackageListing;
 
 describe('Social package activation boundary', () => {
   it('accepts only the installed first-party manifest with its complete permissions', () => {
@@ -28,7 +63,22 @@ describe('Social package activation boundary', () => {
       { installedManifest: { ...manifest, permissions: [] } },
       { installedManifest: { ...manifest, modules: [] } },
     ]) {
-      expect(canActivateSocialPackage({ ...installed, ...delta } as PackageListing)).toBe(false);
+            expect(canActivateSocialPackage({ ...installed, ...delta } as PackageListing)).toBe(false);
+    }
+  });
+  it('admits a dev-signed Social package only with matching signed build and installed provenance', () => {
+    expect(canActivateSocialPackage(devInstalled)).toBe(true);
+    const invalidListings = [
+      { installedProvenance: undefined },
+      { installedProvenance: { ...devInstalled.installedProvenance, source: 'bundled' } },
+      { installedProvenance: { ...devInstalled.installedProvenance, scope: 'core' } },
+      { installedProvenance: { ...devInstalled.installedProvenance, version: '2.0.0' } },
+      { installedProvenance: { ...devInstalled.installedProvenance, integrity: `sha256-${'d'.repeat(64)}` } },
+      { installedManifest: { ...devManifest, artifact: { ...devManifest.artifact!, signature: { ...devManifest.artifact!.signature, keyId: 'production-key' } } } },
+      { installedManifest: { ...devManifest, buildProvenance: { ...buildProvenance, builder: 'untrusted-builder' } } },
+    ];
+    for (const patch of invalidListings) {
+      expect(canActivateSocialPackage({ ...devInstalled, ...patch } as PackageListing)).toBe(false);
     }
   });
   it('does not expose the Social renderer or service as unconditional core startup', () => {

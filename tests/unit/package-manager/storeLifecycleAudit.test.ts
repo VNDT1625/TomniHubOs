@@ -129,12 +129,22 @@ describe('Store package lifecycle audit', () => {
       });
     const stateStore = new JsonPackageStateStore(stateFile);
     await stateStore.initialize();
-    const service = createService(stateStore);
+        const service = createService(stateStore);
     await service.initialize();
-    await expect(service.install(id)).resolves.toMatchObject({
+    const installedListing = await service.install(id);
+    expect(installedListing).toMatchObject({
       state: 'installed',
       enabled: true,
       trust: 'dev-signed',
+      installedVersion: '1.0.0',
+      installedTrust: 'dev-signed',
+      installedProvenance: {
+        source: 'store',
+        scope: 'optional',
+        version: '1.0.0',
+        integrity: fixture.entry.manifest.artifact?.integrity,
+        buildProvenance: BUILD_PROVENANCE,
+      },
     });
 
     const restartedStore = new JsonPackageStateStore(stateFile);
