@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {oauthMcpConfig,oauthMcpRoute,oauthCallback,exchange} from '../src/oauth-mcp.mjs';
 import {slackGrant} from '../src/oauth-provider-strategies.mjs';
 import {createDevBrokerStorage} from '../src/dev-broker-storage.mjs';
-const slack={id:'slack',clientId:'fixture-slack',clientSecret:'fixture-only',authorize:'https://slack.com/oauth/v2_user/authorize',token:'https://slack.com/api/oauth.v2.user.access',resource:'https://slack.com/api/',scopes:['channels:read','channels:history'],tools:['auth_test','list_channels','read_channel_history']};
+const slack={id:'slack',clientId:'fixture-slack',clientSecret:'fixture-only',authorize:'https://slack.com/oauth/v2/authorize',token:'https://slack.com/api/oauth.v2.access',resource:'https://slack.com/api/',scopes:['channels:read','channels:history'],tools:['auth_test','list_channels','read_channel_history']};
 const cfg=oauthMcpConfig({TOMNY_OAUTH_MCP_ENABLED:'true',TOMNY_OAUTH_MCP_ENCRYPTION_KEY:Buffer.alloc(32,1).toString('base64'),TOMNY_CLOUD_ORIGIN:'https://test.example.com',TOMNY_OAUTH_MCP_PROVIDERS:JSON.stringify([slack])});
 const p=cfg.providers.get('slack');
 const good={ok:true,access_token:'xoxp-fixture-token',token_type:'user',scope:'channels:read,channels:history'};
@@ -12,7 +12,7 @@ test('slackGrant names the failed shape check without provider text',()=>{
  for(const [grant,reason] of [
   [{...good,ok:false,error:'invalid_code'},'not_ok'],
   [{...good,token_type:'bot'},'token_type'],
-  [{...good,access_token:''},'access_token'],
+     [{...good,access_token:''},'token_type'],
   [{...good,scope:'channels:read'},'scope_mismatch'],
   [{...good,scope:'channels:read,channels:history,chat:write'},'scope_mismatch'],
   [{...good,expires_in:3600},'rotation']

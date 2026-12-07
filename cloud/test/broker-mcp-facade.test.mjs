@@ -8,7 +8,7 @@ const common={clientId:'fixture-id',clientSecret:'fixture-secret',authorize:'htt
 const rows=[
  {...common,id:'asana',resource:'https://mcp.asana.com/v2/mcp',scopes:[],tools:['get_projects']},
  {...common,id:'asana-api',clientId:'fixture-api',resource:'https://app.asana.com/api/1.0/',scopes:['projects:read'],tools:['list_projects']},
-  {...common,id:'slack',clientId:'fixture-slack',authorize:'https://slack.com/oauth/v2_user/authorize',token:'https://slack.com/api/oauth.v2.user.access',resource:'https://slack.com/api/',scopes:['channels:read'],tools:['list_channels']},
+  {...common,id:'slack',clientId:'fixture-slack',authorize:'https://slack.com/oauth/v2/authorize',token:'https://slack.com/api/oauth.v2.access',resource:'https://slack.com/api/',scopes:['channels:read'],tools:['list_channels']},
  {...common,id:'discord',clientId:'fixture-discord',authorize:'https://discord.com/oauth2/authorize',token:'https://discord.com/api/oauth2/token',resource:'https://discord.com/api/v10/',scopes:['guilds'],tools:['list_guilds']},
   {...common,id:'trello',clientId:'fixture-trello',authorize:'https://auth.atlassian.com/authorize',token:'https://auth.atlassian.com/oauth/token',resource:'https://trello.com/1/',scopes:['read:board:trello'],tools:['list_boards']},
  {id:'telegram',botToken:'123456789:AAEfixturetoken_1234567890abcd',resource:'https://api.telegram.org/',scopes:[],tools:['get_me']}

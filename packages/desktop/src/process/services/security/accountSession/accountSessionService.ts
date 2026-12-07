@@ -89,7 +89,7 @@ export const createAccountSessionService = (options: AccountSessionServiceOption
   let sessionEpoch = 0;
   let vaultQueue: Promise<unknown> = Promise.resolve();
   const serializeVault = <T>(operation: () => Promise<T>): Promise<T> => {
-    const next = vaultQueue.catch(() => undefined).then(operation);
+        const next = vaultQueue.catch((): undefined => undefined).then(operation);
     vaultQueue = next;
     return next;
   };
