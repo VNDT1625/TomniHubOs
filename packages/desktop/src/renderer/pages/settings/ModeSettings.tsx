@@ -27,7 +27,9 @@ const ModeSettings: React.FC = () => {
         className='flex flex-col flex-1 min-h-0 [&>.arco-tabs-content]:pt-0'
       >
                 <Tabs.TabPane key='models' title={t('settings.modelsProvidersTab', { defaultValue: 'Models & Providers' })}>
-          <ModelModalContent />
+                    <div data-tomny-guide='settings.model.providers'>
+            <ModelModalContent />
+          </div>
         </Tabs.TabPane>
         <Tabs.TabPane key='agents' title={t('settings.agentsMeshTab', { defaultValue: 'Agents & Mesh' })}>
           <AgentModalContent />

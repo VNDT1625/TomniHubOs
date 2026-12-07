@@ -285,7 +285,7 @@ const SystemModalContent: React.FC = () => {
   }, [systemInfo, form]);
 
   const preferenceItems = [
-    { key: 'language', label: t('settings.language'), component: <LanguageSwitcher /> },
+        { key: 'language', label: t('settings.language'), component: <span data-tomny-guide='settings.profile.language'><LanguageSwitcher /></span> },
     {
       key: 'startOnBoot',
       label: t('settings.startOnBoot'),
@@ -297,7 +297,7 @@ const SystemModalContent: React.FC = () => {
     {
       key: 'closeToTray',
       label: t('settings.closeToTray'),
-                  component: <span data-tomny-guide='settings.close_to_tray'><Switch checked={closeToTray} onChange={handleCloseToTrayChange} /></span>,
+                        component: <span data-tomny-guide='settings.close_to_tray'><span data-tomny-guide='settings.system.closeToTray'><Switch checked={closeToTray} onChange={handleCloseToTrayChange} /></span></span>,
     },
     ...(isDesktop && gpuStatus
       ? [
@@ -319,7 +319,8 @@ const SystemModalContent: React.FC = () => {
     {
       key: 'promptTimeout',
       label: t('settings.promptTimeout'),
-      component: (
+            component: (
+        <span data-tomny-guide='settings.system.promptTimeout'>
         <InputNumber
           value={promptTimeout}
           onChange={handlePromptTimeoutChange}
@@ -327,15 +328,17 @@ const SystemModalContent: React.FC = () => {
           max={3600}
           step={30}
           style={{ width: 120 }}
-          suffix='s'
+                    suffix='s'
         />
+        </span>
       ),
     },
     {
       key: 'agentIdleTimeout',
       label: t('settings.agentIdleTimeout'),
       description: t('settings.agentIdleTimeoutDesc'),
-      component: (
+            component: (
+        <span data-tomny-guide='settings.system.agentIdleTimeout'>
         <InputNumber
           value={agentIdleTimeout}
           onChange={handleAgentIdleTimeoutChange}
@@ -343,20 +346,21 @@ const SystemModalContent: React.FC = () => {
           max={60}
           step={5}
           style={{ width: 120 }}
-          suffix='min'
+                    suffix='min'
         />
+        </span>
       ),
     },
     {
       key: 'saveUploadToWorkspace',
       label: t('settings.saveUploadToWorkspace'),
-      component: <Switch checked={saveUploadToWorkspace} onChange={handleSaveUploadToWorkspaceChange} />,
+            component: <span data-tomny-guide='settings.system.saveUploadToWorkspace'><Switch checked={saveUploadToWorkspace} onChange={handleSaveUploadToWorkspaceChange} /></span>,
     },
     {
       key: 'autoPreviewOfficeFiles',
       label: t('settings.autoPreviewOfficeFiles'),
       description: t('settings.autoPreviewOfficeFilesDesc'),
-      component: <Switch checked={autoPreviewOfficeFiles} onChange={handleAutoPreviewOfficeFilesChange} />,
+            component: <span data-tomny-guide='settings.system.autoPreviewOfficeFiles'><Switch checked={autoPreviewOfficeFiles} onChange={handleAutoPreviewOfficeFilesChange} /></span>,
     },
   ];
 

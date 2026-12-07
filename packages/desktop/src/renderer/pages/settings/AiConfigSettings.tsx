@@ -14,17 +14,17 @@ const AiConfigSettings: React.FC=()=>{
  return <SettingsPageWrapper contentClassName='max-w-960px'>
   <div className='settings-stack'>
        <Card title='AI Capabilities' bordered={false} className='settings-flat-section'>
-     <DecisionModelSettings/>
+           <div data-tomny-guide='settings.aiconfig.decisionModel'><DecisionModelSettings/></div>
     </Card>
     <ExternalImageProviderSettings/>
     <Card title='Local AI' bordered={false} className='settings-flat-section'>
-     <LocalModelLibrarySettings/>
+           <div data-tomny-guide='settings.aiconfig.localModelLibrary'><LocalModelLibrarySettings/></div>
     </Card>
    <Card title={t('settings.aiConfigSettings.inferenceParamsTitle')} bordered={false} className='settings-flat-section'>
     <LocalInferenceSettings/>
    </Card>
    <Card title={t('settings.aiConfigSettings.resilienceTitle')} bordered={false} className='settings-flat-section'>
-    <TomnyIdleTimeoutSetting/>
+         <div data-tomny-guide='settings.aiconfig.tomnyIdleTimeoutSeconds'><TomnyIdleTimeoutSetting/></div>
    </Card>
   </div>
  </SettingsPageWrapper>;

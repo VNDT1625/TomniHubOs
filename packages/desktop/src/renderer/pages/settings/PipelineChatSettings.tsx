@@ -114,7 +114,9 @@ const PipelineChatSettings: React.FC = () => {
           </div>
         </div>
 
-        <HarnessCenter defaultPipeline={definition} />
+                <div data-tomny-guide='settings.pipeline.harness'>
+          <HarnessCenter defaultPipeline={definition} />
+        </div>
 
         <Card title={vi ? 'Hỗ trợ hội thoại' : 'Chat intelligence'} bordered className='rd-12px'>
           <div className='flex flex-col gap-16px'>

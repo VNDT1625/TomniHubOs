@@ -59,13 +59,13 @@ const DisplayModalContent: React.FC = () => {
 
   // 显示设置项配置 / Display items configuration
   const displayItems = [
-    { key: 'theme', label: t('settings.theme'), component: <ThemeSwitcher /> },
-    { key: 'fontSize', label: t('settings.fontSize'), component: <FontSizeControl /> },
+    { key: 'theme', label: t('settings.theme'), component: <div data-tomny-guide='settings.display.theme'><ThemeSwitcher /></div> },
+    { key: 'fontSize', label: t('settings.fontSize'), component: <div data-tomny-guide='settings.display.fontSize'><FontSizeControl /></div> },
     {
       key: 'wallpaper',
       label: t('settings.wallpaper.label'),
       description: t('settings.wallpaper.description'),
-      component: <WallpaperControl />,
+            component: <div data-tomny-guide='settings.display.wallpaper'><WallpaperControl /></div>,
     },
   ];
 
@@ -108,19 +108,19 @@ const DisplayModalContent: React.FC = () => {
           </Tabs.TabPane>
           <Tabs.TabPane key='themes' title={t('settings.displayTabs.themes', { defaultValue: 'Themes' })}>
             <div hidden={activeTab !== 'themes'} className='settings-panel'>
-              <CssThemeSettings />
+                            <div data-tomny-guide='settings.display.customCss'><CssThemeSettings /></div>
             </div>
           </Tabs.TabPane>
           <Tabs.TabPane key='chat' title={t('settings.displayTabs.chat', { defaultValue: 'Chat' })}>
             <div hidden={activeTab !== 'chat'} className='settings-panel space-y-10px'>
               <h2 className='settings-panel__heading'>{t('settings.markdownColors.label')}</h2>
               <div className='text-12px text-t-tertiary leading-18px'>{t('settings.markdownColors.description')}</div>
-              <MarkdownTextColorSettings />
+                             <div data-tomny-guide='settings.display.markdownTextColors'><MarkdownTextColorSettings /></div>
             </div>
           </Tabs.TabPane>
           <Tabs.TabPane key='avatars' title={t('settings.displayTabs.avatars', { defaultValue: 'Avatars' })}>
             <div hidden={activeTab !== 'avatars'} className='settings-panel'>
-              <UconDisplayPanel />
+                             <div data-tomny-guide='settings.display.uconDisplay'><UconDisplayPanel /></div>
             </div>
           </Tabs.TabPane>
         </Tabs>

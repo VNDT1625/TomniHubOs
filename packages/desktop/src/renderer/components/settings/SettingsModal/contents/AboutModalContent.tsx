@@ -100,7 +100,7 @@ const AboutModalContent: React.FC = () => {
               {t('settings.appDescription')}
             </Typography.Text>
             <div className='flex items-center justify-center gap-8px mb-16px'>
-              <span className='px-10px py-4px rd-6px text-13px bg-fill-2 text-t-primary font-500'>
+                             <span data-tomny-guide='settings.about.version' className='px-10px py-4px rd-6px text-13px bg-fill-2 text-t-primary font-500'>
                 v{__APP_VERSION__}
               </span>
               <div
@@ -118,7 +118,7 @@ const AboutModalContent: React.FC = () => {
             {/* Check Update Section */}
             {isElectron && (
               <div className='settings-inset-panel flex flex-col items-center gap-12px w-full max-w-400px'>
-                <Button type='primary' long onClick={checkUpdate}>
+                                 <Button data-tomny-guide='settings.about.checkUpdates' type='primary' long onClick={checkUpdate}>
                   {t('settings.checkForUpdates')}
                 </Button>
                 <div className='flex items-center justify-between w-full'>

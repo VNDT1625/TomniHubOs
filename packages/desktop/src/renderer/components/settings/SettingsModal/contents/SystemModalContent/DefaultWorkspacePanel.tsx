@@ -50,7 +50,7 @@ const DefaultWorkspacePanel: React.FC = () => {
   const isBuiltin = status?.source === 'builtin';
 
   return (
-    <div className='px-[12px] md:px-[32px] py-16px bg-2 rd-16px space-y-12px' data-testid='default-workspace-panel'>
+        <div className='px-[12px] md:px-[32px] py-16px bg-2 rd-16px space-y-12px' data-testid='default-workspace-panel' data-tomny-guide='settings.system.defaultWorkspace'>
       <div className='text-16px text-t-primary font-600'>{t('settings.defaultWorkspace.title')}</div>
       <div className='text-12px text-t-tertiary'>{t('settings.defaultWorkspace.desc')}</div>
       <div className='flex items-center justify-between gap-12px'>

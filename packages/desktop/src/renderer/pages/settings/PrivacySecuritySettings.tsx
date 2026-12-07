@@ -266,7 +266,8 @@ const PrivacySecuritySettings: React.FC = () => {
                   </Tag>
                 )}
               </div>
-              <Switch
+                            <Switch
+                data-tomny-guide='settings.privacy.yoloMode'
                 checked={policy?.yoloMode ?? false}
                 disabled={busy || policy === undefined}
                 onChange={(value) => (value ? setPendingDanger('yolo') : void savePatch({ yoloMode: false }))}
@@ -289,7 +290,8 @@ const PrivacySecuritySettings: React.FC = () => {
                   </Tag>
                 )}
               </div>
-              <Switch
+                            <Switch
+                data-tomny-guide='settings.privacy.secretMasking'
                 checked={policy?.secretMasking ?? true}
                 disabled={busy || policy === undefined}
                 onChange={(value) => (value ? void savePatch({ secretMasking: true }) : setPendingDanger('masking'))}
@@ -320,7 +322,8 @@ const PrivacySecuritySettings: React.FC = () => {
                   </Tag>
                 )}
               </div>
-              <Switch
+                            <Switch
+                data-tomny-guide='settings.privacy.egressStrict'
                 checked={policy?.egressStrict ?? true}
                 disabled={busy || policy === undefined}
                 onChange={(value) => (value ? void savePatch({ egressStrict: true }) : setPendingDanger('strict'))}
@@ -344,7 +347,7 @@ const PrivacySecuritySettings: React.FC = () => {
                   </span>
                 )}
               </div>
-              <div className='flex gap-8px mt-10px'>
+                            <div className='flex gap-8px mt-10px' data-tomny-guide='settings.privacy.allowedDomains'>
                 <Input
                   value={domainInput}
                   disabled={busy || policy === undefined}
@@ -389,7 +392,7 @@ const PrivacySecuritySettings: React.FC = () => {
         >
           <div className='settings-preference-row'>
             <p className='text-12px text-t-tertiary m-0'>{t('settings.privacySecuritySettings.auditDesc')}</p>
-            <Button type='secondary' loading={auditBusy} disabled={!window.electronAPI?.securityAudit || auditBusy} onClick={()=>void readAudit()}>
+                         <Button data-tomny-guide='settings.privacy.auditLogMasked' data-tomny-guide-action='audit_log_get_masked' type='secondary' loading={auditBusy} disabled={!window.electronAPI?.securityAudit || auditBusy} onClick={()=>void readAudit()}>
               {t('settings.privacySecuritySettings.viewAuditLog')}
             </Button>
                     </div>

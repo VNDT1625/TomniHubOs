@@ -60,7 +60,11 @@ export const BUILTIN_TAB_IDS = [
 
   // CỤM 4: OTHER
   'about',
-] as const;
+ ] as const;
+
+/** Stable Guide anchor for the 14 builtin Settings tabs; extension tabs are deliberately excluded. */
+export const getSettingsTabGuideTarget = (tabId: string): string | undefined =>
+  (BUILTIN_TAB_IDS as readonly string[]).includes(tabId) ? `settings.${tabId}.tab` : undefined;
 
 /**
  * Legacy anchor IDs that have been merged into other tabs.
@@ -372,8 +376,9 @@ const SettingsSider: React.FC<{ collapsed?: boolean; tooltipEnabled?: boolean; o
                 type='button'
                 aria-current={isSelected ? 'page' : undefined}
                 aria-label={item.label}
-                data-settings-id={item.id}
+                                data-settings-id={item.id}
                 data-settings-path={item.path}
+                data-tomny-guide={getSettingsTabGuideTarget(item.id)}
                 className={classNames(
                   'settings-sider__item h-34px rd-8px flex items-center gap-8px group cursor-pointer relative overflow-hidden shrink-0 conversation-item [&.conversation-item+&.conversation-item]:mt-2px transition-colors',
                   {

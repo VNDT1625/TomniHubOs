@@ -881,7 +881,8 @@ const PersonalSettings: React.FC = () => {
                   title={t('settings.personalProfile.learning.title')}
                   description={t('settings.personalProfile.learning.description')}
                   action={
-                    <Switch
+                                        <Switch
+                      data-tomny-guide='settings.personal.learning'
                       aria-label={t('settings.personalProfile.learning.title')}
                       checked={!(profile.learningControl?.paused ?? false)}
                       checkedText={t('settings.personalProfile.learning.active')}

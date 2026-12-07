@@ -27,7 +27,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useExtI18n } from '@/renderer/hooks/system/useExtI18n';
-import { BUILTIN_TAB_IDS, LEGACY_ANCHOR_REMAP, isSettingsPathActive, matchesSettingsQuery } from './SettingsSider';
+import { BUILTIN_TAB_IDS, LEGACY_ANCHOR_REMAP, getSettingsTabGuideTarget, isSettingsPathActive, matchesSettingsQuery } from './SettingsSider';
 export { isSettingsPathActive, matchesSettingsQuery } from './SettingsSider';
 import { useHubShell } from '@/renderer/pages/guid/shell/hubShellContext';
 import './settings.css';
@@ -318,7 +318,8 @@ const SettingsPageWrapper: React.FC<SettingsPageWrapperProps> = ({ children, cla
                       type='button'
                       className={classNames('settings-page-nav__item', { 'settings-page-nav__item--active': active })}
                       aria-current={active ? 'page' : undefined}
-                      title={item.label}
+                                            title={item.label}
+                      data-tomny-guide={getSettingsTabGuideTarget(item.id)}
                       onClick={() => {
                         setQuery('');
                         void navigate(`/settings/${item.path}`, { replace: true });

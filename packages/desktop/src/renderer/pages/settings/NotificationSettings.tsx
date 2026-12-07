@@ -115,7 +115,8 @@ const NotificationSettings: React.FC = () => {
               description={t('settings.notificationSettings.desktopBannerDesc')}
             >
               <Switch
-                data-testid='notification-banner'
+                                data-testid='notification-banner'
+                data-tomny-guide='settings.notification.enabled'
                 checked={desktopBanner === true}
                 disabled={desktopBanner === undefined || bannerBusy}
                 onChange={(enabled) => void saveBanner(enabled)}
@@ -127,7 +128,8 @@ const NotificationSettings: React.FC = () => {
               description={t('settings.notificationSettings.soundDesc')}
             >
               <Switch
-                data-testid='notification-sound'
+                                data-testid='notification-sound'
+                data-tomny-guide='settings.notification.sound'
                 disabled={desktopBanner !== true || bannerBusy || rulesBusy}
                 checked={rules.sound}
                 onChange={(sound) => saveRules({ sound })}
@@ -182,7 +184,8 @@ const NotificationSettings: React.FC = () => {
               description={t('settings.notificationSettings.focusModeDesc')}
             >
               <Switch
-                data-testid='notification-quiet'
+                                data-testid='notification-quiet'
+                data-tomny-guide='settings.notification.quietHours'
                 disabled={rulesBusy}
                 checked={rules.quietHours.enabled}
                 onChange={(enabled) => setQuiet({ enabled })}

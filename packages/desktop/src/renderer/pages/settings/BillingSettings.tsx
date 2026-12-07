@@ -35,7 +35,7 @@ const BillingSettings: React.FC = () => {
             <h2 className='settings-panel__heading'>Usage &amp; Quota</h2>
             <p>{t('settings.modelsProvidersTab', { defaultValue: 'Models & Providers' })}</p>
           </div>
-          <Button icon={<ArrowUpRight size={16} />} onClick={() => navigate('/settings/model')}>
+                    <Button data-tomny-guide='settings.billing.viewDetails' icon={<ArrowUpRight size={16} />} onClick={() => navigate('/settings/model')}>
             {t('settings.gatewayViewMore', { defaultValue: 'View details' })}
           </Button>
         </div>

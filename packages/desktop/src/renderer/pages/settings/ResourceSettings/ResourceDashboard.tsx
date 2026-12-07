@@ -97,14 +97,14 @@ const ResourceDashboard: React.FC = () => {
               <div className='flex flex-col gap-16px'>
                 <MachineProfileCard machine={state.machine} />
                 <div className='settings-detail-grid'>
-                  <ModeSelector mode={state.mode} onChange={handleModeChange} />
+                                    <div data-tomny-guide='settings.resource.mode'><ModeSelector mode={state.mode} onChange={handleModeChange} /></div>
                   <PresetButtons
                     current={state.preset}
                     onApply={handleApplyPreset}
                     disabled={state.mode === 'suggest'}
                   />
                 </div>
-                <BudgetEditor budget={state.budget} editable={state.mode === 'detailed'} onSave={handleSaveBudget} />
+                                 <div data-tomny-guide='settings.resource.budget'><BudgetEditor budget={state.budget} editable={state.mode === 'detailed'} onSave={handleSaveBudget} /></div>
                 <ActivityPanel active={state.active} queued={state.queued} />
                 <AdjustmentsList adjustments={state.lastAdjustments} />
               </div>

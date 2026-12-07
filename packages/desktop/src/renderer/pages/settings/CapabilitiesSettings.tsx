@@ -128,7 +128,9 @@ const CapabilitiesSettings: React.FC = () => {
         className='settings-capability-tabs flex flex-col flex-1 min-h-0 [&>.arco-tabs-content]:pt-0'
       >
         <Tabs.TabPane key='assistants' title={t('settings.capabilitiesTab.assistants', { defaultValue: 'Assistants' })}>
-          <AssistantSettings withWrapper={false} />
+                    <div data-tomny-guide='settings.capabilities.assistants'>
+            <AssistantSettings withWrapper={false} />
+          </div>
         </Tabs.TabPane>
         <Tabs.TabPane key='skills' title={t('settings.capabilitiesTab.skills', { defaultValue: 'Skills' })}>
           <SkillsHubSettings withWrapper={false} />

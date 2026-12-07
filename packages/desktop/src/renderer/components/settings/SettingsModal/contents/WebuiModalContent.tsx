@@ -636,7 +636,7 @@ const WebuiModalContent: React.FC<{ initialTab?: 'webui' | 'channels' | 'mcp' }>
               ) : null
             }
           >
-            <Switch checked={webuiEnabled} loading={startLoading} onChange={handleToggle} />
+                        <Switch data-tomny-guide='settings.webui.enabled' checked={webuiEnabled} loading={startLoading} onChange={handleToggle} />
           </PreferenceRow>
 
           {/* 访问地址（启用 WebUI 后即显示，不依赖后端 running 状态）/ Access URL (shown whenever WebUI is enabled, not tied to backend running state) */}
@@ -681,7 +681,7 @@ const WebuiModalContent: React.FC<{ initialTab?: 'webui' | 'channels' | 'mcp' }>
               </span>
             }
           >
-            <Switch checked={allowRemotePreference} onChange={handleAllowRemoteChange} />
+                        <Switch data-tomny-guide='settings.webui.allowRemote' checked={allowRemotePreference} onChange={handleAllowRemoteChange} />
           </PreferenceRow>
         </div>
 

@@ -305,7 +305,8 @@ const ProfileSettings: React.FC = () => {
                 <strong className='text-14px text-t-primary'>{t('settings.profileSettings.offlineFirstTitle')}</strong>
                                 <p className='text-12px text-t-tertiary m-0 mt-2px'>{t('settings.profileSettings.offlineFirstDesc')}</p>
               </div>
-              <Switch
+                            <Switch
+                data-tomny-guide='settings.profile.offlineFirst'
                 checked={preferences?.offlineFirst ?? DEFAULT_PROFILE_DATA_PREFERENCES.offlineFirst}
                 disabled={busy || preferences === undefined}
                 onChange={(offlineFirst) => void savePreference({ offlineFirst })}
@@ -335,7 +336,8 @@ const ProfileSettings: React.FC = () => {
                   {t('settings.profileSettings.trainingOptOutDesc')}
                 </p>
               </div>
-              <Switch
+                            <Switch
+                data-tomny-guide='settings.profile.trainingOptOut'
                 checked={preferences?.trainingOptOut ?? DEFAULT_PROFILE_DATA_PREFERENCES.trainingOptOut}
                 disabled={busy || preferences === undefined}
                 onChange={(trainingOptOut) => void savePreference({ trainingOptOut })}

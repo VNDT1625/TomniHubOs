@@ -121,7 +121,7 @@ const MarkdownTextColorSettings: React.FC = () => {
         </Button>
       </div>
 
-            <TypographyAdvancedSettings />
+                        <div data-tomny-guide='settings.display.markdownTextStyles'><TypographyAdvancedSettings /></div>
       <div className='tomni-md-body tomni-md-preview' data-testid='markdown-color-preview'>
         <h1>{t(TOKEN_LABEL_KEYS.h1)}</h1>
         <h2>{t(TOKEN_LABEL_KEYS.h2)}</h2>
