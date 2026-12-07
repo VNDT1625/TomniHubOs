@@ -194,6 +194,7 @@ Không để lại thay đổi cấu hình thử nghiệm.
 - Audit aggregate: `allow=11`, `rewrite=0`, `block=0`, `sampleSize=11`, `truncated=false`. Chỉ nhận số tổng hợp, không đọc log cá nhân.
 - `guide_validate(tabId=profile)` được yêu cầu nhưng `rendererReported=null` sau khi poll; đã hủy. Vì vậy 14/14 PASS chỉ chứng minh route được renderer hiển thị, chưa chứng minh đủ anchor/control DOM hoặc 234 chức năng.
 - Đã tìm trong repository: chỉ thấy tham chiếu đến yêu cầu canonical inventory 234 ở `app-control-agent-guide-20261207.md`; không có danh sách ID→tên đầy đủ và không có registry Tomny Check ghi được cho nodes 357–364. Không thể tạo 234 dòng bằng suy đoán.
+- Lịch sử từ các lượt trước: baseline từng ghi 2/234 chức năng chạm được (232 thiếu); checkpoint sau ghi 33/234 được runtime công bố và 8 đã live-tested. Các số lịch sử này chưa được đối chiếu với stable ID của inventory canonical; không lấy 42 descriptors hiện tại để suy ra 42/234.
 
 ### Kết luận Mốc 4
 
