@@ -287,6 +287,23 @@ At 20:48, Windows reported approximately 2,707 MB free physical memory out of 16
 5. Resolve full-project typecheck OOM and the two targeted workspace diagnostics.
 6. Run the full end-to-end beta acceptance after Thuận's 23:00 restart; fix regressions and publish the 08/12 demo build.
 
+### Backup checkpoint — 2026-12-07 22:05 +07
+
+- Desktop-1 selected-file commit: `11c2e435b` — `feat(desktop): integrate Tomny hosted model chat` (12 files, 909 insertions, 20 deletions).
+- Before push, fetched the remote backup tip `0977afd17` and fast-forwarded the clean checkpoint worktree. This preserved already-published Super Search, connector and settings commits from other owners; no unrelated commit was force-pushed or rewritten.
+- Cherry-picked only Desktop-1 commit `11c2e435b` onto that updated backup, producing `d867d6eed2254b68398e52ccda4f4e58af1d3e7b`.
+- Push succeeded: `0977afd17..d867d6eed HEAD -> backup/desktop-20261207`.
+- Independent `git ls-remote` returned exact SHA `d867d6eed2254b68398e52ccda4f4e58af1d3e7b`; `git log` showed the same commit at HEAD; clean checkpoint worktree status was clean.
+- No force-push; no Social, Mobile, Cloud or Desktop-3 uncommitted changes were staged into this commit.
+- Wave-2 provider test files for iFlow, KiloCode, Cline, GitLab Duo, CodeBuddy and Kimchi pre-existed in shared snapshot `31e2d3e94`; their tests are provider-specific files, but this continuation did not rewrite the shared history into six provider-specific commits. The additional Muse/MiniMax/Nous preset test is in `d867d6eed`. Keep this distinction visible in the handoff.
+
+### Latest test/typecheck qualification
+
+- Latest test evidence is 92/92 distinct tests across the 10 targeted files: the combined run reported 91 passed and one Cline SDK-import timeout; isolated Cline rerun with a 60-second timeout passed 5/5. The timeout was test-runner startup/import time, not a failed OAuth assertion.
+- Hosted core subset typecheck passed before the final security reduction that removed the direct renderer invoke channel. The final change only removed that channel/DTO/handler; it was not followed by another typecheck because a separate `tsc --noEmit --pretty false` process was active at 22:04 and RAM was 1,797 MB. Do not represent the final tree or full project as typecheck-green.
+- Full-project typecheck remains unresolved due the documented Node heap OOM. The active tsc process belongs to the shared machine; do not terminate it or start a competing full typecheck without checking RAM/process ownership first.
+
+
 
 ## Final reconciliation and typecheck retry note — 2026-12-07 21:13 +07
 
