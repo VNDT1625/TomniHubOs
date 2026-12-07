@@ -15,7 +15,15 @@ const SKIP_FLAGS = new Set(['--version', '-v', '--resetpass']);
 
 const packaged = app?.isPackaged === true;
 if (packaged) configurePackagedLaya(app.getPath('userData'));
-if ((!packaged || optionalAiInstalled(app.getPath('userData'), 'laya')) && process.env.TOMNY_LAYA_EAGER !== '0' && !process.argv.some((arg) => SKIP_FLAGS.has(arg))) {
+if (process.argv.some((arg) => SKIP_FLAGS.has(arg))) {
+  // Keep CLI output unchanged for --version and --resetpass.
+} else if (packaged && !optionalAiInstalled(app.getPath('userData'), 'laya')) {
+  console.info('[LayaSidecar] startup warm-up skipped: setup_required');
+} else if (process.env.TOMNY_LAYA_EAGER === '0') {
+  console.info('[LayaSidecar] startup warm-up skipped: eager_disabled');
+} else {
+  // This records the request, not readiness; the sidecar logs the actual ready/failure outcome.
+  console.info('[LayaSidecar] startup warm-up requested');
   // Fire-and-forget: never blocks window creation or IPC readiness, and never throws into startup.
   startLayaWarmup(LAYA_WARMUP);
 }
