@@ -22,18 +22,19 @@ export function providerStrategy(p){
  }
  if(!p.clientSecret||p.authorize!==d.authorize||p.token!==d.token||p.resource!==d.resource||p.scopes.some(x=>!d.scopes.includes(x))||p.tools.some(x=>!d.tools.includes(x))||(!p.tools.length&&d.mode!=='hubspot-rest'))throw Error('Invalid provider-specific configuration');
  if(!['asana-mcp','hubspot-mcp','notion-rest'].includes(d.mode)&&!p.scopes.length)throw Error('Explicit REST scopes required');
- return {mode:d.mode,...(d.audience?{audience:d.audience}:{})};
+  return {mode:d.mode,...(d.audience?{audience:d.audience}:{}),...(d.refreshUrl?{refreshUrl:d.refreshUrl}:{})};
 }
 export function providerAuthParams(p,params){
  if(!p.mode)params.set('resource',p.resource);
  else if(p.audience)params.set('resource',p.audience);
- if(p.mode==='hubspot-rest'){params.delete('code_challenge');params.delete('code_challenge_method');}
+   if(['hubspot-rest','slack-rest'].includes(p.mode)){params.delete('code_challenge');params.delete('code_challenge_method');}
  if(['asana-mcp','hubspot-mcp'].includes(p.mode))params.delete('scope');
  else params.set('scope',p.scopes.join(p.mode==='slack-rest'?',':' '));
   if(p.mode==='trello-rest')params.set('prompt','consent');
  if(p.mode==='outlook-rest')params.set('response_mode','query');
  if(p.mode==='dropbox-rest')params.set('token_access_type','offline');
- if(p.mode==='notion-rest'){params.delete('scope');params.delete('code_challenge');params.delete('code_challenge_method');params.set('owner','user');}
+  if(p.mode==='notion-rest'){params.delete('scope');params.delete('code_challenge');params.delete('code_challenge_method');params.set('owner','user');}
+ if(p.mode==='zoom-rest'){params.delete('scope');params.delete('code_challenge');params.delete('code_challenge_method');}
  return params;
 }
 export function providerTokenParams(p,params,headers){
@@ -44,7 +45,15 @@ export function providerTokenParams(p,params,headers){
   headers.authorization='Basic '+Buffer.from(p.clientId+':'+p.clientSecret).toString('base64');
   headers['Notion-Version']='2025-09-03';return;
  }
- if(p.mode==='slack-rest'){
+  if(p.mode==='figma-rest'){
+  params.delete('client_id');if(params.get('grant_type')==='refresh_token')params.delete('grant_type');
+  headers.authorization='Basic '+Buffer.from(p.clientId+':'+p.clientSecret).toString('base64');return;
+ }
+ if(['zoom-rest','canva-rest'].includes(p.mode)){
+  params.delete('client_id');if(p.mode==='zoom-rest')params.delete('code_verifier');
+  headers.authorization='Basic '+Buffer.from(p.clientId+':'+p.clientSecret).toString('base64');return;
+ }
+ if(p.mode==='slack-rest'){params.delete('code_verifier');
   params.delete('client_id');
   headers.authorization='Basic '+Buffer.from(p.clientId+':'+p.clientSecret).toString('base64');
  }else if(p.clientSecret)params.set('client_secret',p.clientSecret);

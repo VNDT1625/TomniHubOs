@@ -1,7 +1,7 @@
 import {createHash,randomBytes,createCipheriv,createDecipheriv,randomUUID} from 'node:crypto';
 import {providerStrategy,providerAuthParams,providerTokenParams,slackGrant,restSession,telegramSession,telegramValidate,rpcResponse} from './oauth-provider-strategies.mjs';
 import {resolveProviderCredentials} from './local-connector-vault.mjs';
-import {notionGrant} from './oauth-read-providers.mjs';
+import {notionGrant,figmaGrant} from './oauth-read-providers.mjs';
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const idPattern=/^[a-z][a-z0-9-]{0,39}$/;
 const toolPattern=/^[A-Za-z0-9_.-]{1,100}$/;
@@ -59,14 +59,15 @@ async function jsonResponse(res,max=262144,allowError=false){
  return JSON.parse(Buffer.concat(chunks).toString());
 }
 const oauthFailure=(stage,status=503,httpStatus,providerError)=>Object.assign(Error('OAuth exchange failed'),{status,oauthStage:stage,httpStatus,providerError});
-const safeProviderErrors=new Set(['invalid_request','invalid_client','invalid_grant','unauthorized_client','unsupported_grant_type','invalid_scope','access_denied','server_error','temporarily_unavailable','invalid_target']);
+const safeProviderErrors=new Set(['invalid_request','invalid_client','invalid_grant','unauthorized_client','unsupported_grant_type','invalid_scope','access_denied','server_error','temporarily_unavailable','invalid_target','invalid_code','code_already_used','bad_redirect_uri','invalid_client_id','bad_client_secret','invalid_team_for_non_distributed_app','team_added_to_org','invalid_scope','missing_scope','not_authed','invalid_auth','account_inactive','token_revoked','no_permission','org_login_required','ekm_access_denied','missing_charset','invalid_arguments','invalid_arg_name','invalid_charset','invalid_form_data','invalid_post_type','missing_post_type','team_not_found','user_not_found','user_not_visible','users_not_found','channel_not_found','not_in_channel','is_archived','msg_too_long','no_text','rate_limited','as_admin','cant_create_channel','cant_invite_self','already_in_channel','restricted_action','restricted_action_read_only_channel','restricted_action_thread_only_channel','restricted_action_non_threadable_channel','user_is_bot','user_is_ultra_restricted','not_allowed_token_type','no_channel','token_expired','invalid_refresh_token','internal_error','fatal_error','service_unavailable','request_timeout']);
 export async function exchange(p,form,request=fetch){
  const params=new URLSearchParams({...form,client_id:p.clientId});
  const headers={accept:'application/json','content-type':['trello-rest','notion-rest'].includes(p.mode)?'application/json':'application/x-www-form-urlencoded'};
  providerTokenParams(p,params,headers);
  let r;
  const body=['trello-rest','notion-rest'].includes(p.mode)?JSON.stringify(Object.fromEntries(params)):params;
- try{r=await request(p.token,{method:'POST',body,headers,redirect:'error',signal:AbortSignal.timeout(15000)});}
+  const tokenUrl=form.grant_type==='refresh_token'&&p.refreshUrl?p.refreshUrl:p.token;
+ try{r=await request(tokenUrl,{method:'POST',body,headers,redirect:'error',signal:AbortSignal.timeout(15000)});}
  catch{throw oauthFailure('TOKEN_TRANSPORT_FAILED');}
  if(!r.ok){
   let safeError;
@@ -76,12 +77,18 @@ export async function exchange(p,form,request=fetch){
  let v;
  try{v=await jsonResponse(r);}catch{throw oauthFailure('TOKEN_RESPONSE_INVALID',503,r.status);}
  if(!v||typeof v!=='object'||Array.isArray(v))throw oauthFailure('TOKEN_RESPONSE_INVALID',503,r.status);
-  if(p.mode==='slack-rest'){try{return slackGrant(p,v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status);}}
- if(p.mode==='notion-rest'){try{return notionGrant(v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status);}}
+     if(p.mode==='slack-rest'){try{return slackGrant(p,v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,typeof v.error==='string'&&/^[a-z_]{1,64}$/.test(v.error)?v.error:undefined);}}
+  if(p.mode==='notion-rest'){try{return notionGrant(v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status);}}
+ if(p.mode==='figma-rest'){try{return figmaGrant(v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status);}}
  if(['outlook-rest','dropbox-rest'].includes(p.mode)&&v.scope!==undefined){
   if(typeof v.scope!=='string')throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
   const granted=v.scope.split(/\s+/).filter(Boolean);
   if(p.scopes.some(x=>x!=='offline_access'&&!granted.includes(x)))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
+ }
+  if(['zoom-rest','canva-rest'].includes(p.mode)){
+  if(typeof v.scope!=='string')throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
+  const granted=v.scope.split(/\s+/).filter(Boolean);
+  if(p.scopes.some(x=>!granted.includes(x)))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
  }
  if(p.mode==='hubspot-rest'&&Array.isArray(v.scopes)&&v.scopes.some(s=>!p.scopes.includes(s)))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
  // MCP app grants have no narrow OAuth scopes; Tomny enforces the read-only tool

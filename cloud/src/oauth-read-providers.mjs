@@ -1,18 +1,27 @@
-// D-067: official fixed provider endpoints; no credentials or console registration.
+// D-067/D-068: official fixed provider endpoints; no credentials or console registration.
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 export const readDefinitions={
  outlook:{authorize:'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize',token:'https://login.microsoftonline.com/consumers/oauth2/v2.0/token',resource:'https://graph.microsoft.com/v1.0/',scopes:['User.Read','Mail.ReadBasic','offline_access'],tools:['get_me','list_messages'],mode:'outlook-rest'},
  dropbox:{authorize:'https://www.dropbox.com/oauth2/authorize',token:'https://api.dropboxapi.com/oauth2/token',resource:'https://api.dropboxapi.com/2/',scopes:['account_info.read','files.metadata.read'],tools:['get_me','list_folder'],mode:'dropbox-rest'},
- notion:{authorize:'https://api.notion.com/v1/oauth/authorize',token:'https://api.notion.com/v1/oauth/token',resource:'https://api.notion.com/v1/',scopes:[],tools:['search_pages','get_page','list_blocks'],mode:'notion-rest'}
+  notion:{authorize:'https://api.notion.com/v1/oauth/authorize',token:'https://api.notion.com/v1/oauth/token',resource:'https://api.notion.com/v1/',scopes:[],tools:['search_pages','get_page','list_blocks'],mode:'notion-rest'},
+ zoom:{authorize:'https://zoom.us/oauth/authorize',token:'https://zoom.us/oauth/token',resource:'https://api.zoom.us/v2/',scopes:['user:read:user','meeting:read:list_meetings','meeting:read:meeting'],tools:['get_me','list_meetings','get_meeting'],mode:'zoom-rest'},
+ figma:{authorize:'https://www.figma.com/oauth',token:'https://api.figma.com/v1/oauth/token',resource:'https://api.figma.com/v1/',scopes:['current_user:read','file_metadata:read'],tools:['get_me','get_file_metadata'],mode:'figma-rest',refreshUrl:'https://api.figma.com/v1/oauth/refresh'},
+ canva:{authorize:'https://www.canva.com/api/oauth/authorize',token:'https://api.canva.com/rest/v1/oauth/token',resource:'https://api.canva.com/rest/v1/',scopes:['profile:read','design:meta:read','folder:read'],tools:['get_me','list_designs','list_folder_items'],mode:'canva-rest'}
 };
 const empty={type:'object',properties:{},additionalProperties:false};
 const uuid='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
 const idSchema=k=>({type:'object',properties:{[k]:{type:'string',pattern:uuid}},required:[k],additionalProperties:false});
 const strSchema=(k,max)=>({type:'object',properties:{[k]:{type:'string',maxLength:max}},additionalProperties:false});
+const meetingSchema={type:'object',properties:{meeting_id:{type:'string',pattern:'^[0-9]{9,15}$'}},required:['meeting_id'],additionalProperties:false};
+const fileKeySchema={type:'object',properties:{file_key:{type:'string',pattern:'^[A-Za-z0-9]{10,64}$'}},required:['file_key'],additionalProperties:false};
+const folderSchema={type:'object',properties:{folder_id:{type:'string',pattern:'^(root|[A-Za-z0-9_-]{1,64})$'}},additionalProperties:false};
 export const readTools={
  'outlook-rest':[{name:'get_me',description:'Read basic Microsoft profile (no email)',inputSchema:empty,scope:'User.Read'},{name:'list_messages',description:'Read up to 25 message metadata entries; no body or attachments',inputSchema:empty,scope:'Mail.ReadBasic'}],
  'dropbox-rest':[{name:'get_me',description:'Read Dropbox account ID and display name only',inputSchema:empty,scope:'account_info.read'},{name:'list_folder',description:'Read up to 25 entries in one folder; no file content',inputSchema:strSchema('path',512),scope:'files.metadata.read'}],
- 'notion-rest':[{name:'search_pages',description:'Search shared Notion pages by title',inputSchema:strSchema('query',200)},{name:'get_page',description:'Read one shared page title and metadata',inputSchema:idSchema('page_id')},{name:'list_blocks',description:'Read up to 25 immediate text blocks of a shared page or block',inputSchema:idSchema('block_id')}]
+  'notion-rest':[{name:'search_pages',description:'Search shared Notion pages by title',inputSchema:strSchema('query',200)},{name:'get_page',description:'Read one shared page title and metadata',inputSchema:idSchema('page_id')},{name:'list_blocks',description:'Read up to 25 immediate text blocks of a shared page or block',inputSchema:idSchema('block_id')}],
+ 'zoom-rest':[{name:'get_me',description:'Read Zoom user id, display name, type and timezone (no email)',inputSchema:empty,scope:'user:read:user'},{name:'list_meetings',description:'List up to 25 scheduled meetings; no join links or passwords',inputSchema:empty,scope:'meeting:read:list_meetings'},{name:'get_meeting',description:'Read one meeting schedule metadata; no join links or passwords',inputSchema:meetingSchema,scope:'meeting:read:meeting'}],
+ 'figma-rest':[{name:'get_me',description:'Read Figma user id and handle (no email)',inputSchema:empty,scope:'current_user:read'},{name:'get_file_metadata',description:'Read Figma file name, folder, editor type and timestamps; no content or thumbnails',inputSchema:fileKeySchema,scope:'file_metadata:read'}],
+ 'canva-rest':[{name:'get_me',description:'Read Canva user and team IDs only',inputSchema:empty,scope:'profile:read'},{name:'list_designs',description:'List up to 25 design metadata entries; no design URLs or thumbnails',inputSchema:strSchema('query',255),scope:'design:meta:read'},{name:'list_folder_items',description:'List up to 25 items in one folder (default root); metadata only',inputSchema:folderSchema,scope:'folder:read'}]
 };
 const text=(v,max=200)=>typeof v==='string'?v.slice(0,max):null;
 const object=v=>v&&typeof v==='object'&&!Array.isArray(v);
@@ -20,6 +29,8 @@ const only=(a,k)=>Object.keys(a).length===1&&typeof a[k]==='string'&&new RegExp(
 const optional=(a,k,max)=>Object.keys(a).every(x=>x===k)&&(a[k]===undefined||typeof a[k]==='string'&&a[k].length<=max&&!/[\x00-\x1f\x7f]/.test(a[k]));
 const arr=v=>{if(!Array.isArray(v))fail(503,'Invalid provider read response');return v.slice(0,25).filter(object);};
 const record=(v,key='id')=>{if(!object(v)||typeof v[key]!=='string'||!v[key])fail(503,'Invalid provider read response');return v;};
+const int=v=>Number.isSafeInteger(v)?v:null;
+const onlyPattern=(a,k,re)=>Object.keys(a).length===1&&typeof a[k]==='string'&&re.test(a[k]);
 const rich=v=>Array.isArray(v)?v.slice(0,25).map(x=>text(x?.plain_text,1000)??'').join('').slice(0,2000):'';
 const page=v=>({id:text(v.id,128),title:rich(Object.values(object(v.properties)?v.properties:{}).find(p=>p?.type==='title')?.title),last_edited_time:text(v.last_edited_time,64)});
 export async function readProviderCall(p,access,t,args,request,jsonResponse){
@@ -37,6 +48,20 @@ export async function readProviderCall(p,access,t,args,request,jsonResponse){
   if(t.name==='search_pages'&&optional(args,'query',200)){route='search';body={page_size:25,filter:{property:'object',value:'page'},...(args.query?{query:args.query}:{})};project=v=>({pages:arr(v?.results).map(page),has_more:v.has_more===true});}
   if(t.name==='get_page'&&only(args,'page_id')){route='pages/'+args.page_id;project=v=>page(record(v));}
   if(t.name==='list_blocks'&&only(args,'block_id')){route='blocks/'+args.block_id+'/children?page_size=25';project=v=>({blocks:arr(v?.results).map(b=>({id:text(b.id,128),type:text(b.type,64),has_children:b.has_children===true,text:rich(b[b.type]?.rich_text)})),has_more:v.has_more===true});}
+ }
+  if(p.mode==='zoom-rest'){
+  if(t.name==='get_me'&&none){route='users/me';project=v=>{const u=record(v);const name=text(u.display_name)??([text(u.first_name,100),text(u.last_name,100)].filter(Boolean).join(' ').slice(0,200)||null);return {id:text(u.id,128),display_name:name,type:int(u.type),timezone:text(u.timezone,64)};};}
+  if(t.name==='list_meetings'&&none){route='users/me/meetings?type=scheduled&page_size=25';project=v=>({meetings:arr(v?.meetings).map(m=>({id:int(m.id)??text(m.id,32),topic:text(m.topic,200),type:int(m.type),start_time:text(m.start_time,64),duration:int(m.duration),timezone:text(m.timezone,64)})),has_more:typeof v.next_page_token==='string'&&v.next_page_token.length>0});}
+  if(t.name==='get_meeting'&&onlyPattern(args,'meeting_id',/^[0-9]{9,15}$/)){route='meetings/'+args.meeting_id;project=v=>{if(!object(v)||!(int(v.id)!==null||typeof v.id==='string'&&v.id))fail(503,'Invalid provider read response');return {id:int(v.id)??text(v.id,32),topic:text(v.topic,200),type:int(v.type),status:text(v.status,32),start_time:text(v.start_time,64),duration:int(v.duration),timezone:text(v.timezone,64),agenda:text(v.agenda,200)};};}
+ }
+ if(p.mode==='figma-rest'){
+  if(t.name==='get_me'&&none){route='me';project=v=>({id:text(record(v).id,128),handle:text(v.handle,64)});}
+  if(t.name==='get_file_metadata'&&onlyPattern(args,'file_key',/^[A-Za-z0-9]{10,64}$/)){route='files/'+args.file_key+'/meta';project=v=>{const f=object(v?.file)?v.file:null;if(!f||typeof f.name!=='string')fail(503,'Invalid provider read response');return {name:text(f.name,200),folder_name:text(f.folder_name,200),last_touched_at:text(f.last_touched_at,64),editor_type:text(f.editorType,32),version:text(f.version,128),role:text(f.role,32),link_access:text(f.link_access,32)};};}
+ }
+ if(p.mode==='canva-rest'){
+  if(t.name==='get_me'&&none){route='users/me';project=v=>{const tu=record(v?.team_user,'user_id');return {user_id:text(tu.user_id,128),team_id:text(tu.team_id,128)};};}
+  if(t.name==='list_designs'&&optional(args,'query',255)){route='designs?limit=25'+(args.query?'&query='+encodeURIComponent(args.query):'');project=v=>({designs:arr(v?.items).map(d=>({id:text(d.id,128),title:text(d.title,200),page_count:int(d.page_count),created_at:int(d.created_at),updated_at:int(d.updated_at),design_types:Array.isArray(d.design_types)?d.design_types.slice(0,10).filter(x=>typeof x==='string').map(x=>x.slice(0,32)):[]})),has_more:typeof v.continuation==='string'&&v.continuation.length>0});}
+  if(t.name==='list_folder_items'&&Object.keys(args).every(k=>k==='folder_id')&&(args.folder_id===undefined||typeof args.folder_id==='string'&&/^(root|[A-Za-z0-9_-]{1,64})$/.test(args.folder_id))){route='folders/'+(args.folder_id??'root')+'/items?limit=25';project=v=>({items:arr(v?.items).map(i=>{const s=object(i.design)?i.design:object(i.folder)?i.folder:object(i.image)?i.image:object(i.brand_template)?i.brand_template:{};return {type:text(i.type,32),id:text(s.id,128),name:text(s.title??s.name,200),updated_at:int(s.updated_at)};}),has_more:typeof v.continuation==='string'&&v.continuation.length>0});}
  }
  if(!route||!project)fail(400,'Invalid REST arguments');
  const url=new URL(route,p.resource);
@@ -62,5 +87,16 @@ export function notionGrant(v){
  if(!valid(v.access_token)||!(v.refresh_token===null||valid(v.refresh_token))||String(v.token_type).toLowerCase()!=='bearer'||v.scope!==undefined&&v.scope!=='')fail(503,'Unsupported Notion grant');
  const seconds=v.expires_in??3600;
  if(!Number.isSafeInteger(seconds)||seconds<1||seconds>2592000)fail(503,'Invalid Notion grant lifetime');
- return {access:v.access_token,refresh:v.refresh_token,expiresAt:new Date(Date.now()+Math.min(seconds,3600)*1000).toISOString()};
+  return {access:v.access_token,refresh:v.refresh_token,expiresAt:new Date(Date.now()+Math.min(seconds,3600)*1000).toISOString()};
+}
+// Figma access tokens live 90 days, beyond the generic grant bound, and the
+// refresh response omits refresh_token because the refresh token is reusable.
+// Accept the documented lifetime, keep the local renewal bound at 7 days, and
+// let the generic refresh merge retain the stored refresh token.
+export function figmaGrant(v){
+ const valid=x=>typeof x==='string'&&x.length>0&&x.length<=8192&&!/\s/.test(x);
+ if(!valid(v.access_token)||String(v.token_type).toLowerCase()!=='bearer')fail(503,'Invalid Figma grant');
+ if(v.refresh_token!==undefined&&!valid(v.refresh_token))fail(503,'Invalid Figma grant');
+ if(!Number.isSafeInteger(v.expires_in)||v.expires_in<1||v.expires_in>7776000)fail(503,'Invalid Figma grant lifetime');
+ return {access:v.access_token,refresh:valid(v.refresh_token)?v.refresh_token:null,expiresAt:new Date(Date.now()+Math.min(v.expires_in,604800)*1000).toISOString()};
 }

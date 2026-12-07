@@ -11,8 +11,8 @@ const row=id=>({id,...readDefinitions[id],clientId:'fixture-'+id,clientSecret:ra
 const config=rows=>oauthMcpConfig({TOMNY_OAUTH_MCP_ENABLED:'true',TOMNY_OAUTH_MCP_ENCRYPTION_KEY:randomBytes(32).toString('base64'),TOMNY_CLOUD_ORIGIN:'https://fixture.invalid',TOMNY_OAUTH_MCP_PROVIDERS:JSON.stringify(rows)});
 const get=id=>config([row(id)]).providers.get(id);
 const run=(p,name,args,request,confirm=true)=>restSession(p,'fixture-access','call',{name,arguments:args,confirm},request,r=>r.json()).then(x=>JSON.parse(x.content[0].text));
-const ids=['outlook','dropbox','notion'];
-test('D-067 configs match official fixed endpoints; deny write scopes, tools and URL substitutions',()=>{
+const ids=['outlook','dropbox','notion','zoom','figma','canva'];
+test('D-067/D-068 configs match official fixed endpoints; deny write scopes, tools and URL substitutions',()=>{
  for(const id of ids){
   const p=row(id);
   assert.equal(config([p]).providers.get(id).mode,id+'-rest');
@@ -26,7 +26,8 @@ test('provider authorization: personal Outlook PKCE, Dropbox offline PKCE, Notio
   const p=get(id),u=new URL(authorization(p,'fixture-state','fixture-verifier'));
   assert.equal(u.origin+u.pathname,p.authorize);assert.equal(u.searchParams.get('state'),'fixture-state');assert.equal(u.searchParams.get('redirect_uri'),'https://fixture.invalid/v1/oauth-mcp/callback');
   assert.equal(u.searchParams.has('resource'),false);
-  if(id==='notion'){assert.equal(u.searchParams.get('owner'),'user');assert.equal(u.searchParams.has('scope'),false);assert.equal(u.searchParams.has('code_challenge'),false);}
+    if(id==='notion'){assert.equal(u.searchParams.get('owner'),'user');assert.equal(u.searchParams.has('scope'),false);assert.equal(u.searchParams.has('code_challenge'),false);}
+  else if(id==='zoom'){assert.equal(u.searchParams.has('scope'),false);assert.equal(u.searchParams.has('code_challenge'),false);assert.equal(u.searchParams.has('code_challenge_method'),false);}
   else{assert.equal(u.searchParams.get('code_challenge_method'),'S256');assert.equal(u.searchParams.get('code_challenge').length,43);assert.equal(u.searchParams.get('scope'),p.scopes.join(' '));}
   if(id==='outlook')assert.equal(u.searchParams.get('response_mode'),'query');
   if(id==='dropbox')assert.equal(u.searchParams.get('token_access_type'),'offline');
@@ -86,6 +87,62 @@ test('Notion read definition: shared pages and immediate blocks only, pinned API
  assert.equal(blocks.blocks[0].text,'hello');assert.ok(!JSON.stringify(blocks).includes('omit'));
  await assert.rejects(run(p,'get_page',{page_id:'../../users'},async()=>assert.fail()),{status:400});
  await assert.rejects(run(p,'create_page',{},async()=>assert.fail()),{status:400});
+});
+test('Zoom and Canva Basic form exchange; exact scope attestation',async()=>{
+ for(const id of ['zoom','canva']){
+  const p=get(id),grant={access_token:'fixture-access',refresh_token:'fixture-refresh',token_type:'bearer',expires_in:3600,scope:p.scopes.join(' ')};
+  const x=await exchange(p,{grant_type:'authorization_code',code:'fixture-code',redirect_uri:p.redirect,code_verifier:'fixture-verifier'},async(url,opt)=>{
+   assert.equal(url,p.token);assert.equal(opt.headers.authorization,'Basic '+Buffer.from(p.clientId+':'+p.clientSecret).toString('base64'));assert.equal(opt.headers['content-type'],'application/x-www-form-urlencoded');
+   assert.equal(opt.body.get('client_id'),null);assert.equal(opt.body.get('client_secret'),null);
+   assert.equal(opt.body.get('code_verifier'),id==='zoom'?null:'fixture-verifier');return Response.json(grant);
+  });assert.equal(x.access,'fixture-access');assert.equal(x.refresh,'fixture-refresh');
+  await exchange(p,{grant_type:'refresh_token',refresh_token:x.refresh},async(url,opt)=>{assert.equal(url,p.token);assert.equal(opt.body.get('grant_type'),'refresh_token');return Response.json({...grant,refresh_token:'fixture-rotated'});});
+  for(const bad of [{...grant,scope:undefined},{...grant,scope:p.scopes[0]},{...grant,scope:p.scopes.join(' ')+' write'},{...grant,token_type:'Bot'},{...grant,expires_in:0}])await assert.rejects(exchange(p,{},async()=>Response.json(bad)),{status:503});
+ }
+});
+test('Figma Basic exchange, dedicated refresh endpoint and 90-day grant bound',async()=>{
+ const p=get('figma'),grant={access_token:'fixture-access',refresh_token:'fixture-refresh',token_type:'bearer',expires_in:7776000,user_id_string:'omit'};
+ const result=await exchange(p,{grant_type:'authorization_code',code:'fixture-code',redirect_uri:p.redirect,code_verifier:'fixture-verifier'},async(url,opt)=>{
+  assert.equal(url,p.token);assert.equal(opt.headers.authorization,'Basic '+Buffer.from(p.clientId+':'+p.clientSecret).toString('base64'));assert.equal(opt.body.get('client_id'),null);assert.equal(opt.body.get('code_verifier'),'fixture-verifier');return Response.json(grant);
+ });
+ assert.equal(result.refresh,'fixture-refresh');assert.ok(Date.parse(result.expiresAt)<=Date.now()+604800000);assert.ok(Date.parse(result.expiresAt)>Date.now()+600000000);
+ const next=await exchange(p,{grant_type:'refresh_token',refresh_token:result.refresh},async(url,opt)=>{assert.equal(url,'https://api.figma.com/v1/oauth/refresh');assert.equal(opt.body.get('grant_type'),null);assert.equal(opt.body.get('refresh_token'),'fixture-refresh');assert.equal(opt.body.get('client_id'),null);return Response.json({access_token:'fixture-next',token_type:'bearer',expires_in:7776000});});
+ assert.equal(next.access,'fixture-next');assert.equal(next.refresh,null);
+ for(const bad of [{...grant,expires_in:7776001},{...grant,expires_in:undefined},{...grant,refresh_token:42},{...grant,token_type:'Bot'}])await assert.rejects(exchange(p,{},async()=>Response.json(bad)),{status:503});
+});
+test('Zoom reads bounded meeting metadata only; no join links, passwords or email',async()=>{
+ const p=get('zoom');
+ const profile=await run(p,'get_me',{},async(u,o)=>{assert.equal(u,p.resource+'users/me');assert.equal(o.method,'GET');return Response.json({id:'fixture-user',display_name:'Fixture User',email:'omit',pmi:1234567890,type:2,timezone:'Asia/Ho_Chi_Minh'});});
+ assert.deepEqual(profile,{id:'fixture-user',display_name:'Fixture User',type:2,timezone:'Asia/Ho_Chi_Minh'});
+ const list=await run(p,'list_meetings',{},async(u)=>{assert.equal(u,p.resource+'users/me/meetings?type=scheduled&page_size=25');return Response.json({meetings:Array.from({length:40},()=>({id:12345678901,topic:'Standup',type:2,start_time:'2026-12-08T02:00:00Z',duration:30,timezone:'Asia/Ho_Chi_Minh',join_url:'omit',password:'omit'})),next_page_token:'omit-token'});});
+ assert.equal(list.meetings.length,25);assert.equal(list.has_more,true);assert.ok(!JSON.stringify(list).includes('omit'));
+ const one=await run(p,'get_meeting',{meeting_id:'12345678901'},async(u)=>{assert.equal(u,p.resource+'meetings/12345678901');return Response.json({id:12345678901,topic:'Review',type:2,status:'waiting',start_time:'2026-12-08T02:00:00Z',duration:60,timezone:'Asia/Ho_Chi_Minh',agenda:'Weekly',join_url:'omit',start_url:'omit',password:'omit',host_email:'omit'});});
+ assert.deepEqual(one,{id:12345678901,topic:'Review',type:2,status:'waiting',start_time:'2026-12-08T02:00:00Z',duration:60,timezone:'Asia/Ho_Chi_Minh',agenda:'Weekly'});
+ for(const args of [{meeting_id:'123'},{meeting_id:'../../users'},{meeting_id:'12345678901',extra:true}])await assert.rejects(run(p,'get_meeting',args,async()=>assert.fail()),{status:400});
+ await assert.rejects(run(p,'list_meetings',{},async()=>Response.json({meetings:[]},{status:429})),{status:429});
+ await assert.rejects(run(p,'create_meeting',{},async()=>assert.fail()),{status:400});
+});
+test('Figma reads identity and file metadata only; no content, thumbnails or creator data',async()=>{
+ const p=get('figma');
+ const profile=await run(p,'get_me',{},async(u)=>{assert.equal(u,p.resource+'me');return Response.json({id:'123456789',handle:'fixture',email:'omit',img_url:'omit'});});
+ assert.deepEqual(profile,{id:'123456789',handle:'fixture'});
+ const meta=await run(p,'get_file_metadata',{file_key:'AbCdEfGh1234567890'},async(u,o)=>{assert.equal(u,p.resource+'files/AbCdEfGh1234567890/meta');assert.equal(o.method,'GET');return Response.json({file:{name:'Homepage',folder_name:'Product',last_touched_at:'2026-12-07T01:00:00Z',creator:{handle:'omit'},last_touched_by:{handle:'omit'},thumbnail_url:'omit',editorType:'figma',version:'123',role:'owner',link_access:'inherit',url:'omit'}});});
+ assert.deepEqual(meta,{name:'Homepage',folder_name:'Product',last_touched_at:'2026-12-07T01:00:00Z',editor_type:'figma',version:'123',role:'owner',link_access:'inherit'});
+ assert.ok(!JSON.stringify(meta).includes('omit'));
+ for(const args of [{file_key:'short'},{file_key:'../me'},{file_key:'AbCdEfGh1234567890',depth:1}])await assert.rejects(run(p,'get_file_metadata',args,async()=>assert.fail()),{status:400});
+ await assert.rejects(run(p,'get_file_metadata',{file_key:'AbCdEfGh1234567890'},async()=>Response.json({file:{}})),{status:503});
+});
+test('Canva reads design and folder metadata only; no temporary URLs',async()=>{
+ const p=get('canva');
+ const profile=await run(p,'get_me',{},async(u)=>{assert.equal(u,p.resource+'users/me');return Response.json({team_user:{user_id:'fixture-user',team_id:'fixture-team'}});});
+ assert.deepEqual(profile,{user_id:'fixture-user',team_id:'fixture-team'});
+ const designs=await run(p,'list_designs',{query:'poster sale'},async(u)=>{assert.equal(u,p.resource+'designs?limit=25&query=poster%20sale');return Response.json({items:Array.from({length:40},()=>({id:'DAGfixture',title:'Poster',page_count:3,created_at:1765000000,updated_at:1765100000,design_types:['doc'],urls:{edit_url:'omit'},thumbnail:{url:'omit'}})),continuation:'omit-token'});});
+ assert.equal(designs.designs.length,25);assert.equal(designs.has_more,true);assert.ok(!JSON.stringify(designs).includes('omit'));
+ const items=await run(p,'list_folder_items',{},async(u)=>{assert.equal(u,p.resource+'folders/root/items?limit=25');return Response.json({items:[{type:'folder',folder:{id:'FAfixture',name:'Brand',updated_at:1765100000,thumbnail:{url:'omit'}}},{type:'design',design:{id:'DAGfixture',title:'Poster',updated_at:1765100000,urls:{view_url:'omit'}}},{type:'image',image:{id:'MAfixture',name:'Logo',updated_at:1765100000}}]});});
+ assert.deepEqual(items,{items:[{type:'folder',id:'FAfixture',name:'Brand',updated_at:1765100000},{type:'design',id:'DAGfixture',name:'Poster',updated_at:1765100000},{type:'image',id:'MAfixture',name:'Logo',updated_at:1765100000}],has_more:false});
+ for(const args of [{folder_id:'../root'},{folder_id:'FA fixture'}])await assert.rejects(run(p,'list_folder_items',args,async()=>assert.fail()),{status:400});
+ await assert.rejects(run(p,'list_designs',{query:'x'.repeat(256)},async()=>assert.fail()),{status:400});
+ await assert.rejects(run(p,'create_design',{},async()=>assert.fail()),{status:400});
 });
 test('vault refs and facade allowlists remain bound; unregistered providers stay unavailable',async()=>{
  for(const id of ids){
