@@ -8,7 +8,13 @@ import {restSession,shopifyCallbackValid} from '../src/oauth-provider-strategies
 import {resolveProviderCredentials} from '../src/local-connector-vault.mjs';
 import {brokerMcpProvider,brokerMcpFacade} from '../src/broker-mcp-facade.mjs';
 const row=id=>({id,...readDefinitions[id],clientId:'fixture-'+id,clientSecret:randomBytes(24).toString('base64url')});
-const config=rows=>oauthMcpConfig({TOMNY_OAUTH_MCP_ENABLED:'true',TOMNY_OAUTH_MCP_ENCRYPTION_KEY:randomBytes(32).toString('base64'),TOMNY_CLOUD_ORIGIN:'https://fixture.invalid',TOMNY_OAUTH_MCP_PROVIDERS:JSON.stringify(rows)});
+const d067=new Set(['outlook','dropbox','notion']);
+const localEnv={TOMNY_OAUTH_DPAPI_LOCAL_ENABLED:'true',TOMNY_CLOUD_ORIGIN:'https://omni-mcp.xyz'};
+const config=rows=>{
+ const vault={},local=rows.some(r=>d067.has(r.id));
+ const declared=rows.map(r=>{if(!d067.has(r.id))return r;const {clientId,clientSecret,mode,...rest}=r;vault[r.id]={clientId,clientSecret};return {...rest,credentialRef:r.id};});
+ return oauthMcpConfig({TOMNY_OAUTH_MCP_ENABLED:'true',TOMNY_OAUTH_MCP_ENCRYPTION_KEY:randomBytes(32).toString('base64'),TOMNY_CLOUD_ORIGIN:'https://fixture.invalid',...(local?localEnv:{}),TOMNY_OAUTH_MCP_PROVIDERS:JSON.stringify(declared)},()=>vault);
+};
 const get=id=>config([row(id)]).providers.get(id);
 const run=(p,name,args,request,confirm=true)=>restSession(p,'fixture-access','call',{name,arguments:args,confirm},request,r=>r.json()).then(x=>JSON.parse(x.content[0].text));
 const ids=['outlook','dropbox','notion','zoom','figma','canva'];
@@ -24,7 +30,7 @@ test('D-067/D-068 configs match official fixed endpoints; deny write scopes, too
 test('provider authorization: personal Outlook PKCE, Dropbox offline PKCE, Notion owner=user capability flow',()=>{
  for(const id of ids){
   const p=get(id),u=new URL(authorization(p,'fixture-state','fixture-verifier'));
-  assert.equal(u.origin+u.pathname,p.authorize);assert.equal(u.searchParams.get('state'),'fixture-state');assert.equal(u.searchParams.get('redirect_uri'),'https://fixture.invalid/v1/oauth-mcp/callback');
+  assert.equal(u.origin+u.pathname,p.authorize);assert.equal(u.searchParams.get('state'),'fixture-state');assert.equal(u.searchParams.get('redirect_uri'),d067.has(id)?'https://omni-mcp.xyz/v1/oauth-mcp/callback':'https://fixture.invalid/v1/oauth-mcp/callback');
   assert.equal(u.searchParams.has('resource'),false);
     if(id==='notion'){assert.equal(u.searchParams.get('owner'),'user');assert.equal(u.searchParams.has('scope'),false);assert.equal(u.searchParams.has('code_challenge'),false);}
   else if(id==='zoom'){assert.equal(u.searchParams.has('scope'),false);assert.equal(u.searchParams.has('code_challenge'),false);assert.equal(u.searchParams.has('code_challenge_method'),false);}
@@ -226,9 +232,9 @@ test('Shopify reads fixed GraphQL metadata only; no descriptions, images or cust
 });
 test('vault refs and facade allowlists remain bound; unregistered providers stay unavailable',async()=>{
  for(const id of ids){
-  const {clientId,clientSecret,...p}=row(id),ref={...p,credentialRef:id};
-  const rows=resolveProviderCredentials([ref],{TOMNY_OAUTH_DPAPI_LOCAL_ENABLED:'true'},()=>({[id]:{clientId,clientSecret}}));assert.equal(rows[0].clientId,clientId);
-  assert.throws(()=>resolveProviderCredentials([{...ref,credentialRef:'discord'}],{TOMNY_OAUTH_DPAPI_LOCAL_ENABLED:'true'},()=>assert.fail()));
+  const {clientId,clientSecret,mode,...p}=row(id),ref={...p,credentialRef:id};
+  const rows=resolveProviderCredentials([ref],localEnv,()=>({[id]:{clientId,clientSecret}}));assert.equal(rows[0].clientId,clientId);
+  assert.throws(()=>resolveProviderCredentials([{...ref,credentialRef:'discord'}],localEnv,()=>assert.fail()));
   const path='/v1/oauth-mcp/'+id+'/mcp';assert.equal(brokerMcpProvider(path),id);
   let output;const common={path,method:'POST',owner:randomUUID(),send:(_r,status,v)=>output={status,v}};
   await brokerMcpFacade({...common,cfg:{providers:new Map()}});assert.equal(output.status,503);

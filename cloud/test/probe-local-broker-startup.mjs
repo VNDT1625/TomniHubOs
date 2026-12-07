@@ -10,7 +10,7 @@ try{
  rows.push({id:'hubspot-mcp',credentialRef:'hubspot-mcp',authorize:'https://mcp.hubspot.com/oauth/authorize/user',token:'https://mcp.hubspot.com/oauth/v3/token',resource:'https://mcp.hubspot.com/',scopes:[],tools:['get_user_details']});
   const vault=loadLocalConnectorVault();
  const configured=rows.filter(row=>row.credentialRef===undefined||validClient(vault[row.credentialRef]));
- const cfg=oauthMcpConfig({TOMNY_OAUTH_MCP_ENABLED:'true',TOMNY_OAUTH_DPAPI_LOCAL_ENABLED:'true',TOMNY_OAUTH_MCP_ENCRYPTION_KEY:randomBytes(32).toString('base64'),TOMNY_CLOUD_ORIGIN:'https://local-test.invalid',TOMNY_OAUTH_MCP_PROVIDERS:JSON.stringify(configured)});
+ const cfg=oauthMcpConfig({TOMNY_OAUTH_MCP_ENABLED:'true',TOMNY_OAUTH_DPAPI_LOCAL_ENABLED:'true',TOMNY_OAUTH_MCP_ENCRYPTION_KEY:randomBytes(32).toString('base64'),TOMNY_CLOUD_ORIGIN:'https://omni-mcp.xyz',TOMNY_OAUTH_MCP_PROVIDERS:JSON.stringify(configured)});
  if(cfg.providers.size<4||cfg.providers.get('asana').clientId===cfg.providers.get('asana-api').clientId)throw Error('invalid startup config');
  const host=createServer(async(req,res)=>{
   const send=(_,status,value)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(value));};

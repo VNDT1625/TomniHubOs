@@ -65,3 +65,33 @@ transport allowlist, Settings panel rows and the Notion catalog entry
 show Not configured with Connect disabled until their DPAPI client entries
 are registered and the broker is reloaded. No connector marked live or fully
 accepted by these unit tests.
+
+## Registration readiness follow-up (2026-12-07)
+
+- D-067 now rejects inline client credentials even when no credentialRef is
+  supplied. Only exact provider-specific DPAPI references, the explicit local
+  DPAPI enable flag and the pinned https://omni-mcp.xyz origin are accepted;
+  unknown declaration fields are rejected before opening the vault.
+- Registration redirect for all three: https://omni-mcp.xyz/v1/oauth-mcp/callback.
+  Public HTTPS GET without OAuth parameters returned HTTP 400, TLS verification
+  result 0. This confirms reachability/rejection, not a successful live grant.
+- App registration credentials use Windows CurrentUser DPAPI exclusively.
+  Per-account OAuth grants remain AES-256-GCM ciphertext in the existing
+  local SQLite broker, with the grant encryption key protected by DPAPI.
+  No plaintext grant or client credential is persisted. No actual vault entries
+  were created, changed, or displayed by this follow-up.
+- When separately authorized to register: Outlook personal-account web app,
+  Dropbox scoped app (App folder preferred for pilot), Notion public OAuth
+  connection (Read content only). Set the exact HTTPS callback above; use the
+  existing approved local DPAPI entry workflow, never a JSON/env client secret.
+  Reload the local broker only after registration; perform real consent,
+  one read, refresh and disconnect/revocation acceptance for each provider.
+- Focused OAuth tests 22/22; 4 new registration tests cover DPAPI-only and
+  wrong-origin rejection, callback state replay, owner isolation, encrypted
+  storage, read allowlist and local disconnect. Full Cloud suite 264 tests:
+  262 PASS, 0 FAIL, 2 SKIP (PostgreSQL test URL absent; Docker Engine unavailable).
+  Isolated local broker startup probe PASS (4/14 configured, 3/3 MCP initialize,
+  0 provider calls). Deploy offline manifest 31/31 and IAM/WIF/cost 49/49 PASS.
+- No provider console registration, live broker reload, production migration,
+  deployment, Billing, or change to existing Telegram connections. The optional
+      local-only D-067 lane is not enabled in the default Cloud deployment.

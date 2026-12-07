@@ -4,6 +4,11 @@ import {spawnSync} from 'node:child_process';
 import {validBotToken} from './oauth-provider-strategies.mjs';
 import {validShopDomain} from './oauth-read-providers.mjs';
 const refs={asana:'asana-mcp','asana-api':'asana-api',slack:'slack','hubspot-mcp':'hubspot-mcp',hubspot:'hubspot',discord:'discord',trello:'trello',telegram:'telegram',outlook:'outlook',dropbox:'dropbox',notion:'notion',zoom:'zoom',figma:'figma',canva:'canva',shopify:'shopify'};
+// D-067 is a local Windows registration lane, not a plaintext or cloud credential lane.
+export const D067_REDIRECT='https://omni-mcp.xyz/v1/oauth-mcp/callback';
+const d067Origin=new URL(D067_REDIRECT).origin;
+const d067=new Set(['outlook','dropbox','notion']);
+const d067Fields=new Set(['id','credentialRef','authorize','token','resource','scopes','tools']);
 const readSource=String.raw`
 $ErrorActionPreference='Stop'
 try {
@@ -39,7 +44,10 @@ export function resolveProviderCredentials(rows,env,loader=loadLocalConnectorVau
  let vault;
  return rows.map(row=>{
   if(!row||typeof row!=='object')throw Error('Invalid provider configuration');
-  if(row.credentialRef===undefined)return row;
+     if(d067.has(row.id)){
+    if(row.credentialRef!==row.id||Object.keys(row).some(k=>!d067Fields.has(k))||env.TOMNY_OAUTH_DPAPI_LOCAL_ENABLED!=='true'||![d067Origin,d067Origin+'/'].includes(env.TOMNY_CLOUD_ORIGIN))throw Error('D-067 requires local DPAPI registration and the pinned callback');
+   }
+   if(row.credentialRef===undefined)return row;
     if(env.TOMNY_OAUTH_DPAPI_LOCAL_ENABLED!=='true'||!Object.hasOwn(refs,row.id)||refs[row.id]!==row.credentialRef||row.clientId!==undefined||row.clientSecret!==undefined||row.botToken!==undefined||row.shopDomain!==undefined)throw Error('Invalid local connector credential reference');
   vault??=loader();
   const c=Object.hasOwn(vault,row.credentialRef)?vault[row.credentialRef]:null;
