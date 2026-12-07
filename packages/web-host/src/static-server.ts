@@ -16,7 +16,9 @@ import serveHandler from 'serve-handler';
 
 export type StaticServerOptions = {
   staticDir: string;
-  backendPort: number;
+    backendPort: number;
+  /** Explicit loopback Cloud API port (dev origin 25809 defaults to 8080). */
+  cloudApiPort?: number;
 
   /** Private bearer injected only on the loopback hop to a Tomni gateway. */
   upstreamToken?: string;
@@ -99,6 +101,69 @@ function forwardToBackend(
   req.pipe(proxy);
 }
 
+// Cloud uses a separate Bearer identity; never forward Desktop cookies,
+// gateway session credentials, or internal authority headers to this service.
+const CLOUD_REQUEST_HEADERS = [
+  'authorization', 'accept', 'content-type', 'content-length', 'range',
+  'if-range', 'if-none-match', 'if-modified-since', 'last-event-id', 'origin',
+] as const;
+
+function cloudUnavailable(res: ServerResponse): void {
+  if (res.headersSent) { res.destroy(); return; }
+  res.writeHead(503, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  }).end(JSON.stringify({ ok: false, error: 'CLOUD_API_UNAVAILABLE' }));
+}
+
+function forwardToCloud(req: IncomingMessage, res: ServerResponse, port: number | undefined): void {
+  if (!port) { req.resume(); cloudUnavailable(res); return; }
+  const headers: http.OutgoingHttpHeaders = {};
+  for (const name of CLOUD_REQUEST_HEADERS) {
+    const value = req.headers[name];
+    if (value !== undefined) headers[name] = value;
+  }
+  const proxy = http.request({
+    hostname: '127.0.0.1', port, path: req.url, method: req.method, headers,
+  }, upstream => {
+    proxy.setTimeout(0); // SSE may remain open without producing bytes.
+    const contentType = String(upstream.headers['content-type'] ?? '').toLowerCase();
+    const pathname = req.url?.split('?')[0];
+    if (contentType.includes('text/html') ||
+      (['/health', '/v1/client-config', '/v1/workspace/records'].includes(pathname ?? '') &&
+        !contentType.includes('application/json'))) {
+      upstream.destroy();
+      cloudUnavailable(res);
+      return;
+    }
+    // Preserve streaming, ranges and authentication challenges; discard hop-by-hop
+    // headers and cookies (Cloud authentication is via the caller's Bearer).
+    const excluded = new Set(['connection', 'keep-alive', 'transfer-encoding',
+      'upgrade', 'trailer', 'te', 'proxy-authenticate', 'proxy-authorization', 'set-cookie']);
+    for (const name of String(upstream.headers.connection ?? '').split(',')) {
+      excluded.add(name.trim().toLowerCase());
+    }
+    const responseHeaders = Object.fromEntries(
+      Object.entries(upstream.headers).filter(([name]) => !excluded.has(name.toLowerCase()))
+    );
+    if (contentType.includes('text/event-stream')) {
+      responseHeaders['x-accel-buffering'] = 'no';
+      responseHeaders['cache-control'] = 'no-cache, no-transform';
+    }
+    res.writeHead(upstream.statusCode ?? 503, responseHeaders);
+    res.flushHeaders();
+    upstream.on('error', () => cloudUnavailable(res));
+    upstream.pipe(res);
+    res.once('close', () => upstream.destroy());
+  });
+  proxy.setTimeout(10000, () => proxy.destroy());
+  proxy.on('error', () => cloudUnavailable(res));
+  req.once('aborted', () => proxy.destroy());
+  res.once('close', () => proxy.destroy());
+  req.pipe(proxy);
+}
+
 // Max bytes we peek before forcing a routing decision. An HTTP request-line
 // on its own is typically < 100 bytes; a full header block is < 2 KB. If we
 // haven't seen a newline after 4 KB the client is sending something weird —
@@ -160,7 +225,11 @@ const injectGatewayAuthorization = (requestBytes: Buffer, token: string): Buffer
 };
 
 export async function startStaticServer(opts: StaticServerOptions): Promise<StaticServerHandle> {
-  const port = opts.port ?? DEFAULT_PORT;
+    const port = opts.port ?? DEFAULT_PORT;
+  const cloudApiPort = opts.cloudApiPort ?? (port === 25809 ? 8080 : undefined);
+  if (cloudApiPort !== undefined && (!Number.isInteger(cloudApiPort) || cloudApiPort < 1 || cloudApiPort > 65535 || cloudApiPort === port)) {
+    throw new Error('Invalid loopback Cloud API port');
+  }
   const allowRemote = opts.allowRemote === true;
   const host = allowRemote ? '0.0.0.0' : '127.0.0.1';
 
@@ -180,6 +249,13 @@ export async function startStaticServer(opts: StaticServerOptions): Promise<Stat
         return;
       }
 
+            const pathname = req.url.split('?')[0];
+      // Cloud routes must never reach the Desktop gateway or the SPA fallback.
+      if (pathname === '/health' || pathname === '/v1' || pathname.startsWith('/v1/')) {
+        forwardToCloud(req, res, cloudApiPort);
+        return;
+      }
+
       if (opts.localApiHandler && (await opts.localApiHandler(req, res))) {
         return;
       }
@@ -187,7 +263,8 @@ export async function startStaticServer(opts: StaticServerOptions): Promise<Stat
       // /api/* — reverse proxy to backend (includes /api/auth/*).
       // /login and /logout are tomny-auth's top-level auth endpoints: proxy them too
       // so WebUI browser clients reach the backend without a path-rewrite.
-      if (req.url.startsWith('/api/') || req.url.startsWith('/api?') || req.url === '/login' || req.url === '/logout') {
+            if (pathname.startsWith('/api/') || pathname === '/api' ||
+          (pathname === '/login' && req.method !== 'GET' && req.method !== 'HEAD') || pathname === '/logout') {
         forwardToBackend(req, res, opts.backendPort, opts.upstreamToken);
         return;
       }
