@@ -1161,7 +1161,8 @@ export const windowControls = {
 export type YoutubeVideoPreview = { id: string; title: string; channel: string; duration?: string; thumbnail?: string };
 export const systemSettings = {
   searchYoutubeVideos: bridge.buildProvider<YoutubeVideoPreview[], { query: string }>('system-settings:search-youtube-videos'),
-      getComponentSetup: bridge.buildProvider<import('@/common/types/platform/componentSetup').ComponentSetupSnapshot, void>('system-settings:get-component-setup'),
+            getComponentSetup: bridge.buildProvider<import('@/common/types/platform/componentSetup').ComponentSetupSnapshot, void>('system-settings:get-component-setup'),
+  localModelLibrary: bridge.buildProvider<import('@/common/config/localModelLibrary').LocalModelLibrary, import('@/common/config/localModelLibrary').LocalModelLibraryAction>('system-settings:local-model-library'),
     changeOptionalChromium: bridge.buildProvider<void, { action: 'install' | 'remove' }>('system-settings:change-optional-chromium'),
   startOptionalAiSetup: bridge.buildProvider<void, { component: 'laya' | 'stt' }>('system-settings:start-optional-ai-setup'),
   pullSetupOllamaModel: bridge.buildProvider<void, { model: import('@/common/types/platform/componentSetup').SetupOllamaModel }>('system-settings:pull-setup-ollama-model'),

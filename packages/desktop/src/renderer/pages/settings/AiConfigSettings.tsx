@@ -6,12 +6,20 @@ import ExternalImageProviderSettings from './ExternalImageProviderSettings';
 import SettingsPageWrapper from './components/SettingsPageWrapper';
 import TomnyIdleTimeoutSetting from './components/TomnyIdleTimeoutSetting';
 import LocalInferenceSettings from './components/LocalInferenceSettings';
+import LocalModelLibrarySettings from './components/LocalModelLibrarySettings';
+import DecisionModelSettings from './components/DecisionModelSettings';
 
 const AiConfigSettings: React.FC=()=>{
  const {t}=useTranslation();
  return <SettingsPageWrapper contentClassName='max-w-960px'>
   <div className='settings-stack'>
-   <ExternalImageProviderSettings/>
+       <Card title='AI Capabilities' bordered={false} className='settings-flat-section'>
+     <DecisionModelSettings/>
+    </Card>
+    <ExternalImageProviderSettings/>
+    <Card title='Local AI' bordered={false} className='settings-flat-section'>
+     <LocalModelLibrarySettings/>
+    </Card>
    <Card title={t('settings.aiConfigSettings.inferenceParamsTitle')} bordered={false} className='settings-flat-section'>
     <LocalInferenceSettings/>
    </Card>

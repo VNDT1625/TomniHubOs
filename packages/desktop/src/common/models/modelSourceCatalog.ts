@@ -23,13 +23,19 @@ export type LocalModelSourceAdapter = Readonly<{
   selectModel(modelId: string): Promise<Readonly<{ ok: boolean; code?: 'LOCAL_MODEL_SOURCE_NOT_READY' | 'LOCAL_MODEL_NOT_FOUND' }>>;
 }>;
 
-/** Empty plug-in point until the Local tab supplies a real runtime adapter. */
-export const createLocalModelSourceAdapter = (): LocalModelSourceAdapter => ({
+export interface LocalModelSourceRuntime {
+  listModels(): Promise<ModelSourceListResult>;
+  selectModel(modelId: string): Promise<Readonly<{ ok: boolean; code?: 'LOCAL_MODEL_SOURCE_NOT_READY' | 'LOCAL_MODEL_NOT_FOUND' }>>;
+}
+/** Runtime injected by the Main-owned local library; absent engine remains honestly not-ready. */
+export const createLocalModelSourceAdapter = (runtime?: LocalModelSourceRuntime): LocalModelSourceAdapter => ({
   kind: 'local',
   async listModels() {
+    if (runtime) return runtime.listModels();
     return { sourceKind: 'local', status: 'not-ready', models: [] };
   },
   async selectModel(modelId) {
+    if (runtime) return runtime.selectModel(modelId);
     return { ok: false, code: modelId.trim() ? 'LOCAL_MODEL_SOURCE_NOT_READY' : 'LOCAL_MODEL_NOT_FOUND' };
   },
 });

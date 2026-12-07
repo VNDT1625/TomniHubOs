@@ -15,6 +15,7 @@
 import { ipcBridge } from '@/common';
 import { searchYoutubeVideos } from '@process/browser/research/youtubeVideoSearch';
 import { getComponentSetupSnapshot } from '../system/componentSetupService';
+import { handleLocalModelLibrary } from '../system/localModelLibraryBridge';
 import { ollamaSetupAdapter } from '../system/ollamaSetupAdapter';
 import { changeOptionalChromium } from '@process/browser/engine/optionalChromiumService';
 import { startOptionalAiSetup } from '../system/optionalAiSetup';
@@ -112,7 +113,8 @@ export function initSystemSettingsBridge(): void {
     return readSemanticEgressSummary(path.join(app.getPath('userData'), 'tomny-security', 'semantic-egress-audit.jsonl'));
   });
   ipcBridge.systemSettings.searchYoutubeVideos.provider(params => searchYoutubeVideos(params?.query));
-      ipcBridge.systemSettings.getComponentSetup.provider(() => getComponentSetupSnapshot());
+            ipcBridge.systemSettings.getComponentSetup.provider(() => getComponentSetupSnapshot());
+  ipcBridge.systemSettings.localModelLibrary.provider(handleLocalModelLibrary);
     ipcBridge.systemSettings.changeOptionalChromium.provider(params => changeOptionalChromium(params?.action));
   ipcBridge.systemSettings.startOptionalAiSetup.provider(async (params) => { startOptionalAiSetup(params?.component); });
   ipcBridge.systemSettings.pullSetupOllamaModel.provider((params) => ollamaSetupAdapter.pull(params?.model));

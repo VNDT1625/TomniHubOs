@@ -26,7 +26,30 @@ describe('direct local inference settings',()=>{
   await waitFor(()=>expect(cfg.set).toHaveBeenCalledWith(LOCAL_INFERENCE_KEY,expected));
   await waitFor(()=>expect(temp).not.toBeDisabled());expect(save).toBeDisabled();
  });
- it('does not claim success when a write fails',async()=>{
+   it('keeps saving disabled after a failed initial read and retries through Refresh',async()=>{
+   cfg.refresh.mockRejectedValueOnce(Error('offline'));
+   render(<LocalInferenceSettings/>);
+   const temp=screen.getByLabelText('Temperature');
+   const save=screen.getByRole('button',{name:'Save local inference'});
+   await screen.findByRole('alert');
+   expect(save).toBeDisabled();
+   expect(temp).toBeDisabled();
+   fireEvent.click(screen.getByRole('button',{name:'Refresh local inference'}));
+   await waitFor(()=>expect(temp).not.toBeDisabled());
+   expect(cfg.refresh).toHaveBeenCalledTimes(2);
+  });
+  it('restores the last saved draft when readback does not match the requested configuration',async()=>{
+   cfg.refresh.mockResolvedValue(DEFAULT_LOCAL_INFERENCE);
+   render(<LocalInferenceSettings/>);
+   const temp=screen.getByLabelText('Temperature');
+   await waitFor(()=>expect(temp).not.toBeDisabled());
+   fireEvent.change(temp,{target:{value:'0.4'}});
+   fireEvent.click(screen.getByRole('button',{name:'Save local inference'}));
+   await screen.findByRole('alert');
+   await waitFor(()=>expect(temp).toHaveValue(DEFAULT_LOCAL_INFERENCE.temperature));
+   expect(cfg.set).toHaveBeenCalledWith(LOCAL_INFERENCE_KEY,expect.objectContaining({temperature:.4}));
+  });
+  it('does not claim success when a write fails',async()=>{
   cfg.set.mockRejectedValueOnce(Error('fixture'));
   cfg.refresh.mockResolvedValue(DEFAULT_LOCAL_INFERENCE);
   render(<LocalInferenceSettings/>);
