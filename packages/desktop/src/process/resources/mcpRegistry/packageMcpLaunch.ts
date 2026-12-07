@@ -1,4 +1,5 @@
 import type { IMcpServer, IMcpServerTransport, IMcpTool } from '@/common/config/storage';
+import { googleWorkspaceReadScopes } from '@/common/integrations/connectorCatalog';
 import type { CoreMcpServer } from '@process/experimentalCore/adapters/coreAdapter';
 import type { McpRegistry } from './mcpRegistry';
 import { isPackageOwnedMcpServer, resolvePackageMcpTransport, type PackageMcpSecretPort } from './packageMcpSync';
@@ -14,7 +15,7 @@ import { isPackageOwnedMcpServer, resolvePackageMcpTransport, type PackageMcpSec
 export type PackageMcpLaunchDeps = Readonly<{
       registry: Pick<McpRegistry, 'list' | 'recordDiscoveredTools'>;
   portFor: (packageId: string) => PackageMcpSecretPort;
-  /** Optional test seam. In production an enabled, attached package is probed on its first run. */
+    /** Optional test seam. In production, an attached package or verified connector with no cached Guide Map is probed before dispatch. */
     probeToolGuide?: (entry: IMcpServer, transport: IMcpServerTransport) => Promise<IMcpTool[] | undefined>;
   oauthTokenFor?: (url: string) => Promise<string | undefined>;
 }>;
@@ -49,7 +50,11 @@ const withOAuth = async (transport: IMcpServerTransport, tokenFor?: PackageMcpLa
   const url = new URL(transport.url);
   if (url.protocol !== 'https:' || url.username || url.password || url.hash) return transport;
   const token = await tokenFor(transport.url);
-  return token && !/[\r\n]/u.test(token) ? {...transport, headers:{...transport.headers,Authorization:'Bearer '+token}} : transport;
+  if (!token || /[\r\n]/u.test(token)) {
+    if (googleWorkspaceReadScopes(transport.url)) throw new Error('CONNECTOR_AUTH_REQUIRED');
+    return transport;
+  }
+  return {...transport, headers:{...transport.headers,Authorization:'Bearer '+token}};
 };
 
 /**
@@ -117,10 +122,10 @@ const sameShape = (left: Shape, right: Shape): boolean =>
   left.pairs === right.pairs &&
   JSON.stringify(left.args) === JSON.stringify(right.args);
 
-/** Learn the list of tools only after the user enables and attaches a package server.
- * Never probe an unapproved install; failure is non-blocking and does not poison registry health.
+/** Learn the list of tools only after an approved package or verified connector is attached.
+ * Package discovery is advisory; connector discovery fails closed rather than launching without a Guide Map.
  */
-const probeAttachedPackageGuide = async (
+const probeAttachedMcpGuide = async (
   entry: IMcpServer,
   resolvedTransport: IMcpServerTransport
 ): Promise<IMcpTool[] | undefined> => {
@@ -132,7 +137,9 @@ const probeAttachedPackageGuide = async (
     15_000
   );
   const result = await probe.test(entry);
-  return result.success ? result.tools : undefined;
+  if (result.needsAuth) throw new Error('CONNECTOR_AUTH_REQUIRED');
+  if (!result.success) throw new Error('MCP_TOOL_DISCOVERY_FAILED');
+  return result.tools;
 };
 
 const withValues = (
@@ -158,22 +165,29 @@ export const resolveCoreMcpServers = async (
   const catalog = await registry.list();
   const result: CoreMcpServer[] = [];
   for (const server of servers) {
-    const wanted = server.name.trim().toLowerCase();
-        const matchesByName = catalog.filter((item) => item.name.trim().toLowerCase() === wanted);
+            const wanted = server.name.trim().toLowerCase();
+    const isConnector = wanted.startsWith('connector-');
+            const matchesByName = catalog.filter((item) => item.name.trim().toLowerCase() === wanted);
     const entry = server.registryId
       ? matchesByName.find(item => item.id === server.registryId)
       : matchesByName.length === 1 ? matchesByName[0] : undefined;
-    if (server.registryId && !entry) continue;
+            if (server.registryId && !entry) {
+      if (isConnector) throw new Error(`CONNECTOR_NOT_REGISTERED: ${server.name}. Reconnect it in Settings > Connectors, then retry.`);
+      continue;
+    }
     // Native launch and secret lookup use the qualified server name; never allow ambiguous ownership.
     if (matchesByName.length > 1) throw new Error('Ambiguous registered MCP server name.');
     // A conversation may still hold a package snapshot after its registry entry was deleted.
     if (server.registryId && /^(?:package:|pkgconn:)/u.test(server.registryId) && entry?.id !== server.registryId) continue;
-        const isPackage = entry !== undefined && isPackageOwnedMcpServer(entry);
+            const isPackage = entry !== undefined && isPackageOwnedMcpServer(entry);
     if (entry?.extension?.pluginScope && !(await readAppliedScopes()).includes(entry.extension.pluginScope)) continue;
     // A previously attached snapshot may outlive a package being disabled or uninstalled.
-        if (entry && !entry.enabled && (isPackage || server.registryId === entry.id)) continue;
-    const matches = entry && sameShape(shapeOfCore(server), shapeOfCatalog(entry.transport));
-        if(wanted.startsWith('connector-') && (!entry||!entry.enabled||!matches||entry.last_test_status!=='connected'))continue;
+                if (!isConnector && entry && !entry.enabled && (isPackage || server.registryId === entry.id)) continue;
+            const matches = entry && sameShape(shapeOfCore(server), shapeOfCatalog(entry.transport));
+    if (isConnector && (!entry || !entry.enabled || !matches || entry.last_test_status !== 'connected')) {
+      const code = !entry ? 'CONNECTOR_NOT_REGISTERED' : !entry.enabled ? 'CONNECTOR_DISABLED' : !matches ? 'CONNECTOR_CONFIGURATION_CHANGED' : 'CONNECTOR_NOT_CONNECTED';
+      throw new Error(`${code}: ${server.name}. Connect and run Test in Settings > Connectors, then retry.`);
+    }
     if (isPackage && !matches) throw new Error(`The connection of "${entry.name}" differs from the catalog.`);
 
     // Only an attached, enabled package may start a discovery probe. The normal MCP
@@ -183,22 +197,35 @@ export const resolveCoreMcpServers = async (
       ? await resolvePackageMcpTransport(registry, { name: entry.name, transport: entry.transport }, portFor)
             : entry && !isPackage && entry.enabled && matches && oauthTokenFor ? await withOAuth(entry.transport, oauthTokenFor) : undefined;
 
-    let knownTools = matches && entry?.enabled ? entry.tools : undefined;
-    if (isPackage && !knownTools?.length && matches) {
-      try {
-        // oxlint-disable-next-line no-await-in-loop -- a package is probed once, then cached in the registry
-        const discovered = await (probeToolGuide ?? (deps ? undefined : probeAttachedPackageGuide))?.(
-          entry,
-          resolved ?? entry.transport
-        );
-                if (discovered) {
-          // Atomic with uninstall, disable and launch updates: never save schemas for the wrong package.
-          // oxlint-disable-next-line no-await-in-loop -- the registry serializes updates
-          const saved = await registry.recordDiscoveredTools(entry.id, entry.transport, discovered);
-          if (saved) knownTools = discovered;
+            let knownTools = matches && entry?.enabled ? entry.tools : undefined;
+    if ((isPackage || isConnector) && !knownTools?.length && matches && entry) {
+      const discover = probeToolGuide ?? (deps ? undefined : probeAttachedMcpGuide);
+      if (!discover) {
+        if (isConnector) throw new Error('CONNECTOR_TOOL_DISCOVERY_UNAVAILABLE: ' + entry.name + '. Retry Connect/Test in Settings > Connectors.');
+      } else {
+        try {
+          // Probe only an attached, enabled, already-verified connector or package.
+          // oxlint-disable-next-line no-await-in-loop -- one Guide Map is cached per registered server
+          const discovered = await discover(entry, resolved ?? entry.transport);
+          if (!discovered?.length) {
+            if (isConnector) throw new Error('CONNECTOR_TOOL_DISCOVERY_EMPTY');
+          } else {
+            // Atomic with disable, logout and launch updates: never save tools for a stale connector.
+            // oxlint-disable-next-line no-await-in-loop -- the registry serializes updates
+            const saved = await registry.recordDiscoveredTools(entry.id, entry.transport, discovered);
+            if (saved) knownTools = discovered;
+            else if (isConnector) throw new Error('CONNECTOR_CONFIGURATION_CHANGED');
+          }
+        } catch (error) {
+          if (isConnector) {
+            const message = error instanceof Error ? error.message : '';
+            const code = ['CONNECTOR_AUTH_REQUIRED', 'CONNECTOR_TOOL_DISCOVERY_EMPTY', 'CONNECTOR_CONFIGURATION_CHANGED'].includes(message)
+              ? message
+              : 'CONNECTOR_TOOL_DISCOVERY_FAILED';
+            throw new Error(code + ': ' + entry.name + '. Re-run Connect/Test in Settings > Connectors, then retry this request.');
+          }
+          // Package discovery remains advisory and does not poison package health.
         }
-      } catch {
-        // Discovery is advisory. The connected runtime can still discover schemas normally.
       }
     }
 
@@ -211,10 +238,14 @@ export const resolveCoreMcpServers = async (
             if (latest.extension?.pluginScope !== entry.extension?.pluginScope || (latest.extension?.pluginScope && !(await readAppliedScopes()).includes(latest.extension.pluginScope))) continue;
       knownTools = latest.tools;
     }
-        if(wanted.startsWith('connector-')){
-      const latest=(await registry.list()).find(item=>item.id===entry?.id);
-      if(!latest?.enabled||latest.last_test_status!=='connected'||latest.name.trim().toLowerCase()!==wanted||!sameShape(shapeOfCatalog(latest.transport),shapeOfCore(server)))continue;
-      knownTools=latest.tools;
+            if (isConnector) {
+      // oxlint-disable-next-line no-await-in-loop -- recheck after the asynchronous probe and token refresh
+      const latest = (await registry.list()).find((item) => item.id === entry?.id);
+      if (!latest?.enabled || latest.last_test_status !== 'connected' || latest.name.trim().toLowerCase() !== wanted || !sameShape(shapeOfCatalog(latest.transport), shapeOfCore(server))) {
+        throw new Error('CONNECTOR_CONFIGURATION_CHANGED: ' + server.name + '. Re-run Connect/Test in Settings > Connectors.');
+      }
+      knownTools = latest.tools;
+      if (!knownTools?.length) throw new Error('CONNECTOR_TOOL_DISCOVERY_EMPTY: ' + server.name + '. Re-run Connect/Test in Settings > Connectors.');
     }
     const guided: CoreMcpServer =
       (isPackage || wanted.startsWith('connector-') || !server.toolGuide) && knownTools?.length

@@ -248,7 +248,77 @@ const coreRemote = (overrides: Partial<Extract<CoreMcpServer, { url: string }>> 
 });
 
 describe('MCP servers handed to an agent run', () => {
-    it('requires a live applied plugin scope before discovery and after asynchronous discovery', async () => {
+  const createConnectedGmail = async (tools: Array<{ name: string; description?: string }> = []) => {
+    const registry = createRegistry();
+    const transport: IMcpServerTransport = { type: 'http', url: 'https://gmailmcp.googleapis.com/mcp/v1' };
+    const created = await registry.create({
+      name: 'connector-gmail',
+      description: 'Gmail connector',
+      transport,
+      original_json: '{}',
+      builtin: false,
+      enabled: false,
+    });
+    const tested = await registry.recordTest(created.id, { success: true, tools }, transport, created.updated_at);
+    const enabled = await registry.toggle(tested.id);
+    const port = createPort({});
+    const core: CoreMcpServer = {
+      name: enabled.name,
+      registryId: enabled.id,
+      transport: 'http',
+      url: transport.url,
+      headers: [],
+    };
+    const deps: PackageMcpLaunchDeps = { registry, portFor: () => port };
+    return { registry, entry: enabled, core, deps };
+  };
+
+  it('discovers and persists tools for an already-connected connector with an empty cached tool list', async () => {
+    const { registry, core, deps } = await createConnectedGmail();
+    const probeToolGuide = vi.fn(async () => [{ name: 'get_message', description: 'Read one Gmail message' }]);
+    const [launched] = await resolveCoreMcpServers([core], { ...deps, probeToolGuide });
+
+    expect(probeToolGuide).toHaveBeenCalledOnce();
+    expect(launched?.toolGuide).toEqual([{ name: 'get_message', description: 'Read one Gmail message' }]);
+    expect(renderComposedToolGuide({ mode: 'surface', patterns: ['mcp__connector-gmail__*'] }, [launched!]))
+      .toContain('mcp__connector-gmail__get_message');
+    const [stored] = await registry.list();
+    expect(stored?.tools?.map((tool) => tool.name)).toEqual(['get_message']);
+    expect(stored?.last_test_status).toBe('connected');
+  });
+
+  it('surfaces connector discovery failures with a safe retry instruction instead of an empty Tool Guide', async () => {
+    const { registry, core, deps } = await createConnectedGmail();
+    const error = await resolveCoreMcpServers([core], {
+      ...deps,
+      probeToolGuide: async () => { throw new Error('fixture private token echoed by remote'); },
+    }).catch((caught: unknown) => caught);
+
+    expect(String(error)).toContain('CONNECTOR_TOOL_DISCOVERY_FAILED');
+    expect(String(error)).toContain('Settings > Connectors');
+    expect(String(error)).not.toContain('fixture private token');
+    const [stored] = await registry.list();
+    expect(stored?.tools).toEqual([]);
+    expect(stored?.last_test_status).toBe('connected');
+  });
+
+  it('refuses an unverified connector with an explicit status error', async () => {
+    const { registry, entry, core, deps } = await createConnectedGmail([{ name: 'get_message' }]);
+    await registry.recordTest(entry.id, { success: false, error: 'expired grant' }, entry.transport);
+    await registry.update(entry.id, { enabled: true });
+
+    await expect(resolveCoreMcpServers([core], deps)).rejects.toThrow('CONNECTOR_NOT_CONNECTED');
+  });
+
+  it('fails closed when a Google Workspace connector has no usable native OAuth token', async () => {
+    const { core, deps } = await createConnectedGmail([{ name: 'get_message' }]);
+    await expect(resolveCoreMcpServers([core], {
+      ...deps,
+      oauthTokenFor: async () => undefined,
+    })).rejects.toThrow('CONNECTOR_AUTH_REQUIRED');
+    });
+
+  it('requires a live applied plugin scope before discovery and after asynchronous discovery', async () => {
     const { registry, deps, port, entry } = await setup(remote);
     const scope = PACKAGE_ID + ':source/plugins/docs';
     await registry.update(entry.id, { extension: { ...entry.extension!, pluginScope: scope } });

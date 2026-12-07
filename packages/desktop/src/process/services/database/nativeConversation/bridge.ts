@@ -502,7 +502,7 @@ export const registerNativeConversationBridge = (input: {
     const packageAttachment=packageTurn||connectorTurn?{
       mcpServers:[...(packageTurn?.mcpServers??[]),...(connectorTurn?.mcpServers??[])],
       attachedServerIds:[...new Set([...(packageTurn?.attachedServerIds??[]),...(connectorTurn?.attachedServerIds??[])])],
-            hint:packageTurn?.hint??'',
+            hint: [packageTurn?.hint, connectorTurn?.hint].filter(Boolean).join('\n\n'),
     }:undefined;
     // A manual chat's (+) servers load eagerly, so they get a hint; package servers are already named by their block.
     const attachedHint = customModules?.toolset ? '' : renderAttachedMcpHint(

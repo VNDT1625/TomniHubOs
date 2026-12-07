@@ -128,7 +128,8 @@ export class McpRegistry {
       const index = servers.findIndex((server) => server.id === id);
       if (index < 0) return false;
       const server = servers[index];
-      if (!server.enabled || JSON.stringify(server.transport) !== JSON.stringify(expectedTransport)) return false;
+                  if (!server.enabled || JSON.stringify(server.transport) !== JSON.stringify(expectedTransport)) return false;
+      if (server.name.startsWith('connector-') && server.last_test_status !== 'connected') return false;
       const now = this.now();
       servers[index] = {
                 ...server,
