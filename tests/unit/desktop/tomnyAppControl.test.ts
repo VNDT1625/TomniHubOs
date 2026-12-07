@@ -172,7 +172,9 @@ describe('Tomny App Control',()=>{
     const call=(input:unknown)=>runTomnyAppControl(appControlSchema.parse(input),access,'fixture',vi.fn());
     await expect(call({action:'guide_start',targetId:'settings.unknown.click'})).rejects.toThrow('APP_CONTROL_GUIDE_UNKNOWN_TARGET');
     const nav=await call({action:'settings_navigate',tabId:'profile',childId:'language'}) as {id:string;route:string};
-    expect(nav.route).toBe('/settings/system');
+        expect(nav.route).toBe('/settings/system');
+    await call({action:'guide_cancel'});
+    expect(await call({action:'settings_navigate',tabId:'display',childId:'defaultApps'})).toMatchObject({route:'/settings/system'});
     await call({action:'guide_cancel'});
     const receipt=await call({action:'guide_validate',tabId:'billing'}) as {id:string};
     const sent=h.emit.mock.calls.at(-1)![0] as {targetIds:Array<{targetId:string;fallbackTarget:string}>};

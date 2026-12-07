@@ -9,11 +9,11 @@ export const tabGuideTarget = (tab: string): string | undefined =>
   (SETTINGS_TABS as readonly string[]).includes(tab) ? 'settings.'+tab+'.tab' : undefined;
 export const isSettingsTab = (tab: string): tab is SettingsTab => (SETTINGS_TABS as readonly string[]).includes(tab);
 
-/** A descriptor can have a different UI route (e.g. language is in Application). */
-export const settingsGuideRoute = (target: string, tab: SettingsTab): string =>
-  settingsRoute(target === 'settings.profile.language' ? 'system' : tab);
-export const settingsGuideFallback = (target: string, tab: SettingsTab): string =>
-  tabGuideTarget(target === 'settings.profile.language' ? 'system' : tab)!;
+/** These descriptors are rendered in Application rather than their catalog tab. */
+const guideTab = (target: string, tab: SettingsTab): SettingsTab =>
+  target === 'settings.profile.language' || target === 'settings.display.defaultApps' ? 'system' : tab;
+export const settingsGuideRoute = (target: string, tab: SettingsTab): string => settingsRoute(guideTab(target,tab));
+export const settingsGuideFallback = (target: string, tab: SettingsTab): string => tabGuideTarget(guideTab(target,tab))!;
 
 export type GuideTargetCheck = { targetId: string; count: number; fallbackCount: number };
 export type GuideValidation = { routeMatches: boolean; targets: GuideTargetCheck[] };
