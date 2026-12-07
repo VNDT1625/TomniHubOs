@@ -1,4 +1,4 @@
-/** The Browser/IDE routes are package gates, not bundled application implementations. */
+/** Legacy app routes are signed package gates, not bundled application implementations. */
 import type { PackageListing } from '@/common/packages';
 import { Alert, Button } from '@arco-design/web-react';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -9,10 +9,11 @@ import { isAvailableSignedAppPackage, isPackageListingInstalled } from '@/render
 import { packageClient } from '@/renderer/pages/hub/packageClient';
 import { requestPackagePermissionUpdateConsent } from '@/renderer/pages/hub/StoreProductDetail/permissionConsent';
 
-type DefaultPackageName = 'browser' | 'ide';
+type DefaultPackageName = 'browser' | 'ide' | 'social';
 const DEFAULT_PACKAGES: Readonly<Record<DefaultPackageName, { id: string; title: string }>> = {
   browser: { id: 'com.tomni.browser', title: 'Browser' },
-  ide: { id: 'com.tomni.ide', title: 'IDE' },
+    ide: { id: 'com.tomni.ide', title: 'IDE' },
+  social: { id: 'com.tomni.social', title: 'Social' },
 };
 
 const DefaultPackageRoute: React.FC<{ app: DefaultPackageName }> = ({ app }) => {

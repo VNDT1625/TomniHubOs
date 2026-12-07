@@ -17,7 +17,7 @@ import {
   Lightning,
   MessageOne,
   Right,
-  ShareTwo,
+  
 } from '@icon-park/react';
 import React, { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -35,7 +35,7 @@ type SiderProps = {
 const PRIMARY_NAV = [
   { id: 'home', key: 'guid.hubHome.shell.nav.home', path: '/guid', Icon: Home },
   { id: 'realtime', key: 'guid.hubHome.shell.nav.realtime', path: '/realtime', Icon: Lightning },
-  { id: 'social', key: 'guid.hubHome.shell.nav.social', path: '/social', Icon: ShareTwo },
+  
   { id: 'store', key: 'guid.hubHome.shell.store', path: '/store', Icon: AllApplication },
   { id: 'history', key: 'guid.hubHome.shell.nav.history', path: '/history', Icon: History },
   { id: 'company', key: 'guid.hubHome.shell.nav.company', path: '/company', Icon: BuildingTwo },

@@ -226,5 +226,16 @@ Các suite có overlap; không cộng thành tổng duy nhất. Native desktopAg
 - Full typecheck vòng này chưa có kết quả vì tool internal error; không áp dụng PASS cũ cho commit mới.
 - Tổng 68 test PASS exit 0 (59 media + 5 Settings + 4 Harness), không cộng suite timeout hay kết quả vòng trước. Chỉ stage file đúng phạm vi và push backup/desktop-20261207.
 
+## Social Hub — vòng riêng 07/12/2026 (ngoài thống kê 95 dòng)
+
+- [x] Baseline: 89/89 unit test (26 suite), backup 31e2d3e94 đã có trên remote private.
+- [x] Phân loại: Social là app tùy chọn; không bắt buộc cho Chat, Home, Artifact hoặc Company. Không có Social tool đăng ký global trong Agent Runtime; giữ các IPC riêng và kiểm tra quyền tài khoản hiện có.
+- [x] Source package com.tomni.social: manifest/permissions, entry riêng, gỡ menu lõi, route cũ thành cổng cài package; Main chỉ bật runtime khi package signed-first-party đã cài, tương thích, enabled, không revoked; đóng lease, timer, native view và DB khi deactivate. Giữ dữ liệu cũ.
+- [x] Regression: 97/97 PASS (28 suite; 89 test Social cũ + 4 test boundary mới + 4 test lifecycle dùng chung), exit 0.
+- [x] Build thử nghiệm: com.tomni.social 1.0.0, dev signature hiện có, 1.715.823 bytes, exit 0; output TEMP riêng, không thay catalog production.
+- [ ] Nghiệm thu thực tế: desktop control session trả DESKTOP_OPERATION_FAILED dù quyền đã cấp; chưa mở được Social trên app thật, chưa test install/disable/uninstall/reinstall thật. Không restart hoặc vượt quyền khi các luồng khác đang hoạt động.
+- [ ] Store production: cần ký/review catalog chính thức và nghiệm thu package đã cài; chưa công bố, không Billing, không ghi secret. Social API thật vẫn phụ thuộc provider/OAuth; không đánh dấu đã đồng bộ dữ liệu thật.
+- [ ] Kiểm tra typecheck/build toàn Desktop sau thay đổi; bản build package riêng không thay thế bước này. Không tự đổi các tính năng khác trước khi Thuận duyệt phân loại.
+
 ## Backlog ý tưởng
 - Package Fix: ghi nhận ý tưởng của Thuận, chưa đặc tả hoặc triển khai. Chốt mục tiêu, phạm vi, quyền, giao diện và test acceptance trước khi bắt đầu; không tự mở rộng phạm vi vòng này.

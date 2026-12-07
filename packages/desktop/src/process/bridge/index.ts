@@ -58,7 +58,7 @@ import {
   createInternalCoreModelLeases,
   configureInternalCoreModelLeaseIssuer,
 } from '@process/tomnigateway/internalCoreModelLease';
-import { registerSocialBridge } from '@process/services/social/socialBridge';
+
 import { createAccountSessionService } from '@process/services/security/accountSession/accountSessionService';
 import { createAccountSessionVault } from '@process/services/security/accountSession/accountSessionVault';
 import { createAccountModelSelectionVault } from '@process/services/security/accountSession/accountModelSelectionVault';
@@ -1261,17 +1261,7 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
     console.error('[Bridge] Failed to register session memory bridge:', error);
   }
 
-  try {
-    // Social Hub — multi-platform client-side aggregator (Feed, Reels, Messenger, Settings).
-    // Stores accounts, posts, reels, and conversations in SQLite with isolated session partitions.
-    registerSocialBridge({
-      dbPath: path.join(app.getPath('userData'), 'social.sqlite'),
-      getWindow: getApplicationMainWindow,
-    });
-    console.log('[Bridge] Social Hub bridge registered.');
-  } catch (error) {
-    console.error('[Bridge] Failed to register Social Hub bridge:', error);
-  }
+  
 
   try {
     // External MCP Gateway — loopback MCP + OAuth gateway for web clients and CLI

@@ -6,6 +6,7 @@
 /* oxlint-disable no-await-in-loop -- publisher staging requires ordered durable chunks. */
 
 import path from 'node:path';
+import { SOCIAL_PACKAGE_ID, canActivateSocialPackage } from '@/common/packages/socialPackage';
 import { createHash, randomUUID } from 'node:crypto';
 import { open, readFile, type FileHandle } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
@@ -331,6 +332,7 @@ let designViuPackageActivationLifecycle: DesignViuPackageActivationLifecycle | u
 
 let petPackageActivationLifecycle: FixedPackageActivationLifecycle | undefined;
 let browserPackageActivationLifecycle: FixedPackageActivationLifecycle | undefined;
+let socialPackageActivationLifecycle: FixedPackageActivationLifecycle | undefined;
 let idePackageActivationLifecycle: FixedPackageActivationLifecycle | undefined;
 
 /** Bound by trusted Main bootstrap, never by renderer or the package manifest. */
@@ -1336,7 +1338,9 @@ export const getPackageManagerService = (): PackageManagerService => {
             } else if (packageId === 'com.tomni.pet') {
         await petPackageActivationLifecycle?.quiesce();
       } else if (packageId === 'com.tomni.browser') {
-        await browserPackageActivationLifecycle?.quiesce();
+                await browserPackageActivationLifecycle?.quiesce();
+      } else if (packageId === SOCIAL_PACKAGE_ID) {
+        await socialPackageActivationLifecycle?.quiesce();
             } else if (packageId === 'com.tomni.ide') {
         await idePackageActivationLifecycle?.quiesce();
       } else if (packageId === 'com.tomni.automation-studio') {
@@ -1350,7 +1354,9 @@ export const getPackageManagerService = (): PackageManagerService => {
             } else if (packageId === 'com.tomni.pet') {
         await petPackageActivationLifecycle?.resume();
       } else if (packageId === 'com.tomni.browser') {
-        await browserPackageActivationLifecycle?.resume();
+                await browserPackageActivationLifecycle?.resume();
+      } else if (packageId === SOCIAL_PACKAGE_ID) {
+        await socialPackageActivationLifecycle?.resume();
             } else if (packageId === 'com.tomni.ide') {
         await idePackageActivationLifecycle?.resume();
       } else if (packageId === 'com.tomni.automation-studio') {
@@ -2974,7 +2980,25 @@ export const registerPackageManagerBridge = (
           await runtime.deactivate();
         },
       });
-      await browserPackageActivationLifecycle.initialize();
+            await browserPackageActivationLifecycle.initialize();
+      await socialPackageActivationLifecycle?.dispose();
+      socialPackageActivationLifecycle = createFixedPackageActivationLifecycle(SOCIAL_PACKAGE_ID, {
+        packages: service,
+        canActivate: canActivateSocialPackage,
+        activate: async () => {
+          const runtime = await import('@process/services/social/socialBridge');
+          await runtime.registerSocialBridge({
+            dbPath: path.join(app.getPath('userData'), 'social.sqlite'),
+            getWindow: options.getMainWindow,
+            requireAuthenticatedAccount: requireAuthenticatedPackageAccount,
+          });
+        },
+        deactivate: async () => {
+          const runtime = await import('@process/services/social/socialBridge');
+          await runtime.disposeSocialBridge();
+        },
+      });
+      await socialPackageActivationLifecycle.initialize();
       await idePackageActivationLifecycle?.dispose();
             idePackageActivationLifecycle = createFixedPackageActivationLifecycle('com.tomni.ide', {
         packages: service,
@@ -3185,7 +3209,8 @@ export const disposePackageManagerBridge = (): void => {
   void disposeConnectionRuntime();
   designViuPackageActivationLifecycle?.dispose();
     void petPackageActivationLifecycle?.dispose();
-  void browserPackageActivationLifecycle?.dispose();
+    void browserPackageActivationLifecycle?.dispose();
+  void socialPackageActivationLifecycle?.dispose();
     void idePackageActivationLifecycle?.dispose();
   automationStudioBackgroundLifecycle = undefined;
 
@@ -3221,7 +3246,8 @@ export const disposePackageManagerBridge = (): void => {
   designViuPackageActivationLifecycle = undefined;
 
     petPackageActivationLifecycle = undefined;
-  browserPackageActivationLifecycle = undefined;
+    browserPackageActivationLifecycle = undefined;
+  socialPackageActivationLifecycle = undefined;
   idePackageActivationLifecycle = undefined;
   unsubscribeContributions = undefined;
 };

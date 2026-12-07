@@ -19,6 +19,7 @@ import {
 } from '../../packages/desktop/src/common/packages';
 
 import { loadPackageSigningKey, type PackageSigningKey } from './signing';
+import { SOCIAL_PACKAGE_ID, SOCIAL_MODULE_ID, SOCIAL_PACKAGE_PERMISSIONS } from '../../packages/desktop/src/common/packages/socialPackage';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const OUTPUT_ROOT = path.resolve(process.env.TOMNI_PACKAGE_OUTPUT_ROOT ?? path.join(REPO_ROOT, 'store-artifacts'));
@@ -36,6 +37,7 @@ type PackageArtifactFormat = 'json-bundle' | 'tomny-zip';
 
 type PackageDefinition = {
   id:
+    | typeof SOCIAL_PACKAGE_ID
         | 'com.tomni.automation-studio'
     | 'com.tomni.browser'
     | 'com.tomni.ide'
@@ -75,6 +77,20 @@ type PackageDefinition = {
 };
 
 const definitions: PackageDefinition[] = [
+  {
+    id: SOCIAL_PACKAGE_ID,
+    artifactFormat: 'tomny-zip',
+    entry: 'packages/package-apps/social/src/entry.tsx',
+    name: 'Social',
+    description: 'Optional multi-account social feed, short videos and messaging with isolated provider sessions.',
+    bundleKind: 'single',
+    permissions: [...SOCIAL_PACKAGE_PERMISSIONS],
+    tags: ['social', 'feed', 'reels', 'messaging'],
+    surfaceModuleId: SOCIAL_MODULE_ID,
+    modules: [
+      { id: SOCIAL_MODULE_ID, title: 'Social', surface: 'apps/social', pinnable: true, runtime: 'trusted-react', entrypoint: 'app.js' },
+    ],
+  },
   {
         id: 'com.tomni.browser',
     artifactFormat: 'tomny-zip',

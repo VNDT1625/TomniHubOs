@@ -166,7 +166,7 @@ const HubShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [navOrder, setNavOrder] = useState<readonly string[]>(DEFAULT_NAV_PINS);
   const [pinnedAppIds, setPinnedAppIds] = useState<readonly string[]>(DEFAULT_APP_PINS);
   useEffect(() => {
-    const navIds = ['home', 'artifacts', 'schedule', 'company', 'store', 'realtime', 'social', 'library', 'notifications'];
+    const navIds = ['home', 'artifacts', 'schedule', 'company', 'store', 'realtime', 'library', 'notifications'];
     const appIds = [...DEFAULT_APP_PINS, ...installedPackages.flatMap((entry) =>
       entry.installedManifest?.modules.map((module) => `${entry.installedManifest?.id}:${module.id}`) ?? [])];
     const read = (kind: 'nav' | 'apps'): unknown => {

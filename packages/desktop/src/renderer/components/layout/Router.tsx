@@ -48,7 +48,7 @@ const ScheduledTasksPage = React.lazy(() => import('@renderer/pages/cron/Schedul
 const TaskDetailPage = React.lazy(() => import('@renderer/pages/cron/ScheduledTasksPage/TaskDetailPage'));
 const DefaultPackageRoute = React.lazy(() => import('@renderer/pages/guid/shell/DefaultPackageRoute'));
 const TeamIndex = React.lazy(() => import('@renderer/pages/team'));
-const SocialHubPage = React.lazy(() => import('@renderer/pages/social'));
+
 const RealtimePage = React.lazy(() => import('@renderer/pages/realtime'));
 
 const FileViewerPage = React.lazy(() => import('@renderer/pages/integrations/fileViewer'));
@@ -128,7 +128,7 @@ const PanelRoute: React.FC<{ layout: React.ReactElement }> = ({ layout }) => {
           <Route path='/company' element={withRouteFallback(CompanyRoute)} />
           {/* Artifacts render natively in the shell centre; no Store redirect. */}
           <Route path='/artifacts' element={withRouteFallback(ArtifactsPage)} />
-          <Route path='/social' element={withRouteFallback(SocialHubPage)} />
+                    <Route path='/social' element={<Suspense fallback={<AppLoader />}><DefaultPackageRoute app='social' /></Suspense>} />
 
           <Route path='/library' element={withRouteFallback(LibraryPage)} />
           <Route path='/file-viewer' element={withRouteFallback(FileViewerPage)} />

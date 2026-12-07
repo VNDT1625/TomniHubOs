@@ -29,6 +29,7 @@ import { initSocialDb, type SocialDbInstance } from './socialDb';
 import { SocialSessionVault } from './sessionVault';
 import { SocialWebViewController, type SocialWebBounds, type SocialWebSection } from './socialWebView';
 import { runAutoEviction } from './cacheEviction';
+import { createSocialRuntimeLease } from './socialRuntimeLease';
 
 export type AddSocialAccountParams = {
   platform: string;
@@ -625,10 +626,11 @@ export async function launchElectronLoginWindow(account: SocialAccount): Promise
 export type RegisterSocialBridgeOptions = {
   dbPath: string;
   getWindow?: () => import('electron').BrowserWindow | null | undefined;
-  openLogin?: (account: SocialAccount) => Promise<void>;
+    openLogin?: (account: SocialAccount) => Promise<void>;
+  requireAuthenticatedAccount?: () => void;
 };
 
-let registered = false;
+let disposeRegisteredSocialBridge: (() => Promise<void>) | undefined;
 
 async function clearElectronAccountSession(partitionKey: string): Promise<void> {
   const activeWindow = loginWindows.get(partitionKey);
@@ -639,12 +641,12 @@ async function clearElectronAccountSession(partitionKey: string): Promise<void> 
   await partition.clearCache();
 }
 
-/** Registers the typed Social provider handlers during Electron Main bootstrap. */
-export function registerSocialBridge(options: RegisterSocialBridgeOptions): void {
-  if (registered) return;
-  registered = true;
+/** Registers the fixed, installed Social package host. Old IPC closures fail closed after disposal. */
+export async function registerSocialBridge(options: RegisterSocialBridgeOptions): Promise<void> {
+  if (disposeRegisteredSocialBridge) return;
 
-    const openLogin = options.openLogin ?? launchElectronLoginWindow;
+  const lease = createSocialRuntimeLease();
+  const openLogin = options.openLogin ?? launchElectronLoginWindow;
   const db = initSocialDb(options.dbPath);
   const webViewer = new SocialWebViewController(options.getWindow ?? (() => null));
   const service = createSocialBridgeService(
@@ -652,7 +654,7 @@ export function registerSocialBridge(options: RegisterSocialBridgeOptions): void
     new SocialSessionVault(),
     undefined,
     openLogin,
-        async (partitionKey) => {
+    async (partitionKey) => {
       webViewer.removePartition(partitionKey);
       await clearElectronAccountSession(partitionKey);
     }
@@ -660,84 +662,81 @@ export function registerSocialBridge(options: RegisterSocialBridgeOptions): void
   const evictionInterval = setInterval(() => runAutoEviction(db), 15 * 60 * 1000);
   evictionInterval.unref();
 
-  bridge.buildProvider<SocialAccount[], void>(socialChannels.LIST_ACCOUNTS).provider(() => service.listAccounts());
-  bridge
-    .buildProvider<SocialAccount, AddSocialAccountParams>(socialChannels.ADD_ACCOUNT)
-    .provider((params) => service.addAccount(params));
-  bridge
-    .buildProvider<SocialAccount, { platform: string }>(socialChannels.CONNECT_ACCOUNT)
-    .provider((params) => service.connectAccount(params));
-  bridge
-    .buildProvider<{ success: boolean }, { accountId: string }>(socialChannels.REMOVE_ACCOUNT)
-    .provider((params) => service.removeAccount(params));
-  bridge
-    .buildProvider<SocialAccount, { accountId: string; permissions: SocialPermissions }>(
-      socialChannels.UPDATE_PERMISSIONS
-    )
-    .provider((params) => service.updatePermissions(params));
-    bridge
-    .buildProvider<{ success: boolean }, { accountId: string }>(socialChannels.OPEN_LOGIN_WINDOW)
-    .provider((params) => service.openLoginWindow(params));
-  bridge
-    .buildProvider<void, { accountId: string; section: SocialWebSection; bounds: SocialWebBounds }>(socialChannels.SHOW_WEB)
-    .provider(async (params) => {
+  const closeViews = (): void => {
+    webViewer.hide();
+    for (const window of [...loginWindows.values()]) {
+      if (!window.isDestroyed()) window.destroy();
+    }
+    loginWindows.clear();
+  };
+  const dispose = async (): Promise<void> => {
+    const drained = lease.close();
+    clearInterval(evictionInterval);
+    try {
+      closeViews();
+    } finally {
+      await drained;
+      try {
+        closeViews();
+      } finally {
+        db.close();
+      }
+    }
+  };
+  const bind = <R, P>(channel: string, handler: (params: P) => R | Promise<R>): void => {
+    bridge.buildProvider<R, P>(channel).provider((params) =>
+      lease.run(() => {
+        options.requireAuthenticatedAccount?.();
+        return handler(params);
+      })
+    );
+  };
+
+  try {
+    bind<SocialAccount[], void>(socialChannels.LIST_ACCOUNTS, () => service.listAccounts());
+    bind<SocialAccount, AddSocialAccountParams>(socialChannels.ADD_ACCOUNT, (params) => service.addAccount(params));
+    bind<SocialAccount, { platform: string }>(socialChannels.CONNECT_ACCOUNT, (params) => service.connectAccount(params));
+    bind<{ success: boolean }, { accountId: string }>(socialChannels.REMOVE_ACCOUNT, (params) => service.removeAccount(params));
+    bind<SocialAccount, { accountId: string; permissions: SocialPermissions }>(socialChannels.UPDATE_PERMISSIONS, (params) => service.updatePermissions(params));
+    bind<{ success: boolean }, { accountId: string }>(socialChannels.OPEN_LOGIN_WINDOW, (params) => service.openLoginWindow(params));
+    bind<void, { accountId: string; section: SocialWebSection; bounds: SocialWebBounds }>(socialChannels.SHOW_WEB, async (params) => {
       const payload = socialFields(params, ['accountId', 'section', 'bounds']);
       const accountId = socialId(payload, 'accountId');
       const account = db.getAccounts().find((item) => item.id === accountId);
       if (!account) throw new Error('SOCIAL_ACCOUNT_NOT_FOUND');
-            await webViewer.show(account, params.section, params.bounds);
+      await webViewer.show(account, params.section, params.bounds);
     });
-    bridge
-    .buildProvider<void, { accountId: string }>(socialChannels.HIDE_WEB)
-    .provider(async (params) => {
+    bind<void, { accountId: string }>(socialChannels.HIDE_WEB, (params) => {
       const accountId = socialId(socialFields(params, ['accountId']), 'accountId');
       if (accountId) webViewer.hideAccount(accountId);
     });
-  bridge
-    .buildProvider<void, { accountId: string }>(socialChannels.RELOAD_WEB)
-    .provider(async (params) => {
+    bind<void, { accountId: string }>(socialChannels.RELOAD_WEB, (params) => {
       const accountId = socialId(socialFields(params, ['accountId']), 'accountId');
       if (accountId) webViewer.reloadAccount(accountId);
     });
-  bridge
-    .buildProvider<UnifiedPost[], { accountId?: string; platform?: SocialPlatform; limit?: number; offset?: number }>(
-      socialChannels.GET_FEED_QUEUE
-    )
-    .provider((params) => service.getFeedQueue(params));
-  bridge
-    .buildProvider<{ count: number }, { accountId?: string }>(socialChannels.REFRESH_FEED)
-    .provider((params) => service.refreshFeed(params));
-  bridge
-    .buildProvider<{ success: boolean }, { postId: string }>(socialChannels.MARK_POST_VIEWED)
-    .provider((params) => service.markPostViewed(params));
-  bridge
-    .buildProvider<UnifiedReel[], { accountId?: string; limit?: number; offset?: number }>(
-      socialChannels.GET_REELS_QUEUE
-    )
-    .provider((params) => service.getReelsQueue(params));
-  bridge
-    .buildProvider<{ count: number }, { accountId?: string }>(socialChannels.REFRESH_REELS)
-    .provider((params) => service.refreshReels(params));
-  bridge
-    .buildProvider<{ success: boolean }, { reelId: string }>(socialChannels.MARK_REEL_VIEWED)
-    .provider((params) => service.markReelViewed(params));
-  bridge
-    .buildProvider<UnifiedConversation[], { accountId?: string }>(socialChannels.GET_CONVERSATIONS)
-    .provider((params) => service.getConversations(params));
-  bridge
-    .buildProvider<{ count: number }, { accountId?: string }>(socialChannels.REFRESH_CONVERSATIONS)
-    .provider((params) => service.refreshConversations(params));
-  bridge
-    .buildProvider<UnifiedMessage[], { conversationId: string }>(socialChannels.GET_THREAD)
-    .provider((params) => service.getThread(params));
-  bridge
-    .buildProvider<{ count: number }, { conversationId: string }>(socialChannels.REFRESH_THREAD)
-    .provider((params) => service.refreshThread(params));
-  bridge
-    .buildProvider<UnifiedMessage, { conversationId: string; content: string }>(socialChannels.SEND_MESSAGE)
-    .provider((params) => service.sendMessage(params));
-  bridge
-    .buildProvider<SocialStorageStats, void>(socialChannels.GET_STORAGE_STATS)
-    .provider(() => service.getStorageStats());
-  bridge.buildProvider<{ freedBytes: number }, void>(socialChannels.CLEAR_CACHE).provider(() => service.clearCache());
+    bind<UnifiedPost[], { accountId?: string; platform?: SocialPlatform; limit?: number; offset?: number }>(socialChannels.GET_FEED_QUEUE, (params) => service.getFeedQueue(params));
+    bind<{ count: number }, { accountId?: string }>(socialChannels.REFRESH_FEED, (params) => service.refreshFeed(params));
+    bind<{ success: boolean }, { postId: string }>(socialChannels.MARK_POST_VIEWED, (params) => service.markPostViewed(params));
+    bind<UnifiedReel[], { accountId?: string; limit?: number; offset?: number }>(socialChannels.GET_REELS_QUEUE, (params) => service.getReelsQueue(params));
+    bind<{ count: number }, { accountId?: string }>(socialChannels.REFRESH_REELS, (params) => service.refreshReels(params));
+    bind<{ success: boolean }, { reelId: string }>(socialChannels.MARK_REEL_VIEWED, (params) => service.markReelViewed(params));
+    bind<UnifiedConversation[], { accountId?: string }>(socialChannels.GET_CONVERSATIONS, (params) => service.getConversations(params));
+    bind<{ count: number }, { accountId?: string }>(socialChannels.REFRESH_CONVERSATIONS, (params) => service.refreshConversations(params));
+    bind<UnifiedMessage[], { conversationId: string }>(socialChannels.GET_THREAD, (params) => service.getThread(params));
+    bind<{ count: number }, { conversationId: string }>(socialChannels.REFRESH_THREAD, (params) => service.refreshThread(params));
+    bind<UnifiedMessage, { conversationId: string; content: string }>(socialChannels.SEND_MESSAGE, (params) => service.sendMessage(params));
+    bind<SocialStorageStats, void>(socialChannels.GET_STORAGE_STATS, () => service.getStorageStats());
+    bind<{ freedBytes: number }, void>(socialChannels.CLEAR_CACHE, () => service.clearCache());
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
+  disposeRegisteredSocialBridge = dispose;
+}
+
+/** Stops all Social-only work and closes native resources without deleting stored account data. */
+export async function disposeSocialBridge(): Promise<void> {
+  const dispose = disposeRegisteredSocialBridge;
+  disposeRegisteredSocialBridge = undefined;
+  await dispose?.();
 }

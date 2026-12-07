@@ -6,7 +6,7 @@ import { emitter } from '@/renderer/utils/emitter';
 import { Input, Message, Modal } from '@arco-design/web-react';
 import { getActivityTime } from '@/renderer/utils/chat/timeline';
 import { getWorkspaceDisplayName } from '@/renderer/utils/workspace/workspace';
-import { AllApplication, BookOpen, BuildingTwo, FolderOpen, Home, Lightning, Picture, Remind, Schedule, ShareTwo } from '@icon-park/react';
+import { AllApplication, BookOpen, BuildingTwo, FolderOpen, Home, Lightning, Picture, Remind, Schedule } from '@icon-park/react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bot, Calculator, ChevronDown, ChevronRight, Code2, Compass, FileText, Package, Pin, Workflow } from 'lucide-react';
@@ -77,7 +77,7 @@ const NAV = [
   { id: 'company', labelKey: 'guid.hubHome.shell.nav.company', path: '/company', Icon: BuildingTwo },
   { id: 'store', labelKey: 'guid.hubHome.shell.store', path: '/store', Icon: AllApplication },
   { id: 'realtime', labelKey: 'guid.hubHome.shell.nav.realtime', path: '/realtime', Icon: Lightning },
-  { id: 'social', labelKey: 'guid.hubHome.shell.nav.social', path: '/social', Icon: ShareTwo },
+  
   { id: 'library', labelKey: 'guid.hubHome.shell.nav.library', path: '/library', Icon: BookOpen },
   { id: 'notifications', labelKey: 'common.notificationHub.title', path: '/notifications', Icon: Remind },
 ] as const;
