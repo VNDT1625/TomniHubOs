@@ -3,6 +3,20 @@ import { redactSecretText } from '@process/agentRuntime/agentMesh/security/secre
 import { qualifyRegistryToolName } from '@process/capabilityMap/registryCatalog';
 import { isPackageCatalogEntry, packageCatalogPermission } from '@/common/types/platform/packageToolExposure';
 
+import { parsePackageConnectionMcpId,legacyPackageMcpOwner } from '@process/resources/mcpRegistry/packageMcpSync';
+import { packageAvailability, packageCapabilityReady, type ReadPackageStatus } from './packageCapabilityAvailability';
+
+/** Registry rows can lag an uninstall; re-check ownership against Package Manager. */
+export async function liveExternalPackageEntries(entries: readonly IMcpServer[], read?: ReadPackageStatus): Promise<IMcpServer[]> {
+  const candidates=entries.filter(entry=>isPackageCatalogEntry(entry));
+  const live=await Promise.all(candidates.map(async entry=>{
+        const id=parsePackageConnectionMcpId(entry.id)?.packageId ?? legacyPackageMcpOwner(entry.id);
+    if(!id || !entry.extension?.version)return false;
+    return packageCapabilityReady(await packageAvailability(id,read,'connector',entry.extension.version));
+  }));
+  return candidates.filter((_,index)=>live[index]);
+}
+
 /** Pure metadata projection. Never reveal URLs, headers, env, schemas, or launch configuration. */
 export function projectExternalPackageCatalog(entries: readonly IMcpServer[], permission: (name: string) => boolean | undefined) {
   if (permission('capability:packages') === false) return [];

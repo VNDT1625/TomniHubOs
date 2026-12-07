@@ -17,13 +17,14 @@ export const readCapabilityPackage: ReadPackageStatus = async id => {
   const rows = await getPackageManagerService().list({ installedOnly: true, includeUnhealthy: true });
   return rows.find(row => row.manifest.id === id);
 };
-export async function packageAvailability(id: string, read: ReadPackageStatus = readCapabilityPackage): Promise<PackageCapabilityAvailability> {
+export async function packageAvailability(id: string, read: ReadPackageStatus = readCapabilityPackage, mode: 'fixed' | 'connector' = 'fixed', version?: string): Promise<PackageCapabilityAvailability> {
   try {
     const row = await read(id);
     if (!row || !row.installedVersion) return { state: 'not-installed', packageId: id };
     if (row.state !== 'installed' || !row.enabled || row.revoked || !row.compatible ||
-        row.installedTrust !== 'signed-first-party' || row.installedManifest?.id !== id ||
-        row.installedManifest.publisherId !== 'com.tomni')
+                row.installedManifest?.id !== id || (version !== undefined && row.installedVersion !== version) ||
+        (mode === 'fixed' ? row.installedTrust !== 'signed-first-party' || row.installedManifest.publisherId !== 'com.tomni' :
+          !['signed-first-party','signed-store','local-built'].includes(row.installedTrust ?? '')))
       return { state: 'inactive', packageId: id };
     return { state: 'ready', packageId: id };
   } catch {

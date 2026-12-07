@@ -52,6 +52,29 @@ describe('ChatGPT Web -> Omni MCP -> Blender connector facade', () => {
     } finally { await client.close(); await server.close(); }
   });
 
+    it('shows no tools when Blender Support is absent and rejects cached calls after removal',async()=>{
+    let installed=false;
+    const bridge:OmniBlenderBridge={
+      availability:async()=>({state:installed?'ready':'not-installed',packageId:'com.tomni.connector.blender'}),
+      status:vi.fn(async()=>({enabled:true})),tools:vi.fn(async()=>({tools:[{name:'scene_summary'}]})),
+      call:vi.fn(async()=>({ok:true})),
+    };
+    const {client,server}=await createPair(bridge);
+    const invoke=(name:string,extra:Record<string,unknown>={})=>client.callTool({name,arguments:{sessionId:'s-123',...extra}});
+    try{
+      expect(message(await invoke('omni_blender_status')).text).toContain('PACKAGE_NOT_INSTALLED');
+      expect(message(await invoke('omni_blender_tools')).text).not.toContain('scene_summary');
+      expect(message(await invoke('omni_blender_call',{tool:'scene_summary'})).text).toContain('PACKAGE_NOT_INSTALLED');
+      expect(bridge.call).not.toHaveBeenCalled();
+      installed=true;
+      expect(message(await invoke('omni_blender_tools')).text).toContain('scene_summary');
+      expect(message(await invoke('omni_blender_call',{tool:'scene_summary'})).error).toBe(false);
+      installed=false;
+      expect(message(await invoke('omni_blender_tools')).text).not.toContain('scene_summary');
+      expect(message(await invoke('omni_blender_call',{tool:'scene_summary'})).error).toBe(true);
+      expect(bridge.call).toHaveBeenCalledOnce();
+    }finally{await client.close();await server.close();}
+  });
   it('forwards bounded structured arguments only to the Main-owned adapter', async () => {
     const bridge: OmniBlenderBridge = {
       status: vi.fn(async () => ({ enabled: true })),

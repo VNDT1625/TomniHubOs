@@ -1,6 +1,6 @@
 /** Electron-only adapter. Reuses the live capability hosts; no new desktop/browser engines. */
 import { requestInAppPermission } from '../system/desktopAgent/appPermissionPrompt';
-import { projectExternalPackageCatalog } from './omniPackageCatalog';
+import { liveExternalPackageEntries, projectExternalPackageCatalog } from './omniPackageCatalog';
 import { createMainPackageToolExecutor } from './omniPackageExecution';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
@@ -288,7 +288,9 @@ export const createOmniCapabilityMainBridge = (getTrust: () => Promise<Transport
       const { getMcpRegistry } = await import('../resources/mcpRegistry/mcpRegistryBridge');
       const entries = await getMcpRegistry().list();
       if (!trusted()) throw new Error('CAPABILITY_ACCESS_DENIED');
-      return projectExternalPackageCatalog(entries, permission);
+            const live=await liveExternalPackageEntries(entries,readPackage);
+      if (!trusted()) throw new Error('CAPABILITY_ACCESS_DENIED');
+      return projectExternalPackageCatalog(live, permission);
     },
         list: async (session, group, active) => {
       if (!packageCapabilityReady(await availability(group))) return [];

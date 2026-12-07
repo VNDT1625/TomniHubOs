@@ -23,15 +23,34 @@ const setup = () => {
     close: vi.fn(async () => undefined), secrets: ['fixture-private-value'],
   };
   const connect = vi.fn(async () => conn);
-  const execute = createPackageToolExecutor({ list: async () => entries, gate: () => gate, connect });
+    let installed=true;
+  const execute = createPackageToolExecutor({ list: async () => entries, gate: () => gate, connect,
+    availability:async id=>({state:installed?'ready':'not-installed',packageId:id}) });
   const approve = vi.fn(async () => true);
   const request = { registryId: entry.id, tool: 'search', input: {}, sessionId: 's',
     active: () => true, signal: new AbortController().signal, permission: (name: string) => perms[name], approve };
   const enable = () => { perms[packageCatalogPermission(entry.id)] = true; perms[packageExecutionPermission(entry)] = true; };
   return { entry, perms, facts, gate, conn, connect, execute, approve, request, enable,
-    replace: (next: IMcpServer[]) => { entries = next; } };
+        setInstalled:(value:boolean)=>{installed=value;},replace: (next: IMcpServer[]) => { entries = next; } };
 };
 describe('version-bound package tool execution', () => {
+    it('refuses stale third-party registry entries after uninstall without launching a connector',async()=>{
+    const f=setup();f.enable();
+    f.setInstalled(false);
+    expect(JSON.stringify(await f.execute(f.request))).toContain('PACKAGE_NOT_INSTALLED');
+    expect(f.connect).not.toHaveBeenCalled();
+    f.setInstalled(true);
+    expect((await f.execute(f.request)).isError).not.toBe(true);
+    f.setInstalled(false);
+    expect(JSON.stringify(await f.execute(f.request))).toContain('PACKAGE_NOT_INSTALLED');
+    expect(f.connect).toHaveBeenCalledTimes(1);
+  });
+  it('rechecks package installation after approval',async()=>{
+    const f=setup();f.enable();
+    f.approve.mockImplementationOnce(async()=>{f.setInstalled(false);return true;});
+    expect(JSON.stringify(await f.execute(f.request))).toContain('PACKAGE_NOT_INSTALLED');
+    expect(f.connect).not.toHaveBeenCalled();
+  });
   it('requires distinct discovery and execution consent before connecting', async () => {
     const f = setup();
     f.perms[packageCatalogPermission(f.entry.id)] = true;

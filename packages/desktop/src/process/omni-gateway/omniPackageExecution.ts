@@ -10,6 +10,8 @@ import { parsePackageConnectionMcpId } from '@process/resources/mcpRegistry/pack
 import { redactResolvedSecrets, resolveCatalogTransport } from '@process/resources/mcpRegistry/packageMcpLaunch';
 import { redactSecretText } from '@process/agentRuntime/agentMesh/security/secretFirewall';
 
+import { packageAvailability, packageCapabilityReady, packageCapabilityError, type PackageCapabilityAvailability } from './packageCapabilityAvailability';
+
 type Permission = (name: string) => boolean | undefined;
 type Connection = {
   list: () => Promise<Tool[]>;
@@ -18,7 +20,8 @@ type Connection = {
   secrets: readonly string[];
 };
 type Dependencies = {
-  list: () => Promise<readonly IMcpServer[]>;
+    list: () => Promise<readonly IMcpServer[]>;
+  availability: (id: string, version?: string) => Promise<PackageCapabilityAvailability>;
   gate: () => ConnectorToolGate | undefined;
   connect: (entry: IMcpServer, active: () => boolean, recheck: () => Promise<void>) => Promise<Connection>;
 };
@@ -47,6 +50,8 @@ export function createPackageToolExecutor(deps: Dependencies) {
     try {
       const owner = parsePackageConnectionMcpId(request.registryId);
       if (!owner || !request.active() || request.signal.aborted) return denied();
+            const packageStatus = await deps.availability(owner.packageId);
+      if(!packageCapabilityReady(packageStatus)) return {isError:true,content:[{type:'text',text:JSON.stringify(packageCapabilityError(packageStatus))}]};
       const entries = await deps.list();
       const selected = entries.find(item => item.id === request.registryId);
       const entry = selected ? structuredClone(selected) : undefined;
@@ -63,6 +68,8 @@ export function createPackageToolExecutor(deps: Dependencies) {
         deps.gate() === selectedGate && permitted(entry, name, request.permission);
       const check = async () => {
         if (!active()) return denied();
+                const status=await deps.availability(owner.packageId,entry.extension?.version);
+        if(!packageCapabilityReady(status)) throw Error(packageCapabilityError(status).error);
         const latest = await deps.list();
         const current = latest.find(item => item.id === entry.id);
         if (!current?.enabled || fingerprint(current) !== fingerprint(entry) ||
@@ -115,6 +122,12 @@ export function createPackageToolExecutor(deps: Dependencies) {
         })),
         ...(response.isError ? { isError: true } : {}),
       });
+        } catch(cause) {
+      if(cause instanceof Error && ['PACKAGE_NOT_INSTALLED','PACKAGE_NOT_ACTIVE','PACKAGE_STATUS_UNAVAILABLE'].includes(cause.message)) {
+        const owner=parsePackageConnectionMcpId(request.registryId);
+        return {isError:true,content:[{type:'text',text:JSON.stringify({error:cause.message,packageId:owner?.packageId,message:'Package is no longer available. Install or enable it in Tomny Store.'})}]};
+      }
+      throw cause;
     } finally {
       gate?.endRun(runId);
       try { await conn?.close(); } finally { busy = false; }
@@ -123,7 +136,8 @@ export function createPackageToolExecutor(deps: Dependencies) {
 }
 
 export const createMainPackageToolExecutor = () => createPackageToolExecutor({
-  list: async () => (await import('@process/resources/mcpRegistry/mcpRegistryBridge')).getMcpRegistry().list(),
+    list: async () => (await import('@process/resources/mcpRegistry/mcpRegistryBridge')).getMcpRegistry().list(),
+  availability: (id,version)=>packageAvailability(id,undefined,'connector',version),
   gate: getConnectorToolGate,
   connect: async (entry, active, recheck) => {
     const resolved = await resolveCatalogTransport(entry);
