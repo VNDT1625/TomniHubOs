@@ -84,7 +84,7 @@ const createBroker = (
   });
 };
 
-const startProvider = async (): Promise<{
+const startProvider = async (responseBody: unknown = { choices: [{ message: { content: 'admitted completion' } }] }): Promise<{
   url: string;
   requests: Array<{ body: string; authorization: string | undefined }>;
 }> => {
@@ -95,7 +95,7 @@ const startProvider = async (): Promise<{
     request.on('end', () => {
       requests.push({ body: Buffer.concat(chunks).toString('utf8'), authorization: request.headers.authorization });
       response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ choices: [{ message: { content: 'admitted completion' } }] }));
+      response.end(JSON.stringify(responseBody));
     });
   });
   servers.push(server);
@@ -105,6 +105,31 @@ const startProvider = async (): Promise<{
 };
 
 describe('ProviderExecutionBroker', () => {
+  it('dispatches exact image modality through the same Trust and egress gates and returns bounded embedded PNG',async()=>{
+    const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jvL8AAAAASUVORK5CYII=','base64');
+    const server=await startProvider({choices:[{message:{images:[{type:'image_url',image_url:{url:'data:image/png;base64,'+png.toString('base64')}}]}}]});
+    const current=provider(server.url);
+    const audit={append:vi.fn(async()=>{})};
+    const broker=createBroker(createRuntime(),current,undefined,audit);
+    const request={model:formatGatewayModelId(current.id,current.models[0]),messages:[{role:'user' as const,content:'a tree'}],requireExactModel:true,imageGeneration:true as const};
+    const result=await broker.execute(request);
+    expect(result.imagePng).toEqual(png);
+    expect(result.content).toBe('');
+    expect(JSON.parse(server.requests[0].body)).toMatchObject({model:'test-model',modalities:['text','image'],messages:request.messages,stream:false});
+    expect(audit.append).toHaveBeenCalledOnce();
+    const denied=createBroker(createRuntime({capabilities:[]}),current);
+    await expect(denied.execute(request)).rejects.toThrow('PROVIDER_EXECUTION_DENIED');
+    expect(server.requests).toHaveLength(1);
+    await expect(broker.execute({...request,requireExactModel:false})).rejects.toThrow('PROVIDER_EXECUTION_DENIED');
+    expect(server.requests).toHaveLength(1);
+  });
+  it('rejects remote media URL and missing image instead of fetching or claiming output',async()=>{
+    const server=await startProvider({choices:[{message:{images:[{type:'image_url',image_url:{url:'https://example.test/fixture.png'}}]}}]});
+    const current=provider(server.url);
+    const broker=createBroker(createRuntime(),current);
+    await expect(broker.execute({model:formatGatewayModelId(current.id,current.models[0]),messages:[{role:'user',content:'a tree'}],requireExactModel:true,imageGeneration:true})).rejects.toThrow('PROVIDER_EXECUTION_RESPONSE_INVALID');
+    expect(server.requests).toHaveLength(1);
+  });
   it('formats a bound Codex provider request as streamed Responses input, not a ChatGPT or CLI request', () => {
     const bound = {
       ...provider('https://chatgpt.com/backend-api/codex/responses'),

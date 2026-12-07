@@ -52,7 +52,9 @@ export type FoundationCoreContextIdentity = {
   /** Main-only session host descriptors; renderer Foundation IPC cannot provide this field. */
     mcpServers?: CoreMcpServer[];
   /** Main-derived attachment flag; never supplied by renderer Foundation IPC. */
-  prefetchWorkspaceRead?: boolean;
+    prefetchWorkspaceRead?: boolean;
+  /** Main-derived direct media request; not accepted by renderer Foundation IPC. */
+  directImage?: import('@process/services/agentChat/directImageMedia').DirectImageRequest | null;
   /** Main-only bounded derivation mode; renderer Foundation payloads cannot set this override. */
   sterile?: boolean;
   /** Main-only C4 mode: no personal context or built-in tool catalog. */

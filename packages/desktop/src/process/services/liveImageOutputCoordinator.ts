@@ -2,11 +2,11 @@ import type { LiveImageOutputUpdate } from '@/common/chat/liveImageOutput';
 import type { LiveImageOutputStore } from './liveImageOutputStore';
 
 export type LiveImageOutputCoordinator = Readonly<{
-  begin(input: { outputId: string; accountId: string; conversationId: string; runId: string; workspace: string }): {
+  begin(input: { outputId: string; accountId: string; conversationId: string; runId: string; workspace: string; source?: LiveImageOutputUpdate['source'] }): {
     outputId: string;
   };
   markRunning(outputId: string): void;
-  publish(input: { outputId: string; png: Uint8Array; width: number; height: number }): Promise<void>;
+  publish(input: { outputId: string; png: Uint8Array; width: number; height: number }): Promise<void | boolean>;
   finishRun(input: {
     runId: string;
     receiptId: string;
@@ -20,6 +20,7 @@ type ActiveOutput = {
   conversationId: string;
   runId: string;
   workspace: string;
+    source: LiveImageOutputUpdate['source'];
   revision: number;
   state: LiveImageOutputUpdate['state'];
   outputRef?: string;
@@ -49,20 +50,21 @@ export const createLiveImageOutputCoordinator = (input: {
       revision: output.revision,
       conversationId: output.conversationId,
       runId: output.runId,
-      source: 'browser-screenshot',
+            source: output.source,
       ...update,
     });
   };
 
   return Object.freeze({
-    begin: ({ outputId, accountId, conversationId, runId, workspace }) => {
+    begin: ({ outputId, accountId, conversationId, runId, workspace, source='browser-screenshot' }) => {
       if (active.has(outputId)) throw new Error('LIVE_IMAGE_OUTPUT_ALREADY_ACTIVE');
       const output: ActiveOutput = {
         outputId,
         accountId,
         conversationId,
         runId,
-        workspace,
+                workspace,
+        source,
         revision: 0,
         state: 'queued',
       };
@@ -92,9 +94,11 @@ export const createLiveImageOutputCoordinator = (input: {
         output.outputRef = published.outputRef;
         output.width = width;
         output.height = height;
-        emit(output, { state: 'finalizing' });
+                emit(output, { state: 'finalizing' });
+        return true;
       } catch {
-        emit(output, { state: 'failed', errorCode: 'PUBLICATION_FAILED' });
+                emit(output, { state: 'failed', errorCode: 'PUBLICATION_FAILED' });
+        return false;
       }
     },
     finishRun: async ({ runId, receiptId, status }) => {

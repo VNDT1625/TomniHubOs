@@ -19,7 +19,7 @@ import {
   type PersonalLearningRecordIdRequest,
   type PersonalSecretSetSaveRequest,
 } from '@/common/adapter/ipcBridge';
-import { app, ipcMain, shell } from 'electron';
+import { app, ipcMain, nativeImage, shell } from 'electron';
 import { mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -709,7 +709,23 @@ export const registerExperimentalCoreBridge = (
         const { resolveHookConversation } = await import('@process/integrations/hookRuntime/hookDispatcher');
         return (await resolveHookConversation(context.conversationId))?.appliedPluginScopes ?? [];
       }),
-    availableCapabilityHostNames: () => capabilityHosts.names(),
+        availableCapabilityHostNames: () => capabilityHosts.names(),
+        providerImageAccount:()=>{options.requireAuthenticatedAccount?.();return options.accountId?.();},
+    publishProviderImage: async ({requestId,conversationId,accountId,workspace,png,signal})=>{
+      signal.throwIfAborted();
+      if(!accountId||options.accountId?.()!==accountId||!options.requireAuthenticatedAccount||!activeLiveImageRuns.has(requestId)||!liveImageOutputs)throw Error('MEDIA_IMAGE_PUBLICATION_DENIED');
+      options.requireAuthenticatedAccount();
+      const decoded=nativeImage.createFromBuffer(png);
+      const {width,height}=decoded.getSize();
+      if(decoded.isEmpty()||width<1||height<1||width>4096||height>4096)throw Error('MEDIA_IMAGE_INVALID');
+      const normalized=decoded.toPNG();
+      signal.throwIfAborted();
+      if(options.accountId?.()!==accountId||!activeLiveImageRuns.has(requestId))throw Error('MEDIA_IMAGE_PUBLICATION_DENIED');
+      const outputId=crypto.randomUUID();
+      liveImageOutputs.begin({outputId,accountId,conversationId,runId:requestId,workspace,source:'provider-image'});
+      liveImageOutputs.markRunning(outputId);
+      if(await liveImageOutputs.publish({outputId,png:normalized,width,height})!==true)throw Error('MEDIA_IMAGE_PUBLICATION_FAILED');
+    },
   });
     registeredRuntime = runtime;
   localAgentAuthority=(ownerId)=>{

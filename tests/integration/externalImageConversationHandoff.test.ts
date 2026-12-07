@@ -86,7 +86,8 @@ describe('Tomni CLI external image handoff', () => {
     await h.service.send({ conversation_id: h.conversation.id, input: '/image a tree' });
     expect(h.starts).toHaveLength(1);
     expect(h.starts[0][2]).toContain('"modelId":"fixture-image"');
-    expect(h.starts[0][2]).toContain('does not grant tool or network access');
+        expect(h.starts[0][2]).toContain('does not grant tool or network access');
+    expect(h.starts[0][8]?.directImage).toEqual({providerId:'fixture-provider',modelId:'fixture-image',prompt:'a tree'});
     expect(delegateExternalImage).not.toHaveBeenCalled();
   });
 

@@ -23,7 +23,8 @@ describe('LiveImageOutputCoordinator', () => {
     const updates: unknown[] = [];
     const coordinator = createLiveImageOutputCoordinator({ store, emit: (update) => updates.push(update) });
     const output = coordinator.begin({
-      outputId: 'output-1',
+            outputId: 'output-1',
+      accountId:'account-1',
       conversationId: 'conversation-1',
       runId: 'run-1',
       workspace: 'C:/workspace',
@@ -47,7 +48,9 @@ describe('LiveImageOutputCoordinator', () => {
     const updates: Array<Record<string, unknown>> = [];
     const coordinator = createLiveImageOutputCoordinator({ store, emit: (update) => updates.push(update) });
     const output = coordinator.begin({
-      outputId: 'output-2',
+            outputId: 'output-2',
+      accountId:'account-1',
+      source:'provider-image',
       conversationId: 'conversation-1',
       runId: 'run-2',
       workspace: 'C:/workspace',
@@ -59,7 +62,8 @@ describe('LiveImageOutputCoordinator', () => {
 
     expect(store.complete).toHaveBeenCalledTimes(1);
     expect(updates.at(-1)).toMatchObject({
-      outputId: 'output-2',
+            outputId: 'output-2',
+      source:'provider-image',
       state: 'completed',
       receiptId: 'rcpt-2',
       image: { outputRef: 'outref_1', mimeType: 'image/png', width: 1, height: 1 },

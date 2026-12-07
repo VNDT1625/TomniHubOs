@@ -14,7 +14,7 @@ export const LIVE_IMAGE_OUTPUT_STATES = [
 ] as const;
 
 export type LiveImageOutputState = (typeof LIVE_IMAGE_OUTPUT_STATES)[number];
-export type LiveImageOutputSource = 'browser-screenshot';
+export type LiveImageOutputSource = 'browser-screenshot' | 'provider-image';
 export type LiveImageOutputErrorCode = 'CAPTURE_FAILED' | 'PUBLICATION_FAILED' | 'OUTPUT_UNAVAILABLE';
 
 export type LiveImageOutputImage = Readonly<{
@@ -105,7 +105,7 @@ export const parseLiveImageOutputUpdate = (value: unknown): LiveImageOutputUpdat
     !isRevision(value.revision) ||
     !isOpaqueId(value.conversationId) ||
     !isOpaqueId(value.runId) ||
-    value.source !== 'browser-screenshot' ||
+        (value.source !== 'browser-screenshot' && value.source !== 'provider-image') ||
     typeof value.state !== 'string' ||
     !STATES.has(value.state as LiveImageOutputState)
   ) {
@@ -136,7 +136,7 @@ export const parseLiveImageOutputUpdate = (value: unknown): LiveImageOutputUpdat
     revision: value.revision,
     conversationId: value.conversationId,
     runId: value.runId,
-    source: 'browser-screenshot',
+        source: value.source,
     state,
     ...(image === undefined ? {} : { image }),
     ...(receiptId === undefined ? {} : { receiptId }),

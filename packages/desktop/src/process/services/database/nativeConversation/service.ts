@@ -63,6 +63,7 @@ import type { ProjectPlanStore } from '@process/resources/plan/projectPlanStore'
 import { parseLiveImageOutputUpdate } from '@/common/chat/liveImageOutput';
 import { detectMediaGenerationKind } from '@/common/chat/mediaGeneration';
 import { applyMediaPreference } from '@process/services/agentChat/mediaPreference';
+import { selectDirectImageRequest } from '@process/services/agentChat/directImageMedia';
 import {
   galleryToolSearchQuery,
   prohibitsSourcedGallery,
@@ -1906,8 +1907,15 @@ export class NativeConversationService {
       // result from another supervised CLI. Never treat external agent text as a file.
       const customExecution = conversation.extra.tomny_harness
         ? Boolean(await customHarnessForConversation(conversation.id))
-        : false;
+                : false;
+      const mediaDefaults=!customExecution&&!nativeCliCommand&&!planTurn&&detectMediaGenerationKind(input)
+        ? await ProcessConfig.get('ai.mediaModelDefaults').catch(():undefined=>undefined):undefined;
+      const directImage=!customExecution&&!nativeCliCommand&&!planTurn&&targetFor(conversation)==='tomny'&&
+        (conversation.extra.surface??'chat')==='chat'&&!params.files?.length&&!workspaceReferences.length
+        ? selectDirectImageRequest(input,mediaDefaults):null;
+      if(signal.aborted)throw Error('CHAT_PIPELINE_CANCELLED');
       if (
+        !directImage &&
         !customExecution &&
         !nativeCliCommand &&
         targetFor(conversation) === 'tomny' &&
@@ -1945,8 +1953,7 @@ export class NativeConversationService {
         }
       }
             if (!customExecution && !nativeCliCommand && !planTurn && detectMediaGenerationKind(input)) {
-        const mediaDefaults = await ProcessConfig.get('ai.mediaModelDefaults').catch((): undefined => undefined);
-        if (signal.aborted) throw new Error('CHAT_PIPELINE_CANCELLED');
+                if (signal.aborted) throw new Error('CHAT_PIPELINE_CANCELLED');
         prompt = applyMediaPreference(input, prompt, mediaDefaults);
       }
       // Main owns the source lookup. This supplies real attributed URLs to the
@@ -2003,7 +2010,8 @@ export class NativeConversationService {
           conversation.id,
         undefined,
         {
-          ...identity,
+                    ...identity,
+          ...(directImage?{directImage}:{}),
           ...(nativeCliCommand ? { nativeCliCommand: true } : {}),
           ...(workspaceReferenceProjection.needsReadTools ? { prefetchWorkspaceRead: true } : {}),
         }

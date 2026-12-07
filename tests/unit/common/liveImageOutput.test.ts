@@ -18,7 +18,9 @@ const parse = (update: Record<string, unknown>) => parseLiveImageOutputUpdate(up
 
 describe('live image output contract', () => {
   it('accepts a queued output without exposing bytes or locations', () => {
-    expect(parse({ ...baseUpdate, state: 'queued' })).toEqual({ ...baseUpdate, state: 'queued' });
+        expect(parse({ ...baseUpdate, state: 'queued' })).toEqual({ ...baseUpdate, state: 'queued' });
+    expect(parse({...baseUpdate,source:'provider-image',state:'queued'})).toMatchObject({source:'provider-image',state:'queued'});
+    expect(parse({...baseUpdate,source:'untrusted',state:'queued'})).toBeUndefined();
   });
 
   it('accepts a receipt-gated completed image with an opaque output reference', () => {

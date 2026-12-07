@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { providerHttpFailure, type PublicProviderFailure } from '@/common/models/providerExecutionError';
 import { isClaudeLinkedCandidate } from '@/common/models/providerAlternativeRoutes';
 import { consumeProviderTextStream } from './providerTextStream';
+import { extractProviderPng } from './providerImageResponse';
 import {
   executeCopilotChat,
   listCopilotModels,
@@ -77,7 +78,9 @@ export type ProviderExecutionRequest = Readonly<{
   /** Scoped external consumers may not substitute another model. */
   requireExactModel?: boolean;
   /** Main-owned explicit smoke test; never a renderer-controlled payload override. */
-  modelTest?: true;
+    modelTest?: true;
+  /** Main-only image completion lane; exact model and saved destination required. */
+  imageGeneration?: true;
     onTextDelta?: (text: string) => Promise<void>;
   onThinkingDelta?: (text: string) => Promise<void>;
 }>;
@@ -94,7 +97,8 @@ export type ProviderExecutionResult = Readonly<{
   content: string;
   evidenceRef: string;
   /** Stable provider catalog identity; never contains the provider credential. */
-  providerId: string;
+    providerId: string;
+  imagePng?: Buffer;
   usage?: ProviderExecutionUsage;
 }>;
 
@@ -442,8 +446,8 @@ const postPinnedProviderRequest = async (
   resolveDns: ProviderDnsLookup | undefined,
   onTextDelta?: (text: string) => Promise<void>,
     preserveRawResponse = false,
-  onThinkingDelta?: (text: string) => Promise<void>
-
+    onThinkingDelta?: (text: string) => Promise<void>,
+  maxResponseBytes=MAX_PROVIDER_RESPONSE_BYTES
 ): Promise<ProviderHttpResponse> => {
   const destination = await assertProviderDiscoveryDestination(urlValue, resolveDns);
   assertNotAborted(signal);
@@ -482,7 +486,7 @@ const postPinnedProviderRequest = async (
           return;
         }
         const expectedLength = Number(response.headers['content-length']);
-        if (Number.isFinite(expectedLength) && expectedLength > MAX_PROVIDER_RESPONSE_BYTES) {
+        if (Number.isFinite(expectedLength) && expectedLength > maxResponseBytes) {
           response.destroy();
           settle(() => reject(new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_TOO_LARGE')));
           return;
@@ -526,7 +530,7 @@ const postPinnedProviderRequest = async (
         let receivedBytes = 0;
         response.on('data', (chunk: Buffer) => {
           receivedBytes += chunk.length;
-          if (receivedBytes > MAX_PROVIDER_RESPONSE_BYTES) {
+          if (receivedBytes > maxResponseBytes) {
             response.destroy();
             settle(() => reject(new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_TOO_LARGE')));
             return;
@@ -796,7 +800,8 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
     },
 
     async execute(request: ProviderExecutionRequest): Promise<ProviderExecutionResult> {
-      assertNotAborted(request.signal);
+            assertNotAborted(request.signal);
+      if (request.imageGeneration && (!request.requireExactModel || !isQualifiedGatewayModelId(request.model) || request.modelTest || request.onTextDelta || request.onThinkingDelta || request.messages.length!==1 || request.messages[0]?.role!=='user' || typeof request.messages[0]?.content!=='string')) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
       if (!options.destinationAuthority) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
       const actorId = options.actorId();
       if (!actorId.trim()) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
@@ -879,6 +884,7 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
         throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_INVALID_DESTINATION');
       }
       const destination = new URL(destinationAdmission.destination);
+            if(request.imageGeneration && (provider.auth_type==='oauth' || isClaudeLinkedCandidate(provider) || !['openai','custom'].includes(provider.platform.toLowerCase()) || !destination.pathname.endsWith('/chat/completions') || destination.search || destination.hash))throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
       const nativeGemini = isGeminiOAuth(provider);
       if (nativeGemini) {
         if (
@@ -894,7 +900,8 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
         if (request.onTextDelta) destination.searchParams.set('alt', 'sse');
       }
       assertNotAborted(request.signal);
-      const payloadObject = formatProviderPayload(provider, selected.model, request.messages);
+            const payloadObject = formatProviderPayload(provider, selected.model, request.messages);
+      if(request.imageGeneration)payloadObject.modalities=['text','image'];
       // Match the 9Router dashboard's ordinary OpenAI-compatible model probe.
       // Do not modify normal chat budgets or provider-specific OAuth formats.
       if (
@@ -942,7 +949,8 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
       if (trustGrant.decision !== 'allow' || !trustGrant.grantId) {
         throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
       }
-            const semantic = await semanticEgressGuard.inspect({
+                  try {
+      const semantic = await semanticEgressGuard.inspect({
         serializedPayload,
         origin: PROVIDER_EXECUTION_ORIGIN,
         destination: destination.hostname,
@@ -1188,8 +1196,9 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
           timeoutMs,
           options.dnsLookup,
                     request.onTextDelta,
-          false,
-          request.onThinkingDelta
+                    request.imageGeneration===true,
+          request.onThinkingDelta,
+          request.imageGeneration ? 8*1024*1024 : MAX_PROVIDER_RESPONSE_BYTES
         );
         if (response.status < 200 || response.status >= 300)
           throw new ProviderExecutionBrokerError(
@@ -1214,6 +1223,14 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
           }
         } catch {
           throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+        }
+                if(request.imageGeneration){
+          assertNotAborted(request.signal);
+          if(options.actorId()!==actorId)throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+          await options.destinationAuthority.assertCurrent(destinationAdmission);
+          const imagePng=extractProviderPng(parsed);
+          if(!imagePng)throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+          return {providerId:selected.providerId,content:'',imagePng,evidenceRef:'provider-egress:'+newId()};
         }
         const choices = parsed.choices;
         const chatContent =
@@ -1296,7 +1313,10 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
           ...(usage === undefined ? {} : { usage }),
         };
       } finally {
-        request.signal?.removeEventListener('abort', abort);
+                request.signal?.removeEventListener('abort', abort);
+      }
+      } finally {
+        if(request.imageGeneration)await options.trustRuntime.trustBroker.revoke(trustGrant.grantId,'provider-image-execution-finished');
       }
     },
   };

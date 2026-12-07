@@ -179,6 +179,9 @@ export type ExperimentalCoreRunSnapshot = {
   pendingPermissionIds: string[];
 };
 
+import { runDirectImageMedia, type DirectImageRequest } from '@process/services/agentChat/directImageMedia';
+import { generateExactProviderImage } from '@process/services/agentChat';
+
 export type ExperimentalCoreRuntimeDeps = {
   detectTargets: () => Promise<DetectedCoreTarget[]>;
   adapters: CoreAdapter[];
@@ -201,7 +204,10 @@ export type ExperimentalCoreRuntimeDeps = {
   /** Lets Super include every registered surface host without naming surfaces here. */
   availableCapabilityHostNames?: () => string[];
   telemetry?: CoreTelemetryRecorder;
-  modelDiscoveryTimeoutMs?: number;
+    modelDiscoveryTimeoutMs?: number;
+  publishProviderImage?: (input:{requestId:string;conversationId:string;accountId:string;workspace:string;png:Buffer;signal:AbortSignal})=>Promise<void>;
+  providerImageAccount?:()=>string|undefined;
+  generateProviderImage?: typeof generateExactProviderImage;
 };
 
 export type ExperimentalCoreContextInspectionInput = {
@@ -245,7 +251,8 @@ export type ExperimentalCoreContextIdentity = {
    */
     suppressPersonalContext?: boolean;
   /** Trusted Main-only: ACP slash invocation must reach the provider byte-for-byte as a prompt. */
-  nativeCliCommand?: boolean;
+    nativeCliCommand?: boolean;
+  directImage?: DirectImageRequest | null;
 };
 
 const MAX_CONVERSATION_CONTEXT_CHARS = 24_000;
@@ -304,7 +311,8 @@ const normalizeContextIdentity = (
     prefetchWorkspaceRead: !suppressPersonalContext && identity?.prefetchWorkspaceRead === true,
         sterile,
     suppressPersonalContext,
-    nativeCliCommand: identity?.nativeCliCommand === true,
+        nativeCliCommand: identity?.nativeCliCommand === true,
+    directImage: suppressPersonalContext ? null : identity?.directImage ?? null,
   };
 };
 
@@ -2629,19 +2637,35 @@ export class ExperimentalCoreRuntime {
             effectivePrompt+='\n\n[Main-owned Plan Mesh receipt] Scoped workers reported checkpoints for: '+(ids.join(', ')||'none')+'. Re-read the current Plan before continuing. Completed worker steps are reported, not independently verified; failed or unreported steps may have partial file changes. Inspect before retrying.\n'+renderExecutionPrompt(planControl.snapshot());
           }
         }
+                const directImage=contextIdentity.directImage;
+        if(directImage){
+          if(targetId!=='tomny'||adapter.protocol!=='tomny-json-stream'||customHarness||planControl||contextIdentity.nativeCliCommand||resolvedSurfaceId!=='chat'||!contextIdentity.conversationId||!this.deps.publishProviderImage)throw Error('MEDIA_IMAGE_TRANSPORT_UNAVAILABLE');
+                    const accountId=this.deps.providerImageAccount?.();
+          if(!accountId)throw Error('MEDIA_IMAGE_PUBLICATION_DENIED');
+          const assertActive=()=>{if(this.deps.providerImageAccount?.()!==accountId)throw Error('MEDIA_IMAGE_PUBLICATION_DENIED');};
+          // The same run, hook gate and permission store own this action. No alternative CLI/provider on failure.
+          await this.withAgentLease(()=>runDirectImageMedia({request:directImage,permissionMode,permission:routedPermission,signal,assertActive,
+            generate:this.deps.generateProviderImage??generateExactProviderImage,
+            publish:png=>this.deps.publishProviderImage!({requestId,conversationId:contextIdentity.conversationId,accountId,workspace:normalizedWorkspace,png,signal})
+          }),signal);
+          candidateResponse='Image received from the selected provider. Preview is available once the verified run completes.';
+          // The ordinary CLI did not receive this turn; never advance its retained history cursor.
+          retainsConversationHistory=false;
+        }else{
         markPhase('starting the agent');
                 await runAdapterTurn(
           !customHarness && !contextIdentity.nativeCliCommand && shouldOfferOrchestration(normalizedPrompt)
             ? [ORCHESTRATION_CAPABILITY_PROMPT, `User request:\n${effectivePrompt}`].join('\n\n')
-            : effectivePrompt
+                        : effectivePrompt
         );
+        }
         // Stop hooks (design 11.5): a hook may ask the agent to keep going. The runtime had no turn loop, so this
         // is it: at most MAX_STOP_CONTINUATIONS extra turns, and `completed` is emitted only after the loop.
         const stopState = this.hookStates.get(requestId);
         let stopContinuations = 0;
         let stopTranscript = '';
         for (;;) {
-          if (contextIdentity.nativeCliCommand || !stopState || signal.aborted || (!customHarness && parseOrchestrationProposal(candidateResponse))) break;
+                    if (directImage || contextIdentity.nativeCliCommand || !stopState || signal.aborted || (!customHarness && parseOrchestrationProposal(candidateResponse))) break;
           // oxlint-disable-next-line no-await-in-loop -- continuations are sequential by design
           const stop = await dispatchStop(stopState.turn, {
             lastAssistantMessage: candidateResponse,

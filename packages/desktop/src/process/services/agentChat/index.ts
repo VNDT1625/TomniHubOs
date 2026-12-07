@@ -51,6 +51,14 @@ export const configureProviderChatBroker = (broker: ProviderExecutionBroker): vo
 export type FlatChat = (model: string, messages: ChatMessageInput[], signal?: AbortSignal) => Promise<string>;
 export type { AgentChat, ChatContent, ChatMessageInput } from './types';
 
+/** Main-only image generation using the exact same account-bound provider broker. */
+export async function generateExactProviderImage(model:string,prompt:string,signal:AbortSignal):Promise<Buffer>{
+  if(!sharedProviderExecutionBroker)throw Error('PROVIDER_EXECUTION_BROKER_REQUIRED');
+  const result=await sharedProviderExecutionBroker.execute({model,messages:[{role:'user',content:prompt}],signal,requireExactModel:true,imageGeneration:true});
+  if(!result.imagePng)throw Error('PROVIDER_EXECUTION_RESPONSE_INVALID');
+  return result.imagePng;
+}
+
 /** Creates a Hub-owned provider chat target from an injected Main-only broker. */
 /** Harnesses must not silently substitute a different provider/model. */
 export const createExactProviderChat = (): AgentChat => async ({ model, messages, signal }) => {
