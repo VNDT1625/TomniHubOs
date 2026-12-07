@@ -26,8 +26,11 @@ registration (app folder preferred for initial test).
 Notion uses owner=user, one-time state, no invented OAuth scope strings or
 undocumented PKCE parameters, Basic client authentication, JSON code/refresh
 exchange and pinned Notion-Version 2025-09-03. Access is limited to pages
-shared in its authorization UI. The broker requires a rotating refresh token;
-where expires_in is absent, the one-hour renewal interval is local policy,
+shared in its authorization UI. The official token schema types
+refresh_token as string|null: a rotating refresh token is the normal public
+flow result, and an explicit null is accepted as a non-rotating grant that
+must reconnect after the local renewal bound (a missing key or non-string
+value still fails). Where expires_in is absent, the one-hour renewal interval is local policy,
 not provider-reported expiry. Only explicit read operations and bounded
 text/title fields are exposed. Before registration, operator must verify
 read-only connection capabilities in Notion's portal; token response alone
@@ -55,5 +58,10 @@ Official references reviewed:
 
 Cloud implementation: oauth-read-providers.mjs, strategy dispatch, token
 exchange, local vault references, broker facade and callback readiness gate.
-Desktop connector catalog/permission guide/UI wiring is a subsequent separate
-handoff. No connector marked live or fully accepted by these unit tests.
+Desktop wiring completed in the same round: BrokerConnectorId, service ids/
+labels/authorize pins, runtime read allowlist + endpoint pin, local broker
+transport allowlist, Settings panel rows and the Notion catalog entry
+(Outlook/Dropbox catalog entries already existed). Unregistered providers
+show Not configured with Connect disabled until their DPAPI client entries
+are registered and the broker is reloaded. No connector marked live or fully
+accepted by these unit tests.

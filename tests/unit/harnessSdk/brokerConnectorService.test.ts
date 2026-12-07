@@ -68,6 +68,30 @@ describe('broker connection onboarding',()=>{
   expect((await f.service.run({action:'start',id:'trello'})).error).toBe('BROKER_AUTHORIZATION_URL_DENIED');
   expect(f.open).toHaveBeenCalledOnce();
   });
+      it('reports D-067 providers unconfigured until registered, then opens only their pinned authorize URLs',async()=>{
+   const cases=[['outlook','https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize'],['dropbox','https://www.dropbox.com/oauth2/authorize'],['notion','https://api.notion.com/v1/oauth/authorize']] as const;
+   for(const [id,pinned] of cases){
+    const f=setup();
+    expect(parseBrokerConnectorRequest({action:'start',id})).toEqual({action:'start',id});
+    const before=await f.service.run({action:'status'});
+    expect(before.items.find(x=>x.id===id)).toMatchObject({configured:false,connected:false,ready:false});
+    expect((await f.service.run({action:'start',id})).error).toBe('BROKER_NOT_CONFIGURED');
+    expect(f.open).not.toHaveBeenCalled();
+    f.request.mockImplementation(async(url,init)=>{
+     const u=new URL(String(url));expect(new Headers(init?.headers).get('authorization')).toBe('Bearer '+session().accessToken);
+     if(u.pathname==='/v1/oauth-mcp')return Response.json({items:[{id,connected:false,expiresAt:null}]});
+     if(u.pathname==='/v1/oauth-mcp/'+id+'/start')return Response.json({url:pinned+'?response_type=code&redirect_uri='+encodeURIComponent(origin+'/v1/oauth-mcp/callback')+'&state='+'z'.repeat(43)});
+     throw Error('unexpected');
+    });
+    expect((await f.service.run({action:'start',id})).error).toBeUndefined();
+    expect(f.open).toHaveBeenCalledOnce();
+    expect(String(f.open.mock.calls[0][0])).toContain(pinned);
+    f.request.mockImplementationOnce(async()=>Response.json({items:[{id,connected:false}]}))
+     .mockImplementationOnce(async()=>Response.json({url:pinned+'?redirect_uri=https://evil.test&response_type=code&state='+'z'.repeat(43)}));
+    expect((await f.service.run({action:'start',id})).error).toBe('BROKER_AUTHORIZATION_URL_DENIED');
+    expect(f.open).toHaveBeenCalledOnce();
+   }
+  });
    it('blocks Asana MCP authorization from old clients without explicit scope acknowledgement',async()=>{
   const f=setup();
   expect((await f.service.run({action:'start',id:'asana'})).error).toBe('BROKER_ASANA_SCOPE_ACK_REQUIRED');

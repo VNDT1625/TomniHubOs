@@ -1,5 +1,5 @@
 # Operator-only local Dev broker switch. Never modifies production, tunnel, TLS or vault.
-param([Parameter(Mandatory=$true)][switch]$RedirectsVerified)
+param([Parameter(Mandatory=$true)][switch]$RedirectsVerified,[switch]$ReloadVerified)
 $ErrorActionPreference='Stop'
 if(!$RedirectsVerified){throw 'Provider redirects must be verified first.'}
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
@@ -35,6 +35,11 @@ function Stop-VerifiedBroker {
     Start-Sleep -Milliseconds 750
   } while([DateTime]::UtcNow -lt $deadline)
   if($connections.Count -ne 0){throw 'Broker has active sockets; refuse restart.'}
+    if($ReloadVerified){
+    & $node --no-warnings cloud/tools/inspect-dev-oauth-diagnostics.mjs --require-idle
+    if($LASTEXITCODE -ne 0){throw 'Pending OAuth or unavailable database; refuse reload.'}
+    if(@(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 18443 -State Established -ErrorAction SilentlyContinue).Count -ne 0){throw 'Broker active sockets changed; refuse reload.'}
+  }
   $verified=Get-VerifiedBroker
   if($verified.ProcessId -ne $proc.ProcessId -or $verified.CreationDate -ne $proc.CreationDate){throw 'Broker identity changed; nothing stopped.'}
   # Windows does not provide a graceful Unix SIGTERM for a detached Node process.
@@ -49,8 +54,10 @@ function Start-Broker([string]$ready) {
   if($LASTEXITCODE -ne 0){throw 'Dev broker launcher failed.'}
 }
 Check-Callbacks
-if(Read-Broker){Write-Host 'Dev broker already enabled.';exit 0}
-# Gate was false, so no new provider authorizations can start before restart.
+$wasReady=Read-Broker
+if($wasReady -and !$ReloadVerified){Write-Host 'Dev broker already enabled.';exit 0}
+# Explicit reload is only safe with the OAuth operator paused and no pending grants or sockets.
+if($ReloadVerified){Write-Host 'Operator-confirmed Dev reload requested; checking pending OAuth and sockets.'}
 $before=Get-VerifiedBroker
 Stop-VerifiedBroker
 try {

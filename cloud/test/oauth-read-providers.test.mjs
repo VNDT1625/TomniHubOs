@@ -51,7 +51,10 @@ test('Notion Basic/JSON code and refresh exchange; rotating refresh and bounded 
  assert.equal(result.refresh,grant.refresh_token);assert.ok(Date.parse(result.expiresAt)<=Date.now()+3600000);
  const next=await exchange(p,{grant_type:'refresh_token',refresh_token:result.refresh},async(_u,opt)=>{assert.deepEqual(JSON.parse(opt.body),{grant_type:'refresh_token',refresh_token:'fixture-refresh'});return Response.json({...grant,refresh_token:'fixture-rotated'});});
  assert.equal(next.refresh,'fixture-rotated');
- await assert.rejects(exchange(p,{},async()=>Response.json({...grant,refresh_token:undefined})),{status:503});
+  await assert.rejects(exchange(p,{},async()=>Response.json({...grant,refresh_token:undefined})),{status:503});
+ await assert.rejects(exchange(p,{},async()=>Response.json({...grant,refresh_token:42})),{status:503});
+ const nonRotating=await exchange(p,{grant_type:'authorization_code',code:'fixture-code',redirect_uri:p.redirect},async()=>Response.json({...grant,refresh_token:null}));
+ assert.equal(nonRotating.refresh,null);assert.ok(Date.parse(nonRotating.expiresAt)<=Date.now()+3600000);
 });
 test('Outlook reads bounded metadata only; rejects raw URL, missing consent and unavailable scope',async()=>{
  const p=get('outlook');

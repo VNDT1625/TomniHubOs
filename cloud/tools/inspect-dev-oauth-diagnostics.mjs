@@ -15,10 +15,13 @@ for(const f of readdirSync(dir).filter(n=>n.endsWith('.log'))){
  }
 }
 const path=join(dir,'oauth.sqlite');
+if(!existsSync(path)&&process.argv.includes('--require-idle'))process.exitCode=2;
 if(existsSync(path)){
  const db=new DatabaseSync(path,{readOnly:true});
  try{
-  console.log('pending counts',JSON.stringify(db.prepare('SELECT connector_id AS provider,count(*) AS count,sum(CASE WHEN expires_at > ? THEN 1 ELSE 0 END) AS active FROM hub_oauth_pending GROUP BY connector_id').all(Date.now())));
+    const pending=db.prepare('SELECT connector_id AS provider,count(*) AS count,sum(CASE WHEN expires_at > ? THEN 1 ELSE 0 END) AS active FROM hub_oauth_pending GROUP BY connector_id').all(Date.now());
+  console.log('pending counts',JSON.stringify(pending));
+  if(process.argv.includes('--require-idle')&&pending.some(row=>row.active>0)){console.log('BROKER_RELOAD_BLOCKED_ACTIVE_OAUTH');process.exitCode=2;}
   console.log('connection counts',JSON.stringify(db.prepare('SELECT connector_id AS provider,count(*) AS count FROM hub_oauth_connections GROUP BY connector_id').all()));
  }finally{db.close();}
 }

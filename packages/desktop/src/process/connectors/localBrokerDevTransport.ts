@@ -6,7 +6,7 @@ export function createPinnedLocalBrokerFetch(cert:Buffer):typeof fetch{
  return async(input,init={})=>{
   if(typeof input!=='string'&&!(input instanceof URL))throw Error('BROKER_DESTINATION_DENIED');
   const u=new URL(input);
-  if(u.origin!==LOCAL_BROKER_ORIGIN||u.username||u.password||u.hash||u.search||!(/^\/v1\/oauth-mcp(?:\/(?:asana|asana-api|slack|hubspot-mcp|discord|trello|telegram)(?:\/(?:start|mcp))?)?$/.test(u.pathname)))throw Error('BROKER_DESTINATION_DENIED');
+  if(u.origin!==LOCAL_BROKER_ORIGIN||u.username||u.password||u.hash||u.search||!(/^\/v1\/oauth-mcp(?:\/(?:asana|asana-api|slack|hubspot-mcp|discord|trello|telegram|outlook|dropbox|notion)(?:\/(?:start|mcp))?)?$/.test(u.pathname)))throw Error('BROKER_DESTINATION_DENIED');
   const body=init.body;if(body!==undefined&&body!==null&&typeof body!=='string')throw Error('BROKER_INVALID_REQUEST');
   const signal=AbortSignal.any([AbortSignal.timeout(30000),...(init.signal?[init.signal]:[])]);
   signal.throwIfAborted();

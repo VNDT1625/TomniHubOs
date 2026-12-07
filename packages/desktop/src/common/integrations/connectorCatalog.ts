@@ -207,12 +207,19 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = Object.freeze([
     "documentation": "https://linear.app/docs/mcp",
     "url": "https://mcp.linear.app/mcp"
   },
-  {
+    {
     "id": "trello",
     "name": "Trello",
     "category": "work",
     "setup": "api-adapter",
     "documentation": "https://developer.atlassian.com/cloud/trello/"
+  },
+  {
+    "id": "notion",
+    "name": "Notion",
+    "category": "work",
+    "setup": "api-adapter",
+    "documentation": "https://developers.notion.com/"
   },
   {
     "id": "asana",
