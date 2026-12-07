@@ -5,6 +5,8 @@ migration production, gọi model thật hay deploy trong vòng này. Tài liệ
 bổ sung và ưu tiên hơn các hướng dẫn release 019 cũ trong DEPLOY-DAY-HANDOFF.md.
 Không lưu project ID, UUID pilot, tên secret thật hay giá trị secret trong Git.
 
+Quy tắc kiểm thử và báo cáo bắt buộc cho mọi vòng Cloud: [cloud-test-evidence-rules.md](cloud-test-evidence-rules.md). Số liệu ở đây là lịch sử vòng 3f678da1a; xem bằng chứng xác minh lại trong tài liệu đó.
+
 ## Trạng thái kiểm tra offline
 
 - Manifest verifier: 31/31 PASS; IAM/WIF/cost: 49/49 PASS.
