@@ -129,18 +129,53 @@ Apply only in this order, using the dedicated migration owner and reviewed schem
 
 | Order | File | Changes | Re-run / rollback status |
 |---:|---|---|---|
-| 1 | `020_reminder_cancel.sql` | Schedule request ID/fingerprint/deletion tombstone; durable job-cancel intent table; RLS and public revoke | Additive columns/table/index use `IF NOT EXISTS`; no dedicated down migration |
-| 2 | `021_job_stream.sql` | Durable sequence, stream sequence columns, trigger/function, existing-job backfill and lookup index | Sequence/columns/index are guarded; function replacement and trigger drop/create are repeatable by definition; backfill selects NULL sequence rows; no dedicated down migration |
-| 3 | `022_stream_push.sql` | Partial result, partial-stream trigger/function, device platform constraint, push provider column | Column addition is guarded; platform constraint is dropped/re-added; provider column has a default/check; no dedicated down migration |
+| 1 | `020_reminder_cancel.sql` | Schedule request ID/fingerprint/deletion tombstone; durable job-cancel intent table; RLS and public revoke | Draft: `cloud/tools/020_reminder_cancel-rollback.sql`; not PostgreSQL-verified |
+| 2 | `021_job_stream.sql` | Durable sequence, stream sequence columns, trigger/function, existing-job backfill and lookup index | Draft: `cloud/tools/021_job_stream-rollback.sql`; not PostgreSQL-verified |
+| 3 | `022_stream_push.sql` | Partial result, partial-stream trigger/function, device platform constraint, push provider column | Draft: `cloud/tools/022_stream_push-rollback.sql`; restores pre-022 platform set; not PostgreSQL-verified |
 
-**Rollback is NOT READY.** No dedicated rollback scripts for 020, 021 or 022 were
-found. Do not infer that dropping the new columns/tables is safe: data written
-after migration may depend on them. Before production, write and peer-review a
-forward-recovery or restore plan, test it against a disposable PostgreSQL instance
-with representative pre/post-migration data, verify locks and data preservation,
-and record the exact recovery decision. Do not run rollback against production
-without explicit approval and a verified backup/restore point. Migration execution
-and rollback testing are not performed by this offline checklist.
+**Rollback drafts now exist, but are NOT VERIFIED.** All three files below are
+drafts only and carry the required warning: "BẢN NHÁP — CHƯA KIỂM CHỨNG TRÊN
+POSTGRESQL THẬT, chờ Docker". No migration or rollback has been executed against
+PostgreSQL in this round.
+
+| Reverse order | Draft file | Objects removed or restored |
+|---:|---|---|
+| 1 (undo 022) | `cloud/tools/022_stream_push-rollback.sql` | Drop partial-stream trigger/function; drop `hub_cloud_jobs.partial_result`; drop `hub_push_devices.provider`; restore `hub_devices_platform_check` to the original `desktop, ios, web` set |
+| 2 (undo 021) | `cloud/tools/021_job_stream-rollback.sql` | Drop both stream triggers, lookup index and allocator function; remove both `stream_seq` columns and `hub_job_stream_seq` |
+| 3 (undo 020) | `cloud/tools/020_reminder_cancel-rollback.sql` | Drop `hub_schedule_request`; drop `hub_job_cancel_requests` (including its RLS/revoke state); remove `deleted_at`, `request_fingerprint` and `request_id` from `hub_schedules` |
+
+Static object correspondence:
+
+| Forward migration object | Rollback action |
+|---|---|
+| 020: `hub_schedules.request_id`, `request_fingerprint`, `deleted_at` | Drop the three columns, after dropping their index |
+| 020: `hub_schedule_request` | Drop index |
+| 020: `hub_job_cancel_requests`, RLS enabled, PUBLIC revoked | Drop table without CASCADE; table-level RLS and revoke disappear with it |
+| 021: `hub_job_stream_seq` | Drop sequence after triggers/function/columns |
+| 021: `hub_cloud_jobs.stream_seq`, `hub_job_cancel_requests.stream_seq` | Drop both columns |
+| 021: `hub_assign_job_stream_seq()`, `hub_job_stream_change`, `hub_cancel_stream_change` | Drop both triggers first, then allocator function |
+| 021: `hub_job_stream_lookup` | Drop index |
+| 022: `hub_assign_partial_stream_seq()`, `hub_job_partial_stream_change` | Drop trigger first, then function |
+| 022: `hub_cloud_jobs.partial_result` | Drop column (and its attached check) |
+| 022: `hub_push_devices.provider` | Drop column (and its attached check/default) |
+| 022: `hub_devices_platform_check` | Restore the original check from migration 001: `desktop, ios, web` |
+
+Apply the drafts in reverse order only: 022, then 021, then 020. Each file uses a
+transaction, a 3-second lock timeout, the existing `tomny_cloud, pg_catalog`
+search path convention, guarded drops, and no CASCADE. The 022 draft checks for
+Android device rows before restoring the old constraint and raises an exception
+rather than silently deleting or rewriting those rows.
+
+**Data-loss boundary and preflight:** these scripts remove persisted request
+metadata, cancellation intents, stream sequence values, partial results and
+provider assignments. Because the forward migrations use `IF NOT EXISTS` and
+`CREATE OR REPLACE`, first compare the pre-migration catalog/baseline: do not run
+a rollback that would drop a same-named object that existed before its migration.
+The 022 rollback is blocked if Android rows exist. Unexpected dependent objects
+or lock timeouts should abort the transaction for review. Do not run any draft
+against production. Static review is not PostgreSQL syntax/runtime proof: actual
+execution, idempotence, dependency behavior, lock behavior and data preservation
+remain **NOT VERIFIED — WAITING FOR DOCKER AND A DISPOSABLE POSTGRESQL DATABASE**.
 
 ## Environment variable inventory (names only)
 
