@@ -7,11 +7,11 @@ import ProviderAccountsModal from '@/renderer/pages/settings/ProviderAccountsMod
 const mocks = vi.hoisted(() => ({
   configuration: vi.fn(async () => ({
     ok: true,
-    data: [
-      { id: 'cline', configured: true },
-      { id: 'chatgpt', configured: true },
-      { id: 'codex', configured: true },
-      { id: 'github', configured: false, sdkImport: true },
+        data: [
+      { providerId: 'cline', id: 'cline', configured: true, source: 'default' },
+      { providerId: 'chatgpt', id: 'chatgpt', configured: true, source: 'default' },
+      { providerId: 'codex', id: 'codex', configured: true, source: 'default' },
+      { providerId: 'github', id: 'github', configured: false, source: 'missing', sdkImport: true },
     ],
   })),
   status: vi.fn(),
@@ -221,8 +221,8 @@ describe('9Router reference coverage', () => {
       mocks.configuration.mockResolvedValueOnce({
         ok: true,
         data: [
-          { id: 'codex', configured: codexConfigured },
-          { id: 'chatgpt', configured: true },
+                    { providerId: 'codex', id: 'codex', configured: codexConfigured, source: codexConfigured ? 'default' : 'missing' },
+          { providerId: 'chatgpt', id: 'chatgpt', configured: true, source: 'default' },
         ],
       });
       mocks.begin.mockResolvedValue({ ok: true, data: { status: 'active' } });
@@ -356,25 +356,25 @@ describe('9Router reference coverage', () => {
     mocks.configuration.mockResolvedValueOnce({
       ok: true,
       data: [
-        { id: 'codex', configured: false },
-        { id: 'chatgpt', configured: true },
-        { id: 'xai', configured: false },
+                { providerId: 'codex', id: 'codex', configured: false, source: 'missing' },
+        { providerId: 'chatgpt', id: 'chatgpt', configured: true, source: 'default' },
+        { providerId: 'xai', id: 'xai', configured: false, source: 'missing' },
       ],
     });
     mocks.saveClientConfig.mockResolvedValueOnce({
       ok: true,
       data: [
-        { providerId: 'codex', id: 'codex', configured: true, source: 'saved', maskedClientId: 'app_…5678' },
-        { id: 'chatgpt', configured: true },
-        { id: 'xai', configured: false },
+                { providerId: 'codex', id: 'codex', configured: true, source: 'saved', maskedClientId: 'app_…5678' },
+        { providerId: 'chatgpt', id: 'chatgpt', configured: true, source: 'default' },
+        { providerId: 'xai', id: 'xai', configured: false, source: 'missing' },
       ],
     });
     mocks.clearClientConfig.mockResolvedValueOnce({
       ok: true,
       data: [
-        { id: 'codex', configured: false },
-        { id: 'chatgpt', configured: true },
-        { id: 'xai', configured: false },
+                { providerId: 'codex', id: 'codex', configured: false, source: 'missing' },
+        { providerId: 'chatgpt', id: 'chatgpt', configured: true, source: 'default' },
+        { providerId: 'xai', id: 'xai', configured: false, source: 'missing' },
       ],
     });
     render(
@@ -408,6 +408,93 @@ describe('9Router reference coverage', () => {
     const xaiRow = within(details).getByText('xAI').closest('.oauth-accounts__diagnostic')!;
     fireEvent.click(within(xaiRow as HTMLElement).getByRole('button', { name: 'Configure' }));
     expect(screen.getByRole('heading', { name: 'xAI Grok API' })).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Paste approved OAuth Client ID')).toBeInTheDocument();
+        expect(screen.getByPlaceholderText('Paste approved OAuth Client ID')).toBeInTheDocument();
+  });
+
+  it('uses Main providerId for missing, saved and default client states and keeps GLM project-token setup separate', async () => {
+    mocks.configuration.mockResolvedValueOnce({
+      ok: true,
+      data: [
+        { providerId: 'codex', configured: true, source: 'default', maskedClientId: 'defa…1234' },
+        { providerId: 'grok-cli', configured: false, source: 'missing' },
+        { providerId: 'glm', configured: true, source: 'default' },
+      ] as never,
+    });
+    mocks.saveClientConfig.mockResolvedValueOnce({
+      ok: true,
+      data: [
+        { providerId: 'codex', configured: true, source: 'default', maskedClientId: 'defa…1234' },
+        { providerId: 'grok-cli', configured: true, source: 'saved', maskedClientId: 'grok…1234' },
+        { providerId: 'glm', configured: true, source: 'default' },
+      ] as never,
+    });
+
+    render(
+      <ProviderAccountsModal
+        visible
+        providers={[]}
+        onClose={() => {}}
+        onChanged={async () => undefined}
+        onModels={() => {}}
+      />
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'OpenAI (ChatGPT & Codex)' }));
+    expect(screen.getByText('Using the default Client ID.')).toBeInTheDocument();
+    expect(screen.getByText(/defa…1234/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to providers' }));
+
+    const unavailable = screen.getByText('Unavailable sign-in methods').closest('details')!;
+    const grokRow = within(unavailable).getByText('Grok CLI (Grok Build)').closest('.oauth-accounts__diagnostic')!;
+    fireEvent.click(within(grokRow as HTMLElement).getByRole('button', { name: 'Configure' }));
+    expect(screen.getByText('Client ID not configured')).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('Paste approved OAuth Client ID'), {
+      target: { value: 'user-grok-client-123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Client ID' }));
+    await waitFor(() =>
+      expect(mocks.saveClientConfig).toHaveBeenCalledWith({
+        providerId: 'grok-cli',
+        clientId: 'user-grok-client-123',
+      })
+    );
+    expect(screen.getByText('Using your saved Client ID (encrypted in local vault).')).toBeInTheDocument();
+    expect(screen.getByText(/grok…1234/)).toBeInTheDocument();
+    expect(screen.queryByText('user-grok-client-123')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to providers' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Z.ai GLM Coding (project token)' }));
+    expect(
+      screen.getByText('GLM uses its approved project-token registration. It does not use a standard OAuth Client ID.')
+    ).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Paste approved OAuth Client ID')).not.toBeInTheDocument();
+  });
+
+  it('guides users to the existing Client ID field when Main reports a missing registration', async () => {
+    const id = 'grok-cli-oauth:existing';
+    mocks.configuration.mockResolvedValueOnce({
+      ok: true,
+      data: [{ providerId: 'grok-cli', id: 'grok-cli', configured: true, source: 'default' }],
+    });
+    mocks.status.mockResolvedValue({ ok: true, data: { providerId: id, status: 'missing' } });
+    mocks.begin.mockResolvedValueOnce({ ok: false, error: 'PROVIDER_OAUTH_CLIENT_NOT_CONFIGURED' });
+
+    render(
+      <ProviderAccountsModal
+        visible
+        providers={[{ id, platform: 'grok-cli', name: 'Grok CLI account', auth_type: 'oauth', models: [] } as IProvider]}
+        onClose={() => {}}
+        onChanged={async () => undefined}
+        onModels={() => {}}
+      />
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Grok CLI (Grok Build)' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reconnect' }));
+    expect(
+      await screen.findByText(
+        'No approved OAuth Client ID is configured for this provider. Enter the provider-approved Client ID in the field below, save it, then retry sign-in.'
+      )
+    ).toBeInTheDocument();
   });
 });

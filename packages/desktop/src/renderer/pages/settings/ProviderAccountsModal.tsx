@@ -200,12 +200,15 @@ const ProviderAccountsModal: React.FC<{
   const [sdkKinds, setSdkKinds] = useState<ReadonlySet<OAuthProviderKind>>(new Set());
   const [configurationError, setConfigurationError] = useState<string>();
     const [clientConfigBusy, setClientConfigBusy] = useState(false);
-  const applyConfiguration = (items: readonly ProviderOAuthConfiguration[]) => {
+    const applyConfiguration = (items: readonly ProviderOAuthConfiguration[]) => {
+    // Main's providerId is the authoritative key. The legacy id field remains
+    // in the response only for older read-only consumers.
+    const validItems = items.filter((item) => isOAuthProviderKind(item.providerId));
     const byKind: Partial<Record<OAuthProviderKind, ProviderOAuthConfiguration>> = {};
-    for (const item of items) byKind[item.id] = item;
+    for (const item of validItems) byKind[item.providerId] = item;
     setConfigByKind(byKind);
-    setConfiguredKinds(new Set(items.filter((p) => p.configured).map((p) => p.id)));
-    setSdkKinds(new Set(items.filter((p) => p.sdkImport === true).map((p) => p.id)));
+    setConfiguredKinds(new Set(validItems.filter((item) => item.configured).map((item) => item.providerId)));
+    setSdkKinds(new Set(validItems.filter((item) => item.sdkImport === true).map((item) => item.providerId)));
   };
   const readyPresets = orderedOAuthPresets().filter(
     (p) => p.id !== 'chatgpt' && (configuredKinds.has(p.id) || sdkKinds.has(p.id))
@@ -291,7 +294,7 @@ const ProviderAccountsModal: React.FC<{
         'oauthAccounts.sdkChanged',
         'The SDK is signed in to another account. Switch back or add a new link.'
       ),
-      PROVIDER_OAUTH_CLIENT_NOT_CONFIGURED: tr('oauthAccounts.clientConfigHint', 'Enter an approved Client ID in the OAuth Client ID section, then retry sign-in.'),
+      PROVIDER_OAUTH_CLIENT_NOT_CONFIGURED: tr('oauthAccounts.clientConfigHint', 'No approved OAuth Client ID is configured for this provider. Enter the provider-approved Client ID in the field below, save it, then retry sign-in.'),
       PROVIDER_OAUTH_PORT_IN_USE:
         'The local sign-in callback port is in use. Close the conflicting sign-in and try again.',
       PROVIDER_OAUTH_CALLBACK_BUSY: 'Another sign-in or credential operation is running.',
@@ -1149,7 +1152,7 @@ const ProviderAccountsModal: React.FC<{
                           <p className='oauth-accounts__caption'>
                             {tr(
                               'oauthAccounts.codexRegistrationSteps',
-                              'Enter a provider-approved Codex Client ID in the OAuth Client ID section below, save, and retry sign-in. Codex quota access requires separate authorization.'
+                              'Enter your provider-approved Codex Client ID in the field below and save it. Tomny stores it in your encrypted local vault; a deployment-level default is not required. Codex quota access requires separate authorization.'
                             )}
                           </p>
                         </div>
@@ -1167,11 +1170,13 @@ const ProviderAccountsModal: React.FC<{
                       if (!clientFields) return null;
                       const currentConfig = configByKind[preset.id];
                       const source = currentConfig?.source ?? 'missing';
-                      const helpText = preset.id === 'gemini-api'
-                        ? tr('oauthAccounts.googleClientHelp', 'Create an approved desktop OAuth client in Google Cloud and enter its Client ID, secret and quota project.')
-                        : preset.id === 'github'
-                          ? tr('oauthAccounts.githubClientHelp', 'Create an approved GitHub OAuth App with Device Flow enabled.')
-                          : tr('oauthAccounts.clientConfigHint', 'Enter an approved OAuth Client ID for this provider.');
+                                            const helpText = preset.id === 'codex'
+                        ? tr('oauthAccounts.codexClientHelp', 'Use your provider-approved Codex OAuth Client ID. It is stored securely on this device and does not need to be supplied by the deployment.')
+                        : preset.id === 'gemini-api'
+                          ? tr('oauthAccounts.googleClientHelp', 'Create an approved desktop OAuth client in Google Cloud and enter its Client ID, secret and quota project.')
+                          : preset.id === 'github'
+                            ? tr('oauthAccounts.githubClientHelp', 'Create an approved GitHub OAuth App with Device Flow enabled.')
+                            : tr('oauthAccounts.clientConfigHint', 'Enter an approved OAuth Client ID for this provider.');
                       const guideUrl = preset.id === 'gemini-api' || preset.id === 'vertex-ai'
                         ? 'https://console.cloud.google.com/apis/credentials'
                         : preset.id === 'github' ? 'https://github.com/settings/developers' : undefined;
