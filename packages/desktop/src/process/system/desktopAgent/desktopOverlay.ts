@@ -46,7 +46,7 @@ body{--accent:${color}}
 .action{color:var(--accent);font-size:11px;white-space:nowrap;flex-shrink:0}
 .purpose{margin-top:4px;color:#cbd5e1;font-size:12px;line-height:16px;white-space:normal;overflow-wrap:anywhere;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-height:32px}
 .stop{margin-top:4px;color:#94a3b8;font-size:9px;white-space:nowrap}
-body.idle .tip{display:none}
+body.idle .tip,body.idle .card{display:none}
 body.purpose-expired .purpose{display:none}
 body.flip-x .tip{left:auto;right:8px}
 body.flip-x .card{left:auto;right:35px}
@@ -101,7 +101,7 @@ export const createDesktopOverlay = (stop: () => void, identity: DesktopOverlayI
     idle = false;
     if (idleTimer) clearTimeout(idleTimer);
     syncPresentation();
-    idleTimer = setTimeout(() => { idle = true; action = 'Idle'; syncPresentation(); }, 2200);
+    idleTimer = setTimeout(() => { idle = true; syncPresentation(); }, 2200);
     idleTimer.unref?.();
   };
   const position = (x: number, y: number): void => {

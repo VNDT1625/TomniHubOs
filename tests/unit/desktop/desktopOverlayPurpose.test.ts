@@ -43,22 +43,34 @@ describe('desktop purpose visibility', () => {
   });
   afterEach(() => { ui.dispose(); vi.useRealTimers(); });
 
-  it('hides only the idle pointer and keeps the action line after the purpose expires', () => {
+  it('hides the pointer and Agent card while idle, retains the last action, and shows them on activity', () => {
+    ui.activity?.('Click');
+    vi.advanceTimersByTime(2200);
+    expect(latest()).toContain('className = "idle purpose-expired"');
+    expect(latest()).toContain('document.getElementById("action").textContent = "Click"');
+    const html = buildDesktopOverlayHtml();
+    expect(html).toContain('body.idle .tip,body.idle .card{display:none}');
+
+    ui.activity?.('Type');
+    expect(latest()).toContain('className = "purpose-expired"');
+    expect(latest()).toContain('document.getElementById("action").textContent = "Type"');
+  });
+
+  it('keeps the last action line while idle even after the purpose expires', () => {
     ui.setPurpose?.('Open settings');
     ui.activity?.('Click');
     vi.advanceTimersByTime(2200);
     expect(latest()).toContain('className = "idle"');
     expect(latest()).toContain('Open settings');
-    expect(latest()).toContain('document.getElementById("action").textContent = "Idle"');
+    expect(latest()).toContain('document.getElementById("action").textContent = "Click"');
     vi.advanceTimersByTime(27_799);
     expect(latest()).not.toContain('purpose-expired');
     vi.advanceTimersByTime(1);
     expect(latest()).toContain('idle purpose-expired');
-    expect(latest()).toContain('document.getElementById("action").textContent = "Idle"');
+    expect(latest()).toContain('document.getElementById("action").textContent = "Click"');
     const html = buildDesktopOverlayHtml();
-    expect(html).toContain('body.idle .tip{display:none}');
+    expect(html).toContain('body.idle .tip,body.idle .card{display:none}');
     expect(html).toContain('body.purpose-expired .purpose{display:none}');
-    expect(html).not.toContain('body.idle.purpose-expired .card{display:none}');
   });
 
   it('replaces the purpose immediately and starts a new 30 second period', () => {
