@@ -55,10 +55,11 @@ const oauthFailure=(stage,status=503,httpStatus,providerError)=>Object.assign(Er
 const safeProviderErrors=new Set(['invalid_request','invalid_client','invalid_grant','unauthorized_client','unsupported_grant_type','invalid_scope','access_denied','server_error','temporarily_unavailable','invalid_target']);
 export async function exchange(p,form,request=fetch){
  const params=new URLSearchParams({...form,client_id:p.clientId});
- const headers={accept:'application/json','content-type':'application/x-www-form-urlencoded'};
+ const headers={accept:'application/json','content-type':p.mode==='trello-rest'?'application/json':'application/x-www-form-urlencoded'};
  providerTokenParams(p,params,headers);
  let r;
- try{r=await request(p.token,{method:'POST',body:params,headers,redirect:'error',signal:AbortSignal.timeout(15000)});}
+ const body=p.mode==='trello-rest'?JSON.stringify(Object.fromEntries(params)):params;
+ try{r=await request(p.token,{method:'POST',body,headers,redirect:'error',signal:AbortSignal.timeout(15000)});}
  catch{throw oauthFailure('TOKEN_TRANSPORT_FAILED');}
  if(!r.ok){
   let safeError;

@@ -2,7 +2,7 @@ import React,{useState,useEffect,useRef} from 'react';
 import {Alert,Button,Modal} from '@arco-design/web-react';
 import {useTranslation} from 'react-i18next';
 import type {BrokerConnectorId,BrokerConnectorRequest,BrokerConnectorStatus} from '@/common/types/platform/electron';
-const providers=[['asana','Asana MCP'],['asana-api','Asana API'],['slack','Slack'],['hubspot-mcp','HubSpot MCP'],['discord','Discord']] as const;
+const providers=[['asana','Asana MCP'],['asana-api','Asana API'],['slack','Slack'],['hubspot-mcp','HubSpot MCP'],['discord','Discord'],['trello','Trello']] as const;
 export function BrokerConnectorPanel({onChanged}:{onChanged?:()=>void}){
  const {i18n}=useTranslation(),vi=i18n?.language?.startsWith('vi'),l=(en:string,vn:string)=>vi?vn:en;
  const api=window.electronAPI?.accountSession?.brokerConnectors;

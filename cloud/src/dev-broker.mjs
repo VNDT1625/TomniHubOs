@@ -68,6 +68,7 @@ async function main(){
  const cfg=oauthMcpConfig({TOMNY_OAUTH_MCP_ENABLED:'true',TOMNY_OAUTH_DPAPI_LOCAL_ENABLED:'true',TOMNY_OAUTH_MCP_ENCRYPTION_KEY:keys.grantKey,TOMNY_CLOUD_ORIGIN:'https://omni-mcp.xyz',TOMNY_OAUTH_MCP_PROVIDERS:JSON.stringify(rows)});
  if(cfg.providers.size<4||cfg.providers.get('hubspot-mcp')?.redirect!==HUBSPOT_CALLBACK)throw Error('Dev provider config invalid');
  if(cfg.providers.has('discord')&&cfg.providers.get('discord').redirect!=='https://omni-mcp.xyz/v1/oauth-mcp/callback')throw Error('Dev provider config invalid');
+ if(cfg.providers.has('trello')&&cfg.providers.get('trello').redirect!=='https://omni-mcp.xyz/v1/oauth-mcp/callback')throw Error('Dev provider config invalid');
  stage='STORAGE';const store=createDevBrokerStorage(join(dir,'oauth.sqlite'));stage='LISTEN';
  const ipAllowed=rateLimiter({limit:300}),accountAllowed=rateLimiter({limit:120});
  let ready=false;
@@ -84,7 +85,7 @@ async function main(){
    }
    if(!ready)return send(res,503,{error:'Starting'});
    const owner=await verifyOwner(req,identity);if(!accountAllowed(owner))return send(res,429,{error:'Rate limit reached'});
-   if(method==='POST'&&/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp|discord)\/start$/.test(path)&&!publicCallbackReady)return send(res,409,{error:'BROKER_PUBLIC_CALLBACK_PENDING'});
+   if(method==='POST'&&/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp|discord|trello)\/start$/.test(path)&&!publicCallbackReady)return send(res,409,{error:'BROKER_PUBLIC_CALLBACK_PENDING'});
    const routeSend=(response,status,value)=>send(response,status,path==='/v1/oauth-mcp'&&method==='GET'&&status===200?{...value,publicCallbackReady}:value);
    const args={path,method,owner,db:store.db,transaction:store.transaction,cfg,req,res,body,send:routeSend};
    if(await brokerMcpFacade(args)||await oauthMcpRoute(args))return;

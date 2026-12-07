@@ -9,6 +9,7 @@ describe('Main-owned broker runtime transport',()=>{
  it('pins the provider name, HTTPS origin and path',()=>{
     expect(brokerProviderForEndpoint('connector-asana',url('asana'),origin)).toBe('asana');
   expect(brokerProviderForEndpoint('connector-discord',url('discord'),origin)).toBe('discord');
+   expect(brokerProviderForEndpoint('connector-trello',url('trello'),origin)).toBe('trello');
   for(const [name,endpoint] of [['connector-slack',url('asana')],['connector-asana',url('asana')+'?next=1'],['connector-asana','http://broker.example.test/v1/oauth-mcp/asana/mcp'],['connector-asana','https://evil.example.test/v1/oauth-mcp/asana/mcp']]){
    expect(brokerProviderForEndpoint(name,endpoint,origin)).toBeUndefined();
   }
@@ -26,7 +27,7 @@ describe('Main-owned broker runtime transport',()=>{
   await expect(fetcher(url('asana'))).rejects.toThrow('BROKER_CREDENTIAL_ECHO');
  });
  it('calls each broker MCP server through the actual Agent dispatcher and normal authorization seam',async()=>{
-    const tools={asana:'get_projects','asana-api':'list_projects',slack:'list_channels',discord:'list_guilds'};
+    const tools={asana:'get_projects','asana-api':'list_projects',slack:'list_channels',discord:'list_guilds',trello:'list_boards'};
   let invocations=0;
   const request=vi.fn<typeof fetch>(async(destination,init)=>{
    const p=new URL(String(destination)).pathname.split('/')[3] as keyof typeof tools;
@@ -56,8 +57,8 @@ describe('Main-owned broker runtime transport',()=>{
    }
    denied=true;
    await expect(dispatcher.invoke(names[2],{},'denied')).rejects.toThrow('DENIED');
-      expect(invocations).toBe(4);
-   expect(authorize).toHaveBeenCalledTimes(5);
+      expect(invocations).toBe(5);
+   expect(authorize).toHaveBeenCalledTimes(6);
    expect(JSON.stringify(servers)).not.toContain(session().accessToken);
   }finally{await dispatcher.close();}
  });

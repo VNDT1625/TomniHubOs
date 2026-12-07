@@ -62,11 +62,31 @@
       "guilds.members.read",
       "connections"
     ],
-    "tools": [
+        "tools": [
       "get_me",
       "list_guilds",
       "get_guild_member",
       "list_connections"
+    ]
+  },
+  {
+    "id": "trello",
+    "credentialRef": "trello",
+    "authorize": "https://auth.atlassian.com/authorize",
+    "token": "https://auth.atlassian.com/oauth/token",
+    "resource": "https://trello.com/1/",
+    "scopes": [
+      "read:member:trello",
+      "read:board:trello",
+      "read:organization:trello",
+      "offline_access"
+    ],
+    "tools": [
+      "get_me",
+      "list_boards",
+      "list_lists",
+      "list_cards",
+      "list_workspaces"
     ]
   }
 ]
