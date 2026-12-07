@@ -440,12 +440,12 @@ describe('9Router reference coverage', () => {
     );
 
     fireEvent.click(await screen.findByRole('button', { name: 'OpenAI (ChatGPT & Codex)' }));
-    expect(screen.getByText('Using the default Client ID.')).toBeInTheDocument();
+        expect(within(screen.getByRole('region', { name: 'OAuth Client ID' })).getByRole('status')).toHaveTextContent('Using the default Client ID.');
     expect(screen.getByText(/defa…1234/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Back to providers' }));
 
     const unavailable = screen.getByText('Unavailable sign-in methods').closest('details')!;
-    const grokRow = within(unavailable).getByText('Grok CLI (Grok Build)').closest('.oauth-accounts__diagnostic')!;
+    const grokRow = within(unavailable).getByText('Grok CLI').closest('.oauth-accounts__diagnostic')!;
     fireEvent.click(within(grokRow as HTMLElement).getByRole('button', { name: 'Configure' }));
     expect(screen.getByText('Client ID not configured')).toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText('Paste approved OAuth Client ID'), {
@@ -458,7 +458,7 @@ describe('9Router reference coverage', () => {
         clientId: 'user-grok-client-123',
       })
     );
-    expect(screen.getByText('Using your saved Client ID (encrypted in local vault).')).toBeInTheDocument();
+        expect(within(screen.getByRole('region', { name: 'OAuth Client ID' })).getByRole('status')).toHaveTextContent('Using your saved Client ID (encrypted in local vault).');
     expect(screen.getByText(/grok…1234/)).toBeInTheDocument();
     expect(screen.queryByText('user-grok-client-123')).not.toBeInTheDocument();
 
