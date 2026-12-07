@@ -173,9 +173,8 @@ const POWERSHELL_SOURCE = [
   WIN32_SOURCE,
   "'@",
   '[TomnyDesktop]::SetProcessDPIAware() | Out-Null',
-  'Add-Type -AssemblyName System.Drawing',
-  'Add-Type -AssemblyName System.Windows.Forms',
-  "$r = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__PAYLOAD__')))",
+  `$r = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__PAYLOAD__')))`,
+  "if($r.operation -in @('capture','fullCapture')) { Add-Type -AssemblyName System.Drawing; Add-Type -AssemblyName System.Windows.Forms }",
   '$output = @{ ok = $true }',
   "if($r.operation -in @('focus','close','click','drag','scroll','type','key','capture','fullCapture')) {",
   "  if(-not [TomnyDesktop]::Matches([string]$r.windowId,[int]$r.processId,[string]$r.title)) { throw 'DESKTOP_TARGET_CHANGED' }",
@@ -282,17 +281,42 @@ const POWERSHELL_SOURCE = [
   '$output | ConvertTo-Json -Compress -Depth 5',
 ].join('\n');
 
+/** Safe, bounded diagnostics: never return the encoded command, raw stderr or typed input. */
+export function classifyDesktopNativeFailure(error: unknown): Error {
+  const detail = error && typeof error === 'object' ? error as { code?: unknown; killed?: unknown; signal?: unknown } : {};
+  if (detail.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return new Error('DESKTOP_NATIVE_OUTPUT_LIMIT');
+  if (detail.code === 'ENOMEM' || detail.code === 'EAGAIN') return new Error('DESKTOP_NATIVE_RESOURCE_UNAVAILABLE');
+  if (detail.code === 'E2BIG') return new Error('DESKTOP_NATIVE_COMMAND_TOO_LARGE');
+  if (detail.code === 'ENOENT') return new Error('DESKTOP_NATIVE_POWERSHELL_MISSING');
+  if (detail.code === 'EACCES' || detail.code === 'EPERM') return new Error('DESKTOP_NATIVE_START_DENIED');
+  if (detail.code === 'ETIMEDOUT' || detail.killed === true) return new Error('DESKTOP_NATIVE_TIMEOUT_OR_TERMINATED');
+  return new Error('DESKTOP_NATIVE_PROCESS_FAILED');
+}
+
+export function parseDesktopNativeOutput(request: NativeRequest, stdout: string): NativeResult {
+  let parsed: unknown;
+  try { parsed = JSON.parse(stdout.trim()); }
+  catch { throw new Error('DESKTOP_NATIVE_OUTPUT_INVALID'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('DESKTOP_NATIVE_OUTPUT_INVALID');
+  const result = parsed as NativeResult;
+  if (request.operation === 'windows' && !Array.isArray(result.windows)) throw new Error('DESKTOP_NATIVE_OUTPUT_INVALID');
+  return result;
+}
+
 export const windowsDesktopNative: DesktopNative = async (request) => {
   if (process.platform !== 'win32') throw new Error('DESKTOP_WINDOWS_ONLY');
   if (request.operation === 'uiaInspect' || request.operation === 'uiaInvoke' || request.operation === 'uiaSetValue') return windowsBackgroundNative(request);
   const payload = Buffer.from(JSON.stringify(request), 'utf8').toString('base64');
   const encoded = Buffer.from(POWERSHELL_SOURCE.replace('__PAYLOAD__', payload), 'utf16le').toString('base64');
-  const { stdout } = await runFile(
-    'powershell.exe',
-    ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-    { timeout: 12_000, maxBuffer: 7 * 1024 * 1024, windowsHide: true }
-  );
-  const parsed: unknown = JSON.parse(stdout.trim());
-  if (typeof parsed !== 'object' || !parsed) throw new Error('INVALID_DESKTOP_NATIVE_RESULT');
-  return parsed as NativeResult;
+  let stdout: string;
+  try {
+    ({ stdout } = await runFile(
+      'powershell.exe',
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+      { timeout: 12_000, maxBuffer: 7 * 1024 * 1024, windowsHide: true }
+    ));
+  } catch (error) {
+    throw classifyDesktopNativeFailure(error);
+  }
+  return parseDesktopNativeOutput(request, stdout);
 };
