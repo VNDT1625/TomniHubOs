@@ -13,6 +13,7 @@ import { ipcBridge } from '@/common';
 import { isElectronDesktop } from '@renderer/utils/platform';
 import { PackageRestoreOnboarding } from '@/renderer/pages/hub/PackageRestoreOnboarding';
 import { requestPackagePermissionUpdateConsent } from '@/renderer/pages/hub/StoreProductDetail/permissionConsent';
+import { requestPackageInstallPermissionConsent } from '@/renderer/pages/hub/StoreProductDetail/packageInstallConsent';
 import {
         buildLauncherModel,
   buildAllAppCards,
@@ -519,7 +520,7 @@ const HubShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     // Main still enforces exact artifact signature, permissions and host compatibility.
     void packageClient.refresh().catch(() => packageClient.list()).then((catalog) => {
       const candidate = catalog.find((entry) => entry.manifest.id === app.packageId);
-            if (!isAvailableSignedAppPackage(candidate)) {
+      if (!candidate || !isAvailableSignedAppPackage(candidate)) {
         Message.warning(t('guid.hubHome.layout.noCompatibleRelease', { name: app.title }));
         return;
       }
@@ -532,6 +533,7 @@ const HubShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       cancelText: t('common.cancel'),
       onOk: async () => {
         try {
+          if (!candidate.installedVersion && !(await requestPackageInstallPermissionConsent(candidate.manifest.permissions, t))) return;
           const receipt = await requestPackagePermissionUpdateConsent(app.packageId, t);
           if (receipt === null) return;
           const installedPackage = await packageClient.install(app.packageId, receipt ?? undefined);

@@ -94,6 +94,10 @@ describe('C4 dev-signed provenance gate', () => {
   it.each([
     ['missing installed provenance', { installedProvenance: undefined }],
     ['wrong signing key', { installedManifest: { ...manifest, artifact: { ...manifest.artifact!, signature: { ...manifest.artifact!.signature, keyId: 'production-key' } } } }],
+    ['mismatched install source', { installedProvenance: { ...listing.installedProvenance!, source: 'bundled' } }],
+    ['mismatched install scope', { installedProvenance: { ...listing.installedProvenance!, scope: 'core' } }],
+    ['mismatched install version', { installedProvenance: { ...listing.installedProvenance!, version: '9.9.9' } }],
+    ['mismatched installed version', { installedVersion: '9.9.9' }],
     ['mismatched artifact integrity', { installedProvenance: { ...listing.installedProvenance!, integrity: `sha256-${'d'.repeat(64)}` } }],
     ['mismatched signed build evidence', { installedProvenance: { ...listing.installedProvenance!, buildProvenance: { ...buildProvenance, commitHash: 'b'.repeat(40) } } }],
   ])('rejects dev-signed C4 without %s', async (_label, patch) => {

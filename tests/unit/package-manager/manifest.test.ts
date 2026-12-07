@@ -42,6 +42,27 @@ const validManifest = {
 } as const;
 
 describe('package manifest validation', () => {
+  it('validates package-declared settings by type, bounds defaults, and rejects unknown setting fields', () => {
+    const settings = [
+      { id: 'enabled', title: 'Enabled', type: 'boolean', default: true },
+      { id: 'retry-count', title: 'Retry count', type: 'number', default: 3 },
+      { id: 'label', title: 'Label', type: 'string', default: 'Primary' },
+      { id: 'empty-note', title: 'Empty note', type: 'string' },
+    ];
+    const withSettings = (declared: unknown[]) => ({
+      ...validManifest,
+      type: 'ui',
+      dependencies: [{ id: 'com.tomni.ide', version: '^1.0.0' }],
+      contributions: { version: 1, ide: { hostApiVersion: '^1.0.0', settings: declared } },
+    });
+
+    expect(parsePackageManifest(withSettings(settings)).contributions?.ide?.settings).toEqual(settings);
+    expect(() => parsePackageManifest(withSettings([{ ...settings[0], default: 'true' }]))).toThrow();
+    expect(() => parsePackageManifest(withSettings([{ ...settings[1], default: Number.POSITIVE_INFINITY }]))).toThrow();
+    expect(() => parsePackageManifest(withSettings([{ ...settings[2], default: 'x'.repeat(10_001) }]))).toThrow();
+    expect(() => parsePackageManifest(withSettings([{ ...settings[0], unexpected: true }]))).toThrow();
+  });
+
     it('validates custom chat widget panels as signed declarations',()=>{
     const custom={id:'stock',title:'Stock',apiVersion:1,mode:'custom',panels:[{title:'Stock',fields:[{key:'count',label:'Count',unit:'items'}]}]};
     const wrap=(entry:unknown)=>({...validManifest,contributions:{version:1,chatWidgets:[entry]}});

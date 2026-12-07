@@ -36,27 +36,21 @@ const isCorruptBackupName = (filePath: string, name: string): boolean => {
   return name.startsWith(prefix) && /^\d+-[0-9a-f-]{36}$/u.test(name.slice(prefix.length));
 };
 
-const hasValidProvenance = (
-  provenance: InstalledPackageRecord['provenance'],
-  version: string | undefined,
-  delivery: InstalledPackageRecord['delivery'] | undefined
-): boolean => {
+const hasStructurallyValidProvenance = (provenance: InstalledPackageRecord['provenance']): boolean => {
   if (!provenance) return true;
-  const expectedSource = delivery === 'downloaded-package' ? 'store' : 'bundled';
-  const validIntegrity = provenance.integrity === undefined || SHA256_INTEGRITY.test(provenance.integrity);
   return (
-    provenance.source === expectedSource &&
+    (provenance.source === 'store' || provenance.source === 'bundled') &&
     (provenance.scope === 'core' || provenance.scope === 'optional') &&
-    provenance.version === version &&
+    typeof provenance.version === 'string' &&
+    provenance.version.length <= MAX_VERSION_LENGTH &&
     semver.valid(provenance.version) !== null &&
-    validIntegrity &&
-    (delivery !== 'downloaded-package' || provenance.integrity !== undefined)
+    (provenance.integrity === undefined || SHA256_INTEGRITY.test(provenance.integrity))
   );
 };
 
 const isValidPublicationReview = (value: unknown): value is PackagePublicationReview => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const review = value as Partial<PackagePublicationReview> & { reviewerId?: unknown };
+  const review = value as Partial<PackagePublicationReview> & { reviewerId?: unknown; artifactIntegrity?: unknown };
   const common =
     (review.schemaVersion === 1 || review.schemaVersion === 2) &&
     (review.disposition === 'auto-approved' || review.disposition === 'human-approved') &&
@@ -114,8 +108,8 @@ const parseInstalledPackageRecord = (value: unknown): InstalledPackageRecord | u
       record.previousTrust === 'unsigned-revoked') &&
     (record.publicationReview === undefined || isValidPublicationReview(record.publicationReview)) &&
     (record.previousPublicationReview === undefined || isValidPublicationReview(record.previousPublicationReview)) &&
-    hasValidProvenance(record.provenance, record.version, record.delivery) &&
-    hasValidProvenance(record.previousProvenance, record.previousVersion, record.delivery) &&
+        hasStructurallyValidProvenance(record.provenance) &&
+    hasStructurallyValidProvenance(record.previousProvenance) &&
     (!(
       record.previousManifest ||
       record.previousTrust ||
@@ -133,24 +127,13 @@ const parseInstalledPackageRecord = (value: unknown): InstalledPackageRecord | u
       (previousManifest.id !== record.id || previousManifest.version !== record.previousVersion)
     ) {
       return undefined;
-    }
-    if (record.provenance?.integrity && manifest?.artifact?.integrity !== record.provenance.integrity) {
-      return undefined;
-    }
-
+        }
     if (
       record.publicationReview?.schemaVersion === 2 &&
       record.publicationReview.artifactIntegrity !== manifest?.artifact?.integrity
     ) {
       return undefined;
-    }
-    if (
-      record.previousProvenance?.integrity &&
-      previousManifest?.artifact?.integrity !== record.previousProvenance.integrity
-    ) {
-      return undefined;
-    }
-
+        }
     if (
       record.previousPublicationReview?.schemaVersion === 2 &&
       record.previousPublicationReview.artifactIntegrity !== previousManifest?.artifact?.integrity

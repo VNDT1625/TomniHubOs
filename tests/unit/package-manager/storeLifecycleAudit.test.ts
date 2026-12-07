@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { PackageBuildProvenance, PackageCatalogEntry, PackageManifest } from '@/common/packages';
+import type { PackageBuildProvenance, PackageCatalogEntry, PackageInstallProvenance, PackageManifest } from '@/common/packages';
 import { packageSignaturePayload } from '@/common/packages';
 import {
   computeArtifactIntegrity,
@@ -209,6 +209,57 @@ describe('Store package lifecycle audit', () => {
           ...persisted!.provenance!,
           buildProvenance: incompleteBuild as unknown as PackageBuildProvenance,
         },
+      });
+
+      const restarted = createService(new JsonPackageStateStore(stateFile));
+      await restarted.initialize();
+      await expect(restarted.status(id)).resolves.toMatchObject({
+        state: 'quarantined',
+        enabled: false,
+        installedTrust: 'dev-signed',
+        lastError: 'PACKAGE_PAYLOAD_INCONSISTENT',
+      });
+    }
+  );
+
+  it.each([
+    ['source', { source: 'bundled' }],
+    ['scope', { scope: 'core' }],
+    ['version', { version: '9.9.9' }],
+    ['integrity', { integrity: `sha256-${'d'.repeat(64)}` }],
+  ] as Array<[string, Partial<PackageInstallProvenance>]>)(
+    'quarantines a dev-signed install when persisted %s does not match the signed artifact',
+    async (field, patch) => {
+      const rootDir = await tempRoot();
+      const id = `com.tomni.audit-provenance-${field}`;
+      const fixture = await createSignedEntry({
+        id,
+        publisherId: 'com.tomni',
+        keyId: LOCAL_DEV_STORE_KEY_ID,
+        trust: 'dev-signed',
+        runtime: 'trusted-react',
+      });
+      const stateFile = path.join(rootDir, 'installed.json');
+      const createService = (stateStore: JsonPackageStateStore) =>
+        createPackageManagerService({
+          rootDir,
+          appVersion: '1.2.0',
+          catalog: [fixture.entry],
+          stateStore,
+          trustedKeys: { [LOCAL_DEV_STORE_KEY_ID]: fixture.publicKey },
+          allowLocalArtifactUrls: true,
+        });
+      const stateStore = new JsonPackageStateStore(stateFile);
+      await stateStore.initialize();
+      const service = createService(stateStore);
+      await service.initialize();
+      await expect(service.install(id)).resolves.toMatchObject({ state: 'installed', enabled: true, trust: 'dev-signed' });
+
+      const persisted = stateStore.get(id);
+      expect(persisted?.provenance).toBeDefined();
+      await stateStore.save({
+        ...persisted!,
+        provenance: { ...persisted!.provenance!, ...patch },
       });
 
       const restarted = createService(new JsonPackageStateStore(stateFile));

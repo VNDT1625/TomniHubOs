@@ -715,7 +715,8 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
     await safeRemove(trashed, trashDir);
   };
 
-  const isCorePackage = (record: InstalledPackageRecord): boolean => record.provenance?.scope === 'core';
+    // Install scope is catalog authority, not durable local state: tampered provenance must never turn an optional Store app into a core package.
+  const isCorePackage = (record: InstalledPackageRecord): boolean => catalog.get(record.id)?.installScope === 'core';
 
   /**
    * A downloaded Store package (signed-store or signed-first-party) that the catalog still offers as an artifact to
@@ -830,7 +831,8 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
       packageBuildProvenanceSchema.safeParse(manifest.buildProvenance).success &&
       evidence.provenance?.buildProvenance !== undefined &&
       JSON.stringify(evidence.provenance.buildProvenance) === JSON.stringify(manifest.buildProvenance) &&
-      evidence.provenance.scope !== undefined &&
+      evidence.provenance.source === 'store' &&
+      evidence.provenance.scope === 'optional' &&
       evidence.provenance.version === manifest.version &&
       evidence.provenance.integrity === manifest.artifact?.integrity;
     if (evidence.trust === 'dev-signed' && !durableDevIdentity) {
@@ -1334,7 +1336,7 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
       if (stat.size > MAX_RUNTIME_ASSET_BYTES) throw new Error('Package asset exceeds the runtime size limit.');
 
       const runtimeManifest = installed.manifest ?? entry.manifest;
-      let expectedArtifact: NonNullable<PackageManifest['artifact']>;
+      let expectedArtifact: NonNullable<PackageManifest['artifact']> | undefined = undefined;
       try {
         verifyArtifactSignature(runtimeManifest, keysFor(installed.trust ?? entry.trust));
         const declaredArtifact = runtimeManifest.artifact;
@@ -1357,8 +1359,8 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
           { setupOutputs: 'exclude' }
         );
         if (
-          activeIntegrity.integrity !== expectedArtifact.integrity ||
-          activeIntegrity.sizeBytes !== expectedArtifact.sizeBytes
+          activeIntegrity.integrity !== expectedArtifact?.integrity ||
+          activeIntegrity.sizeBytes !== expectedArtifact?.sizeBytes
         ) {
           throw new Error(`Package ${id} runtime artifact integrity verification failed.`);
         }
@@ -1456,8 +1458,8 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
         verifyArtifactSignature(runtimeManifest, keysFor(installed.trust ?? entry.trust));
         const activeIntegrity = await computeArtifactIntegrity(packageRoot, undefined, { setupOutputs: 'exclude' });
         if (
-          activeIntegrity.integrity !== expectedArtifact.integrity ||
-          activeIntegrity.sizeBytes !== expectedArtifact.sizeBytes
+          activeIntegrity.integrity !== expectedArtifact?.integrity ||
+          activeIntegrity.sizeBytes !== expectedArtifact?.sizeBytes
         ) {
           throw new Error(`Package ${id} runtime artifact integrity verification failed.`);
         }

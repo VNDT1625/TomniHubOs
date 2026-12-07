@@ -19,9 +19,10 @@ import { PackageConnectionsSection } from './connections/PackageConnectionsSecti
 import { ConnectorSetupSection } from './connectors/ConnectorSetupSection';
 import styles from './StoreProductDetail.module.css';
 import storeStyles from '../StoreExperience.module.css';
-import { describePackage, STORE_CATEGORY_INFO } from '../storePresentation';
+import { canEnablePackageListing, describePackage, STORE_CATEGORY_INFO } from '../storePresentation';
 import { requestPackagePermissionUpdateConsent } from './permissionConsent';
 import PackagePermissionDisclosure from './PackagePermissionDisclosure';
+import PackageSettingsSection from './PackageSettingsSection';
 import { requestPackageInstallPermissionConsent } from './packageInstallConsent';
 
 /** The Hub shell refreshes its app list when the installed package set changes. */
@@ -105,7 +106,7 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
     try {
       const id = listing.manifest.id;
       const redownload = listing.state === 'needs-download';
-      if (!installed && !(await requestPackageInstallPermissionConsent(listing.manifest.permissions, t))) {
+      if (!listing.installedVersion && !(await requestPackageInstallPermissionConsent(listing.manifest.permissions, t))) {
         return false;
       }
       const permissionConsentId = await requestPackagePermissionUpdateConsent(id, t);
@@ -361,6 +362,8 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
           ? 'guid.hubHome.storeDetail.installed'
           : 'guid.hubHome.storeDetail.available';
   const screenshots = (manifest.screenshots ?? []).filter((screenshot) => !failedScreenshots.has(screenshot.url));
+  const packageSettings = listing.installedManifest?.contributions?.ide?.settings ?? [];
+  const canEnable = canEnablePackageListing(listing);
 
   const markScreenshotFailed = (url: string): void => {
     setFailedScreenshots((current) => new Set(current).add(url));
@@ -384,6 +387,13 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
         <Alert type='warning' content={`Package yêu cầu Tomny ${manifest.engines.tomni}. Phiên bản ứng dụng hiện tại không đáp ứng yêu cầu; hãy cập nhật Tomny hoặc cài bản package tương thích.`} />
       )}
       {listing.revoked && <Alert type='error' content='Chữ ký hoặc quyền tin cậy của package đã bị thu hồi. Không thể bật hoặc cài cho tới khi có bản phát hành hợp lệ.' />}
+      {installed && !listing.enabled && (listing.installedTrust ?? listing.trust) === 'dev-signed' && !canEnable && (
+        <Alert
+          type='error'
+          content={tr('Không thể bật package vì bằng chứng nguồn, phiên bản, phạm vi cài đặt hoặc chữ ký build không đầy đủ/không khớp. Hãy cài lại bản Store hợp lệ.', 'This package cannot be enabled because its source, version, install scope or signed build evidence is missing or mismatched. Reinstall a valid Store release.')}
+          data-testid='store-product-dev-provenance-blocked'
+        />
+      )}
 
       <Card className={styles.heroCard} bordered>
         <div className={styles.hero}>
@@ -471,7 +481,7 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
                 type='primary'
                 long
                 loading={busy}
-                disabled={busy || listing.revoked || !listing.compatible}
+                disabled={busy || !canEnable}
                 onClick={() => void updateInstalledPackage(packageClient.enable)}
                 data-testid='store-product-enable'
               >
@@ -591,6 +601,9 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
 
       {installed ? (
         <>
+          {packageSettings.length > 0 && (
+            <PackageSettingsSection packageId={manifest.id} settings={packageSettings} />
+          )}
           <PackageConnectionsSection
             packageId={manifest.id}
             onSecrets={() => document.getElementById('store-package-secrets')?.scrollIntoView({ behavior: 'smooth' })}

@@ -23,8 +23,8 @@ import type {
   CommerceOrderLifecycle,
   Entitlement,
   PackageIdentity,
-  PackageMainContribution,
   PackageBuildProvenance,
+  PackageMainContribution,
   PackageManifest,
   PackageSyscallEnvelope,
   PaymentEvent,
@@ -69,20 +69,21 @@ const httpsUrl = z
   .max(2048)
   .refine((value) => new URL(value).protocol === 'https:', 'Expected an HTTPS URL');
 
+// Zod 3.25 widens tuple output types with a rest tail; runtime parsing still enforces the exact four-step tuple.
 export const packageBuildProvenanceSchema = z
   .object({
     sourceRepository: httpsUrl,
     commitHash: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u),
     buildTime: z.string().datetime({ offset: true }),
     builder: nonBlank.max(128),
-    verificationChain: z.tuple([
+            verificationChain: z.tuple([
       z.literal('source-repository-resolved'),
       z.literal('commit-hash-resolved'),
       z.literal('artifact-integrity-computed'),
       z.literal('signature-verified'),
-    ]),
+    ]).rest(z.never()),
   })
-  .strict() satisfies z.ZodType<PackageBuildProvenance>;
+  .strict() as unknown as z.ZodType<PackageBuildProvenance>;
 
 const contributionId = z.string().max(MAX_CONTRIBUTION_ID_LENGTH).regex(CONTRIBUTION_ID);
 const surface = z.string().max(MAX_SURFACE_LENGTH).regex(SURFACE);

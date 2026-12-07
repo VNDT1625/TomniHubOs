@@ -5,7 +5,7 @@
 import type { PackageListing, PackageUpdatePermissionConsentChallenge } from '@/common/packages';
 import StoreProductDetail from '@/renderer/pages/hub/StoreProductDetail';
 import { Message, Modal } from '@arco-design/web-react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,10 +18,14 @@ const packageMocks = vi.hoisted(() => ({
   enable: vi.fn(),
   disable: vi.fn(),
   rollback: vi.fn(),
+  installPermissionConsent: vi.fn(),
 }));
 
 vi.mock('@/renderer/pages/hub/packageClient', () => ({
   packageClient: packageMocks,
+}));
+vi.mock('@/renderer/pages/hub/StoreProductDetail/packageInstallConsent', () => ({
+  requestPackageInstallPermissionConsent: packageMocks.installPermissionConsent,
 }));
 
 vi.mock('react-i18next', () => ({
@@ -174,6 +178,7 @@ const permissionChallenge: PackageUpdatePermissionConsentChallenge = {
 
 describe('Store product detail', () => {
   beforeEach(() => {
+    window.localStorage.clear();
     vi.spyOn(Message, 'error').mockReturnValue({ close: vi.fn() });
     vi.spyOn(Message, 'success').mockReturnValue({ close: vi.fn() });
     packageMocks.list.mockReset();
@@ -184,6 +189,8 @@ describe('Store product detail', () => {
     packageMocks.enable.mockReset();
     packageMocks.disable.mockReset();
     packageMocks.rollback.mockReset();
+    packageMocks.installPermissionConsent.mockReset();
+    packageMocks.installPermissionConsent.mockResolvedValue(true);
     packageMocks.list.mockResolvedValue([createCompanyListing()]);
     packageMocks.preparePermissionUpdate.mockResolvedValue({ required: false });
     packageMocks.install.mockResolvedValue(createCompanyListing('installed'));
@@ -336,7 +343,7 @@ describe('Store product detail', () => {
     render(<StoreProductDetail packageId='com.tomni.company' onBack={vi.fn()} onOpen={vi.fn()} />);
 
     expect(await screen.findByRole('heading', { name: 'Company' })).toBeInTheDocument();
-    expect(screen.getByText('workspace.read')).toBeInTheDocument();
+        expect(within(screen.getByTestId('store-package-permissions')).getByText('workspace.read')).toBeInTheDocument();
     expect(screen.getAllByText('Company workspace')).toHaveLength(3);
     expect(screen.getByTestId('store-product-usage')).toHaveTextContent('Company workspace');
 
@@ -344,6 +351,29 @@ describe('Store product detail', () => {
 
     await waitFor(() => expect(packageMocks.install).toHaveBeenCalledWith('com.tomni.company'));
     expect(await screen.findByTestId('store-product-open')).toBeInTheDocument();
+  });
+
+  it('renders settings declared by the installed manifest and persists values by package id', async () => {
+    const listing = createCompanyListing('installed');
+    const settings = [
+      { id: 'enabled', title: 'Enable feature', type: 'boolean' as const, default: false },
+      { id: 'retry-count', title: 'Retry count', type: 'number' as const, default: 2 },
+    ];
+    listing.installedManifest = {
+      ...listing.installedManifest!,
+      contributions: { version: 1, ide: { hostApiVersion: '^1.0.0', settings } },
+    };
+    packageMocks.list.mockResolvedValue([listing]);
+
+    render(<StoreProductDetail packageId='com.tomni.company' onBack={vi.fn()} onOpen={vi.fn()} />);
+
+    fireEvent.click(await screen.findByTestId('package-setting-toggle-enabled'));
+    await waitFor(() =>
+      expect(screen.getByTestId('package-setting-status-enabled')).toHaveTextContent('Saved')
+    );
+    expect(
+      JSON.parse(window.localStorage.getItem('tomni.package-settings.v1:com.tomni.company') ?? '{}')
+    ).toMatchObject({ enabled: true, 'retry-count': 2 });
   });
 
   it('shows a signed paid offer but never attempts installation before checkout exists', async () => {
@@ -418,6 +448,7 @@ describe('Store product detail', () => {
       expect(packageMocks.approvePermissionUpdate).toHaveBeenCalledWith('com.tomni.company', 'permission-challenge-1')
     );
     expect(packageMocks.install).toHaveBeenCalledWith('com.tomni.company', 'permission-receipt-1');
+    expect(packageMocks.installPermissionConsent).toHaveBeenCalledWith(['workspace.read', 'model.invoke'], expect.any(Function));
   });
 
   it('does not update when the permission change is cancelled', async () => {
@@ -755,6 +786,53 @@ describe('Store product detail', () => {
 
     fireEvent.click(screen.getByTestId('store-product-rollback'));
     await waitFor(() => expect(packageMocks.rollback).toHaveBeenCalledWith('com.tomni.company'));
+  });
+
+  it('keeps dev-signed packages disabled in the Store UI when installed scope provenance is mismatched', async () => {
+    const buildProvenance = {
+      sourceRepository: 'https://github.com/VNDT1625/TomniHubOs',
+      commitHash: 'a'.repeat(40),
+      buildTime: '2026-12-08T00:00:00.000Z',
+      builder: 'tomny-package-apps-build@1',
+      verificationChain: [
+        'source-repository-resolved',
+        'commit-hash-resolved',
+        'artifact-integrity-computed',
+        'signature-verified',
+      ],
+    } as const;
+    const integrity = `sha256-${'c'.repeat(64)}`;
+    const listing = createCompanyListing('installed');
+    const installedManifest = {
+      ...listing.manifest,
+      buildProvenance,
+      artifact: {
+        ...listing.manifest.artifact!,
+        integrity,
+        signature: { algorithm: 'ed25519' as const, keyId: 'tomni-store-dev-local', value: 'c2lnbmF0dXJl' },
+      },
+    };
+    const devListing: PackageListing = {
+      ...listing,
+      trust: 'dev-signed',
+      enabled: false,
+      installedTrust: 'dev-signed',
+      installedManifest,
+      installedProvenance: {
+        source: 'store',
+        scope: 'core',
+        version: installedManifest.version,
+        integrity,
+        buildProvenance,
+      },
+    };
+    packageMocks.list.mockResolvedValue([devListing]);
+
+    render(<StoreProductDetail packageId='com.tomni.company' onBack={vi.fn()} onOpen={vi.fn()} />);
+
+    expect(await screen.findByTestId('store-product-enable')).toBeDisabled();
+    expect(screen.getByTestId('store-product-dev-provenance-blocked')).toBeInTheDocument();
+    expect(packageMocks.enable).not.toHaveBeenCalled();
   });
 
   it('shows publisher screenshots instead of the generated capability preview', async () => {

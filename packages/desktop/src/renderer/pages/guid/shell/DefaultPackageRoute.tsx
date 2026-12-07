@@ -8,6 +8,7 @@ import { getFirstRunnablePackageModule } from '@/renderer/pages/hub/PackageAppHo
 import { isAvailableSignedAppPackage, isPackageListingInstalled } from '@/renderer/pages/hub/installedPackageApps';
 import { packageClient } from '@/renderer/pages/hub/packageClient';
 import { requestPackagePermissionUpdateConsent } from '@/renderer/pages/hub/StoreProductDetail/permissionConsent';
+import { requestPackageInstallPermissionConsent } from '@/renderer/pages/hub/StoreProductDetail/packageInstallConsent';
 
 type DefaultPackageName = 'browser' | 'ide' | 'social';
 const DEFAULT_PACKAGES: Readonly<Record<DefaultPackageName, { id: string; title: string }>> = {
@@ -68,10 +69,11 @@ const DefaultPackageRoute: React.FC<{ app: DefaultPackageName }> = ({ app }) => 
   };
 
   const install = async (): Promise<void> => {
-    if (installing || !isAvailableSignedAppPackage(listing)) return;
+    if (installing || !listing || !isAvailableSignedAppPackage(listing)) return;
     setInstalling(true);
     setError(undefined);
     try {
+      if (!listing.installedVersion && !(await requestPackageInstallPermissionConsent(listing.manifest.permissions, t))) return;
       const consentId = await requestPackagePermissionUpdateConsent(definition.id, t);
       if (consentId === null) return;
       const installed = await packageClient.install(definition.id, consentId ?? undefined);

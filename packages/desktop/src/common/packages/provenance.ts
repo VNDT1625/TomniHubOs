@@ -31,20 +31,20 @@ const isExpectedSourceRepository = (value: string): boolean => {
 };
 
 /**
- * A dev-signed package is eligible for first-party activation only when the
- * installed record retains the exact build evidence signed into its artifact.
- * The PackageManager has already verified the Ed25519 signature before it
- * assigns the dev-signed trust tier; this function never promotes raw catalog data.
+ * Validates the durable identity of a dev-signed package, whether it is enabled
+ * or awaiting activation. The PackageManager verifies the Ed25519 signature
+ * before assigning the dev-signed trust tier; this function never promotes raw catalog data.
  */
-export const hasVerifiedDevSignedPackageProvenance = (listing: PackageListing): boolean => {
+export const hasVerifiedDevSignedPackageIdentity = (listing: PackageListing): boolean => {
   const manifest = listing.installedManifest;
   const installed = listing.installedProvenance;
   if (
     listing.state !== 'installed' ||
-    listing.enabled !== true ||
     listing.revoked === true ||
     listing.installedTrust !== 'dev-signed' ||
+    listing.delivery !== 'downloaded-package' ||
     !manifest ||
+    manifest.id !== listing.manifest.id ||
     manifest.publisherId !== 'com.tomni' ||
     !manifest.id.startsWith('com.tomni.') ||
     !installed ||
@@ -82,3 +82,7 @@ export const hasVerifiedDevSignedPackageProvenance = (listing: PackageListing): 
     sameBuildProvenance(build, installedBuild.data)
   );
 };
+
+/** C4 runtime access additionally requires the exact verified package to be enabled. */
+export const hasVerifiedDevSignedPackageProvenance = (listing: PackageListing): boolean =>
+  listing.enabled === true && hasVerifiedDevSignedPackageIdentity(listing);

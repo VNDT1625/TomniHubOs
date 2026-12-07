@@ -5,7 +5,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const packageMocks = vi.hoisted(() => ({ list: vi.fn(), install: vi.fn(), enable: vi.fn(), refresh: vi.fn() }));
-const consentMocks = vi.hoisted(() => ({ request: vi.fn() }));
+const consentMocks = vi.hoisted(() => ({ request: vi.fn(), install: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -18,6 +18,9 @@ vi.mock('@/renderer/components/settings/SettingsModal/contents/SystemModalConten
 vi.mock('@/renderer/components/settings/ComponentSetup', () => ({ ComponentCenter: ({ compact }: { compact?: boolean }) => <div data-testid='setup-inventory'>{compact ? 'read-only' : 'optional-ai-controls'}</div> }));
 vi.mock('@/renderer/pages/hub/StoreProductDetail/permissionConsent', () => ({
   requestPackagePermissionUpdateConsent: consentMocks.request,
+}));
+vi.mock('@/renderer/pages/hub/StoreProductDetail/packageInstallConsent', () => ({
+  requestPackageInstallPermissionConsent: consentMocks.install,
 }));
 
 import { PackageRestoreOnboarding } from '@/renderer/pages/hub/PackageRestoreOnboarding';
@@ -45,7 +48,7 @@ const row = (packageId: string, name: string): LibraryRow => ({
 /** A verified, compatible Store app. `installed` adds the durable manifest that makes it a device record. */
 const listing = (id: string, installed = false): PackageListing =>
   ({
-    manifest: { id, name: id, type: 'app' },
+    manifest: { id, name: id, type: 'app', permissions: ['workspace.read'] },
     ...(installed ? { installedManifest: { id, name: id, type: 'app' } } : {}),
     delivery: 'downloaded-package',
     trust: 'signed-store',
@@ -84,6 +87,7 @@ beforeEach(() => {
   packageMocks.install.mockResolvedValue({});
   packageMocks.enable.mockResolvedValue({ enabled: true });
   consentMocks.request.mockResolvedValue('consent-1');
+  consentMocks.install.mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -107,6 +111,7 @@ describe('PackageRestoreOnboarding (account library prompts)', () => {
     fireEvent.click(screen.getByText('guid.hubHome.sync.suggestConfirm'));
 
     await waitFor(() => expect(packageMocks.install).toHaveBeenCalledWith(CALC, 'consent-1'));
+    expect(consentMocks.install).toHaveBeenCalledWith(['workspace.read'], expect.any(Function));
     expect(bridge.decline).toHaveBeenCalledWith({ packageIds: [NOTES] });
     expect(packageMocks.install).not.toHaveBeenCalledWith(NOTES, expect.anything());
   });

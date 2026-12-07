@@ -1,4 +1,4 @@
-import type { PackageListing, PackageManifest } from '@/common/packages';
+import { hasVerifiedDevSignedPackageIdentity, type PackageListing, type PackageManifest } from '@/common/packages';
 import { extensionTags, storeCategories, type StoreCategory } from '@/common/integrations/extensions/compatibility';
 
 export const STORE_CATEGORY_INFO: Record<StoreCategory, { vi: string; en: string; mark: string; color: string; viDescription: string; enDescription: string }> = {
@@ -20,6 +20,23 @@ export function describePackage(manifest:PackageManifest) {
   const operations = manifest.aiAccess?.operations ?? [];
   return {category:displayCategory(manifest),targets,moduleTitles,operations,permissions:manifest.permissions.length,dependencies:manifest.dependencies.length};
 }
+/** UI mirrors the Main-process fail-closed admission gate; Main remains authoritative. */
+export const canEnablePackageListing = (listing: PackageListing): boolean => {
+  if (
+    listing.state !== 'installed' ||
+    !listing.compatible ||
+    listing.revoked === true ||
+    listing.installedTrust === 'unsigned-revoked'
+  ) {
+    return false;
+  }
+  const installedTrust = listing.installedTrust ?? listing.trust;
+  if (installedTrust === 'dev-signed') {
+    return hasVerifiedDevSignedPackageIdentity(listing);
+  }
+  return true;
+};
+
 export function packageMatchesQuery(manifest:PackageManifest,query:string):boolean {
   const data = describePackage(manifest);
   const terms=query.trim().toLowerCase().split(/\s+/).filter(Boolean);

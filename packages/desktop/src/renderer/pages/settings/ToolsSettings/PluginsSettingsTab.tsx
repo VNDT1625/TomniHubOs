@@ -16,6 +16,7 @@ import SkillDocumentModal from '@/renderer/components/skills/SkillDocumentModal'
 import { isPackageListingInstalled } from '@/renderer/pages/hub/installedPackageApps';
 import { packageClient } from '@/renderer/pages/hub/packageClient';
 import { requestPackagePermissionUpdateConsent } from '@/renderer/pages/hub/StoreProductDetail/permissionConsent';
+import { requestPackageInstallPermissionConsent } from '@/renderer/pages/hub/StoreProductDetail/packageInstallConsent';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMcpServers } from '@/renderer/hooks/mcp';
@@ -215,9 +216,14 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
 
   /** Removes a plugin after the person confirms. Main does the removal; the hub then reloads. */
   /** Downloads a Store package again with the same permission consent and install call as the Store page. */
-  const redownloadPlugin = async (packageId: string): Promise<void> => {
+  const redownloadPlugin = async (listing: PackageListing): Promise<void> => {
+    const packageId = listing.manifest.id;
     setPendingKey('pkg:' + packageId);
     try {
+      if (
+        !listing.installedVersion &&
+        !(await requestPackageInstallPermissionConsent(listing.manifest.permissions, t))
+      ) return;
       const permissionConsentId = await requestPackagePermissionUpdateConsent(packageId, t);
       if (permissionConsentId === null) return;
       await (permissionConsentId
@@ -324,7 +330,7 @@ const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({ openExternal = 
                 name={manifest.name}
                 description={manifest.description}
                 pending={pendingKey === 'pkg:' + manifest.id}
-                onDownload={() => void redownloadPlugin(manifest.id)}
+                onDownload={() => void redownloadPlugin(item)}
                 onRemove={() => removePlugin(manifest.id, manifest.name)}
               />
             );

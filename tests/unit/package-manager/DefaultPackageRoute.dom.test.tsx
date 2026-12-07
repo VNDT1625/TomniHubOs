@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mock = vi.hoisted(() => ({
   list: vi.fn(),
-    install: vi.fn(),
+  install: vi.fn(),
+  installConsent: vi.fn(),
   refresh: vi.fn(),
   consent: vi.fn(),
 }));
@@ -15,6 +16,9 @@ vi.mock('@/renderer/pages/hub/packageClient', () => ({
 }));
 vi.mock('@/renderer/pages/hub/StoreProductDetail/permissionConsent', () => ({
   requestPackagePermissionUpdateConsent: mock.consent,
+}));
+vi.mock('@/renderer/pages/hub/StoreProductDetail/packageInstallConsent', () => ({
+  requestPackageInstallPermissionConsent: mock.installConsent,
 }));
 vi.mock('@/renderer/pages/hub/PackageAppHost', () => ({
   getFirstRunnablePackageModule: (item: { enabled: boolean; installedManifest?: { modules: Array<{ id: string }> } }) =>
@@ -33,6 +37,7 @@ const example = (state: 'available' | 'installed', compatible = true) => {
   const manifest = {
     id: 'com.tomni.ide', name: 'IDE', type: 'app' as const, publisherId: 'com.tomni',
     modules: [{ id: 'ide', entrypoint: 'app.js', runtime: 'trusted-react' as const, title: 'IDE' }],
+    permissions: ['workspace.read'],
   };
   return {
     manifest, installedManifest: state === 'installed' ? manifest : undefined,
@@ -60,13 +65,15 @@ const view = () => render(
 describe('default optional package route', () => {
   beforeEach(() => {
     mock.list.mockReset();
-        mock.install.mockReset();
+    mock.install.mockReset();
     mock.refresh.mockReset();
     mock.consent.mockReset();
+    mock.installConsent.mockReset();
+    mock.installConsent.mockResolvedValue(true);
     mock.consent.mockResolvedValue(undefined);
   });
 
-    it('refreshes Store releases and allows a missing app to download when a compatible release appears', async () => {
+  it('refreshes Store releases and allows a missing app to download when a compatible release appears', async () => {
     mock.list.mockResolvedValue([example('available', false)]);
     mock.refresh.mockResolvedValue([example('available', true)]);
     mock.install.mockResolvedValue(example('installed'));
@@ -91,7 +98,7 @@ describe('default optional package route', () => {
     expect(mock.install).not.toHaveBeenCalled();
   });
 
-    it('keeps an installed but host-incompatible package behind the gate', async () => {
+  it('keeps an installed but host-incompatible package behind the gate', async () => {
     mock.list.mockResolvedValue([example('installed', false)]);
     view();
     expect(await screen.findByTestId('default-package-gate-ide')).toBeInTheDocument();
@@ -106,7 +113,7 @@ describe('default optional package route', () => {
     expect(mock.install).not.toHaveBeenCalled();
   });
 
-    it('retries a failed download after uninstall and opens only when verified installation finishes', async () => {
+  it('retries a failed download after uninstall and opens only when verified installation finishes', async () => {
     mock.list.mockResolvedValue([{
       ...example('available'), state: 'failed', installedVersion: '1.0.0', installedManifest: undefined,
     }]);
@@ -129,5 +136,6 @@ describe('default optional package route', () => {
     await waitFor(() => expect(mock.install).toHaveBeenCalledWith('com.tomni.ide', undefined));
     expect(await screen.findByTestId('package-destination')).toHaveTextContent('com.tomni.ide:ide');
     expect(mock.consent).toHaveBeenCalledOnce();
+    expect(mock.installConsent).toHaveBeenCalledWith(['workspace.read'], expect.any(Function));
   });
 });

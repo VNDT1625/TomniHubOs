@@ -25,6 +25,7 @@ import {
 } from './libraryPromptDecision';
 import { packageClient } from './packageClient';
 import { requestPackagePermissionUpdateConsent } from './StoreProductDetail/permissionConsent';
+import { requestPackageInstallPermissionConsent } from './StoreProductDetail/packageInstallConsent';
 
 type Option = Readonly<{ id: string; name: string; available: boolean; onDevice: boolean }>;
 type Prompt = Readonly<{ kind: 'first-login' | 'suggest'; options: readonly Option[] }>;
@@ -103,7 +104,8 @@ const defaultSelection = (options: readonly Option[]): string[] =>
 
 export const PackageRestoreOnboarding: React.FC<{ userId?: string; ready: boolean }> = ({ userId, ready }) => {
   const { t } = useTranslation();
-    const [prompt, setPrompt] = useState<Prompt | null>(null);
+  const [prompt, setPrompt] = useState<Prompt | null>(null);
+  const [packageListings, setPackageListings] = useState<PackageListing[]>([]);
   const [mode, setMode] = useState<'quick' | 'custom'>('quick');
   const [refreshing, setRefreshing] = useState(false);
   const [selected, setSelected] = useState<readonly string[]>([]);
@@ -134,6 +136,7 @@ export const PackageRestoreOnboarding: React.FC<{ userId?: string; ready: boolea
       ]);
       // Unreachable account list or local inventory: no prompt and no notice.
       if (!alive || !snapshot?.ok || !listings.ok) return;
+      setPackageListings(listings.items);
       const deviceApps = toLibraryDeviceApps(listings.items);
       const availableIds = new Set(
         listings.items.filter(isAvailableSignedAppPackage).map((item) => item.manifest.id),
@@ -164,6 +167,7 @@ export const PackageRestoreOnboarding: React.FC<{ userId?: string; ready: boolea
     try {
       await packageClient.refresh();
       const listings = await packageClient.list();
+      setPackageListings(listings);
       const available = new Set(listings.filter(isAvailableSignedAppPackage).map(item => item.manifest.id));
       const installed = new Set(listings.filter(isPackageListingInstalled).map(item => item.manifest.id));
       setPrompt(current => current?.kind === 'first-login' ? { ...current, options: current.options.map(item => ({ ...item, available: available.has(item.id), onDevice: installed.has(item.id) })) } : current);
@@ -205,7 +209,25 @@ export const PackageRestoreOnboarding: React.FC<{ userId?: string; ready: boolea
       }
       try {
         setInstalling(item.name);
+        const packageListing = packageListings.find((listing) => listing.manifest.id === item.id);
+        if (!packageListing) {
+          retryIds.push(item.id);
+          errors.push(t('guid.hubHome.layout.unavailableInstallError', { name: item.name }));
+          continue;
+        }
         // Permission dialogs are sequential; never show several grant challenges together.
+        // eslint-disable-next-line no-await-in-loop -- Permission dialogs and installs run one at a time.
+        if (
+          !packageListing.installedVersion &&
+          !(await requestPackageInstallPermissionConsent(packageListing.manifest.permissions, t))
+        ) {
+          retryIds.push(item.id);
+          errors.push(t('guid.hubHome.layout.installConsentCancelled', {
+            name: item.name,
+            defaultValue: `${item.name}: đã hủy duyệt quyền cài đặt.`,
+          }));
+          continue;
+        }
         // eslint-disable-next-line no-await-in-loop -- Permission dialogs and installs run one at a time.
         const consentId = await requestPackagePermissionUpdateConsent(item.id, t);
         if (consentId === null) {
@@ -218,7 +240,7 @@ export const PackageRestoreOnboarding: React.FC<{ userId?: string; ready: boolea
         }
         // Main performs the verified download and filesystem transaction.
         // eslint-disable-next-line no-await-in-loop -- The signed installer is serialized for predictable recovery.
-                await packageClient.install(item.id, consentId ?? undefined);
+        await packageClient.install(item.id, consentId ?? undefined);
         installedIds.push(item.id);
       } catch (error) {
         // The install itself failed: the app stays out of the account list until a retry succeeds.

@@ -22,6 +22,7 @@ import { isPackageListingInstalled } from './installedPackageApps';
 import { packageClient } from './packageClient';
 import StoreProductDetail from './StoreProductDetail';
 import { requestPackagePermissionUpdateConsent } from './StoreProductDetail/permissionConsent';
+import { requestPackageInstallPermissionConsent } from './StoreProductDetail/packageInstallConsent';
 import { useAllCronJobs } from '@/renderer/pages/cron/useCronJobs';
 import { StoreControls, type StoreFilter } from '@/renderer/pages/integrations/store/StoreControls';
 import { LocalBuiltUpdateCheck } from '@/renderer/pages/integrations/store/LocalBuiltUpdateCheck';
@@ -286,6 +287,7 @@ const StoreContent: React.FC = () => {
     setError(undefined);
     try {
       const id = item.manifest.id;
+      if (!item.installedVersion && !(await requestPackageInstallPermissionConsent(item.manifest.permissions, t))) return;
       const permissionConsentId = await requestPackagePermissionUpdateConsent(id, t);
       if (permissionConsentId === null) return;
       if (permissionConsentId) await packageClient.install(id, permissionConsentId);

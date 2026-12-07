@@ -18,6 +18,7 @@ import type { ConnectorRunState } from '@/common/packages/adapter/connectorSetup
 import { isPackageListingInstalled } from '@/renderer/pages/hub/installedPackageApps';
 import { packageClient } from '@/renderer/pages/hub/packageClient';
 import { requestPackagePermissionUpdateConsent } from '@/renderer/pages/hub/StoreProductDetail/permissionConsent';
+import { requestPackageInstallPermissionConsent } from '@/renderer/pages/hub/StoreProductDetail/packageInstallConsent';
 import { PackageConnectionsSection } from '@/renderer/pages/hub/StoreProductDetail/connections/PackageConnectionsSection';
 import { ConnectDialog } from '@/renderer/pages/hub/StoreProductDetail/connectors/ConnectDialog';
 
@@ -196,6 +197,7 @@ const ConnectorsSettingsTab: React.FC = () => {
       onOk: async () => {
         setBusy(true);
         try {
+          if (!catalogBlender.installedVersion && !(await requestPackageInstallPermissionConsent(catalogBlender.manifest.permissions, t))) return;
           const permissionConsentId = await requestPackagePermissionUpdateConsent(BLENDER_PACKAGE, t);
           if (permissionConsentId === null) return;
           const installed = await packageClient.install(BLENDER_PACKAGE, permissionConsentId);
