@@ -1,6 +1,8 @@
 // Provider-specific read-only pilot. Registration credentials remain server-side.
+import {readDefinitions,readTools,readProviderCall} from './oauth-read-providers.mjs';
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const definitions={
+ ...readDefinitions,
  'hubspot-mcp':{authorize:'https://mcp.hubspot.com/oauth/authorize/user',token:'https://mcp.hubspot.com/oauth/v3/token',resource:'https://mcp.hubspot.com/',audience:'https://mcp.hubspot.com',scopes:[],tools:['get_user_details'],mode:'hubspot-mcp'},
  hubspot:{authorize:'https://app.hubspot.com/oauth/authorize',token:'https://api.hubapi.com/oauth/2026-03/token',resource:'https://api.hubapi.com/',scopes:['oauth',...['contacts','companies','deals','tickets'].flatMap(o=>['read','write'].map(a=>'crm.objects.'+o+'.'+a))],tools:[],mode:'hubspot-rest'},
  asana:{authorize:'https://app.asana.com/-/oauth_authorize',token:'https://app.asana.com/-/oauth_token',resource:'https://mcp.asana.com/v2/mcp',audience:'https://mcp.asana.com/v2',scopes:['default'],tools:['get_me','get_my_tasks','get_task','get_projects','get_project','get_tasks'],mode:'asana-mcp'},
@@ -19,7 +21,7 @@ export function providerStrategy(p){
   return {mode:d.mode};
  }
  if(!p.clientSecret||p.authorize!==d.authorize||p.token!==d.token||p.resource!==d.resource||p.scopes.some(x=>!d.scopes.includes(x))||p.tools.some(x=>!d.tools.includes(x))||(!p.tools.length&&d.mode!=='hubspot-rest'))throw Error('Invalid provider-specific configuration');
- if(!['asana-mcp','hubspot-mcp'].includes(d.mode)&&!p.scopes.length)throw Error('Explicit REST scopes required');
+ if(!['asana-mcp','hubspot-mcp','notion-rest'].includes(d.mode)&&!p.scopes.length)throw Error('Explicit REST scopes required');
  return {mode:d.mode,...(d.audience?{audience:d.audience}:{})};
 }
 export function providerAuthParams(p,params){
@@ -28,12 +30,20 @@ export function providerAuthParams(p,params){
  if(p.mode==='hubspot-rest'){params.delete('code_challenge');params.delete('code_challenge_method');}
  if(['asana-mcp','hubspot-mcp'].includes(p.mode))params.delete('scope');
  else params.set('scope',p.scopes.join(p.mode==='slack-rest'?',':' '));
- if(p.mode==='trello-rest')params.set('prompt','consent');
+  if(p.mode==='trello-rest')params.set('prompt','consent');
+ if(p.mode==='outlook-rest')params.set('response_mode','query');
+ if(p.mode==='dropbox-rest')params.set('token_access_type','offline');
+ if(p.mode==='notion-rest'){params.delete('scope');params.delete('code_challenge');params.delete('code_challenge_method');params.set('owner','user');}
  return params;
 }
 export function providerTokenParams(p,params,headers){
  if(!p.mode)params.set('resource',p.resource);
- if(p.mode==='hubspot-rest')params.delete('code_verifier');
+  if(p.mode==='hubspot-rest')params.delete('code_verifier');
+ if(p.mode==='notion-rest'){
+  params.delete('code_verifier');params.delete('client_id');
+  headers.authorization='Basic '+Buffer.from(p.clientId+':'+p.clientSecret).toString('base64');
+  headers['Notion-Version']='2025-09-03';return;
+ }
  if(p.mode==='slack-rest'){
   params.delete('client_id');
   headers.authorization='Basic '+Buffer.from(p.clientId+':'+p.clientSecret).toString('base64');
@@ -57,6 +67,7 @@ const validChat=args=>Object.keys(args).length===1&&typeof args.chat_id==='strin
 // Distributed broker instances still need a shared workspace/app rate limiter.
 let lastSlackHistoryAt=0;
 const tools={
+ ...readTools,
  'asana-rest':[{name:'get_me',description:'Read authenticated Asana user',inputSchema:empty,scope:'users:read'},{name:'get_task',description:'Read a task by GID',inputSchema:{type:'object',properties:{task_gid:{type:'string',pattern:'^[0-9]{1,32}$'}},required:['task_gid'],additionalProperties:false},scope:'tasks:read'},{name:'list_projects',description:'List up to ten projects in one workspace.',inputSchema:gidSchema('workspace_gid'),scope:'projects:read'},{name:'list_tasks',description:'List up to ten tasks in one project.',inputSchema:gidSchema('project_gid'),scope:'tasks:read'}],
   'slack-rest':[{name:'auth_test',description:'Check Slack authenticated user',inputSchema:empty},{name:'list_channels',description:'List public channels, max 15',inputSchema:{type:'object',properties:{cursor:{type:'string',maxLength:512}},additionalProperties:false},scope:'channels:read'},{name:'read_channel_history',description:'Read up to five recent messages from one authorized public channel.',inputSchema:{type:'object',properties:{channel:{type:'string',pattern:'^C[A-Z0-9]{1,39}$'}},required:['channel'],additionalProperties:false},scope:'channels:history'}],
  'discord-rest':[{name:'get_me',description:'Read authenticated Discord user (no email)',inputSchema:empty,scope:'identify'},{name:'list_guilds',description:'List up to 25 guilds the user belongs to',inputSchema:empty,scope:'guilds'},{name:'get_guild_member',description:'Read the user membership in one guild',inputSchema:gidSchema('guild_id'),scope:'guilds.members.read'},{name:'list_connections',description:'List up to 25 linked third-party accounts',inputSchema:empty,scope:'connections'}],
@@ -68,6 +79,7 @@ export async function restSession(p,access,action,input,request,jsonResponse){
  if(action==='list')return {tools:allowed.map(({scope,...t})=>t)};
  const t=allowed.find(x=>x.name===input.name),args=input.arguments;
  if(action!=='call'||!t||input.confirm!==true||!args||typeof args!=='object'||Array.isArray(args))fail(400,'Tool not allowed or explicit consent missing');
+  if(Object.hasOwn(readTools,p.mode))return readProviderCall(p,access,t,args,request,jsonResponse);
  let url;
  if(p.mode==='asana-rest'&&t.name==='get_me'&&Object.keys(args).length===0)url=new URL('users/me?opt_fields=gid,name,workspaces.gid',p.resource);
  if(p.mode==='asana-rest'&&t.name==='get_task'&&Object.keys(args).length===1&&typeof args.task_gid==='string'&&/^[0-9]{1,32}$/.test(args.task_gid))url=new URL('tasks/'+args.task_gid+'?opt_fields=gid,name,completed,due_on',p.resource);

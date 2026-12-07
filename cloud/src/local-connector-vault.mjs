@@ -2,7 +2,7 @@
 // Decrypted material crosses a private child-process pipe, never a file or a command-line argument.
 import {spawnSync} from 'node:child_process';
 import {validBotToken} from './oauth-provider-strategies.mjs';
-const refs={asana:'asana-mcp','asana-api':'asana-api',slack:'slack','hubspot-mcp':'hubspot-mcp',hubspot:'hubspot',discord:'discord',trello:'trello',telegram:'telegram'};
+const refs={asana:'asana-mcp','asana-api':'asana-api',slack:'slack','hubspot-mcp':'hubspot-mcp',hubspot:'hubspot',discord:'discord',trello:'trello',telegram:'telegram',outlook:'outlook',dropbox:'dropbox',notion:'notion'};
 const readSource=String.raw`
 $ErrorActionPreference='Stop'
 try {
@@ -14,7 +14,7 @@ try {
  $vault=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
  if($vault.version -ne 1){throw 'invalid'}
  $out=[ordered]@{}
-  foreach($name in @('asana-api','asana-mcp','slack','hubspot-mcp','hubspot','discord','trello','telegram')){
+  foreach($name in @('asana-api','asana-mcp','slack','hubspot-mcp','hubspot','discord','trello','telegram','outlook','dropbox','notion')){
    $e=$vault.entries.PSObject.Properties[$name]
    if($null -ne $e){if($name -eq 'telegram'){$out[$name]=@{botToken=$e.Value.botToken}}else{$out[$name]=@{clientId=$e.Value.clientId;clientSecret=$e.Value.clientSecret}}}
  }
