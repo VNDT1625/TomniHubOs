@@ -75,3 +75,40 @@ test('fixed endpoint denies cross-account device before authority call',async()=
  await assert.rejects(managedRoute({path:'/v1/agent-connect/devices/'+id+'/endpoint',method:'POST',owner,cfg,db:{query:async(sql,params)=>{assert.deepEqual(params,[id,owner]);return {rowCount:0};}},request:async()=>{calls++;}}),{status:404});
  assert.equal(calls,0);
 });
+test('Telegram start verifies bot token in place, seals grant and serves read tools',async()=>{
+ const telegramToken='123456789:AAEfixturetoken_1234567890abcd';
+ const tgCfg=oauthMcpConfig({TOMNY_OAUTH_MCP_ENABLED:'true',TOMNY_OAUTH_MCP_ENCRYPTION_KEY:key.toString('base64'),TOMNY_CLOUD_ORIGIN:'https://cloud.example.com',TOMNY_OAUTH_MCP_PROVIDERS:JSON.stringify([{id:'telegram',botToken:telegramToken,resource:'https://api.telegram.org/',scopes:[],tools:['get_me','get_chat']}])});
+ const p=tgCfg.providers.get('telegram');assert.equal(p.mode,'telegram-bot');
+ let box=null,expiresAt=null;
+ const transaction=fn=>fn({query:async(sql,params)=>{
+  if(sql.includes('INSERT INTO hub_oauth_connections')){box=params[2];expiresAt=params[3];return {rowCount:1,rows:[]};}
+  if(sql.includes('UPDATE hub_oauth_connections')){box=params[2];expiresAt=params[3];return {rowCount:1,rows:[]};}
+  if(sql.includes('SELECT token_box'))return box?{rowCount:1,rows:[{token_box:box}]}:{rowCount:0,rows:[]};
+  return {rowCount:1,rows:[]};
+ }});
+ const sent=[];
+ const send=(_res,status,value)=>{sent.push({status,value});};
+ const request=async(url,opt)=>{
+  assert.ok(url.startsWith('https://api.telegram.org/bot'+telegramToken+'/'));assert.equal(opt.redirect,'error');assert.equal(opt.headers.authorization,undefined);
+  if(url.endsWith('/getMe'))return Response.json({ok:true,result:{id:42,is_bot:true,username:'fixture_bot',first_name:'Fixture',can_join_groups:true,can_read_all_group_messages:true}});
+  return Response.json({ok:true,result:{id:-100123,type:'supergroup',title:'Fixture Group',description:'fixture'}});
+ };
+ const route=(path,method,body)=>oauthMcpRoute({path,method,owner,cfg:tgCfg,transaction,request,send,body:async()=>body});
+ assert.equal(await route('/v1/oauth-mcp/telegram/start','POST',{confirm:true}),true);
+ assert.deepEqual(sent.at(-1),{status:200,value:{ok:true,connected:true}});
+ const scope='tomny-oauth-mcp:v1:'+owner+':telegram:'+createHash('sha256').update(JSON.stringify([p.clientId,p.authorize,p.token,p.resource,p.scopes,p.tools,'bot:'+createHash('sha256').update(telegramToken).digest('hex')])).digest('hex');
+ assert.equal(unseal(tgCfg.key,scope,box).access,telegramToken);
+ assert.ok(Date.parse(expiresAt)>Date.now()+364*86400000);
+ await route('/v1/oauth-mcp/telegram/tools','GET');
+ assert.deepEqual(sent.at(-1).value.tools.map(t=>t.name),['get_me','get_chat']);
+ await route('/v1/oauth-mcp/telegram/call','POST',{name:'get_chat',arguments:{chat_id:'-100123'},confirm:true});
+ assert.deepEqual(JSON.parse(sent.at(-1).value.content[0].text),{id:-100123,type:'supergroup',title:'Fixture Group',username:null,description:'fixture'});
+ await assert.rejects(route('/v1/oauth-mcp/telegram/call','POST',{name:'send_message',arguments:{chat_id:'-100123'},confirm:true}),{status:400});
+ box=seal(tgCfg.key,scope,{access:telegramToken,expiresAt:new Date(Date.now()-1000).toISOString()});
+ await route('/v1/oauth-mcp/telegram/call','POST',{name:'get_me',arguments:{},confirm:true});
+ assert.equal(JSON.parse(sent.at(-1).value.content[0].text).username,'fixture_bot');
+ assert.ok(Date.parse(expiresAt)>Date.now()+364*86400000);
+ const before=box;
+ await assert.rejects(oauthMcpRoute({path:'/v1/oauth-mcp/telegram/start',method:'POST',owner,cfg:tgCfg,transaction,send,body:async()=>({confirm:true}),request:async()=>Response.json({ok:false,error_code:401,description:'Unauthorized'},{status:401})}),{status:503});
+ assert.equal(box,before);
+});
