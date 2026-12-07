@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { isGoogleProjectId } from '@/common/models/providerOAuthCatalog';
 
 export type OAuthClientIdSource = 'missing' | 'saved' | 'default';
 
@@ -41,7 +42,7 @@ const ProviderOAuthClientConfigCard: React.FC<ProviderOAuthClientConfigCardProps
   onClear,
 }) => {
   const { t } = useTranslation();
-  const tr = (key: string, fallback: string) => t('settings.oauthClientId.' + key, { defaultValue: fallback });
+  const tr = (key: string, fallback: string) => t('settings.oauthAccounts.' + key, { defaultValue: fallback });
   const [clientId, setClientId] = useState('');
   const [secret, setSecret] = useState('');
   const [project, setProject] = useState('');
@@ -60,13 +61,13 @@ const ProviderOAuthClientConfigCard: React.FC<ProviderOAuthClientConfigCardProps
 
   const statusText =
     source === 'saved'
-      ? tr('saved', 'Đã lưu trong kho bảo mật')
+      ? tr('clientConfigUser', 'Using your saved Client ID (encrypted in local vault).')
       : source === 'default'
-        ? tr('default', 'Đang dùng Client ID mặc định')
-        : tr('missing', 'Chưa nhập Client ID');
+        ? tr('clientConfigEnv', 'Using the default Client ID.')
+        : tr('clientConfigMissing', 'Client ID not configured');
 
   const save = async () => {
-    if (!clientId.trim() || (clientSecret === 'required' && !secret.trim())) return;
+    if (!clientId.trim() || (clientSecret === 'required' && !secret.trim()) || (quotaProject && !isGoogleProjectId(project.trim()))) return;
     setSaving(true);
     setError('');
     try {
@@ -130,7 +131,7 @@ const ProviderOAuthClientConfigCard: React.FC<ProviderOAuthClientConfigCardProps
             value={clientId}
             onChange={(event) => setClientId(event.target.value)}
             disabled={busy || saving || clearing}
-            placeholder={tr('clientIdPlaceholder', 'Dán Client ID đã được nhà cung cấp cấp phép')}
+            placeholder={tr('clientIdPlaceholder', 'Paste approved OAuth Client ID')}
             aria-label={tr('clientId', 'Client ID')}
           />
         </label>
@@ -182,14 +183,14 @@ const ProviderOAuthClientConfigCard: React.FC<ProviderOAuthClientConfigCardProps
         <div className='flex flex-wrap gap-8px'>
           <button
             type='button'
-            disabled={busy || saving || clearing || !clientId.trim() || (clientSecret === 'required' && !secret.trim())}
+            disabled={busy || saving || clearing || !clientId.trim() || (clientSecret === 'required' && !secret.trim()) || (quotaProject && !isGoogleProjectId(project.trim()))}
             onClick={() => void save()}
           >
-            {saving ? tr('saving', 'Đang lưu…') : tr('save', 'Lưu Client ID')}
+            {saving ? tr('saving', 'Đang lưu…') : tr('saveClientConfig', 'Save Client ID')}
           </button>
           {source === 'saved' && (
             <button type='button' disabled={busy || saving || clearing} onClick={() => void clear()}>
-              {clearing ? tr('clearing', 'Đang xóa…') : tr('clear', 'Xóa Client ID đã lưu')}
+              {clearing ? tr('clearing', 'Đang xóa…') : tr('clearClientConfig', 'Clear')}
             </button>
           )}
         </div>

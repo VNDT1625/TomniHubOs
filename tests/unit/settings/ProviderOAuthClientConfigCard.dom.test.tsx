@@ -29,7 +29,7 @@ describe('Provider OAuth Client ID settings', () => {
       />
     );
 
-    expect(screen.getByRole('status')).toHaveTextContent('Chưa nhập Client ID');
+    expect(screen.getByRole('status')).toHaveTextContent('Client ID not configured');
     expect(screen.getByRole('link', { name: 'Google OAuth setup' })).toHaveAttribute(
       'href',
       'https://docs.example.test/oauth'
@@ -40,7 +40,7 @@ describe('Provider OAuth Client ID settings', () => {
     fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: 'client-id-value' } });
     fireEvent.change(screen.getByLabelText('Client Secret'), { target: { value: 'client-secret-value' } });
     fireEvent.change(screen.getByLabelText('Google Cloud Quota Project'), { target: { value: 'my-quota-project' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu Client ID' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Client ID' }));
 
     await waitFor(() =>
       expect(props.onSave).toHaveBeenCalledWith({
@@ -58,12 +58,12 @@ describe('Provider OAuth Client ID settings', () => {
     const props = baseProps();
     render(<ProviderOAuthClientConfigCard {...props} source='default' maskedClientId='ab••••yz' />);
 
-    expect(screen.getByRole('status')).toHaveTextContent('Đang dùng Client ID mặc định');
+    expect(screen.getByRole('status')).toHaveTextContent('Using the default Client ID.');
     expect(screen.getByRole('status')).toHaveTextContent('ab••••yz');
-    expect(screen.queryByRole('button', { name: 'Xóa Client ID đã lưu' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear' })).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: 'custom-client' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu Client ID' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Client ID' }));
     await waitFor(() =>
       expect(props.onSave).toHaveBeenCalledWith({
         providerId: 'gemini-api-oauth',
@@ -76,9 +76,9 @@ describe('Provider OAuth Client ID settings', () => {
     const props = baseProps();
     render(<ProviderOAuthClientConfigCard {...props} source='saved' maskedClientId='xy••••89' />);
 
-    expect(screen.getByRole('status')).toHaveTextContent('Đã lưu trong kho bảo mật');
+    expect(screen.getByRole('status')).toHaveTextContent('Using your saved Client ID (encrypted in local vault).');
     expect(screen.getByRole('status')).toHaveTextContent('xy••••89');
-    fireEvent.click(screen.getByRole('button', { name: 'Xóa Client ID đã lưu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     await waitFor(() => expect(props.onClear).toHaveBeenCalledWith('gemini-api-oauth'));
   });
 
@@ -88,7 +88,7 @@ describe('Provider OAuth Client ID settings', () => {
     render(<ProviderOAuthClientConfigCard {...props} />);
 
     fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: 'client-id' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu Client ID' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Client ID' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Không lưu được cấu hình OAuth');
     expect(screen.queryByText(/must-not-render/)).not.toBeInTheDocument();

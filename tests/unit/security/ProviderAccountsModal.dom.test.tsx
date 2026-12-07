@@ -41,6 +41,7 @@ vi.mock('@/common', () => ({
     },
   },
 }));
+vi.mock('@/renderer/pages/settings/oauthProviderVisuals', () => ({ OAUTH_PROVIDER_LOGOS: {} }));
 vi.mock('@/renderer/hooks/agent/useModeModeList', () => ({
   fetchSavedProviderModelList: mocks.fetchCatalog,
   providerDiscoveryHint: () => 'Model discovery failed',
@@ -363,7 +364,7 @@ describe('9Router reference coverage', () => {
     mocks.saveClientConfig.mockResolvedValueOnce({
       ok: true,
       data: [
-        { id: 'codex', configured: true, clientSource: 'user', clientIdHint: 'app_…5678' },
+        { id: 'codex', providerId: 'codex', configured: true, source: 'saved', maskedClientId: 'app_…5678' },
         { id: 'chatgpt', configured: true },
         { id: 'xai', configured: false },
       ],
@@ -392,11 +393,14 @@ describe('9Router reference coverage', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Save Client ID' }));
     await waitFor(() =>
-      expect(mocks.saveClientConfig).toHaveBeenCalledWith({ kind: 'codex', clientId: 'app_user_12345678' })
+      expect(mocks.saveClientConfig).toHaveBeenCalledWith({ providerId: 'codex', clientId: 'app_user_12345678' })
     );
-    expect(screen.getByRole('button', { name: 'Connect Codex' })).toBeEnabled();
+        expect(screen.getByRole('button', { name: 'Connect Codex' })).toBeEnabled();
+    expect(screen.getByPlaceholderText('Paste approved OAuth Client ID')).toHaveAttribute('type', 'password');
+    expect(screen.getByPlaceholderText('Paste approved OAuth Client ID')).toHaveValue('');
+    expect(screen.getByText(/app_…5678/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
-    await waitFor(() => expect(mocks.clearClientConfig).toHaveBeenCalledWith({ kind: 'codex' }));
+    await waitFor(() => expect(mocks.clearClientConfig).toHaveBeenCalledWith({ providerId: 'codex' }));
     expect(screen.getByRole('button', { name: 'Connect Codex' })).toBeDisabled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to providers' }));

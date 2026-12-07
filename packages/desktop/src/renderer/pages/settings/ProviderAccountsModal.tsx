@@ -23,6 +23,7 @@ import {
 } from '@/common/models/providerOAuthCatalog';
 import { orderedOAuthPresets, referenceCoverage } from '@/common/models/providerReferenceCatalog';
 import { OAUTH_PROVIDER_LOGOS } from './oauthProviderVisuals';
+import ProviderOAuthClientConfigCard, { type OAuthClientIdDraft } from './ProviderOAuthClientConfigCard';
 import './provider-accounts.css';
 import { fetchSavedProviderModelList, providerDiscoveryHint } from '@/renderer/hooks/agent/useModeModeList';
 
@@ -198,12 +199,7 @@ const ProviderAccountsModal: React.FC<{
   const [configuredKinds, setConfiguredKinds] = useState<ReadonlySet<OAuthProviderKind>>(new Set());
   const [sdkKinds, setSdkKinds] = useState<ReadonlySet<OAuthProviderKind>>(new Set());
   const [configurationError, setConfigurationError] = useState<string>();
-  const [clientIdInput, setClientIdInput] = useState('');
-  const [clientSecretInput, setClientSecretInput] = useState('');
-  const [quotaProjectInput, setQuotaProjectInput] = useState('');
-  const [scopeInput, setScopeInput] = useState('');
-  const [clientConfigBusy, setClientConfigBusy] = useState(false);
-  const [clientConfigError, setClientConfigError] = useState<string>();
+    const [clientConfigBusy, setClientConfigBusy] = useState(false);
   const applyConfiguration = (items: readonly ProviderOAuthConfiguration[]) => {
     const byKind: Partial<Record<OAuthProviderKind, ProviderOAuthConfiguration>> = {};
     for (const item of items) byKind[item.id] = item;
@@ -295,7 +291,7 @@ const ProviderAccountsModal: React.FC<{
         'oauthAccounts.sdkChanged',
         'The SDK is signed in to another account. Switch back or add a new link.'
       ),
-      PROVIDER_OAUTH_CLIENT_NOT_CONFIGURED: 'This OAuth integration needs an approved Tomny application registration.',
+      PROVIDER_OAUTH_CLIENT_NOT_CONFIGURED: tr('oauthAccounts.clientConfigHint', 'Enter an approved Client ID in the OAuth Client ID section, then retry sign-in.'),
       PROVIDER_OAUTH_PORT_IN_USE:
         'The local sign-in callback port is in use. Close the conflicting sign-in and try again.',
       PROVIDER_OAUTH_CALLBACK_BUSY: 'Another sign-in or credential operation is running.',
@@ -560,59 +556,33 @@ const ProviderAccountsModal: React.FC<{
 
   const openProvider = (id: OAuthProviderKind | 'openai' | 'claude-linked' | 'legacy') => {
     setKind(id);
-    setProject('');
-    setClientIdInput('');
-    setClientSecretInput('');
-    setQuotaProjectInput('');
-    setScopeInput('');
-    setClientConfigError(undefined);
+        setProject('');
   };
-  const saveClientConfig = async () => {
-    if (!preset) return;
-    const fields = providerOAuthClientFields(preset.id);
-    if (!fields) return;
+    const saveClientConfig = async (draft: OAuthClientIdDraft) => {
+    if (!preset || draft.providerId !== preset.id || !isOAuthProviderKind(draft.providerId)) throw new Error('INVALID_PROVIDER');
     setClientConfigBusy(true);
-    setClientConfigError(undefined);
     try {
-      const result = await ipcBridge.providerOAuth.saveClientConfig.invoke({
-        providerId: preset.id,
-        clientId: clientIdInput.trim(),
-        ...(fields.clientSecret && clientSecretInput.trim() ? { clientSecret: clientSecretInput.trim() } : {}),
-        ...(fields.quotaProject && quotaProjectInput.trim() ? { quotaProject: quotaProjectInput.trim() } : {}),
-        ...(fields.scope && scopeInput.trim() ? { scope: scopeInput.trim() } : {}),
-      });
-      if ('error' in result) throw new Error(result.error);
+      const result = await ipcBridge.providerOAuth.saveClientConfig.invoke({ ...draft, providerId: draft.providerId });
+      if (!result.ok) throw new Error('PROVIDER_OAUTH_CLIENT_CONFIG_INVALID');
       applyConfiguration(result.data);
-      setClientIdInput('');
-      setClientSecretInput('');
-      setQuotaProjectInput('');
-      setScopeInput('');
       message.success?.(tr('oauthAccounts.clientConfigSaved', 'OAuth client configuration saved.'));
-    } catch (error) {
-      const code = error instanceof Error ? error.message : 'PROVIDER_OAUTH_CLIENT_CONFIG_INVALID';
-      setClientConfigError(code);
-      message.error(code);
     } finally {
       setClientConfigBusy(false);
     }
   };
-  const clearClientConfig = async () => {
-    if (!preset) return;
+  const clearClientConfig = async (providerId: string) => {
+    if (!preset || providerId !== preset.id || !isOAuthProviderKind(providerId)) throw new Error('INVALID_PROVIDER');
     setClientConfigBusy(true);
-    setClientConfigError(undefined);
     try {
-      const result = await ipcBridge.providerOAuth.clearClientConfig.invoke({ providerId: preset.id });
-      if ('error' in result) throw new Error(result.error);
+      const result = await ipcBridge.providerOAuth.clearClientConfig.invoke({ providerId });
+      if (!result.ok) throw new Error('PROVIDER_OAUTH_UNAVAILABLE');
       applyConfiguration(result.data);
       message.success?.(tr('oauthAccounts.clientConfigCleared', 'Custom OAuth client configuration removed.'));
-    } catch (error) {
-      const code = error instanceof Error ? error.message : 'PROVIDER_OAUTH_UNAVAILABLE';
-      setClientConfigError(code);
-      message.error(code);
     } finally {
       setClientConfigBusy(false);
     }
   };
+
   const busyPage = busy || claudeBusy || claudePending;
   const showClaude = claudeVisible && 'claude platform'.includes(query);
   const showLegacy =
@@ -1179,7 +1149,7 @@ const ProviderAccountsModal: React.FC<{
                           <p className='oauth-accounts__caption'>
                             {tr(
                               'oauthAccounts.codexRegistrationSteps',
-                              'Deployment configuration: TOMNY_OPENAI_OAUTH_CLIENT_ID must contain an approved client ID, then restart Tomny. Codex quota access requires separate provider authorization.'
+                              'Enter a provider-approved Codex Client ID in the OAuth Client ID section below, save, and retry sign-in. Codex quota access requires separate authorization.'
                             )}
                           </p>
                         </div>
@@ -1192,116 +1162,38 @@ const ProviderAccountsModal: React.FC<{
                       )}
                     </div>
 
-                    {(() => {
+                                        {(() => {
                       const clientFields = providerOAuthClientFields(preset.id);
                       if (!clientFields) return null;
                       const currentConfig = configByKind[preset.id];
+                      const source = currentConfig?.source ?? 'missing';
+                      const helpText = preset.id === 'gemini-api'
+                        ? tr('oauthAccounts.googleClientHelp', 'Create an approved desktop OAuth client in Google Cloud and enter its Client ID, secret and quota project.')
+                        : preset.id === 'github'
+                          ? tr('oauthAccounts.githubClientHelp', 'Create an approved GitHub OAuth App with Device Flow enabled.')
+                          : tr('oauthAccounts.clientConfigHint', 'Enter an approved OAuth Client ID for this provider.');
+                      const guideUrl = preset.id === 'gemini-api' || preset.id === 'vertex-ai'
+                        ? 'https://console.cloud.google.com/apis/credentials'
+                        : preset.id === 'github' ? 'https://github.com/settings/developers' : undefined;
                       return (
-                        <div className='oauth-accounts__method'>
-                          <div className='oauth-accounts__method-icon' aria-hidden='true'>
-                            ⚙
-                          </div>
-                          <div className='oauth-accounts__method-copy'>
-                            <strong>{tr('oauthAccounts.clientConfigTitle', 'OAuth Client ID')}</strong>
-                            <p className='oauth-accounts__caption'>
-                              {currentConfig?.source === 'default'
-                                ? tr(
-                                    'oauthAccounts.clientConfigEnv',
-                                    'Using deployment environment configuration.'
-                                  ) + (currentConfig.maskedClientId ? ' (' + currentConfig.maskedClientId + ')' : '')
-                                : currentConfig?.source === 'saved'
-                                  ? tr(
-                                      'oauthAccounts.clientConfigUser',
-                                      'Using your saved Client ID (encrypted in local vault).'
-                                    ) + (currentConfig.maskedClientId ? ' (' + currentConfig.maskedClientId + ')' : '')
-                                  : tr(
-                                      'oauthAccounts.clientConfigHint',
-                                      'Enter an OAuth Client ID approved for this provider. Stored encrypted locally; provider terms apply.'
-                                    )}
-                            </p>
-                          </div>
-                          {currentConfig?.source === 'saved' && (
-                            <Button
-                              size='small'
-                              status='danger'
-                              loading={clientConfigBusy}
-                              disabled={busy || clientConfigBusy}
-                              onClick={() => void clearClientConfig()}
-                            >
-                              {tr('oauthAccounts.clearClientConfig', 'Clear')}
-                            </Button>
-                          )}
-                          {currentConfig?.source !== 'default' && (
-                            <div className='oauth-accounts__method-field flex flex-col gap-8px'>
-                              <label className='oauth-accounts__field'>
-                                <span>{tr('oauthAccounts.clientIdLabel', 'Client ID')}</span>
-                                <Input
-                                  value={clientIdInput}
-                                  onChange={setClientIdInput}
-                                  disabled={busy || clientConfigBusy}
-                                  placeholder={tr('oauthAccounts.clientIdPlaceholder', 'Paste approved OAuth Client ID')}
-                                />
-                              </label>
-                              {clientFields.clientSecret && (
-                                <label className='oauth-accounts__field'>
-                                  <span>
-                                    {clientFields.clientSecret === 'required'
-                                      ? tr('oauthAccounts.clientSecretRequired', 'Client Secret')
-                                      : tr('oauthAccounts.clientSecretOptional', 'Client Secret (optional)')}
-                                  </span>
-                                  <Input
-                                    type='password'
-                                    value={clientSecretInput}
-                                    onChange={setClientSecretInput}
-                                    disabled={busy || clientConfigBusy}
-                                    placeholder='••••••••'
-                                  />
-                                </label>
-                              )}
-                              {clientFields.quotaProject && (
-                                <label className='oauth-accounts__field'>
-                                  <span>{tr('oauthAccounts.quotaProjectLabel', 'Google Cloud Quota Project')}</span>
-                                  <Input
-                                    value={quotaProjectInput}
-                                    onChange={setQuotaProjectInput}
-                                    disabled={busy || clientConfigBusy}
-                                    placeholder='my-quota-project'
-                                  />
-                                </label>
-                              )}
-                              {clientFields.scope && (
-                                <label className='oauth-accounts__field'>
-                                  <span>{tr('oauthAccounts.scopeOptional', 'Scope (optional)')}</span>
-                                  <Input
-                                    value={scopeInput}
-                                    onChange={setScopeInput}
-                                    disabled={busy || clientConfigBusy}
-                                    placeholder='default'
-                                  />
-                                </label>
-                              )}
-                              {clientConfigError && <p role='alert'>{clientConfigError}</p>}
-                              <div>
-                                <Button
-                                  type='outline'
-                                  loading={clientConfigBusy}
-                                  disabled={
-                                    busy ||
-                                    clientConfigBusy ||
-                                    !clientIdInput.trim() ||
-                                    (clientFields.clientSecret === 'required' && !clientSecretInput.trim()) ||
-                                    (clientFields.quotaProject === true && !isGoogleProjectId(quotaProjectInput.trim()))
-                                  }
-                                  onClick={() => void saveClientConfig()}
-                                >
-                                  {tr('oauthAccounts.saveClientConfig', 'Save Client ID')}
-                                </Button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
+                        <ProviderOAuthClientConfigCard
+                          key={preset.id}
+                          providerId={preset.id}
+                          source={source}
+                          maskedClientId={currentConfig?.maskedClientId}
+                          clientSecret={clientFields.clientSecret}
+                          quotaProject={clientFields.quotaProject}
+                          scope={Boolean(clientFields.scope)}
+                          guideUrl={guideUrl}
+                          helpText={helpText}
+                          busy={busy || clientConfigBusy || Boolean(configurationError)}
+                          onSave={saveClientConfig}
+                          onClear={clearClientConfig}
+                        />
                       );
                     })()}
+
+
 
                     {preset.id === 'glm' && (
                       <p className='oauth-accounts__caption'>
