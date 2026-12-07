@@ -8,7 +8,8 @@ const reads={
  discord:['get_me','list_guilds','get_guild_member','list_connections'],
   trello:['get_me','list_boards','list_lists','list_cards','list_workspaces'],
   telegram:['get_me','get_chat','get_chat_member_count','get_chat_administrators'],
- outlook:['get_me','list_messages'],
+  outlook:['get_me','list_messages'],
+ onedrive:['get_me','list_drive_items','get_drive_item'],
  dropbox:['get_me','list_folder'],
   notion:['search_pages','get_page','list_blocks'],
  zoom:['get_me','list_meetings','get_meeting'],
@@ -26,7 +27,7 @@ export function brokerProviderForEndpoint(name:string,endpoint:string,origin=por
  let u:URL;
  try{u=new URL(endpoint);}catch{return undefined;}
  if(u.origin!==origin||u.protocol!=='https:'||u.username||u.password||u.hash||u.search)return undefined;
- const p=/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp|discord|trello|telegram|outlook|dropbox|notion|zoom|figma|canva|shopify)\/mcp$/.exec(u.pathname)?.[1] as Provider|undefined;
+ const p=/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp|discord|trello|telegram|outlook|onedrive|dropbox|notion|zoom|figma|canva|shopify)\/mcp$/.exec(u.pathname)?.[1] as Provider|undefined;
  return p&&name==='connector-'+p?p:undefined;
 }
 export function isBrokerReadTool(name:string,endpoint:string,tool:string):boolean{
