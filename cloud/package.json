@@ -1,0 +1,19 @@
+{
+  "name": "tomny-cloud",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "worker": "node src/worker.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:site": "node --test test/public-site.test.mjs",
+    "migrate": "node src/migrate.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-ecs": "3.1184.0",
+    "@aws-sdk/client-s3": "3.1184.0",
+    "google-auth-library": "11.3.4",
+    "pg": "^8.21.0"
+  }
+}

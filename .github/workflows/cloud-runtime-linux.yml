@@ -1,0 +1,108 @@
+name: Tomny Cloud Runtime Linux (build only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cloud-runtime-build-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tomny_test
+          POSTGRES_PASSWORD: local-ci-only
+          POSTGRES_DB: tomny_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tomny_test -d tomny_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v6
+      - name: Gitleaks secret gate (pinned release, full redaction)
+        shell: bash
+        run: |
+          set -euo pipefail
+          scanner_dir=$(mktemp -d)
+          trap 'rm -rf "$scanner_dir"' EXIT
+          curl --fail --silent --show-error --location --retry 2 --output "$scanner_dir/gitleaks.tar.gz" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $scanner_dir/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$scanner_dir/gitleaks.tar.gz" -C "$scanner_dir" gitleaks
+          scan_status=0
+          "$scanner_dir/gitleaks" dir . --redact=100 --no-banner --ignore-gitleaks-allow --exit-code 1 --report-format json --report-path "$scanner_dir/findings.json" || scan_status=$?
+          # Only two reviewed generic-api-key false positives: exact SQL filename-list lines.
+          # A changed line, changed rule, additional finding or scanner failure blocks CI.
+          python3 - "$scanner_dir/findings.json" "$scan_status" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          status = int(sys.argv[2])
+          if status not in (0, 1):
+              raise SystemExit("Secret scanner failed")
+          findings = json.loads(Path(sys.argv[1]).read_text())
+          if not isinstance(findings, list) or bool(findings) != bool(status):
+              raise SystemExit("Inconsistent scanner result")
+          approved = {
+              ("cloud/src/migrate.mjs", 8): "b61189f2ea9847f5b41afb7bc1730ba910ed350a770ffde3ece498c1f2379eec",
+              ("cloud/test/database.test.mjs", 23): "6a422af12f68085b9a83dfafd307d8cc9c0f6f18f68cd9f0290a9d2b312a9521",
+          }
+          for f in findings:
+              p = Path(f["File"]).resolve().relative_to(Path.cwd().resolve()).as_posix()
+              n = f["StartLine"]
+              if (p, n) not in approved or f["EndLine"] != n or f["RuleID"] != "generic-api-key" or hashlib.sha256(Path(p).read_bytes().splitlines()[n-1]).hexdigest() != approved[(p, n)]:
+                  raise SystemExit("Unreviewed finding: " + p + ":" + str(n) + " " + f["RuleID"])
+              print("Reviewed false positive:", p, n, f["RuleID"])
+          print("Secret gate passed; reviewed findings:", len(findings))
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libssl-dev libsqlite3-dev clang libclang-dev cmake protobuf-compiler
+      - name: Test Cloud with disposable PostgreSQL
+        working-directory: cloud
+        env:
+          TOMNY_CLOUD_TEST_DATABASE_URL: postgres://tomny_test:local-ci-only@127.0.0.1:5432/tomny_test
+        run: |
+          npm ci --ignore-scripts
+          node --test --test-concurrency=1 test/*.test.mjs
+          # Preserve only the disposable CI database URL for the later HTTP test.
+          printf 'TOMNY_CLOUD_TEST_DATABASE_URL=%s\n' "$TOMNY_CLOUD_TEST_DATABASE_URL" >> "$GITHUB_ENV"
+      - name: Build pinned Core and CLI
+        run: |
+          node packages/shared-scripts/src/prepare-tomny-core-cli.js
+          node packages/shared-scripts/src/prepare-tomny-cli-cli.js
+          node cloud/runtime/smoke.mjs
+          node cloud/runtime/prepare-release.mjs
+      - name: Linux full-chain HTTP acceptance (mock provider and queue)
+        working-directory: cloud
+        run: node test/ci-http-acceptance.mjs
+      - name: Build and test release image
+        run: |
+          docker build --platform linux/amd64 -f cloud/runtime/Dockerfile.pilot -t tomny-headless:ci cloud
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=256m --memory 2g --cpus 2 --pids-limit 128 -e TOMNY_HEADLESS_BINARY_DIR=/opt/tomny-runtime tomny-headless:ci node runtime/smoke.mjs
+          node cloud/runtime/container-smoke.mjs
+          docker image inspect tomny-headless:ci --format '{{.Size}}'
+      - name: Export tested local image (no registry push)
+        run: |
+          mkdir -p cloud-runtime-artifact
+          docker save tomny-headless:ci | gzip -1 > cloud-runtime-artifact/tomny-headless-linux-amd64.tar.gz
+          cd cloud-runtime-artifact
+          sha256sum tomny-headless-linux-amd64.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tomny-headless-linux-amd64
+          path: cloud-runtime-artifact/
+          retention-days: 3

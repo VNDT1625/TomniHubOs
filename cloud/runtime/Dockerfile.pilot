@@ -1,0 +1,21 @@
+# One immutable image for all three Cloud Run services; each gets a distinct
+# service identity, command and secret set. Never build with the desktop tree.
+FROM node:22-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libssl3 libsqlite3-0 libgcc-s1 libstdc++6 && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+COPY src ./src
+COPY web ./web
+COPY migrations ./migrations
+COPY runtime/runner.mjs runtime/service.mjs runtime/worker-client.mjs runtime/stream-usage.mjs runtime/token-stream.mjs runtime/smoke.mjs ./runtime/
+COPY runtime/release/ /opt/tomny-runtime/
+# Public Supabase root CA; DB connection URI must use sslmode=verify-full and this sslrootcert.
+COPY runtime/certs/prod-ca-2021.crt /opt/tomny-certs/prod-ca-2021.crt
+RUN echo '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7  /opt/tomny-certs/prod-ca-2021.crt' | sha256sum -c - && chmod 0444 /opt/tomny-certs/prod-ca-2021.crt
+RUN chmod 0555 /opt/tomny-runtime/core/tomny-core /opt/tomny-runtime/cli/tomny
+ENV TOMNY_HEADLESS_BINARY_DIR=/opt/tomny-runtime
+USER node
+RUN /opt/tomny-runtime/core/tomny-core --version && /opt/tomny-runtime/cli/tomny --version
+EXPOSE 8080 8090
+CMD ["node","src/server.mjs"]

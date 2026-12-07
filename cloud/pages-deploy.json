@@ -1,0 +1,33 @@
+{
+  "project": "tomny",
+  "outputDirectory": "site",
+  "origin": "https://omni-mcp.xyz",
+  "routes": [
+    {
+      "path": "/",
+      "file": "index.html",
+      "title": "Your AI workspace | Tomny"
+    },
+    {
+      "path": "/google/",
+      "file": "google/index.html",
+      "title": "Google access and data controls | Tomny"
+    },
+    {
+      "path": "/privacy/",
+      "file": "privacy/index.html",
+      "title": "Privacy policy | Tomny"
+    },
+    {
+      "path": "/terms/",
+      "file": "terms/index.html",
+      "title": "Terms of use | Tomny"
+    }
+  ],
+  "requiredFiles": [
+    "404.html",
+    "_headers",
+    "site.css",
+    "robots.txt"
+  ]
+}

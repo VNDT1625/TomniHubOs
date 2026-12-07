@@ -1,0 +1,3 @@
+User-agent: *
+Disallow: /
+# Keep the staging site out of search results until the publisher finalizes legal pages.

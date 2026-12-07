@@ -1,0 +1,41 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,sign,createHash} from 'node:crypto';
+import {verifyManifest,selectReleases,artifactUrl,updaterFeed} from '../src/distribution.mjs';
+import {storeRoute,storeRequest,storeDownload} from '../src/store.mjs';
+import {recordInput,taskInput} from '../src/workspace.mjs';
+const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+const key=publicKey.export({type:'spki',format:'pem'});
+const origins=['https://downloads.example.com','https://apps.apple.com'];
+const base={product:'tomny',name:'Tomny Desktop',kind:'desktop',platform:'windows',arch:'x64',version:'1.0.0',channel:'stable',state:'published',url:'https://downloads.example.com/a.exe',sha256:'a'.repeat(64),bytes:123,publishedAt:'2026-12-01T00:00:00Z'};
+const signed=(releases)=>{const raw=Buffer.from(JSON.stringify({revision:1,releases}));return [raw,sign(null,raw,privateKey).toString('base64'),key,origins];};
+test('signed releases only, filters and withdrawn releases',()=>{const m=verifyManifest(...signed([base,{...base,version:'1.1.0',state:'withdrawn'},{...base,version:'1.2.0-beta',channel:'beta'}]));assert.equal(selectReleases(m,{channel:'stable'}).length,1);assert.equal(selectReleases(m,{channel:'beta'}).length,1);});
+test('tampering fails verification',()=>{const a=signed([base]);a[0]=Buffer.from(JSON.stringify({revision:2,releases:[base]}));assert.throws(()=>verifyManifest(...a),/signature/);});
+test('reject duplicate, untrusted URL, missing digest and stable prerelease',()=>{for(const releases of [[base,base],[{...base,url:'https://evil.example/a'}],[{...base,sha256:''}],[{...base,version:'1.0.0-beta'}]])assert.throws(()=>verifyManifest(...signed(releases)));});
+test('mobile distribution uses official stores only',()=>{const e={...base,kind:'mobile',platform:'ios',arch:'arm64',url:'https://apps.apple.com/app/id123'};assert.equal(verifyManifest(...signed([e])).releases[0].sha256,null);assert.throws(()=>verifyManifest(...signed([{...e,url:base.url}])));});
+test('reject HTTP and credential URL',()=>{assert.throws(()=>artifactUrl('http://downloads.example.com/a',origins));assert.throws(()=>artifactUrl('https://a:b@downloads.example.com/a',origins));});
+test('Store proxy only permits named routes and forwards token to configured authority',async()=>{assert.equal(storeRoute('GET','/internal/recovery'),null);assert.equal(storeRoute('POST','/catalog'),null);const out=await storeRequest({origin:'https://store.example.com',method:'GET',path:'/catalog',token:'test',request:async(url,opts)=>{assert.equal(url,'https://store.example.com/v1/catalog');assert.equal(opts.headers.authorization,'Bearer test');assert.equal(opts.redirect,'error');return new Response(JSON.stringify({items:[]}),{headers:{'content-type':'application/json'}});}});assert.equal(out.status,200);});
+test('Store disabled or unknown routes fail closed',async()=>{await assert.rejects(storeRequest({method:'GET',path:'/catalog'}),{status:503});await assert.rejects(storeRequest({method:'GET',path:'/unknown'}),{status:404});});
+test('workspace validates revision and record bounds',()=>{const id='11111111-1111-1111-1111-111111111111';assert.equal(recordInput({id,kind:'note',revision:0,content:'hello'}).revision,0);for(const x of [{id,kind:'secret',revision:0,content:'x'},{id,kind:'note',revision:-1,content:'x'},{id,kind:'note',revision:0,content:'x'.repeat(10001)}])assert.throws(()=>recordInput(x));assert.throws(()=>taskInput({title:'x',deviceId:'bad'}));assert.equal(taskInput({title:' x '}).title,'x');});
+test('updater feed selects highest compatible version and rejects withdrawals',()=>{
+  const e={...base,product:'tomny-desktop',sha512:Buffer.alloc(64,1).toString('base64')};
+  const m=verifyManifest(...signed([e,{...e,version:'1.10.0'},{...e,version:'1.9.0'},{...e,version:'2.0.0',state:'withdrawn'}]));
+  assert.equal(updaterFeed(m,'stable','latest.yml').version,'1.10.0');
+  assert.equal(updaterFeed(m,'beta','latest.yml'),null);
+  assert.equal(updaterFeed(m,'stable','latest-mac.yml'),null);
+});
+test('owned package download validates entitlement ticket and artifact bytes',async()=>{
+  const bytes=Buffer.from('test package');
+  const digest='sha256-'+createHash('sha256').update(bytes).digest('hex');
+  const origin='https://store.example.com';
+  const request=async(url,options)=>{
+    assert.equal(options.headers.authorization,'Bearer test');
+    assert.equal(options.redirect,'error');
+    if(url.endsWith('/download-ticket'))return Response.json({digest,ticketId:'t',proof:'p',expiresAt:new Date(Date.now()+60000).toISOString()});
+    assert.ok(url.startsWith(origin+'/v1/artifacts/'+digest+'/download?'));
+    return new Response(bytes,{headers:{'content-type':'application/octet-stream'}});
+  };
+  assert.deepEqual(await storeDownload({origin,digest,token:'test',request}),bytes);
+  await assert.rejects(storeDownload({origin,digest,token:'test',request:async()=>Response.json({error:'denied'},{status:403})}),{status:403});
+  await assert.rejects(storeDownload({origin,digest,token:'test',request:async(url,options)=>url.endsWith('/download-ticket')?request(url,options):new Response('tampered',{headers:{'content-type':'application/octet-stream'}})}),/digest mismatch/);
+});

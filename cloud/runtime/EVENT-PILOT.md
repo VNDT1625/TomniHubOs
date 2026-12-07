@@ -1,0 +1,58 @@
+# Event-driven pilot — current deployment authority
+Supersedes the always-running worker/VPS design in earlier deployment notes. Billing is deliberately deferred until preflight passes. No provider calls or deployment are made by the scripts below.
+
+## Zero-idle architecture and scope
+Desktop -> Tomny API (Supabase session verification and owner allowlist) -> PostgreSQL + two named Cloud Tasks events -> private event worker -> private Runtime -> PostgreSQL result. All three Cloud Run services share one digest-pinned Linux image, distinct service accounts and secret sets. Service- and revision-level min=0/max=1, request CPU, no VPC connector/NAT, no polling process, no Cloud Scheduler, no periodic health probe. API 1 vCPU/512 MiB concurrency 4 timeout 45s; worker 1 vCPU/512 MiB concurrency 1 timeout 180s; Runtime 2 vCPU/2 GiB concurrency 1 timeout 180s. Actual RAM/cold starts still require Linux CI and live tests. The old polling worker is NOT deployed and its flag stays false. Reminders, scheduled workflows, push processing and unrestricted agent execution are not supported in this event pilot.
+
+API accepts only an explicitly confirmed single-account headless text job, max one active and max 20 provider attempts/day in generated manifests. Within the owner-locked DB transaction, create named expire then run tasks using Cloud Tasks REST (no prompt in task body); ACK 202 only after both accepted and DB committed. If dispatch fails, transaction rolls back; orphan task cannot execute without committed row. A run received before commit returns retry. Worker locks row, reserves quota, starts exactly once; redelivery never starts an already running/terminal provider call. A per-job watchdog at 8 min marks abandoned queued jobs failed or running jobs uncertain. Run admission expires after 4 min. Retry same request ID on uncertain submission; user may review uncertain outcomes manually, never auto-repeat paid model calls. Acknowledged work is independent of Desktop. Real service and DB must be validated; external queue/DB outage and exhausted delivery retries can still require manual review.
+
+Database/Auth: use the existing Supabase issuer and a separately authorized Hub PostgreSQL schema/database with least privilege API and worker roles. Do not assume current DB is deployed/healthy. Supabase Free may pause on inactivity; no periodic pings to evade it. Always-ready first user after long inactivity is NOT guaranteed with Free. A paid non-pausing database/auth service would add fixed cost and needs explicit approval; a future serverless Auth/DB migration is a separate decision. Do not change existing users' auth or deploy Cloud SQL to solve this silently.
+
+## Console checklist (Muse)
+A suitable dedicated project may be the existing My First Project if organization policies, project ownership, billing, service account creation and API exposure allow it, and no unrelated resources share budget. Otherwise use a dedicated Runtime project. Never change Tomny Connectors. Confirm project ID before running commands.
+Enable run.googleapis.com, artifactregistry.googleapis.com, secretmanager.googleapis.com, cloudtasks.googleapis.com. Cloud Build is optional (GitHub Actions builds instead). IAM/WIF as required: iam.googleapis.com, iamcredentials.googleapis.com, sts.googleapis.com. Cloud Tasks service agent must have its normal service agent role; do not grant broad Owner/Editor.
+- API identity: only API DB secret, queue-level Cloud Tasks Enqueuer and actAs on dedicated dispatch identity. Worker identity: worker DB secret, runtime-auth secret, Run Invoker on exact Runtime. Runtime identity: runtime-auth and model secrets only. Dispatch identity: Run Invoker only on exact event worker. Do not give dispatch or runtime DB access. Use Google ambient service identity on Cloud Run; WIF for separate approved CI publisher, not worker keys.
+- All manifests default to IAM checks ON and no public binding. Runtime and worker remain private, verify inherited IAM and no allUsers/allAuthenticatedUsers. API must eventually accept Desktop Supabase-authenticated requests from non-Google accounts. This requires an explicitly approved reachable public-network app API (Supabase JWT checked on protected actions), or a separate authenticated gateway. Public Cloud Run API requests can still wake/cost a container even when app auth rejects them. Do NOT loosen Runtime/Worker IAM. No public API grant performed; approve and verify boundary before Desktop live test.
+- One dedicated Artifact Registry repository with one image package, same region. Dry-run registry-cleanup.json; verify current and rollback digest protected before activating policy. Keep two most recent release versions, not a synchronous hard cap; cleanup runs periodically. Do not publish a third version while a prior active revision needs it. Do not enable paid automatic vulnerability scanning; perform CI/dependency/image security review before public release. No automatic scanning was disabled in Console.
+- Four secret names/one initial active version each: tomny-api-db, tomny-worker-db, tomny-runtime-auth, tomny-runtime-model. Rotate one at a time, verify rollout then retire old versions; disabled versions also count, destroy retired versions only after rollback review. Keep active versions <=6 across billing account where feasible. No model key on API/worker, no DB URI on Runtime. Supabase publishable/anon key is public.
+- 500,000 VND/month budget alerts 50/90/100 percent, not a hard provider spend cap. Zero minimum compute does not eliminate artifact storage, log, secret, data transfer or abuse costs. No periodic external health check; only manual health or on-use status. Logs omit prompt/key and should be minimal; configure retention/exclusions for nonessential logs after approval.
+
+## Before Billing (no Google provider needed)
+1. Review exact diff in public repo; approve specific commit/branch before push. Do not publish any secret, local database or unrelated changes. Dispatch .github/workflows/cloud-runtime-linux.yml manually; no deploy and no Google identity. Runs Cloud tests on disposable PostgreSQL and actual Linux Core/CLI smoke, builds unified image, tests constrained container and authenticated health, records image size, exports gz archive and SHA256SUMS (3 day retention). Linux CI and DB tests have NOT run yet. Docker Desktop stopped, WSL missing Rust, C drive constrained. Do not start Billing until green CI and reviewed preflight.
+2. Confirm DB/Auth availability and role grants, pilot UUID, model/provider key available locally (no value in chat), Desktop official Cloud origin build plan. User decision required for always-ready vs free pause and public app API boundary.
+
+## Reviewed deployment draft (not executed)
+After approved build, Billing/API/IAM/secret setup and project confirmation:
+```sh
+# On trusted Linux publisher with approved WIF/identity, not the nearly full Desktop
+sha256sum -c SHA256SUMS
+docker load -i tomny-headless-linux-amd64.tar.gz
+gcloud auth configure-docker "${REGION}-docker.pkg.dev"
+docker tag tomny-headless:ci "${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPOSITORY}/headless:${IMAGE_TAG}"
+docker push "${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPOSITORY}/headless:${IMAGE_TAG}"
+# Resolve immutable digest and set TOMNY_RUNTIME_IMAGE; verify exact CI commit.
+# Queue configuration: one concurrent dispatch, bounded retry. Create once after approval.
+gcloud tasks queues create tomny-headless --project="$PROJECT_ID" --location="$REGION" --max-concurrent-dispatches=1 --max-dispatches-per-second=1 --max-attempts=5 --min-backoff=30s --max-backoff=120s --max-retry-duration=600s
+# Review the digest, service accounts, IAM and secret references before each replace.
+node cloud/runtime/cloud-run-event-config.mjs runtime > runtime-manifest.json
+gcloud run services replace runtime-manifest.json --project="$PROJECT_ID" --region="$REGION"
+# Read exact Runtime URL; set TOMNY_HEADLESS_SERVICE_ORIGIN. Worker does not need its own URL.
+node cloud/runtime/cloud-run-event-config.mjs worker > worker-manifest.json
+gcloud run services replace worker-manifest.json --project="$PROJECT_ID" --region="$REGION"
+# Read exact Worker URL; set TOMNY_EVENT_WORKER_ORIGIN. Migrate DB using separate migration role
+# only after backup/approval. Runtime API/worker DB credentials are not migration credentials.
+node cloud/runtime/cloud-run-event-config.mjs api > api-manifest.json
+gcloud run services replace api-manifest.json --project="$PROJECT_ID" --region="$REGION"
+# Review IAM and controlled API access before enabling desktop; never grant public runtime/worker.
+gcloud artifacts set-cleanup-policies "$REPOSITORY" --project="$PROJECT_ID" --location="$REGION" --policy=cloud/runtime/registry-cleanup.json --dry-run
+```
+Commands are not unattended scripts. Do not run with missing variables or use a mutable image tag in manifests. No production migration, deploy, push or billing performed.
+
+## Variables (names only)
+Shared renderer inputs: TOMNY_RUNTIME_IMAGE, TOMNY_RUNTIME_SERVICE_NAME, TOMNY_RUNTIME_IDENTITY, TOMNY_API_SERVICE_NAME, TOMNY_API_IDENTITY, TOMNY_EVENT_WORKER_NAME, TOMNY_EVENT_WORKER_IDENTITY, TOMNY_RUNTIME_AUTH_SECRET, TOMNY_RUNTIME_AUTH_SECRET_VERSION, TOMNY_RUNTIME_MODEL_SECRET, TOMNY_RUNTIME_MODEL_SECRET_VERSION, TOMNY_API_DB_SECRET, TOMNY_API_DB_SECRET_VERSION, TOMNY_WORKER_DB_SECRET, TOMNY_WORKER_DB_SECRET_VERSION, TOMNY_TEXT_API_ORIGIN, TOMNY_TEXT_MODEL, TOMNY_TEXT_REPORT_USAGE (opt-in provider support), TOMNY_TEXT_PILOT_ACCOUNTS, TOMNY_TEXT_DAILY_CALLS, TOMNY_HEADLESS_PILOT_ACCOUNT, TOMNY_HEADLESS_SERVICE_ORIGIN, TOMNY_TASKS_PROJECT, TOMNY_TASKS_REGION, TOMNY_TASKS_QUEUE, TOMNY_TASKS_INVOKER, TOMNY_EVENT_WORKER_ORIGIN, TOMNY_SUPABASE_URL, TOMNY_SUPABASE_ANON_KEY, TOMNY_CLOUD_ORIGIN (optional public URL).
+Renderer writes role-specific env; app secrets are Secret Manager refs only. API and worker TOMNY_CLOUD_WORKER_ENABLED=false, TOMNY_EVENT_HEADLESS_ENABLED=true, TOMNY_HEADLESS_AUTH_MODE=cloud-run, TOMNY_TEXT_PILOT_ENABLED=true, TOMNY_HEADLESS_PILOT_ENABLED=true. Worker gets TOMNY_EVENT_WORKER_PRIVATE=true. Runtime receives PORT, TOMNY_HEADLESS_BINARY_DIR, TOMNY_RUNTIME_SERVICE_ENABLED=true, TOMNY_HEADLESS_SERVICE_KEY, TOMNY_TEXT_API_KEY and model config. Desktop build TOMNY_CLOUD_SERVICE_ORIGIN only. Protect rendered manifests and ignore local outputs.
+
+## Same-day acceptance
+- CI green, verified digest and actual image compressed registry size. Check project budget, no min instances, no public Runtime/Worker, no NAT, 4 secret versions, queue limits and cleanup dry-run.
+- Test denied anonymous request to worker/runtime, approved IAM caller and runtime app key, private health. DB migration and distinct roles, no cross-account reads, verified Supabase login. Test explicit small prompt through Desktop, wait for 202 then close Desktop, reopen and read completed receipt; duplicate request ID and duplicate event must not invoke model twice; queued cancellation, failure/timeout/uncertain behavior, no secret leakage. Measure real cold start, worker/runtime elapsed, image size, usage, logs and first invoice. Stop pilot if any critical acceptance fails.
+- Per job metrics: owner/id, created/started/finished, reserved call (global pilot daily cap, one user), runtime request wall-time milliseconds, provider input/output tokens when actual SSE usage reported. Missing usage stays NULL. These are not provider billing receipts and not a multi-user credit ledger. Operator-funded fixed model in pilot; BYOK and per-account monthly limits/paid settlement not implemented. No commercial package pricing from mock data.

@@ -1,0 +1,15 @@
+*
+!runner.mjs
+!service.mjs
+!stream-usage.mjs
+!token-stream.mjs
+!release/
+!release/core/
+!release/core/tomny-core
+!release/core/manifest.json
+!release/core/LICENSE*
+!release/cli/
+!release/cli/tomny
+!release/cli/manifest.json
+!release/cli/LICENSE*
+!release/release.json
