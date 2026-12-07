@@ -19,6 +19,7 @@ const unregisterStop = (stop: () => void): void => {
 // Transparent viewport is bounded; the visible card sizes to its text.
 const WIDTH = 364;
 const HEIGHT = 108;
+export const DESKTOP_PURPOSE_MIN_MS = 30_000;
 export type DesktopOverlayIdentity = { agentName?: string; purpose?: string };
 const cleanLabel = (value: string | undefined, fallback: string, limit: number): string =>
   (value ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, ' ').trim().slice(0, limit) || fallback;
@@ -45,8 +46,8 @@ body{--accent:${color}}
 .action{color:var(--accent);font-size:11px;white-space:nowrap;flex-shrink:0}
 .purpose{margin-top:4px;color:#cbd5e1;font-size:12px;line-height:16px;white-space:normal;overflow-wrap:anywhere;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-height:32px}
 .stop{margin-top:4px;color:#94a3b8;font-size:9px;white-space:nowrap}
-body.idle .purpose{display:none}
-body.idle .card{min-width:140px}
+body.idle .tip{display:none}
+body.idle.purpose-expired .card{display:none}
 body.flip-x .tip{left:auto;right:8px}
 body.flip-x .card{left:auto;right:35px}
 body.flip-y .tip{top:auto;bottom:12px}
@@ -63,6 +64,8 @@ export const createDesktopOverlay = (stop: () => void, identity: DesktopOverlayI
   let lastPoint: { x: number; y: number } | undefined;
   let cancelMotion: (() => void) | undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let purposeTimer: ReturnType<typeof setTimeout> | undefined;
+  let purposeHeld = false;
     let action = 'Ready';
   let currentPurpose = cleanLabel(identity.purpose, 'Desktop control', 120);
   let idle = false;
@@ -71,13 +74,26 @@ export const createDesktopOverlay = (stop: () => void, identity: DesktopOverlayI
   let loaded = false;
   const syncPresentation = (): void => {
     if (!loaded || !overlay || overlay.isDestroyed()) return;
-    const classes = [idle ? 'idle' : '', flipX ? 'flip-x' : '', flipY ? 'flip-y' : ''].filter(Boolean).join(' ');
+    const classes = [idle ? 'idle' : '', purposeHeld ? '' : 'purpose-expired', flipX ? 'flip-x' : '', flipY ? 'flip-y' : ''].filter(Boolean).join(' ');
     void overlay.webContents.executeJavaScript(
       'document.body.className = ' + JSON.stringify(classes) + '; document.getElementById("action").textContent = ' + JSON.stringify(action) + '; document.getElementById("purpose").textContent = ' + JSON.stringify(currentPurpose) + ';'
     ).catch((): undefined => undefined);
   };
-    const setPurpose = (purpose: string): void => {
-    currentPurpose = cleanLabel(purpose, 'Desktop control', 80);
+  const holdPurpose = (): void => {
+    if (purposeTimer) clearTimeout(purposeTimer);
+    purposeHeld = true;
+    purposeTimer = setTimeout(() => {
+      purposeTimer = undefined;
+      purposeHeld = false;
+      syncPresentation();
+    }, DESKTOP_PURPOSE_MIN_MS);
+    purposeTimer.unref?.();
+  };
+  const setPurpose = (purpose: string): void => {
+    const next = cleanLabel(purpose, '', 120);
+    if (!next) return;
+    currentPurpose = next;
+    holdPurpose();
     syncPresentation();
   };
   const activity = (label: string): void => {
@@ -109,6 +125,9 @@ export const createDesktopOverlay = (stop: () => void, identity: DesktopOverlayI
         cancelMotion = undefined;
     if (idleTimer) clearTimeout(idleTimer);
     idleTimer = undefined;
+    if (purposeTimer) clearTimeout(purposeTimer);
+    purposeTimer = undefined;
+    purposeHeld = false;
     loaded = false;
         action = 'Ready';
     currentPurpose = cleanLabel(identity.purpose, 'Desktop control', 120);
@@ -167,6 +186,8 @@ export const createDesktopOverlay = (stop: () => void, identity: DesktopOverlayI
         void current.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(buildDesktopOverlayHtml(identity))).then(() => {
           if (overlay !== current || current.isDestroyed()) return;
           loaded = true;
+          // Count the minimum visible period from first paint, not from window creation.
+          if (identity.purpose?.trim() || purposeHeld) holdPurpose();
           syncPresentation();
         }).catch((): undefined => undefined);
         activity('Ready');

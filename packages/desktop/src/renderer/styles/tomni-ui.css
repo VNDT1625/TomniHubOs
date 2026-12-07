@@ -10343,31 +10343,16 @@ html[data-wallpaper='custom'][data-theme='light'] .hub-main::before {
   gap: 4px;
 }
 
-/* Home header: bell + avatar sit just right of the search pill (pill = 560px centred on the canvas);
-   the window controls stay at the far right. */
+/* Keep the puzzle, bell and avatar in the right-aligned toolbar.
+   Pinned extensions grow leftwards; opening Explorer cannot change their anchor.
+   The measured toolbar width reserves actual space for the search field. */
 .app-titlebar--home .app-titlebar__toolbar > .arco-badge,
-.app-titlebar--home .app-titlebar__toolbar > .hub-account-trigger {
-  position: absolute;
-  top: 50%;
-  margin: 0;
-  transform: translateY(-50%);
-}
-
-.app-titlebar--home .app-titlebar__toolbar > .arco-badge {
-  right: calc(max(var(--hub-rail-w, 300px), 150px) + 52px);
-}
-
-.app-titlebar--home .app-titlebar__toolbar > .hub-account-trigger {
-  right: calc(max(var(--hub-rail-w, 300px), 150px) + 12px);
-}
-
-/* Home header: the extension strip sits just left of the bell, growing leftwards (docs 12.5). */
+.app-titlebar--home .app-titlebar__toolbar > .hub-account-trigger,
 .app-titlebar--home .app-titlebar__toolbar > .extension-strip {
-  position: absolute;
-  top: 50%;
-  right: calc(max(var(--hub-rail-w, 300px), 150px) + 92px);
+  position: static;
+  flex-shrink: 0;
   margin: 0;
-  transform: translateY(-50%);
+  transform: none;
 }
 
 .app-titlebar--home .app-window-controls {
@@ -11695,7 +11680,7 @@ html[data-theme] .app-shell.app-shell--glass:has(.hub-shell) .app-titlebar {
   .app-titlebar--home .app-titlebar__toolbar {
     flex: 0 0 auto;
     gap: 2px;
-    margin-left: 0;
+    margin-left: auto;
   }
 
   .app-titlebar--home .app-titlebar__toolbar > .arco-badge,

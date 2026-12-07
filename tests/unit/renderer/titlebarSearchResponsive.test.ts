@@ -3,6 +3,13 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 describe('titlebar search responsiveness', () => {
+  it('anchors puzzle, bell and avatar in the right toolbar independently of the Explorer rail', async () => {
+    const css = await readFile(path.join(process.cwd(), 'packages/desktop/src/renderer/styles/tomni-ui.css'), 'utf8');
+    expect(css).not.toMatch(/right:\s*calc\(max\(var\(--hub-rail-w/);
+    expect(css).toMatch(/\.app-titlebar--home \.app-titlebar__toolbar > \.arco-badge,\s*\.app-titlebar--home \.app-titlebar__toolbar > \.hub-account-trigger,\s*\.app-titlebar--home \.app-titlebar__toolbar > \.extension-strip\s*\{\s*position:\s*static;\s*flex-shrink:\s*0;/);
+    expect(css).toMatch(/\.app-titlebar--home \.app-titlebar__toolbar\s*\{\s*flex:\s*0\s+0\s+auto;\s*margin-left:\s*auto;/);
+  });
+
   it('lets the page search shrink before titlebar controls overlap it', async () => {
     const [titlebarCss, homeCss] = await Promise.all([
       readFile(
