@@ -93,6 +93,7 @@ describe('configured provider OAuth bootstrap', () => {
     delete process.env.TOMNY_OPENAI_OAUTH_CLIENT_ID;
     const clients = createConfiguredProviderOAuthClients({ requireOnlineSession: vi.fn() } as never);
     expect(clients.get(OPENAI_PROVIDER_ID)).toBeUndefined();
+    expect(clients.get('openai-oauth:account-1')).toBeUndefined();
     expect(clients.get('cline-oauth:account-1')).toBeDefined();
     expect(clients.get('cline-oauth:account-2')).not.toBe(clients.get('cline-oauth:account-1'));
     expect(providerOAuthConfiguration().find((p) => p.id === 'cline')?.configured).toBe(true);
@@ -116,11 +117,17 @@ describe('configured provider OAuth bootstrap', () => {
     const account = { requireOnlineSession: vi.fn(() => ({ accountId: 'actor' })) } as never;
     expect(createConfiguredProviderOAuthClients(account).get('gemini-api-oauth:one')).toBeUndefined();
     process.env.TOMNY_GOOGLE_OAUTH_CLIENT_ID = 'test-client';
-    process.env.TOMNY_GOOGLE_OAUTH_CLIENT_SECRET = 'test-secret';
+    delete process.env.TOMNY_GOOGLE_OAUTH_CLIENT_SECRET;
     process.env.TOMNY_GOOGLE_QUOTA_PROJECT = 'tomny-test-project';
     const clients = createConfiguredProviderOAuthClients(account);
     const gemini = clients.get('gemini-api-oauth:one');
     expect(gemini).toBeDefined();
+    expect(providerOAuthConfiguration().find((p) => p.id === 'gemini-api')).toMatchObject({
+      configured: true,
+      clientSource: 'env',
+      clientIdHint: 'test…ient',
+    });
+    expect(providerOAuthConfiguration().find((p) => p.id === 'gemini-api')).not.toHaveProperty('hasClientSecret');
     expect(clients.get('gemini-api-oauth:one')).toBe(gemini);
     expect(clients.get('gemini-api-oauth:two')).not.toBe(gemini);
     expect(clients.get('vertex-ai-oauth:one')).toBeDefined();
@@ -233,6 +240,52 @@ describe('configured provider OAuth bootstrap', () => {
       });
     }
   });
+  it('loads user-owned Grok CLI client IDs from the protected config vault and evicts edited or cleared clients', async () => {
+    const records = new Map<string, { kind: 'grok-cli'; clientId: string }>();
+    const clientConfigVault = {
+      list: vi.fn(async () => [...records.values()]),
+      save: vi.fn(async (config: { kind: 'grok-cli'; clientId: string }) => { records.set(config.kind, config); }),
+      remove: vi.fn(async (kind: 'grok-cli') => { records.delete(kind); }),
+    };
+    const session = { requireOnlineSession: vi.fn(() => ({ accountId: 'actor' })) } as never;
+    const runtime = createProviderOAuthRuntime(session, { clientConfigVault: clientConfigVault as never });
+
+    expect(runtime.clients.get('grok-cli-oauth:one')).toBeUndefined();
+    expect((await runtime.configuration()).find((p) => p.id === 'grok-cli')?.configured).toBe(false);
+
+    await runtime.saveClientConfig({ providerId: 'grok-cli', clientId: 'user-grok-client-123' });
+    const first = runtime.clients.get('grok-cli-oauth:one');
+    expect(first).toBeDefined();
+    expect(await runtime.configuration()).toContainEqual({
+      providerId: 'grok-cli',
+      id: 'grok-cli',
+      configured: true,
+      source: 'saved',
+      maskedClientId: 'user…-123',
+      clientSource: 'user',
+      clientIdHint: 'user…-123',
+    });
+    expect(JSON.stringify(await runtime.configuration())).not.toContain('user-grok-client-123');
+
+    await runtime.saveClientConfig({ providerId: 'grok-cli', clientId: 'updated-grok-client-456' });
+    const updated = runtime.clients.get('grok-cli-oauth:one');
+    expect(updated).toBeDefined();
+    expect(updated).not.toBe(first);
+    expect(await runtime.configuration()).toContainEqual({
+      providerId: 'grok-cli',
+      id: 'grok-cli',
+      configured: true,
+      source: 'saved',
+      maskedClientId: 'upda…-456',
+      clientSource: 'user',
+      clientIdHint: 'upda…-456',
+    });
+
+    await runtime.clearClientConfig('grok-cli');
+    expect(runtime.clients.get('grok-cli-oauth:one')).toBeUndefined();
+    expect((await runtime.configuration()).find((p) => p.id === 'grok-cli')?.configured).toBe(false);
+  });
+
   it('requires approved iFlow registration and ClinePass opt-in and isolates account clients', () => {
     const keys = [
       'TOMNY_IFLOW_OAUTH_CLIENT_ID',
@@ -290,18 +343,18 @@ describe('configured provider OAuth bootstrap', () => {
     const runtime = createProviderOAuthRuntime(account, { clientConfigVault });
     expect(runtime.clients.get('openai-oauth:u1')).toBeUndefined();
 
-    const afterSave = await runtime.saveClientConfig({ kind: 'codex', clientId: 'app_user_12345678' });
+    const afterSave = await runtime.saveClientConfig({ providerId: 'codex', clientId: 'app_user_12345678' });
     const codexCfg = afterSave.find((c) => c.id === 'codex');
     expect(codexCfg?.configured).toBe(true);
     expect(codexCfg?.clientSource).toBe('user');
     expect(codexCfg?.clientIdHint).toBe('app_…5678');
     expect(runtime.clients.get('openai-oauth:u1')).toBeDefined();
 
-    await expect(runtime.saveClientConfig({ kind: 'cline', clientId: 'nope' })).rejects.toThrow(
+    await expect(runtime.saveClientConfig({ providerId: 'cline', clientId: 'nope' })).rejects.toThrow(
       'PROVIDER_OAUTH_CLIENT_CONFIG_UNSUPPORTED'
     );
     await expect(
-      runtime.saveClientConfig({ kind: 'gemini-api', clientId: 'id', clientSecret: 'sec', quotaProject: 'Bad!' })
+      runtime.saveClientConfig({ providerId: 'gemini-api', clientId: 'id', clientSecret: 'sec', quotaProject: 'Bad!' })
     ).rejects.toThrow('PROVIDER_OAUTH_PROJECT_INVALID');
 
     const afterClear = await runtime.clearClientConfig('codex');

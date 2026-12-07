@@ -35,7 +35,7 @@ export type ProviderOAuthBridgeOptions = Readonly<{
     | Promise<readonly ProviderOAuthConfiguration[]>;
   ensureClientConfigsLoaded?: () => Promise<void>;
   saveClientConfig?: (input: ProviderOAuthClientConfigInput) => Promise<readonly ProviderOAuthConfiguration[]>;
-  clearClientConfig?: (kind: OAuthProviderKind) => Promise<readonly ProviderOAuthConfiguration[]>;
+  clearClientConfig?: (providerId: OAuthProviderKind) => Promise<readonly ProviderOAuthConfiguration[]>;
 }>;
 
 type Request = Readonly<{ providerId: string }>;
@@ -78,7 +78,8 @@ export const registerProviderOAuthBridge = (options: ProviderOAuthBridgeOptions)
     const r = value as Record<string, unknown>;
     const bounded = (v: unknown, max: number) => typeof v === 'string' && v.length <= max && !/\p{Cc}/u.test(v);
     return (
-      isOAuthProviderKind(r.kind) &&
+      isOAuthProviderKind(r.providerId) &&
+      !('kind' in r) &&
       typeof r.clientId === 'string' &&
       r.clientId.trim().length > 0 &&
       bounded(r.clientId, 512) &&
@@ -87,10 +88,10 @@ export const registerProviderOAuthBridge = (options: ProviderOAuthBridgeOptions)
       (r.scope === undefined || bounded(r.scope, 512))
     );
   };
-  const validClearClientConfig = (value: unknown): value is { kind: OAuthProviderKind } => {
+  const validClearClientConfig = (value: unknown): value is { providerId: OAuthProviderKind } => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
     const r = value as Record<string, unknown>;
-    return Object.keys(r).length === 1 && isOAuthProviderKind(r.kind);
+    return Object.keys(r).length === 1 && isOAuthProviderKind(r.providerId);
   };
   const requireProvider = async (request: Request, expected = currentActor()): Promise<ProviderOAuthClient> => {
     assertActor(expected);
@@ -128,7 +129,7 @@ export const registerProviderOAuthBridge = (options: ProviderOAuthBridgeOptions)
     try {
       const actor = currentActor();
       if (!options.clearClientConfig) throw new Error('PROVIDER_OAUTH_CLIENT_CONFIG_UNSUPPORTED');
-      const data = await options.clearClientConfig(raw.kind);
+      const data = await options.clearClientConfig(raw.providerId);
       assertActor(actor);
       return { ok: true, data };
     } catch (error) {

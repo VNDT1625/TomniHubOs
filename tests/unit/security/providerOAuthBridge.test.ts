@@ -27,6 +27,33 @@ describe('provider OAuth bridge', () => {
     quotaMocks.openRouter.mockReset();
   });
 
+  it('accepts providerId for saving and clearing client configuration and rejects legacy kind', async () => {
+    const saveClientConfig = vi.fn(async () => []);
+    const clearClientConfig = vi.fn(async () => []);
+    registerProviderOAuthBridge({
+      accountSession: { requireOnlineSession: vi.fn(() => ({ accountId: 'actor' })) } as never,
+      providerStore: { get: vi.fn() },
+      clients: new Map(),
+      saveClientConfig,
+      clearClientConfig,
+    });
+
+    const save = registered.get('tomny-provider-oauth.save-client-config')!;
+    const clear = registered.get('tomny-provider-oauth.clear-client-config')!;
+    await expect(save({ providerId: 'grok-cli', clientId: 'user-client-id' })).resolves.toEqual({ ok: true, data: [] });
+    expect(saveClientConfig).toHaveBeenCalledWith({ providerId: 'grok-cli', clientId: 'user-client-id' });
+    await expect(save({ kind: 'grok-cli', clientId: 'legacy-client-id' })).resolves.toEqual({
+      ok: false,
+      error: 'PROVIDER_OAUTH_REQUEST_INVALID',
+    });
+    await expect(clear({ providerId: 'grok-cli' })).resolves.toEqual({ ok: true, data: [] });
+    expect(clearClientConfig).toHaveBeenCalledWith('grok-cli');
+    await expect(clear({ kind: 'grok-cli' })).resolves.toEqual({
+      ok: false,
+      error: 'PROVIDER_OAUTH_REQUEST_INVALID',
+    });
+  });
+
   it('requires an online account and validates provider metadata before starting OAuth', async () => {
     const requireOnlineSession = vi.fn(() => {
       throw new Error('ACCOUNT_SESSION_ONLINE_REQUIRED');
@@ -302,6 +329,31 @@ describe('provider OAuth bridge', () => {
     await expect(quota({ providerId: id })).resolves.toEqual({ ok: false, error: 'PROVIDER_OAUTH_ACCOUNT_CHANGED' });
     expect(quotaMocks.openRouter).not.toHaveBeenCalled();
   });
+  it('returns a clear missing-client error without starting OAuth or making a provider request', async () => {
+    const ensureClientConfigsLoaded = vi.fn(async () => undefined);
+    const beginAuthorization = vi.fn();
+    registerProviderOAuthBridge({
+      accountSession: { requireOnlineSession: vi.fn(() => ({ accountId: 'actor' })) } as never,
+      providerStore: {
+        get: vi.fn(async () => ({
+          id: 'xai-oauth:account-1',
+          auth_type: 'oauth',
+          platform: 'xai',
+          base_url: 'https://api.x.ai/v1',
+          is_full_url: false,
+        })),
+      } as never,
+      clients: new Map(),
+      ensureClientConfigsLoaded,
+    });
+    await expect(registered.get('tomny-provider-oauth.begin')!({ providerId: 'xai-oauth:account-1' })).resolves.toEqual({
+      ok: false,
+      error: 'PROVIDER_OAUTH_CLIENT_NOT_CONFIGURED',
+    });
+    expect(ensureClientConfigsLoaded).toHaveBeenCalledOnce();
+    expect(beginAuthorization).not.toHaveBeenCalled();
+  });
+
   it('rejects unknown providers and malformed requests without invoking a client', async () => {
     const client = { beginAuthorization: vi.fn() };
     registerProviderOAuthBridge({

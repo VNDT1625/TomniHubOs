@@ -575,7 +575,7 @@ const ProviderAccountsModal: React.FC<{
     setClientConfigError(undefined);
     try {
       const result = await ipcBridge.providerOAuth.saveClientConfig.invoke({
-        kind: preset.id,
+        providerId: preset.id,
         clientId: clientIdInput.trim(),
         ...(fields.clientSecret && clientSecretInput.trim() ? { clientSecret: clientSecretInput.trim() } : {}),
         ...(fields.quotaProject && quotaProjectInput.trim() ? { quotaProject: quotaProjectInput.trim() } : {}),
@@ -601,7 +601,7 @@ const ProviderAccountsModal: React.FC<{
     setClientConfigBusy(true);
     setClientConfigError(undefined);
     try {
-      const result = await ipcBridge.providerOAuth.clearClientConfig.invoke({ kind: preset.id });
+      const result = await ipcBridge.providerOAuth.clearClientConfig.invoke({ providerId: preset.id });
       if ('error' in result) throw new Error(result.error);
       applyConfiguration(result.data);
       message.success?.(tr('oauthAccounts.clientConfigCleared', 'Custom OAuth client configuration removed.'));
@@ -1204,23 +1204,23 @@ const ProviderAccountsModal: React.FC<{
                           <div className='oauth-accounts__method-copy'>
                             <strong>{tr('oauthAccounts.clientConfigTitle', 'OAuth Client ID')}</strong>
                             <p className='oauth-accounts__caption'>
-                              {currentConfig?.clientSource === 'env'
+                              {currentConfig?.source === 'default'
                                 ? tr(
                                     'oauthAccounts.clientConfigEnv',
                                     'Using deployment environment configuration.'
-                                  ) + (currentConfig.clientIdHint ? ' (' + currentConfig.clientIdHint + ')' : '')
-                                : currentConfig?.clientSource === 'user'
+                                  ) + (currentConfig.maskedClientId ? ' (' + currentConfig.maskedClientId + ')' : '')
+                                : currentConfig?.source === 'saved'
                                   ? tr(
                                       'oauthAccounts.clientConfigUser',
                                       'Using your saved Client ID (encrypted in local vault).'
-                                    ) + (currentConfig.clientIdHint ? ' (' + currentConfig.clientIdHint + ')' : '')
+                                    ) + (currentConfig.maskedClientId ? ' (' + currentConfig.maskedClientId + ')' : '')
                                   : tr(
                                       'oauthAccounts.clientConfigHint',
                                       'Enter an OAuth Client ID approved for this provider. Stored encrypted locally; provider terms apply.'
                                     )}
                             </p>
                           </div>
-                          {currentConfig?.clientSource === 'user' && (
+                          {currentConfig?.source === 'saved' && (
                             <Button
                               size='small'
                               status='danger'
@@ -1231,7 +1231,7 @@ const ProviderAccountsModal: React.FC<{
                               {tr('oauthAccounts.clearClientConfig', 'Clear')}
                             </Button>
                           )}
-                          {currentConfig?.clientSource !== 'env' && (
+                          {currentConfig?.source !== 'default' && (
                             <div className='oauth-accounts__method-field flex flex-col gap-8px'>
                               <label className='oauth-accounts__field'>
                                 <span>{tr('oauthAccounts.clientIdLabel', 'Client ID')}</span>
@@ -1302,6 +1302,12 @@ const ProviderAccountsModal: React.FC<{
                         </div>
                       );
                     })()}
+
+                    {preset.id === 'glm' && (
+                      <p className='oauth-accounts__caption'>
+                        GLM uses its approved project-token registration. It does not use a standard OAuth Client ID.
+                      </p>
+                    )}
 
                     <div className='oauth-accounts__method'>
                       <div className='oauth-accounts__method-icon' aria-hidden='true'>

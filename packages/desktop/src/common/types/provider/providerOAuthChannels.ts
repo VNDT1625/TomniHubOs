@@ -1,9 +1,16 @@
 import { bridge } from '@office-ai/platform';
 import type { OAuthProviderKind } from '@/common/models/providerOAuthCatalog';
+export type ProviderOAuthClientIdSource = 'missing' | 'saved' | 'default';
 export type ProviderOAuthConfiguration = Readonly<{
+  /** Stable provider key used by the settings UI; never a credential or account token. */
+  providerId: OAuthProviderKind;
+  /** Backward-compatible catalog key for existing read-only consumers. */
   id: OAuthProviderKind;
   configured: boolean;
+  source: ProviderOAuthClientIdSource;
+  maskedClientId?: string;
   sdkImport?: boolean;
+  /** Backward-compatible metadata; never contains the client ID or secret. */
   clientSource?: 'env' | 'user';
   clientIdHint?: string;
   hasClientSecret?: boolean;
@@ -11,13 +18,13 @@ export type ProviderOAuthConfiguration = Readonly<{
   scope?: string;
 }>;
 export type ProviderOAuthClientConfigInput = Readonly<{
-  kind: OAuthProviderKind;
+  providerId: OAuthProviderKind;
   clientId: string;
   clientSecret?: string;
   quotaProject?: string;
   scope?: string;
 }>;
-export type ProviderOAuthClearClientConfigInput = Readonly<{ kind: OAuthProviderKind }>;
+export type ProviderOAuthClearClientConfigInput = Readonly<{ providerId: OAuthProviderKind }>;
 
 export type ProviderOAuthStatus = 'missing' | 'active' | 'expired' | 'revoked' | 'permission_required';
 export type ProviderOAuthBridgeResult<T> = { ok: true; data: T } | { ok: false; error: string };

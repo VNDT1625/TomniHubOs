@@ -2,6 +2,7 @@ import { app, shell, dialog } from 'electron';
 import path from 'node:path';
 import {
   isGoogleProjectId,
+  isOAuthProviderKind,
   OAUTH_PROVIDER_CATALOG,
   oauthPresetForAccount,
   providerOAuthClientFields,
@@ -103,24 +104,29 @@ const resolveClientCredentials = (
       const envId = configured('TOMNY_GOOGLE_OAUTH_CLIENT_ID');
       const envSecret = configured('TOMNY_GOOGLE_OAUTH_CLIENT_SECRET');
       const envProject = getGoogleQuotaProject();
-      if (envId && envSecret && envProject)
-        return { source: 'env', clientId: envId, clientSecret: envSecret, quotaProject: envProject };
-      if (user?.clientId && user.clientSecret && user.quotaProject && isGoogleProjectId(user.quotaProject)) {
-        return { source: 'user', clientId: user.clientId, clientSecret: user.clientSecret, quotaProject: user.quotaProject };
+      if (envId && envProject)
+        return { source: 'env', clientId: envId, ...(envSecret ? { clientSecret: envSecret } : {}), quotaProject: envProject };
+      if (user?.clientId && user.quotaProject && isGoogleProjectId(user.quotaProject)) {
+        return { source: 'user', clientId: user.clientId, ...(user.clientSecret ? { clientSecret: user.clientSecret } : {}), quotaProject: user.quotaProject };
       }
       return undefined;
     }
     case 'vertex-ai': {
       const envId = configured('TOMNY_GOOGLE_OAUTH_CLIENT_ID');
       const envSecret = configured('TOMNY_GOOGLE_OAUTH_CLIENT_SECRET');
-      if (envId && envSecret) return { source: 'env', clientId: envId, clientSecret: envSecret };
-      if (user?.clientId && user.clientSecret)
-        return { source: 'user', clientId: user.clientId, clientSecret: user.clientSecret };
+      if (envId) return { source: 'env', clientId: envId, ...(envSecret ? { clientSecret: envSecret } : {}) };
+      if (user?.clientId)
+        return { source: 'user', clientId: user.clientId, ...(user.clientSecret ? { clientSecret: user.clientSecret } : {}) };
       return undefined;
     }
     case 'xai': {
       const envId = configured('TOMNY_XAI_OAUTH_CLIENT_ID');
       if (envId) return { source: 'env', clientId: envId };
+      return user?.clientId ? { source: 'user', clientId: user.clientId } : undefined;
+    }
+    case 'grok-cli': {
+      const envId = configured('TOMNY_GROK_CLI_OAUTH_CLIENT_ID');
+      if (envId && configured('TOMNY_GROK_CLI_APPROVED') === '1') return { source: 'env', clientId: envId };
       return user?.clientId ? { source: 'user', clientId: user.clientId } : undefined;
     }
     case 'minimax-code': {
@@ -171,7 +177,7 @@ export const isProviderOAuthConfigured = (kind: OAuthProviderKind, userConfigs?:
     case 'glm':
       return !!glmRegistration();
     case 'grok-cli':
-      return configured('TOMNY_GROK_CLI_APPROVED') === '1' && Boolean(configured('TOMNY_GROK_CLI_OAUTH_CLIENT_ID'));
+      return Boolean(resolveClientCredentials('grok-cli', userConfigs));
     case 'kilocode':
       return configured('TOMNY_KILO_DEVICE_AUTH_ENABLED') === '1';
     default:
@@ -182,8 +188,11 @@ export const providerOAuthConfiguration = (userConfigs?: UserConfigLookup): read
   OAUTH_PROVIDER_CATALOG.map((p) => {
     const resolved = resolveClientCredentials(p.id, userConfigs);
     return {
+      providerId: p.id,
       id: p.id,
       configured: isProviderOAuthConfigured(p.id, userConfigs),
+      source: resolved?.source === 'env' ? 'default' : resolved?.source === 'user' ? 'saved' : 'missing',
+      ...(resolved ? { maskedClientId: maskClientId(resolved.clientId) } : {}),
       ...(p.id === 'github' ? { sdkImport: true } : {}),
       ...(resolved
         ? {
@@ -203,7 +212,7 @@ export type ProviderOAuthRuntime = Readonly<{
   configuration(): Promise<readonly ProviderOAuthConfiguration[]>;
   ensureLoaded(): Promise<void>;
   saveClientConfig(input: ProviderOAuthClientConfigInput): Promise<readonly ProviderOAuthConfiguration[]>;
-  clearClientConfig(kind: OAuthProviderKind): Promise<readonly ProviderOAuthConfiguration[]>;
+  clearClientConfig(providerId: OAuthProviderKind): Promise<readonly ProviderOAuthConfiguration[]>;
 }>;
 
 export const createProviderOAuthRuntime = (
@@ -362,12 +371,11 @@ export const createProviderOAuthRuntime = (
         );
       }
       case 'grok-cli': {
-        const clientId = configured('TOMNY_GROK_CLI_OAUTH_CLIENT_ID');
-        if (!clientId) return undefined;
+        if (!creds) return undefined;
         return createProviderDeviceOAuthClient(
           {
             providerId: id,
-            clientId,
+            clientId: creds.clientId,
             scope: 'openid profile email offline_access grok-cli:access api:access',
             deviceEndpoint: 'https://auth.x.ai/oauth2/device/code',
             tokenEndpoint: 'https://auth.x.ai/oauth2/token',
@@ -458,7 +466,7 @@ export const createProviderOAuthRuntime = (
       }
       case 'gemini-api':
       case 'vertex-ai': {
-        if (!creds?.clientSecret || (preset.id === 'gemini-api' && !creds.quotaProject)) return undefined;
+        if (!creds || (preset.id === 'gemini-api' && !creds.quotaProject)) return undefined;
         return createProviderOAuthClient(
           {
             providerId: id,
@@ -537,7 +545,9 @@ export const createProviderOAuthRuntime = (
       return providerOAuthConfiguration(activeUserConfigs());
     },
     saveClientConfig: async (input) => {
-      const fields = providerOAuthClientFields(input.kind);
+      const providerKind = input.providerId;
+      if (!isOAuthProviderKind(providerKind)) throw new Error('PROVIDER_OAUTH_CLIENT_CONFIG_UNSUPPORTED');
+      const fields = providerOAuthClientFields(providerKind);
       if (!fields) throw new Error('PROVIDER_OAUTH_CLIENT_CONFIG_UNSUPPORTED');
       const clientId = input.clientId.trim();
       const clientSecret = input.clientSecret?.trim() || undefined;
@@ -549,7 +559,7 @@ export const createProviderOAuthRuntime = (
         throw new Error('PROVIDER_OAUTH_PROJECT_INVALID');
       const actor = actorId();
       await clientConfigVault.save({
-        kind: input.kind,
+        kind: providerKind,
         clientId,
         ...(fields.clientSecret && clientSecret ? { clientSecret } : {}),
         ...(fields.quotaProject && quotaProject ? { quotaProject } : {}),
@@ -557,25 +567,26 @@ export const createProviderOAuthRuntime = (
       });
       if (actorId() !== actor) throw new Error('PROVIDER_OAUTH_ACCOUNT_CHANGED');
       const map = userConfigsByActor.get(actor) ?? new Map<OAuthProviderKind, ProviderOAuthUserClientConfig>();
-      map.set(input.kind, {
-        kind: input.kind,
+      map.set(providerKind, {
+        kind: providerKind,
         clientId,
         ...(fields.clientSecret && clientSecret ? { clientSecret } : {}),
         ...(fields.quotaProject && quotaProject ? { quotaProject } : {}),
         ...(fields.scope && scope ? { scope } : {}),
       });
       userConfigsByActor.set(actor, map);
-      evictKind(input.kind);
+      evictKind(providerKind);
       return providerOAuthConfiguration(map);
     },
-    clearClientConfig: async (kind) => {
-      if (!providerOAuthClientFields(kind)) throw new Error('PROVIDER_OAUTH_CLIENT_CONFIG_UNSUPPORTED');
+    clearClientConfig: async (providerId) => {
+      if (!isOAuthProviderKind(providerId) || !providerOAuthClientFields(providerId))
+        throw new Error('PROVIDER_OAUTH_CLIENT_CONFIG_UNSUPPORTED');
       const actor = actorId();
-      await clientConfigVault.remove(kind);
+      await clientConfigVault.remove(providerId);
       if (actorId() !== actor) throw new Error('PROVIDER_OAUTH_ACCOUNT_CHANGED');
       const map = userConfigsByActor.get(actor);
-      map?.delete(kind);
-      evictKind(kind);
+      map?.delete(providerId);
+      evictKind(providerId);
       return providerOAuthConfiguration(map);
     },
   };
