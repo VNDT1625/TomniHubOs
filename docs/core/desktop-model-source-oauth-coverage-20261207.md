@@ -211,3 +211,17 @@ At 20:48, Windows reported approximately 2,707 MB free physical memory out of 16
 - No production hosted model is configured (Cloud catalog is intentionally empty); no live hosted invoke, balance read, reservation, or TOM debit was attempted. Real hosted billing acceptance remains blocked until an approved model and test-account authorization exist.
 - The only real execution in this continuation was local test execution against repository code and fixtures. This is not a substitute for provider/Cloud TEST THẬT.
 
+## Final reconciliation and typecheck retry note — 2026-12-07 21:13 +07
+
+- After the Desktop-1 documentation commit was pushed, other owners advanced the same remote backup branch. Their already-published commits were fetched and fast-forwarded locally; this loop did not create or push them:
+  - `23b31e83e` — Desktop-3 saved-provider model-test alignment.
+  - `873ac5bfd` and `f1116ae67` — Social S4f documentation and verifier fix.
+  - `095dde440` — connector HubSpot/Google OAuth hardening.
+  - `d3c865c79` — IDE memory bridge package alias fix.
+- The Desktop-1-only chain remains present: `83aac95d5` → `5e140185a` → `ff9bd32ef` → `25213e2d9` → `69505030c` → `7da5de24c`. The last commit is the Desktop-1 documentation update. The later hashes above were already on the remote before the final fast-forward; no force-push occurred.
+- Latest verified remote tip: `d3c865c7978c8e9057d343cf7c9ca42383b40cb3`; `git log`, `git ls-remote`, and clean-worktree `git status` agree after fast-forward.
+- Full-project typecheck attempt 1: `node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit --pretty false`; exit 134 after 89,774 ms. Exact failure: `FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory`. This is a Node heap OOM, not a reported TypeScript diagnostic.
+- A second typecheck invocation with a 4 GB heap returned tool-level `The tool failed internally.` without an exit code or compiler output. A fresh MCP session was bootstrapped successfully afterward; this is not evidence that the compiler passed or failed. At 21:13 Windows reported 2,034 MB free physical memory / 16,147 MB total, so no further full-project retry was made.
+- No HTTP 401 was observed from the fresh ChatGPT MCP sessions in this continuation. The tool-level failure above was isolated to that single command invocation; bootstrap and subsequent lightweight MCP reads/commands succeeded.
+
+
