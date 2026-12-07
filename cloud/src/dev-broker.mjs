@@ -7,6 +7,7 @@ import {randomBytes,createHash} from 'node:crypto';
 import {devBrokerDirectory,localBrokerKeys,localBrokerTls,createDevBrokerStorage} from './dev-broker-storage.mjs';
 import {oauthMcpConfig,oauthCallback,oauthMcpRoute,isOauthCallbackPath,HUBSPOT_CALLBACK} from './oauth-mcp.mjs';
 import {brokerMcpFacade} from './broker-mcp-facade.mjs';
+import {loadLocalConnectorVault,validClient} from './local-connector-vault.mjs';
 import {httpsOrigin,publicSupabaseKey} from './config.mjs';
 import {rateLimiter} from './rate-limit.mjs';
 const PORT=18443,HOST='127.0.0.1';
@@ -54,10 +55,19 @@ let stage='IDENTITY';
 async function main(){
  if(process.env.TOMNY_LOCAL_BROKER_DEV!=='true')throw Error('Explicit Dev opt-in required');
  const identity=publicIdentity();stage='KEYS';const dir=devBrokerDirectory(),keys=localBrokerKeys(dir);stage='TLS';const tls=localBrokerTls(dir,keys.passphrase);stage='VAULT';
- const rows=JSON.parse(readFileSync(new URL('../connectors/local-dpapi-providers.example.json',import.meta.url),'utf8'));
- if(!rows.some(p=>p.id==='hubspot-mcp'))rows.push({id:'hubspot-mcp',credentialRef:'hubspot-mcp',authorize:'https://mcp.hubspot.com/oauth/authorize/user',token:'https://mcp.hubspot.com/oauth/v3/token',resource:'https://mcp.hubspot.com/',scopes:[],tools:['get_user_details']});
+  const declared=JSON.parse(readFileSync(new URL('../connectors/local-dpapi-providers.example.json',import.meta.url),'utf8'));
+ if(!declared.some(p=>p.id==='hubspot-mcp'))declared.push({id:'hubspot-mcp',credentialRef:'hubspot-mcp',authorize:'https://mcp.hubspot.com/oauth/authorize/user',token:'https://mcp.hubspot.com/oauth/v3/token',resource:'https://mcp.hubspot.com/',scopes:[],tools:['get_user_details']});
+ // Providers whose DPAPI client entry is not registered yet stay unconfigured
+ // instead of failing broker startup; they appear once the entry is stored.
+ const vault=loadLocalConnectorVault();
+ const rows=[],unregistered=[];
+ for(const row of declared){
+  if(row.credentialRef===undefined||validClient(vault[row.credentialRef]))rows.push(row);
+  else unregistered.push(row.id);
+ }
  const cfg=oauthMcpConfig({TOMNY_OAUTH_MCP_ENABLED:'true',TOMNY_OAUTH_DPAPI_LOCAL_ENABLED:'true',TOMNY_OAUTH_MCP_ENCRYPTION_KEY:keys.grantKey,TOMNY_CLOUD_ORIGIN:'https://omni-mcp.xyz',TOMNY_OAUTH_MCP_PROVIDERS:JSON.stringify(rows)});
- if(cfg.providers.size!==4||cfg.providers.get('hubspot-mcp').redirect!==HUBSPOT_CALLBACK)throw Error('Dev provider config invalid');
+ if(cfg.providers.size<4||cfg.providers.get('hubspot-mcp')?.redirect!==HUBSPOT_CALLBACK)throw Error('Dev provider config invalid');
+ if(cfg.providers.has('discord')&&cfg.providers.get('discord').redirect!=='https://omni-mcp.xyz/v1/oauth-mcp/callback')throw Error('Dev provider config invalid');
  stage='STORAGE';const store=createDevBrokerStorage(join(dir,'oauth.sqlite'));stage='LISTEN';
  const ipAllowed=rateLimiter({limit:300}),accountAllowed=rateLimiter({limit:120});
  let ready=false;
@@ -67,14 +77,14 @@ async function main(){
   try{
    if(req.headers.host!==HOST+':'+PORT||!ipAllowed(req.socket.remoteAddress??'unknown'))return send(res,403,{error:'Local broker rejected request'});
    const url=new URL(req.url,'https://'+HOST+':'+PORT),path=url.pathname,method=req.method;
-   if(method==='GET'&&path==='/health'){return send(res,ready?200:503,{ok:ready,localDev:true,credentials:cfg.providers.size,callbacksChecked:ready,publicCallbackReady});}
+   if(method==='GET'&&path==='/health'){return send(res,ready?200:503,{ok:ready,localDev:true,credentials:cfg.providers.size,unregistered,callbacksChecked:ready,publicCallbackReady});}
    if(method==='GET'&&isOauthCallbackPath(path)){
     try{await oauthCallback({url,transaction:store.transaction,cfg,diagnostic:event=>{if(url.searchParams.has('state')||url.searchParams.has('code'))console.log('OAUTH_DIAGNOSTIC '+JSON.stringify({...event,at:new Date().toISOString()}));}});res.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer'});return res.end('Authorization completed. Return to Tomny and verify connection.');}
     catch{return send(res,400,{error:'OAuth authorization failed; return to Tomny.'});}
    }
    if(!ready)return send(res,503,{error:'Starting'});
    const owner=await verifyOwner(req,identity);if(!accountAllowed(owner))return send(res,429,{error:'Rate limit reached'});
-   if(method==='POST'&&/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp)\/start$/.test(path)&&!publicCallbackReady)return send(res,409,{error:'BROKER_PUBLIC_CALLBACK_PENDING'});
+   if(method==='POST'&&/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp|discord)\/start$/.test(path)&&!publicCallbackReady)return send(res,409,{error:'BROKER_PUBLIC_CALLBACK_PENDING'});
    const routeSend=(response,status,value)=>send(response,status,path==='/v1/oauth-mcp'&&method==='GET'&&status===200?{...value,publicCallbackReady}:value);
    const args={path,method,owner,db:store.db,transaction:store.transaction,cfg,req,res,body,send:routeSend};
    if(await brokerMcpFacade(args)||await oauthMcpRoute(args))return;
@@ -83,7 +93,7 @@ async function main(){
  });
  server.requestTimeout=60000;server.headersTimeout=10000;
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(PORT,HOST,resolve);});
- stage='CALLBACK';try{await callbackProbe(store,tls);ready=true;console.log('Dev broker HTTPS ready; DPAPI 4/4; callbacks missing/wrong/consumed/replay checks PASS; no provider calls in startup check.');}
+ stage='CALLBACK';try{await callbackProbe(store,tls);ready=true;console.log('Dev broker HTTPS ready; DPAPI '+cfg.providers.size+'/'+declared.length+(unregistered.length?' (unregistered: '+unregistered.join(',')+')':'')+'; callbacks missing/wrong/consumed/replay checks PASS; no provider calls in startup check.');}
  catch(e){await new Promise(resolve=>server.close(resolve));store.close();throw e;}
  const stop=()=>server.close(()=>{store.close();process.exit(0);});
  process.once('SIGINT',stop);process.once('SIGTERM',stop);

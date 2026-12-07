@@ -44,10 +44,29 @@
       "channels:read",
       "channels:history"
     ],
-    "tools": [
+        "tools": [
       "auth_test",
       "list_channels",
       "read_channel_history"
+    ]
+  },
+  {
+    "id": "discord",
+    "credentialRef": "discord",
+    "authorize": "https://discord.com/oauth2/authorize",
+    "token": "https://discord.com/api/oauth2/token",
+    "resource": "https://discord.com/api/v10/",
+    "scopes": [
+      "identify",
+      "guilds",
+      "guilds.members.read",
+      "connections"
+    ],
+    "tools": [
+      "get_me",
+      "list_guilds",
+      "get_guild_member",
+      "list_connections"
     ]
   }
 ]

@@ -3,9 +3,9 @@ import type {McpRegistry} from '@process/resources/mcpRegistry/mcpRegistry';
 import type {IMcpServer} from '@/common/config/storage';
 import type {McpTestResult} from '@process/resources/nativePlatform/mcpDrivers';
 import {isBrokerReadTool,brokerProviderForEndpoint} from './brokerRuntimeAccess';
-const ids=['asana','asana-api','slack','hubspot-mcp'] as const;
-const labels={'asana':'Asana MCP','asana-api':'Asana API','slack':'Slack','hubspot-mcp':'HubSpot MCP'};
-const authorize={asana:'https://app.asana.com/-/oauth_authorize','asana-api':'https://app.asana.com/-/oauth_authorize',slack:'https://slack.com/oauth/v2_user/authorize','hubspot-mcp':'https://mcp.hubspot.com/oauth/authorize/user'};
+const ids=['asana','asana-api','slack','hubspot-mcp','discord'] as const;
+const labels={'asana':'Asana MCP','asana-api':'Asana API','slack':'Slack','hubspot-mcp':'HubSpot MCP','discord':'Discord'};
+const authorize={asana:'https://app.asana.com/-/oauth_authorize','asana-api':'https://app.asana.com/-/oauth_authorize',slack:'https://slack.com/oauth/v2_user/authorize','hubspot-mcp':'https://mcp.hubspot.com/oauth/authorize/user',discord:'https://discord.com/oauth2/authorize'};
 type Session={subjectId:string;accessToken:string};
 type Ports={origin:string|null;session:()=>Session;registry:Pick<McpRegistry,'list'|'create'|'recordTest'|'toggle'|'invalidateConnectorEndpoint'>;probe:(server:IMcpServer)=>Promise<McpTestResult>;open:(url:string)=>Promise<void>;request?:typeof fetch};
 export function parseBrokerConnectorRequest(raw:unknown):BrokerConnectorRequest{
@@ -18,7 +18,7 @@ export function parseBrokerConnectorRequest(raw:unknown):BrokerConnectorRequest{
 }
 export function createBrokerConnectorService(p:Ports){
  let busy=false;
- const empty=()=>ids.map(id=>({id,configured:false,connected:false,ready:false,expiresAt:null}));
+ const empty=():BrokerConnectorStatus[]=>ids.map((id):BrokerConnectorStatus=>({id,configured:false,connected:false,ready:false,expiresAt:null}));
  const endpoint=(id:BrokerConnectorId)=>p.origin+'/v1/oauth-mcp/'+id+'/mcp';
  async function run(input:BrokerConnectorRequest):Promise<BrokerConnectorResponse>{
   if(!p.origin)return {items:empty(),error:'BROKER_NOT_CONFIGURED'};
@@ -34,7 +34,7 @@ export function createBrokerConnectorService(p:Ports){
     const res=await (p.request??fetch)(u,{method,headers:{authorization:'Bearer '+s.accessToken,...(payload===undefined?{}:{'content-type':'application/json'})},body:payload===undefined?undefined:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(15000)});
     if(!res.ok){await res.body?.cancel();throw Error('BROKER_REQUEST_FAILED');}
     const reader=res.body?.getReader();if(!reader)throw Error('BROKER_INVALID_RESPONSE');const chunks:Uint8Array[]=[];let n=0;
-    try{while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>65536)throw Error('BROKER_RESPONSE_LIMIT');chunks.push(value);}}finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
+    try{while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>65536)throw Error('BROKER_RESPONSE_LIMIT');chunks.push(value);}}finally{await reader.cancel().catch(():undefined=>undefined);reader.releaseLock();}
     const raw=Buffer.concat(chunks).toString('utf8');if(raw.includes(s.accessToken)||raw.includes(JSON.stringify(s.accessToken).slice(1,-1)))throw Error('BROKER_CREDENTIAL_ECHO');
     assertOwner();return JSON.parse(raw);
    };

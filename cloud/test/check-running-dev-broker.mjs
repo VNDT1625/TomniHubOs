@@ -12,9 +12,9 @@ function get(path){
  });
 }
 try{
- const h=await get('/health');assert.equal(h.status,200);assert.equal(h.body.localDev,true);assert.equal(h.body.credentials,4);assert.equal(h.body.callbacksChecked,true);
+ const h=await get('/health');assert.equal(h.status,200);assert.equal(h.body.localDev,true);assert.ok(Number.isSafeInteger(h.body.credentials)&&h.body.credentials>=4,'credentials>=4');assert.ok(h.body.unregistered===undefined||Array.isArray(h.body.unregistered));assert.equal(h.body.callbacksChecked,true);
  assert.equal((await get('/v1/oauth-mcp')).status,401);
  assert.equal((await get('/v1/oauth-mcp/callback')).status,400);
  assert.equal((await get('/oauth/callback/hubspot')).status,400);
- console.log('Persistent HTTPS broker PASS; 4/4 credentials; unauthorized status=401; both callbacks without state=400; public callback ready='+String(h.body.publicCallbackReady===true));
+ console.log('Persistent HTTPS broker PASS; '+h.body.credentials+' credentials'+(h.body.unregistered?.length?' (unregistered: '+h.body.unregistered.join(',')+')':'')+'; unauthorized status=401; both callbacks without state=400; public callback ready='+String(h.body.publicCallbackReady===true));
 }catch{console.log('Running broker check FAIL');process.exitCode=1;}

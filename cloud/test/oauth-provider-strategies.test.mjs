@@ -6,6 +6,7 @@ const base={clientId:'fixture-mcp',clientSecret:'fixture-only',authorize:'https:
 const mcp={...base,id:'asana',resource:'https://mcp.asana.com/v2/mcp',scopes:['default'],tools:['get_me']};
 const api={...base,id:'asana-api',clientId:'fixture-api',resource:'https://app.asana.com/api/1.0/',scopes:['users:read','tasks:read'],tools:['get_me','get_task']};
 const slack={...base,id:'slack',clientId:'fixture-slack',authorize:'https://slack.com/oauth/v2_user/authorize',token:'https://slack.com/api/oauth.v2.user.access',resource:'https://slack.com/api/',scopes:['channels:read'],tools:['auth_test','list_channels']};
+const discord={...base,id:'discord',clientId:'fixture-discord',authorize:'https://discord.com/oauth2/authorize',token:'https://discord.com/api/oauth2/token',resource:'https://discord.com/api/v10/',scopes:['identify','guilds','guilds.members.read','connections'],tools:['get_me','list_guilds','get_guild_member','list_connections']};
 const config=(rows)=>oauthMcpConfig({TOMNY_OAUTH_MCP_ENABLED:'true',TOMNY_OAUTH_MCP_ENCRYPTION_KEY:Buffer.alloc(32,1).toString('base64'),TOMNY_CLOUD_ORIGIN:'https://test.example.com',TOMNY_OAUTH_MCP_PROVIDERS:JSON.stringify(rows)});
 const get=p=>config([p]).providers.get(p.id);
 test('reject shared Asana registration, wrong endpoint and write tool',()=>{
@@ -64,6 +65,70 @@ test('Slack history needs its own read scope and observes conservative pilot rat
  });
  assert.deepEqual(JSON.parse(result.content[0].text),{messages:[{ts:'1',text:'fixture'}]});
  await assert.rejects(run(p,()=>{throw Error('unexpected');}),{status:429});
+});
+test('Discord config rejects write scope, bot scope, wrong endpoint and write tool',()=>{
+ assert.throws(()=>get({...discord,scopes:['identify','guilds.join']}));
+ assert.throws(()=>get({...discord,scopes:['identify','bot']}));
+ assert.throws(()=>get({...discord,resource:'https://discord.com/api/'}));
+ assert.throws(()=>get({...discord,tools:['get_me','send_message']}));
+ assert.throws(()=>get({...discord,scopes:[]}));
+});
+test('Discord authorization is PKCE code flow with space-joined read scopes and shared callback',()=>{
+ const u=new URL(authorization(get(discord),'state','verifier'));
+ assert.equal(u.origin+u.pathname,'https://discord.com/oauth2/authorize');
+ assert.equal(u.searchParams.get('response_type'),'code');
+ assert.equal(u.searchParams.get('scope'),'identify guilds guilds.members.read connections');
+ assert.equal(u.searchParams.get('code_challenge_method'),'S256');
+ assert.equal(u.searchParams.has('resource'),false);
+ assert.equal(u.searchParams.get('redirect_uri'),'https://test.example.com/v1/oauth-mcp/callback');
+});
+test('Discord token exchange accepts Bearer grant with subset scopes, rejects expanded scope and non-Bearer',async()=>{
+ const p=get(discord);
+ const ok=await exchange(p,{grant_type:'authorization_code'},async(url,opt)=>{
+  assert.equal(url,discord.token);assert.equal(opt.redirect,'error');
+  assert.equal(new URLSearchParams(opt.body).get('client_secret'),'fixture-only');
+  return Response.json({access_token:'fixture-access',token_type:'Bearer',expires_in:604800,refresh_token:'fixture-refresh',scope:'identify guilds'});
+ });
+ assert.equal(ok.access,'fixture-access');
+ for(const bad of [
+  {access_token:'x',token_type:'Bearer',expires_in:604800,scope:'identify email'},
+  {access_token:'x',token_type:'Bot',expires_in:604800,scope:'identify'},
+  {access_token:'x',token_type:'Bearer',expires_in:0,scope:'identify'},
+ ])await assert.rejects(exchange(p,{},async()=>Response.json(bad)),{status:503});
+});
+test('Discord REST fixed routes minimize identity, guild, member and connection data',async()=>{
+ const p=get(discord),run=(name,args,request)=>restSession(p,'fixture','call',{name,arguments:args,confirm:true},request,r=>r.json());
+ const me=await run('get_me',{},async(url,opt)=>{
+  assert.equal(url,'https://discord.com/api/v10/users/@me');
+  assert.equal(opt.headers['user-agent'],'TomnyHubOS/1.0 (+https://omni-mcp.xyz)');
+  return Response.json({id:'111',username:'fixture-user',global_name:'Fixture',email:'must-not-leak@example.com',mfa_enabled:true});
+ });
+ assert.deepEqual(JSON.parse(me.content[0].text),{id:'111',username:'fixture-user',global_name:'Fixture'});
+ const guilds=await run('list_guilds',{},async url=>{
+  assert.equal(url,'https://discord.com/api/v10/users/@me/guilds');
+  return Response.json(Array.from({length:30},(_,i)=>({id:String(i),name:'g'+i,owner:i===0,permissions:'8',features:['X']})));
+ });
+ const parsedGuilds=JSON.parse(guilds.content[0].text).guilds;
+ assert.equal(parsedGuilds.length,25);assert.deepEqual(parsedGuilds[0],{id:'0',name:'g0',owner:true});
+ const member=await run('get_guild_member',{guild_id:'123456789012345678'},async url=>{
+  assert.equal(url,'https://discord.com/api/v10/users/@me/guilds/123456789012345678/member');
+  return Response.json({nick:'Fix',joined_at:'2026-01-01T00:00:00.000Z',roles:['222','bad-role'],user:{id:'111',email:'must-not-leak@example.com'}});
+ });
+ assert.deepEqual(JSON.parse(member.content[0].text),{nick:'Fix',joined_at:'2026-01-01T00:00:00.000Z',roles:['222']});
+ const connections=await run('list_connections',{},async url=>{
+  assert.equal(url,'https://discord.com/api/v10/users/@me/connections');
+  return Response.json([{type:'github',id:'42',name:'fixture-gh',verified:true,access_token:'must-not-leak'}]);
+ });
+ assert.deepEqual(JSON.parse(connections.content[0].text),{connections:[{type:'github',id:'42',name:'fixture-gh',verified:true}]});
+ await assert.rejects(run('get_guild_member',{guild_id:'../users/@me'},()=>{throw Error('unexpected');}),{status:400});
+ await assert.rejects(run('get_me',{extra:1},()=>{throw Error('unexpected');}),{status:400});
+ await assert.rejects(run('get_me',{},async()=>new Response(null,{status:429})),{status:429});
+});
+test('Discord tools require their own scopes',async()=>{
+ const p=get({...discord,scopes:['identify'],tools:['get_me','list_guilds']});
+ const listed=await restSession(p,'fixture','list',{},async()=>{throw Error('unexpected');},r=>r.json());
+ assert.deepEqual(listed.tools.map(t=>t.name),['get_me']);
+ await assert.rejects(restSession(p,'fixture','call',{name:'list_guilds',arguments:{},confirm:true},()=>{throw Error('unexpected');},r=>r.json()),{status:400});
 });
 test('MCP accepts SSE response and paginated approved tools only',async()=>{
  const p=get(mcp);

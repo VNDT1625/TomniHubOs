@@ -1,10 +1,10 @@
 // Stateless read-only MCP facade over the existing authenticated OAuth broker.
 // Account identity must be verified by the server before dispatch. No agent-supplied owner or URL.
 import {oauthMcpRoute} from './oauth-mcp.mjs';
-const approved=new Set(['asana','asana-api','slack','hubspot-mcp']);
-const names={'hubspot-mcp':new Set(['get_user_details']),asana:new Set(['get_me','get_projects','get_tasks','get_my_tasks','get_project','get_task']),'asana-api':new Set(['get_me','get_task','list_projects','list_tasks']),slack:new Set(['auth_test','list_channels','read_channel_history'])};
+const approved=new Set(['asana','asana-api','slack','hubspot-mcp','discord']);
+const names={'hubspot-mcp':new Set(['get_user_details']),asana:new Set(['get_me','get_projects','get_tasks','get_my_tasks','get_project','get_task']),'asana-api':new Set(['get_me','get_task','list_projects','list_tasks']),slack:new Set(['auth_test','list_channels','read_channel_history']),discord:new Set(['get_me','list_guilds','get_guild_member','list_connections'])};
 export function brokerMcpProvider(path){
- const m=/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp)\/mcp$/.exec(path);
+ const m=/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp|discord)\/mcp$/.exec(path);
  return m?.[1];
 }
 export async function brokerMcpFacade({path,method,owner,cfg,db,transaction,req,res,body,send,request=fetch}){

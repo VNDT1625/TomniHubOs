@@ -4,7 +4,8 @@ const reads={
  'hubspot-mcp':['get_user_details'],
  asana:['get_me','get_projects','get_tasks','get_my_tasks','get_project','get_task'],
  'asana-api':['get_me','get_task','list_projects','list_tasks'],
- slack:['auth_test','list_channels','read_channel_history'],
+   slack:['auth_test','list_channels','read_channel_history'],
+ discord:['get_me','list_guilds','get_guild_member','list_connections'],
 } as const;
 type Provider=keyof typeof reads;
 type Session={subjectId:string;accessToken:string};
@@ -16,7 +17,7 @@ export function brokerProviderForEndpoint(name:string,endpoint:string,origin=por
  let u:URL;
  try{u=new URL(endpoint);}catch{return undefined;}
  if(u.origin!==origin||u.protocol!=='https:'||u.username||u.password||u.hash||u.search)return undefined;
- const p=/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp)\/mcp$/.exec(u.pathname)?.[1] as Provider|undefined;
+ const p=/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp|discord)\/mcp$/.exec(u.pathname)?.[1] as Provider|undefined;
  return p&&name==='connector-'+p?p:undefined;
 }
 export function isBrokerReadTool(name:string,endpoint:string,tool:string):boolean{
@@ -37,7 +38,7 @@ export function createBrokerRuntimeFetch(value:Ports,name:string,endpoint:string
   if(response.body&&response.headers.get('content-type')?.includes('application/json')){
    const reader=response.body.getReader(),chunks:Uint8Array[]=[];let size=0;
    try{while(true){const {done,value:chunk}=await reader.read();if(done)break;size+=chunk.byteLength;if(size>262144)throw Error('BROKER_RESPONSE_LIMIT');chunks.push(chunk);}}
-   finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
+   finally{await reader.cancel().catch(():undefined=>undefined);reader.releaseLock();}
    const raw=Buffer.concat(chunks).toString('utf8');
    if(raw.includes(session.accessToken)||raw.includes(JSON.stringify(session.accessToken).slice(1,-1)))throw Error('BROKER_CREDENTIAL_ECHO');
    if(value.session().subjectId!==session.subjectId)throw Error('BROKER_ACCOUNT_CHANGED');

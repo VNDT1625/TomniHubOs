@@ -26,6 +26,27 @@ describe('broker connection onboarding',()=>{
   expect(parseBrokerConnectorRequest({action:'status'})).toEqual({action:'status'});
   for(const bad of [{action:'start',id:'asana',url:'https://evil.test'},{action:'start',id:'other'},{action:'status',owner:'x'},null])expect(()=>parseBrokerConnectorRequest(bad)).toThrow('BROKER_INVALID_REQUEST');
  });
+   it('reports Discord unconfigured until the broker registers it, then opens only the pinned Discord authorize URL',async()=>{
+  const f=setup();
+  expect(parseBrokerConnectorRequest({action:'start',id:'discord'})).toEqual({action:'start',id:'discord'});
+  const before=await f.service.run({action:'status'});
+  expect(before.items.find(x=>x.id==='discord')).toMatchObject({configured:false,connected:false,ready:false});
+  expect((await f.service.run({action:'start',id:'discord'})).error).toBe('BROKER_NOT_CONFIGURED');
+  expect(f.open).not.toHaveBeenCalled();
+  f.request.mockImplementation(async(url,init)=>{
+   const u=new URL(String(url));expect(new Headers(init?.headers).get('authorization')).toBe('Bearer '+session().accessToken);
+   if(u.pathname==='/v1/oauth-mcp')return Response.json({items:[{id:'discord',connected:false,expiresAt:null}]});
+   if(u.pathname==='/v1/oauth-mcp/discord/start')return Response.json({url:'https://discord.com/oauth2/authorize?response_type=code&redirect_uri='+encodeURIComponent(origin+'/v1/oauth-mcp/callback')+'&state='+'y'.repeat(43)});
+   throw Error('unexpected');
+  });
+  expect((await f.service.run({action:'start',id:'discord'})).error).toBeUndefined();
+  expect(f.open).toHaveBeenCalledOnce();
+  expect(String(f.open.mock.calls[0][0])).toContain('https://discord.com/oauth2/authorize');
+  f.request.mockImplementationOnce(async()=>Response.json({items:[{id:'discord',connected:false}]}))
+   .mockImplementationOnce(async()=>Response.json({url:'https://discord.com/oauth2/authorize?redirect_uri=https://evil.test&response_type=code&state='+'y'.repeat(43)}));
+  expect((await f.service.run({action:'start',id:'discord'})).error).toBe('BROKER_AUTHORIZATION_URL_DENIED');
+  expect(f.open).toHaveBeenCalledOnce();
+ });
   it('blocks Asana MCP authorization from old clients without explicit scope acknowledgement',async()=>{
   const f=setup();
   expect((await f.service.run({action:'start',id:'asana'})).error).toBe('BROKER_ASANA_SCOPE_ACK_REQUIRED');
