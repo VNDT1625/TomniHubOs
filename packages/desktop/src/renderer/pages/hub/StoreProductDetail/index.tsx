@@ -21,6 +21,8 @@ import styles from './StoreProductDetail.module.css';
 import storeStyles from '../StoreExperience.module.css';
 import { describePackage, STORE_CATEGORY_INFO } from '../storePresentation';
 import { requestPackagePermissionUpdateConsent } from './permissionConsent';
+import PackagePermissionDisclosure from './PackagePermissionDisclosure';
+import { requestPackageInstallPermissionConsent } from './packageInstallConsent';
 
 /** The Hub shell refreshes its app list when the installed package set changes. */
 const notifyPackagesChanged = (): void => {
@@ -103,6 +105,9 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
     try {
       const id = listing.manifest.id;
       const redownload = listing.state === 'needs-download';
+      if (!installed && !(await requestPackageInstallPermissionConsent(listing.manifest.permissions, t))) {
+        return false;
+      }
       const permissionConsentId = await requestPackagePermissionUpdateConsent(id, t);
             if (permissionConsentId === null) return false;
       const installedListing = permissionConsentId
@@ -528,6 +533,7 @@ const StoreProductDetail: React.FC<StoreProductDetailProps> = ({ packageId, onBa
       </Card>
 
             <section className={storeStyles.detailFacts} aria-label={tr('Cách sử dụng package','How to use this package')} data-testid='store-product-usage'>
+        <PackagePermissionDisclosure permissions={manifest.permissions} />
         <div className={storeStyles.detailFact}><small>{tr('Nơi sử dụng','Use in')}</small><strong>{presentation.targets.join(', ')||presentation.moduleTitles.join(', ')||tr('Xem thành phần bên dưới','See components below')}</strong><p>{presentation.targets.length?tr('Môi trường đích theo khai báo; Core sẽ kiểm tra tương thích khi sử dụng.','Declared target; Core checks compatibility at runtime.'):vi?categoryInfo.viDescription:categoryInfo.enDescription}</p></div>
         <div className={storeStyles.detailFact}><small>{tr('Kết nối AI','AI access')}</small><strong>{presentation.operations.length?tr('Có khai báo quyền AI','AI access declared'):tr('Chưa khai báo AI trực tiếp','No direct AI declaration')}</strong><p>{presentation.operations.length?presentation.operations.map(op=>op.id).join(', '):tr('Không suy ra quyền Agent từ loại package.','Agent permissions are not inferred from package type.')}</p>{presentation.operations.length>0&&<p>{tr('Cần cấp quyền riêng; cài đặt không tự cấp quyền.','Separate consent required; installation grants no AI access.')}</p>}</div>
         <div className={storeStyles.detailFact}><small>{tr('Bắt đầu','Get started')}</small><strong>{installed?listing.enabled?tr('Đã cài và bật','Installed and enabled'):tr('Đã cài, chưa bật','Installed, disabled'):tr('Cài đặt trước','Install first')}</strong><p>{tr('Mở app hoặc thiết lập các thành phần và quyền trong trang này sau khi cài.','Open the app or configure its components and permissions here after installation.')}</p></div>
