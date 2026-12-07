@@ -833,6 +833,37 @@ describe('ResourceCoordinator correctness', () => {
     expect(coordinator.getState().queued).toHaveLength(0);
   });
 
+  it('records the queue blocker when a resource request reaches its deadline', async () => {
+    let now = 0;
+    let deadlineCallback: (() => void) | undefined;
+    const scheduler: Scheduler = {
+      setInterval: vi.fn(() => 1),
+      clearInterval: vi.fn(),
+      setTimeout: (handler) => ((deadlineCallback = handler), 2),
+      clearTimeout: vi.fn(),
+    };
+    const coordinator = create({ now: () => now, scheduler });
+    await coordinator.init();
+    coordinator.setBudget({ maxConcurrent: { agent: 1 } });
+    const held = await coordinator.requestLease({ kind: 'agent', estCostMB: 1 });
+    const expired = coordinator.requestLease({
+      kind: 'agent',
+      estCostMB: 1,
+      requestId: 'deadline-reason',
+      deadlineAt: 10,
+    });
+    const deadlineResult = expect(expired).rejects.toMatchObject({
+      code: 'RESOURCE_REQUEST_DEADLINE',
+      queueReason: 'concurrency-limit',
+    });
+
+    now = 10;
+    deadlineCallback?.();
+    await deadlineResult;
+    coordinator.releaseLease(held.id);
+    expect(coordinator.getState().queued).toHaveLength(0);
+  });
+
   it('does not resolve a second disposal call before lifecycle cleanup finishes', async () => {
     let finishSuspend: (() => void) | undefined;
     const coordinator = create();

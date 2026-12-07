@@ -90,6 +90,41 @@ const createGoalAuditProjection = (goal: string): { goalDigest: string; goalProj
 const createOwnerAccountDigest = (accountId: string): string =>
   `sha256-${createHash('sha256').update(accountId, 'utf8').digest('hex')}`;
 
+const SAFE_RESOURCE_LEASE_FAILURE_CODES = new Set([
+  'RESOURCE_REQUEST_DEADLINE',
+  'RESOURCE_REQUEST_CANCELLED',
+  'RESOURCE_QUEUE_FULL',
+  'RESOURCE_OWNER_REVOKED',
+  'RESOURCE_COORDINATOR_DISPOSED',
+  'RESOURCE_COORDINATOR_INITIALIZATION_FAILED',
+  'RESOURCE_LEASE_ABORTED',
+]);
+
+const SAFE_RESOURCE_QUEUE_REASONS = new Set([
+  'coordinator-initializing',
+  'concurrency-limit',
+  'memory-ceiling',
+  'resource-pressure',
+]);
+
+/** Persist only coordinator-owned reason codes; never copy an arbitrary error message into the journal. */
+const resourceLeaseFailurePayload = (error: unknown): FoundationEvent['payload'] => {
+  const candidate = error !== null && typeof error === 'object' ? (error as Record<string, unknown>) : {};
+  const causeCode =
+    typeof candidate.code === 'string' && SAFE_RESOURCE_LEASE_FAILURE_CODES.has(candidate.code)
+      ? candidate.code
+      : 'RESOURCE_LEASE_UNKNOWN';
+  const queueReason =
+    typeof candidate.queueReason === 'string' && SAFE_RESOURCE_QUEUE_REASONS.has(candidate.queueReason)
+      ? candidate.queueReason
+      : undefined;
+  return {
+    reason: 'RESOURCE_LEASE_REJECTED',
+    causeCode,
+    ...(queueReason === undefined ? {} : { queueReason }),
+  };
+};
+
 /**
  * Foundation event journals stay richer than the renderer-facing recovery
  * projection. Account ownership is a Main-only access check, and local
@@ -612,7 +647,7 @@ export class RunKernel {
         },
         signal
       );
-    } catch {
+    } catch (error) {
       return this.terminal(
         intent,
         {
@@ -626,7 +661,7 @@ export class RunKernel {
           createdAt: Date.now(),
         },
         'run.failed',
-        { reason: 'RESOURCE_LEASE_REJECTED' }
+        resourceLeaseFailurePayload(error)
       );
     }
     await this.emit(intent, 'lease.granted', { leaseId: lease.leaseId });

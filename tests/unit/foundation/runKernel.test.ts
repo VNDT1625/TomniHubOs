@@ -13,12 +13,14 @@ import { EventStore } from '../../../packages/desktop/src/process/foundation/eve
 import { type ActiveRunExecutionContext, RunKernel } from '../../../packages/desktop/src/process/foundation/runKernel';
 import { redactFoundationTextForRenderer } from '../../../packages/desktop/src/process/bridge/foundationBridge';
 import { ResourceAdapter } from '../../../packages/desktop/src/process/foundation/resourceAdapter';
+import { createResourceCoordinator } from '../../../packages/desktop/src/process/resource/resourceCoordinator';
 import { SecurityAdapter } from '../../../packages/desktop/src/process/foundation/securityAdapter';
 
 const temporaryDirectories: string[] = [];
 
 afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
+  vi.useRealTimers();
 });
 
 class PreflightApprovalRequiredSecurityAdapter extends SecurityAdapter {
@@ -99,7 +101,10 @@ class ChoiceFailureAdapter extends ChoiceAdapter {
 
 class LeaseRequestFailureResourceAdapter extends ResourceAdapter {
   public override async requestLease(_plan: ExecutionPlan): Promise<never> {
-    throw new Error('Resource budget exhausted.');
+    throw Object.assign(new Error('Resource budget exhausted.'), {
+      code: 'RESOURCE_REQUEST_DEADLINE',
+      queueReason: 'concurrency-limit',
+    });
   }
 }
 
@@ -724,10 +729,74 @@ describe('RunKernel Foundation Integration', () => {
     expect(events).toContainEqual(
       expect.objectContaining({
         eventType: 'run.failed',
-        payload: expect.objectContaining({ reason: 'RESOURCE_LEASE_REJECTED' }),
+        payload: expect.objectContaining({
+          reason: 'RESOURCE_LEASE_REJECTED',
+          causeCode: 'RESOURCE_REQUEST_DEADLINE',
+          queueReason: 'concurrency-limit',
+        }),
       })
     );
+    expect(JSON.stringify(events)).not.toContain('Resource budget exhausted.');
     expect(events.some((event) => event.eventType === 'lease.granted')).toBe(false);
+  });
+
+  it('keeps an email run alive when a normal resource queue waits beyond the former 30-second deadline', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_000));
+    const coordinator = createResourceCoordinator({
+      probe: async () => ({
+        totalMemMB: 16_000,
+        cpuCores: 8,
+        hasDiscreteGPU: false,
+        freeDiskMB: 100_000,
+      }),
+      autoStartBalanceLoop: false,
+      store: {
+        dir: 'memory',
+        fs: {
+          readFile: vi.fn(async () => {
+            const error = new Error('missing') as NodeJS.ErrnoException;
+            error.code = 'ENOENT';
+            throw error;
+          }),
+          writeFile: vi.fn(async () => undefined),
+          rename: vi.fn(async () => undefined),
+          mkdir: vi.fn(async () => undefined),
+        },
+      },
+    });
+
+    try {
+      await coordinator.init();
+      coordinator.setBudget({ maxConcurrent: { agent: 1 } });
+      const blocker = await coordinator.requestLease({ kind: 'agent', estCostMB: 1, requestId: 'email-blocker' });
+      const kernel = new RunKernel({ resourceAdapter: new ResourceAdapter(coordinator) });
+      const intent = createTestIntent({
+        runId: 'run_email_resource_wait',
+        goal: 'Summarize unread mail',
+      });
+      const executor = vi.fn(async () => ({ evidenceRefs: ['email-summary'] }));
+      const pendingRun = kernel.executeRun(intent, [{ id: 'candidate_a', factors: { score: 1 } }], executor);
+
+      await vi.waitFor(() =>
+        expect(coordinator.getState().queued).toContainEqual(
+          expect.objectContaining({ requestId: 'foundation:run_email_resource_wait:task_root_1' })
+        )
+      );
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(coordinator.getState().queued).toHaveLength(1);
+      expect(executor).not.toHaveBeenCalled();
+
+      coordinator.releaseLease(blocker.id);
+      const receipt = await pendingRun;
+
+      expect(receipt.status).toBe('verified');
+      expect(executor).toHaveBeenCalledOnce();
+      expect(kernel.eventStore.getEventsByRunId(intent.runId).some((event) => event.eventType === 'run.failed')).toBe(false);
+      expect(coordinator.getState().queued).toHaveLength(0);
+    } finally {
+      await coordinator.dispose();
+    }
   });
 
   it('marks the receipt failed when lease cleanup cannot be confirmed', async () => {

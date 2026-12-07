@@ -16,19 +16,38 @@ const createLocalLeaseId = (plan: ExecutionPlan): string => {
   return `lease_${identity}_${Date.now()}`;
 };
 
-/** Longest a run may wait in the resource queue before failing with a visible error instead of hanging. */
-const LEASE_QUEUE_DEADLINE_MS = 30_000;
+/** A normal resource queue may wait longer than one cold-start/bootstrap window. */
+const LEASE_QUEUE_DEADLINE_MS = 120_000;
+
+export class ResourceCoordinatorInitializationError extends Error {
+  readonly code = 'RESOURCE_COORDINATOR_INITIALIZATION_FAILED';
+
+  constructor() {
+    super('Resource coordinator initialization failed.');
+    this.name = 'ResourceCoordinatorInitializationError';
+  }
+}
+
+export class ResourceLeaseAbortedError extends Error {
+  readonly code = 'RESOURCE_LEASE_ABORTED';
+
+  constructor() {
+    super('RESOURCE_LEASE_ABORTED');
+    this.name = 'ResourceLeaseAbortedError';
+  }
+}
 
 export class ResourceAdapter {
   private activeLeases = new Map<string, ResourceLease>();
 
   public constructor(
-    private readonly coordinator?: Pick<IResourceCoordinator, 'requestLease' | 'releaseLease' | 'cancelQueuedRequest'>
+    private readonly coordinator?: Pick<IResourceCoordinator, 'requestLease' | 'releaseLease' | 'cancelQueuedRequest'> &
+      Partial<Pick<IResourceCoordinator, 'init'>>
   ) {}
 
   public async requestLease(plan: ExecutionPlan, signal?: AbortSignal): Promise<ResourceLease> {
     validateExecutionPlan(plan);
-    if (signal?.aborted) throw new Error('RESOURCE_LEASE_ABORTED');
+    if (signal?.aborted) throw new ResourceLeaseAbortedError();
     const requestId = `foundation:${plan.runId}:${plan.taskId}`;
     let aborted = false;
     const abort = (): void => {
@@ -37,6 +56,19 @@ export class ResourceAdapter {
     };
     signal?.addEventListener('abort', abort, { once: true });
     try {
+      // Main starts this probe during bootstrap without blocking the rest of bridge
+      // registration. Await the shared initialization before starting the queue
+      // deadline, otherwise cold-start time is misreported as resource contention.
+      if (this.coordinator?.init) {
+        try {
+          await this.coordinator.init();
+        } catch {
+          if (aborted) throw new ResourceLeaseAbortedError();
+          throw new ResourceCoordinatorInitializationError();
+        }
+      }
+      if (aborted) throw new ResourceLeaseAbortedError();
+
       const leaseId = this.coordinator
         ? (
             await this.coordinator.requestLease({
@@ -51,7 +83,7 @@ export class ResourceAdapter {
         : createLocalLeaseId(plan);
       if (aborted) {
         this.coordinator?.releaseLease(leaseId);
-        throw new Error('RESOURCE_LEASE_ABORTED');
+        throw new ResourceLeaseAbortedError();
       }
       const lease: ResourceLease = {
         leaseId,

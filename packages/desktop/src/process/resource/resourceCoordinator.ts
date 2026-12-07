@@ -266,9 +266,15 @@ export class ResourceRequestCancelledError extends Error {
   }
 }
 
+export type ResourceQueueReason =
+  | 'coordinator-initializing'
+  | 'concurrency-limit'
+  | 'memory-ceiling'
+  | 'resource-pressure';
+
 export class ResourceRequestDeadlineError extends Error {
   readonly code = 'RESOURCE_REQUEST_DEADLINE';
-  constructor(readonly requestId: string) {
+  constructor(readonly requestId: string, readonly queueReason?: ResourceQueueReason) {
     super(`Resource request ${requestId} exceeded its deadline.`);
     this.name = 'ResourceRequestDeadlineError';
   }
@@ -553,7 +559,10 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
             // A cleared timer may already be queued by a scheduler. Only the
             // timer currently registered for this request may change its state.
             if (handle === undefined || this.pendingTimers.get(requestId) !== handle) return;
-            this.rejectQueuedRequest(requestId, new ResourceRequestDeadlineError(requestId));
+            this.rejectQueuedRequest(
+              requestId,
+              new ResourceRequestDeadlineError(requestId, this.queueReason(pending.kind, pending.estCostMB))
+            );
           };
           try {
             handle = this.scheduler.setTimeout(rejectAtDeadline, delay);
@@ -909,7 +918,10 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
     // oxlint-disable-next-line unicorn/no-useless-spread -- Rejection mutates the pending queue during traversal.
     for (const request of [...this.pending]) {
       if (request.deadlineAt !== undefined && request.deadlineAt <= now) {
-        this.rejectQueuedRequest(request.requestId, new ResourceRequestDeadlineError(request.requestId));
+        this.rejectQueuedRequest(
+          request.requestId,
+          new ResourceRequestDeadlineError(request.requestId, this.queueReason(request.kind, request.estCostMB))
+        );
       }
     }
     if (this.pending.length === 0) return;
@@ -981,7 +993,7 @@ class ResourceCoordinatorImpl implements IResourceCoordinator {
     }));
   }
 
-  private queueReason(kind: TaskKind, estCostMB: number): string {
+  private queueReason(kind: TaskKind, estCostMB: number): ResourceQueueReason {
     if (!this.initialized) return 'coordinator-initializing';
     const limit = this.getEffectiveLimit(kind);
     if (this.activeCountOfKind(kind) >= limit.effective) return 'concurrency-limit';

@@ -34,17 +34,25 @@ If the run reaches the executor, failures become `EXECUTION_THREW_ERROR` at `run
 ## 2. Journal limitation and next diagnostic step
 
 - The run-kernel journal persists the `run.failed` reason. The account-scoped reader is `RunKernel.getEventsForAccount(accountId, runId)` at `runKernel.ts:286-300`; it verifies the run's owner digest and returns the redacted timeline.
-- The current Desktop app-control surface exposes read-only `status`, `auth_status`, and `settings_get`, but no action to query a Foundation run journal or retrieve its runId. App-control was used first; no desktop window control or screenshot was used.
-- Consequently, the exact failed-run event and its reason were **not available through the approved app-control surface in this session**. No reason has been invented or inferred from the screenshot wording.
-- Required evidence at the next diagnostic pass: capture the runId and the `[RunKernel] run.failed` JSON payload, or query the account-scoped Foundation event timeline for that run. Compare the email run with a successful Scene3D run from the same account and same conversation/session where possible. Preserve only reason codes and timing; do not export email content.
+- App-control was queried first at 23:xx +07; status returned PID 11468, packaged=false, visible=true, settingsPermission=true, approval=null. It still exposes no action to query the Foundation journal.
+- The active dev journal was located at `%APPDATA%/Tomny-Dev/tomny-core/runs/foundation.jsonl`. Only event type, runId, timestamp and reason code were extracted; goal text stayed redacted.
+- The non-Scene3D session candidate `f90d0838-12b7-4d60-a155-1a699fc3a04e` has two consecutive runs:
+  - `39e58e36-1f60-48bc-80c7-f5eaad529ac7`: run.created 21:49:08.382; run.failed 21:49:38.413; reason `RESOURCE_LEASE_REJECTED`.
+  - `a1470a0d-6e8c-46df-a1c5-3bbfd6d36414`: run.created 21:50:13.516; run.failed 21:50:43.622; reason `RESOURCE_LEASE_REJECTED`.
+- Both failures occur about 30 seconds after creation, matching `LEASE_QUEUE_DEADLINE_MS = 30_000` in `resourceAdapter.ts` and `ResourceRequestDeadlineError` in `resourceCoordinator.ts`. The RunKernel catches all lease errors and persists the generic reason `RESOURCE_LEASE_REJECTED`; it does not preserve the underlying coordinator error or queue reason. Thus the proven terminal code is exact, but whether the queue was blocked by initialization, concurrency, memory ceiling or pressure is not recoverable from this journal.
+- The other session `f9f1ccdf-d90f-4f7f-b123-772ab80fcf09` is positively identified as Scene3D from its durable tool names (`search_3d_models`, `load_3d_model`). It had an `EXECUTION_THREW_ERROR` at 21:54:46.058, then a separate run verified at 21:59:35.640. This is a comparison run, not the same conversation as the f90d session.
+- The goal projection for f90d is `redacted`, so the journal cannot independently prove the session title was Email. It is the only non-Scene3D session in this failure window and matches the email investigation context, but that label remains a correlation rather than a journal field.
+- No email content was exported. The exact reason code is not inferred from UI text.
 
 ## 3. Email connector path — verified code risk, not yet proven as this Foundation failure
 
 - `experimentalCoreRuntime.ts:2196-2206` resolves the selected capability hosts for the turn; the phase marker `capability hosts ready` is emitted at line 2291 after host resolution and workflow-host setup.
 - `tomnyCoreAdapter.ts:1924-1958`: when starting a process with an HTTP connector, Main performs schema discovery, filters the live tool list against the connector's recorded `server.toolGuide`, and throws `CONNECTOR_SCHEMA_EMPTY: <server>` if none of the recorded names match. This is a concrete connector-specific startup failure candidate if Gmail's guide is missing or stale.
 - `tomnyCoreAdapter.ts:1994-2055`: the process then waits for ready and connector schema acknowledgement; the proxied-connector fallback timer is 12 seconds. The process ready ceiling is 30 seconds (`READY_TIMEOUT_MS`, line 150).
-- This connector failure happens during Core process startup, after the Foundation wrapper marks Core execution started. It is therefore a candidate for slow/failed Core startup, not a proven explanation for the exact generic pre-Core Foundation text.
-- The live Gmail server's `toolGuide` and discovered tool names were not read from the failing session; no claim that they mismatch is made.
+- The f90d failures terminate at the resource-lease stage, before the executor callback. No corresponding Core tool events exist for f90d in `tomny-core/events.jsonl`. Therefore Gmail schema discovery was not reached for either of these two runs; an empty Gmail tool list cannot explain these specific terminal events.
+- The separate f9f1 session's durable tool events are Scene3D tools, not Gmail. Its later successful run does not establish Gmail connector health.
+- Current local runtime evidence: `connections.json` contains zero connection records and the legacy local `mcp_servers` table is empty. The active Gmail server's `toolGuide` and live discovered names were not available from this local state. This does not prove a remote connector is absent; it means the Desktop-2 hypothesis cannot be independently verified from this runtime snapshot.
+- Conclusion: Gmail empty-tool discovery is **not the cause of the f90d pre-Core failures** because the code path never reached connector discovery. It remains a separate, unverified issue for runs that actually start Core.
 
 ## 4. Slow-start investigation — code paths and timing evidence
 
@@ -93,15 +101,26 @@ At approximately 22:21 +07, the read-only machine snapshot showed:
 
 | Work | Start | Deadline | Current state |
 |---|---:|---:|---|
-| Foundation failure source trace | 22:21 07/12 | 08/12 10:00 | Generic pre-Core path narrowed; exact run reason still missing |
-| Per-stage bootstrap measurements | 22:21 07/12 | 08/12 10:00 | Existing coarse phase logs identified; live samples missing |
-| Root-cause fix + focused unit tests | After reason confirmed | Before full-system acceptance | Not started; deliberately no speculative patch |
+| Foundation failure source trace | 22:21 07/12 | 08/12 10:00 | Journal confirms two `RESOURCE_LEASE_REJECTED` terminals in f90d; both hit the 30s queue deadline |
+| Per-stage bootstrap measurements | 22:21 07/12 | 08/12 10:00 | Journal timing measured; no live per-phase sample; queue's internal blocking reason was not persisted |
+| Root-cause fix + focused unit tests | 08/12 03:15 | 08/12 04:53 | Implemented: ResourceAdapter awaits shared init; queue wait capped at 120s; RunKernel records allowlisted causeCode + queueReason; 236 Foundation tests green |
 | Client-ID vault/config framework (priority after Foundation investigation) | After 22:30 checkpoint | 08/12 12:00 | Not started in this investigation pass |
 
 ## 7. Checkpoint declaration
 
-- Investigation only. No runtime code or test files changed.
-- No Foundation cause has been declared confirmed.
+- The two historical f90d runs are confirmed as `RESOURCE_LEASE_REJECTED` at ~30s. Their exact queue reason remains unrecoverable from the old journal; the new event payload records an allowlisted `causeCode` and `queueReason` for future failures.
+- Resource admission budgets, concurrency limits and memory ceilings are unchanged. Foundation now awaits the shared coordinator initialization before starting its queue timer, and the bounded normal-queue deadline is 120s (previously 30s).
 - No email content, OAuth secret, bearer token or credential was read or copied.
-- Tomny Check #354 remains an investigation item; the app-control capability available in this session did not expose the Check-node update action. The finding and deadline are recorded here for the manager to attach to the node.
-- Next action: retrieve the exact failing Foundation journal reason and compare with a successful Scene3D run; then instrument per-stage timings and implement the smallest proven fix.
+- Tomny Check #354 still needs the manager's node update: the available app-control capability has no Check-node update action.
+- Next: perform **TEST THẬT** with a real email conversation under controlled resource contention and inspect the new journal `causeCode` / `queueReason`. Gmail Tool Guide verification remains a separate task and requires a live connected Gmail server.
+
+## 8. 2026-12-08 — Foundation resource-lease fix
+
+- **Confirmed code defect:** Main registers the Resource bridge and starts `getResourceCoordinator().init()` detached from the rest of bridge bootstrap. A Foundation run can therefore arrive while the shared machine probe / state restore / initial persistence is still in progress. Previously, `ResourceAdapter` started a 30,000ms absolute deadline immediately and `requestLease` queued during `coordinator-initializing`; a slow cold start could consume the entire queue window even with no competing lease.
+- **Fix A — readiness:** `ResourceAdapter` awaits the coordinator's shared, idempotent `init()` before it submits the request. Abort during initialization is checked before enqueue; failed initialization returns the safe code `RESOURCE_COORDINATOR_INITIALIZATION_FAILED`.
+- **Fix B — normal queue window:** The Foundation queue deadline is now 120,000ms, still bounded. A normal queued run may wait 45 seconds for an active lease to release and continue. The ResourceCoordinator's admission limits, per-kind concurrency, memory ceiling, queue capacity and priority ordering are unchanged.
+- **Fix C — diagnostics:** `ResourceRequestDeadlineError` captures the queue blocker at rejection time (`coordinator-initializing`, `concurrency-limit`, `memory-ceiling`, or `resource-pressure`). RunKernel journals only a fixed allowlist of `causeCode` and `queueReason`; arbitrary error messages, paths, prompts, mail content and tokens are never copied.
+- **Regression evidence:** `ResourceAdapter` tests cover initialization taking 45 seconds, cancellation during initialization, and bounded init failure. RunKernel integration test queues an email-shaped run behind an active lease for 45 seconds (> old 30-second deadline), releases the blocker, and verifies the run completes without `run.failed`. ResourceCoordinator test verifies a deadline records `concurrency-limit`.
+- **Verification:** targeted ResourceAdapter + RunKernel + ResourceCoordinator suites: 73/73 PASS. Full `tests/unit/foundation`: 24 files, 236/236 PASS (03:28:07 +07). No live email connector or production workload was invoked.
+- **Historical qualification:** This proves the old 30s deadline was charged during coordinator initialization when the request arrived before `init()` completed, and proves the normal queue path now survives 45s. It does not prove that either 21:49/21:50 historical run was specifically blocked by initialization or concurrency; their old journal did not record that detail.
+- **Tomny Check #354:** still requires a manual node update; no Check-node mutation capability is exposed in this MCP session. This investigation and test evidence are recorded in this document.
