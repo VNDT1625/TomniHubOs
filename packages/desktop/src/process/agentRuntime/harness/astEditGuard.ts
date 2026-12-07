@@ -27,11 +27,46 @@ function prohibited(tree:ts.SourceFile){
   };
   visit(tree);return found;
 }
-/** First bounded guard only. It is not a sandbox, symbol checker or general security proof. */
+const testSource=(file:string)=>/(?:^|[\\/])(?:tests?|__tests__)(?:[\\/])|\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(file);
+function testGuards(tree:ts.SourceFile){
+  const assertions=new Map<string,number>();
+  const disabled=new Map<string,number>();
+  const add=(map:Map<string,number>,key:string)=>map.set(key,(map.get(key)??0)+1);
+  const root=(expr:ts.Expression):string|undefined=>{
+    if(ts.isIdentifier(expr))return expr.text;
+    if(ts.isCallExpression(expr))return root(expr.expression);
+    if(ts.isPropertyAccessExpression(expr)||ts.isElementAccessExpression(expr))return root(expr.expression);
+    return undefined;
+  };
+  const visit=(node:ts.Node)=>{
+    if(ts.isCallExpression(node)){
+      const name=root(node.expression);
+      const expression=node.expression;
+      // Record complete assertion calls, not only the expect(...) prefix.
+      if(name==='expect'||name==='assert')add(assertions,node.getText(tree));
+      if(ts.isPropertyAccessExpression(expression)||ts.isElementAccessExpression(expression)){
+        const prop=ts.isPropertyAccessExpression(expression)?expression.name.text:
+          expression.argumentExpression&&ts.isStringLiteralLike(expression.argumentExpression)?expression.argumentExpression.text:undefined;
+        if(name&&['test','it','describe','suite'].includes(name)&&prop&&['skip','todo','only','fails','skipIf','runIf','concurrent'].includes(prop))
+          add(disabled,node.getText(tree));
+      }
+    }
+    ts.forEachChild(node,visit);
+  };
+  visit(tree);return {assertions,disabled};
+}
+/** Bounded source guard; not a sandbox or a complete security/type proof. */
 export function assertHarnessAstChange(file:string,before:string,after:string):void{
   if(!isAstGuardSource(file))return;
   const prior=parse(file,before),candidate=parse(file,after);
   if(candidate.diagnostics.length)throw Error('HARNESS_AST_SYNTAX_INVALID');
+    if(testSource(file)){
+    const oldTests=testGuards(prior.tree),newTests=testGuards(candidate.tree);
+    for(const [key,count] of oldTests.assertions)
+      if((newTests.assertions.get(key)??0)<count)throw Error('HARNESS_TEST_LOCK_ASSERTION_CHANGED');
+    for(const [key,count] of newTests.disabled)
+      if(count>(oldTests.disabled.get(key)??0))throw Error('HARNESS_TEST_LOCK_EXECUTION_CHANGED');
+  }
   const allowed=prohibited(prior.tree);
   for(const [key,count] of prohibited(candidate.tree)){
     if(count>(allowed.get(key)??0))throw Error('HARNESS_AST_FORBIDDEN_DYNAMIC_CODE');

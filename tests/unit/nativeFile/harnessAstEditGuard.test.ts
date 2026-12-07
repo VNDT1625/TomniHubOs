@@ -34,6 +34,34 @@ describe('Harness AST edit guard',()=>{
       expect(writeFile).not.toHaveBeenCalled();
     }finally{rmSync(root,{recursive:true,force:true});}
   });
+    it('locks existing assertions and rejects newly skipped or focused tests, while allowing new tests',()=>{
+    const file='tests/example.test.ts';
+    const before="it('works',()=>{expect(value).toBe(42);});";
+    for(const after of [
+      "it('works',()=>{});",
+      "it('works',()=>{expect(value).toBe(43);});",
+      "it.skip('works',()=>{expect(value).toBe(42);});",
+      "it['only']('works',()=>{expect(value).toBe(42);});",
+      "it.fails('works',()=>{expect(value).toBe(42);});",
+    ])expect(()=>assertHarnessAstChange(file,before,after)).toThrow('HARNESS_TEST_LOCK_');
+    expect(()=>assertHarnessAstChange(file,before,before+"\nit('extra',()=>expect(other).toBe(1));")).not.toThrow();
+    expect(()=>assertHarnessAstChange(file,'',"it('new',()=>expect(value).toBe(42));")).not.toThrow();
+  });
+  it('blocks test assertion removal before any real mutation callback',async()=>{
+    const root=mkdtempSync(join(tmpdir(),'harness-test-lock-'));
+    const file=join(root,'guard.test.ts');
+    const content="it('works',()=>expect(1).toBe(1));";
+    writeFileSync(file,content);
+    const writeFile=vi.fn(async()=>({ok:true}));
+    const service=createTeamEditService({writeFile});
+    const port=createTeamMutationPort(()=>service,{astGuard:true});
+    try{
+      const result=await port.write({workspace:root,agentId:'fixture',relPath:'guard.test.ts',content:"it('works',()=>{});"});
+      expect(result.message).toContain('HARNESS_TEST_LOCK_ASSERTION_CHANGED');
+      expect(writeFile).not.toHaveBeenCalled();
+      expect(readFileSync(file,'utf8')).toBe(content);
+    }finally{rmSync(root,{recursive:true,force:true});}
+  });
   it('recognizes syntax nodes rather than innocent strings or comments and permits unchanged legacy code',()=>{
     expect(()=>assertHarnessAstChange('a.ts','','// eval("x")\nconst text="new Function";')).not.toThrow();
     expect(()=>assertHarnessAstChange('a.ts','const a=eval("1");','const a=eval("1"); const b=2;')).not.toThrow();
