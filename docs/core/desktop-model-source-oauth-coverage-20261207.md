@@ -175,3 +175,39 @@ At 20:48, Windows reported approximately 2,707 MB free physical memory out of 16
 - **Complete in this round**: clean thinking + four-source checkpoint pushed and independently verified; hosted v1 service contract and mocks are green; OAuth first-wave mocks are green; Desktop-1 catalog pipeline components independently tested.
 - **Pending**: Desktop-3 UI assertion/format fix; hosted IPC + selector/price/balance UI; full-project typecheck when RAM permits; app registrations/consent; live OAuth and hosted billing acceptance.
 - **Do not do**: no app restart, no live consent, no real billing/TOM debit, no Cloud code edits, no Fix, no staging other workstreams.
+
+## Continuation verification — 2026-12-07 21:03 +07
+
+### MCP and branch reconciliation
+
+- Fresh ChatGPT MCP session bootstrapped successfully at 21:00; bound workspace is `C:\\NDT\\PJ\\TomniHubOS`. No HTTP 401 or internal MCP failure in this continuation.
+- The shared main branch currently ends at `13702bdd9` and is 114 commits ahead of `tomny/main`; it contains unrelated workstream commits and a heavily modified shared worktree. It was not pushed.
+- Remote Desktop backup remained `69505030c4983959fb0b3bc77b11310045e3e018`.
+- The clean `TomniHubOS-desktop1-checkpoint` worktree is based on `7e7fddde4` and has the linear Desktop-only chain:
+  `83aac95d5` (thinking + four-source checkpoint) →
+  `5e140185a` (hosted Cloud v1 client + report) →
+  `ff9bd32ef` (hosted pricing fixture) →
+  `25213e2d9` (RAM evidence update) →
+  `69505030c` (OAuth first-wave mocks).
+- This resolves the earlier divergence: the content of local `f3ebb3669` was cherry-picked as `83aac95d5` directly on top of `7e7fddde4`, then only Desktop-1 commits were cherry-picked above it. No Social commits were included and no force-push was used.
+- Independent verification after continuation: `git log` in the clean worktree ended at `69505030c`; `git ls-remote tomni-agent-os-private refs/heads/backup/desktop-20261207` returned exact SHA `69505030c4983959fb0b3bc77b11310045e3e018`.
+
+### Re-run test results
+
+- Re-ran the complete relevant five-suite set on the shared workspace (read/test only; no staging): `modelRoutes`, `providerOAuthFirstWave`, `tomnyHostedModelSource`, `modelSourceCatalog`, `messageThinking.dom` — **5 files, 44/44 PASS**.
+- Responses API mock specifically now exercises text-first then provider reasoning summary, validates output indexes and sequence numbers, checks the completed event output ordering, and verifies plain models do not fabricate reasoning. The whole `modelRoutes.test.ts` suite passed **16/16**.
+- First-wave OAuth mock suite passed **6/6**: Gemini API PKCE, Codex PKCE, xAI PKCE, GitHub device + identity validation, separate Grok CLI device scope, and Kimi device origin.
+- Hosted v1 client passed **11/11**, including microTOM conversion, UUID idempotency-key shape, empty catalog, TOM precision, request validation and Cloud error mapping.
+- Four-source model catalog passed **4/4**.
+- Thinking DOM passed **7/7**.
+- Re-ran `tests/integration/catalog/tomniAgentCatalogCutover.test.ts` after Desktop-3's current edit appeared in the shared worktree: **1 file, 6/6 PASS**. The previous whitespace assertion is now passing. Desktop-1 did not modify or stage Desktop-3's file.
+- Earlier discovery + ModelCheckResult regression run remains **3 files, 14/14 PASS**.
+- The isolated clean worktree has no local `vitest/config` dependency; attempts there failed at test-runner startup with `Cannot find module 'vitest/config'`. All successful test results above were run from the shared workspace where dependencies resolve. No package installation was attempted.
+
+### Typecheck and TEST THẬT
+
+- RAM at 21:02: approximately **1,112 MB free / 16,147 MB total**. Full-project typecheck was not started: memory remains low and other workstreams are active. No OOM was observed because the command was not launched. Do not claim typecheck green.
+- No real OAuth token exchange or provider inference was performed. The OAuth app registrations/client IDs and user consent listed above remain prerequisites; mocks do not count as live acceptance.
+- No production hosted model is configured (Cloud catalog is intentionally empty); no live hosted invoke, balance read, reservation, or TOM debit was attempted. Real hosted billing acceptance remains blocked until an approved model and test-account authorization exist.
+- The only real execution in this continuation was local test execution against repository code and fixtures. This is not a substitute for provider/Cloud TEST THẬT.
+
