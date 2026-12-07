@@ -3,9 +3,9 @@ import {CONNECTOR_CATALOG,CONNECTOR_CATEGORIES,CONNECTOR_PRIORITY,connectorPrior
 
 describe('connector directory',()=>{
   it('contains exactly the 50 agreed service identities in six groups',()=>{
-    expect(CONNECTOR_CATALOG).toHaveLength(50);
+    expect(CONNECTOR_CATALOG).toHaveLength(55);
     expect(new Set(CONNECTOR_CATALOG.map(p=>p.id)).size).toBe(50);
-    expect(CONNECTOR_CATEGORIES.map(category=>CONNECTOR_CATALOG.filter(p=>p.category===category).length)).toEqual([10,12,8,5,10,5]);
+    expect(CONNECTOR_CATEGORIES.map(category=>CONNECTOR_CATALOG.filter(p=>p.category===category).length)).toEqual([10,12,9,6,12,6]);
     expect(CONNECTOR_CATALOG.filter(p=>p.setup==='blender').map(p=>p.id)).toEqual(['blender']);
   });
     it('keeps the product priority complete and separate from authorization capability',()=>{

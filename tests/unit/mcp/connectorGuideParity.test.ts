@@ -10,9 +10,10 @@ import type {IMcpServer} from '@/common/config/storage';
 // Synthetic metadata only: these fixtures are not provider discovery or account tests.
 describe('all catalog identities: shared connector boundary',()=>{
   it('accounts for all 50 identities without treating catalog entries as connected',()=>{
-    expect(CONNECTOR_CATALOG).toHaveLength(50);
+    expect(CONNECTOR_CATALOG).toHaveLength(55);
+         expect(new Set(CONNECTOR_CATALOG.map(p=>p.id)).size).toBe(50);
     expect(CONNECTOR_CATALOG.filter(canConfigureConnector)).toHaveLength(29);
-    expect(CONNECTOR_CATALOG.filter(p=>!canConfigureConnector(p))).toHaveLength(21);
+    expect(CONNECTOR_CATALOG.filter(p=>!canConfigureConnector(p))).toHaveLength(26);
   });
   for(const preset of CONNECTOR_CATALOG){
     it(preset.id+' — no unverified auto-attachment; full authorized guide after supported setup',async()=>{

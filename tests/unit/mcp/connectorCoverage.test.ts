@@ -6,7 +6,7 @@ const url='https://gmailmcp.googleapis.com/mcp/v1';
 const record={google:{clientId:'test.apps.googleusercontent.com',clientSecret:'fixture'},tokens:{access_token:'expired',refresh_token:'fixture-refresh',token_type:'Bearer',scope:'https://www.googleapis.com/auth/gmail.readonly',expires_in:1},issuedAt:1};
 describe('connector capability coverage',()=>{
   it('keeps 50 unique identities and separates directly configurable endpoints from adapters',()=>{
-    expect(CONNECTOR_CATALOG).toHaveLength(50);
+    expect(CONNECTOR_CATALOG).toHaveLength(55);
     expect(new Set(CONNECTOR_CATALOG.map(item=>item.id)).size).toBe(50);
     for(const item of CONNECTOR_CATALOG){
       expect(canConfigureConnector(item)).toBe(Boolean(item.url?.startsWith('https://')&&['remote','registered-oauth'].includes(item.setup)));

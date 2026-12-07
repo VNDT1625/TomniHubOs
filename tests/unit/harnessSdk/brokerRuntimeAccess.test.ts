@@ -8,6 +8,7 @@ afterEach(()=>configureBrokerRuntimeAccess(undefined));
 describe('Main-owned broker runtime transport',()=>{
  it('pins the provider name, HTTPS origin and path',()=>{
     expect(brokerProviderForEndpoint('connector-asana',url('asana'),origin)).toBe('asana');
+        expect(brokerProviderForEndpoint('connector-hubspot-mcp',url('hubspot-mcp'),origin)).toBe('hubspot-mcp');
   expect(brokerProviderForEndpoint('connector-discord',url('discord'),origin)).toBe('discord');
       expect(brokerProviderForEndpoint('connector-trello',url('trello'),origin)).toBe('trello');
      expect(brokerProviderForEndpoint('connector-telegram',url('telegram'),origin)).toBe('telegram');
@@ -36,7 +37,7 @@ describe('Main-owned broker runtime transport',()=>{
   await expect(fetcher(url('asana'))).rejects.toThrow('BROKER_CREDENTIAL_ECHO');
  });
  it('calls each broker MCP server through the actual Agent dispatcher and normal authorization seam',async()=>{
-    const tools={asana:'get_projects','asana-api':'list_projects',slack:'list_channels',discord:'list_guilds',trello:'list_boards',telegram:'get_me',outlook:'list_messages',onedrive:'list_drive_items',dropbox:'list_folder',notion:'search_pages',zoom:'list_meetings',figma:'get_file_metadata',canva:'list_designs',shopify:'list_products'};
+    const tools={asana:'get_projects','asana-api':'list_projects',slack:'list_channels','hubspot-mcp':'get_user_details',discord:'list_guilds',trello:'list_boards',telegram:'get_me',outlook:'list_messages',onedrive:'list_drive_items',dropbox:'list_folder',notion:'search_pages',zoom:'list_meetings',figma:'get_file_metadata',canva:'list_designs',shopify:'list_products'};
   let invocations=0;
   const request=vi.fn<typeof fetch>(async(destination,init)=>{
    const p=new URL(String(destination)).pathname.split('/')[3] as keyof typeof tools;
@@ -66,8 +67,8 @@ describe('Main-owned broker runtime transport',()=>{
    }
    denied=true;
    await expect(dispatcher.invoke(names[2],{},'denied')).rejects.toThrow('DENIED');
-                        expect(invocations).toBe(14);
-            expect(authorize).toHaveBeenCalledTimes(15);
+                        expect(invocations).toBe(15);
+            expect(authorize).toHaveBeenCalledTimes(16);
    expect(JSON.stringify(servers)).not.toContain(session().accessToken);
   }finally{await dispatcher.close();}
  });

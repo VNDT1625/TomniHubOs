@@ -112,12 +112,16 @@ export async function exchange(p,form,request=fetch){
   if(p.scopes.some(x=>!granted.includes(x)))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
  }
  if(p.mode==='hubspot-rest'&&Array.isArray(v.scopes)&&v.scopes.some(s=>!p.scopes.includes(s)))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
- // MCP app grants have no narrow OAuth scopes; Tomny enforces the read-only tool
- // allowlist at the fixed Asana MCP endpoint. REST scope validation stays strict.
+ // MCP app grants may return provider-defined scope descriptors; provider-specific validation below
+ // rejects unconfigured HubSpot scopes and keeps REST scope validation strict.
  if(p.mode==='asana-mcp'){
   if(v.scope!==undefined&&(typeof v.scope!=='string'||v.scope.length>2048||!/^[ -~]*$/.test(v.scope)))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
- }else if(typeof v.scope==='string'&&v.scope.split(/\s+/).filter(Boolean).some(s=>!p.scopes.includes(s)))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
-   if(typeof v.access_token!=='string'||v.access_token.length>8192||!v.access_token||/\s/.test(v.access_token)||String(v.token_type).toLowerCase()!=='bearer'||!Number.isSafeInteger(v.expires_in)||v.expires_in<1||v.expires_in>2592000)throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,undefined,grantShapeOf(v));
+ }else if(v.scope!==undefined&&(typeof v.scope!=='string'||v.scope.length>2048||!/^[ -~]*$/.test(v.scope)||v.scope.split(/\s+/).filter(Boolean).some(s=>!p.scopes.includes(s))))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
+         if(p.mode==='hubspot-mcp'){
+   const refresh=v.refresh_token;
+   if(typeof refresh!=='string'||!refresh||refresh.length>8192||/\s/.test(refresh)||(form.grant_type==='refresh_token'&&refresh===form.refresh_token))throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,undefined,grantShapeOf(v));
+  }
+       if(typeof v.access_token!=='string'||v.access_token.length>8192||!v.access_token||/\s/.test(v.access_token)||String(v.token_type).toLowerCase()!=='bearer'||!Number.isSafeInteger(v.expires_in)||v.expires_in<1||v.expires_in>2592000)throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,undefined,grantShapeOf(v));
  return {access:v.access_token,refresh:typeof v.refresh_token==='string'&&v.refresh_token.length<=8192?v.refresh_token:null,expiresAt:new Date(Date.now()+v.expires_in*1000).toISOString()};
 }
 // Bounded JSON/SSE Streamable HTTP pilot. No server-initiated tools.
@@ -232,7 +236,7 @@ export async function oauthMcpRoute({path,method,owner,db,req,res,body,send,tran
     }else{
      if(!grant.refresh)fail(409,'Reconnect expired OAuth grant');
      const next=await exchange(p,{grant_type:'refresh_token',refresh_token:grant.refresh},request);
-     grant={...next,refresh:next.refresh||grant.refresh};
+                             grant=p.mode==='hubspot-mcp'?next:{...next,refresh:next.refresh||grant.refresh};
     }
     await c.query('UPDATE hub_oauth_connections SET token_box=$3,expires_at=$4,updated_at=now() WHERE owner_id=$1 AND connector_id=$2',[owner,p.id,seal(cfg.key,scope(owner,p),grant),grant.expiresAt]);
    }
