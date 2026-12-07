@@ -53,7 +53,7 @@ BEGIN
     ALTER TABLE hub_devices
       ADD CONSTRAINT hub_devices_platform_check
       CHECK (platform IN ('desktop', 'ios', 'web'));
-          END IF;
+  END IF;
 END
 $restore_platform_constraint$;
 

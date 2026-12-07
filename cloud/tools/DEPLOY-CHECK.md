@@ -173,14 +173,47 @@ provider assignments. Because the forward migrations use `IF NOT EXISTS` and
 a rollback that would drop a same-named object that existed before its migration.
 The 022 rollback is blocked if Android rows exist. Unexpected dependent objects
 or lock timeouts should abort the transaction for review. Do not run any draft
-against production. A later manual structural pass found and corrected one
-extra `END IF` in the 022 preflight block; the DO blocks were then re-read for
-matching IF/END IF pairs, balanced parentheses and paired dollar-quote delimiters.
-No usable SQL parser is installed: `psql`, `pg_format`, `sqlfluff`, and the checked
-Node PostgreSQL parser packages are unavailable. This is still a manual static
-review, not PostgreSQL syntax/runtime proof: actual execution, idempotence,
-dependency behavior, lock behavior and data preservation remain
+against production. A subsequent exact block-count review for the 2026-12-07 preparation pass confirmed
+the 021 trigger-drop and 022 constraint blocks already had matching IF/END IF
+counts; the apparent extra terminators were indentation defects, not extra block
+tokens. Their indentation is now normalized. The new
+`test/migration-rollback-static.test.mjs` checks all three drafts for balanced
+DO/IF blocks, dollar-quote delimiters, parentheses, transaction boundaries,
+reverse dependency order and critical drop ordering. No usable PostgreSQL parser
+is installed: `psql`, `pg_format`, `sqlfluff`, and the checked Node PostgreSQL
+parser packages are unavailable. This remains structural static validation, not
+PostgreSQL parser/runtime proof: actual PostgreSQL syntax, idempotence, dependency
+behavior, lock behavior and data preservation remain
 **NOT VERIFIED — WAITING FOR DOCKER AND A DISPOSABLE POSTGRESQL DATABASE**.
+
+## PostgreSQL-only proof boundary for migrations 020–022
+
+The static unit suite verifies source structure and dependency order; it cannot
+prove that PostgreSQL accepts every statement or that triggers, constraints,
+RLS, locks and rollback behavior work against a live catalog.
+
+When the approved local PostgreSQL test lane is available, use a **disposable
+database only**:
+1. Capture the initial schema/catalog and synthetic data baseline.
+2. Apply forward migrations 020, 021 and 022 in order.
+3. Verify the new columns, table, sequence, functions, triggers, indexes,
+   constraints and grants/RLS state.
+4. Exercise the 022 Android-row preflight with a synthetic Android row and
+   confirm it aborts without partial changes.
+5. Roll back in reverse order: 022, then 021, then 020. Verify the original
+   platform constraint, absence of migration-owned objects, and preserved
+   unrelated rows/objects.
+6. Exercise lock timeout and transaction-abort behavior; compare catalog and
+   data fingerprints before/after. Repeatability/idempotence is a disposable-DB
+   test, not an assumption from `IF EXISTS`.
+7. Save sanitized command/status evidence. Never run these drafts against
+   production or a database containing user data.
+
+This is a separate database gate. A WebUI origin Branch A (local non-Docker
+service) does **not** mean PostgreSQL is available. In this preparation pass
+the Docker Engine is unavailable, so this gate remains **NOT RUN**. The
+`database.test.mjs` and `fishing.test.mjs` integration suites remain skipped
+until the approved disposable PostgreSQL lane is available.
 
 ## Environment variable inventory (names only)
 
@@ -222,12 +255,15 @@ authenticated path and must not expose the service credential in shell history.
 
 ## Docker-gated PostgreSQL and runtime acceptance
 
-Current gate: Docker Engine was unavailable in the previous recorded check.
-Re-check locally before attempting integration tests. Do not start Docker or pull
-an image automatically. If the Engine is available but the image is not cached,
-stop and request approval to obtain the image. Image build, real migration
-execution, and live API/Worker/Runtime health remain **NOT RUN** until Docker and
-the required approvals are available.
+Current gate: rechecked 2026-12-07 in the preparation pass. Docker Engine is
+unavailable; the Docker API named pipe
+`npipe:////./pipe/dockerDesktopLinuxEngine` was not found. No container was
+started and no image was pulled. `psql`, `pg_format`, `sqlfluff`, the checked
+Node PostgreSQL parser packages, Python `pglast` and `sqlglot` are unavailable.
+Do not start Docker or pull an image automatically. If the Engine later becomes
+available but the image is not cached, stop and request approval to obtain it.
+Image build, real migration execution, and live API/Worker/Runtime health remain
+**NOT RUN** until Docker and the required approvals are available.
 
 Run the following PowerShell from the repository root. It uses a disposable local
 database with test-only trust authentication bound to host loopback only; it never
@@ -281,4 +317,103 @@ The tests create uniquely named schemas and drop only those schemas in their
 cleanup blocks. Inspect the test container and logs if startup fails; do not
 delete any other container or volume. A successful local PostgreSQL run still
 does not substitute for a separately approved production migration rehearsal.
+
+## WebUI 502 origin decision tree — branches A/B/C
+
+**Current state (2026-12-07): WAITING FOR THE OWNER TO PROVIDE THE EXACT
+Cloudflare Dashboard ingress row for `webui.omni-mcp.xyz`.** No ingress target
+has been inferred. No tunnel, DNS, route, production service or deployment was
+changed. The known MCP hostname is not proof of the WebUI origin.
+
+Before choosing a branch, record from Cloudflare Dashboard (values only; never
+send tunnel tokens or credentials):
+- Tunnel name/ID and connector status.
+- Exact public-hostname/ingress row for `webui.omni-mcp.xyz`, including path
+  match and the complete Service target (scheme, host and port).
+- Whether a later catch-all rule can shadow this hostname.
+- DNS record type/target and proxy state for the hostname.
+- Whether the route is a local process, Docker/Compose service or remote service.
+
+Do not continue until the hostname route and origin target are unambiguous.
+
+### Branch A — local non-Docker origin
+
+Choose A only when the Dashboard route explicitly targets `localhost` or
+`127.0.0.1` on a known port and the corresponding service is identified.
+
+1. Check the exact target port, listener PID, executable, parent process, service
+   command and recent service/cloudflared logs.
+2. Match the PID and command to the Cloud service manifest/script. Do not treat
+   Vite, Electron, a mock server or an unrelated development port as production
+   origin.
+3. If the identified service is stopped and can be started with its documented
+   local Node/pnpm command, Windows service or scheduled task (no Docker), start
+   only that service. Record the exact command and process/PID.
+4. Probe the exact origin locally: `GET /health` and
+   `GET /v1/client-config`. Validate response status, content type and schema;
+   `/v1/workspace/records` without authentication must remain protected (401).
+5. Run `node cloud/tools/web-public-monitor.mjs https://webui.omni-mcp.xyz`,
+   `node --test test/web-public-origin.test.mjs` and
+   `node --test test/web-entrypoints.test.mjs` from `cloud/`. Record every URL
+   and suite result. Stop if the origin returns 5xx or its identity is uncertain.
+
+### Branch B — Docker/Compose origin
+
+Choose B only when the Dashboard Service target is explicitly mapped to a
+Docker/Compose service or container.
+
+1. Read the compose file and resolve the exact service, internal port, published
+   host port, healthcheck and environment/secret references.
+2. Check Docker Engine and the exact container/service status. Do not start
+   Docker, pull an image, build, recreate, remove a container or touch a volume
+   without explicit owner approval.
+3. If Docker Engine is unavailable, stop and record the exact Docker error as a
+   wait point. Do not substitute a local Node/Vite process.
+4. If Engine is available and the owner approves a local-only recovery, inspect
+   only the identified service's logs and health. Never run a production deploy.
+5. Verify the container-local health and `/v1/client-config`, then repeat the
+   seven public WebUI URL checks and the two Web origin/entrypoint suites.
+
+### Branch C — remote origin, ingress mismatch or upstream 5xx
+
+Choose C when the Dashboard target is a remote service (for example Cloud Run),
+or when the target does not match the service expected by the deployment files.
+
+1. Compare the Dashboard ingress row with the approved origin manifest and the
+   service's actual region/name/port. Read-only Cloud Run inspection requires the
+   exact approved project and region; do not guess a project from source fixtures.
+2. If ingress is mismatched, report the exact current row and a proposed
+   old-target → expected-target change. Stop for explicit approval. Do not edit
+   tunnel, DNS or ingress in this checklist.
+3. If ingress matches but the upstream returns 5xx, capture the service's recent
+   sanitized logs, exception/stack and health response. Only fix a Cloud code
+   defect when the cause is evidenced and a unit test covers the fix.
+4. Any production deployment, Cloud resource mutation, Billing or credential
+   change is a separate approval gate. A code commit or green unit suite does not
+   authorize deployment.
+5. After an approved change, repeat local/remote health checks, all seven WebUI
+   URLs, the public monitor, Web origin and entrypoint suites. Compare before and
+   after HTTP status for each URL.
+
+### Required WebUI evidence table
+
+| Evidence | Expected |
+|---|---|
+| `/`, `/app`, `/chat`, `/login` | HTTP 200 and valid app shell |
+| `/v1/client-config` | HTTP 200 and valid public config; no secrets |
+| `/health` | HTTP 200 with the service's documented health schema |
+| `/v1/workspace/records` unauthenticated | HTTP 401; never public data |
+| `web-public-monitor` | All seven WebUI URL checks pass; report public-site redirects separately |
+| `web-public-origin.test.mjs` | All tests pass |
+| `web-entrypoints.test.mjs` | All tests pass |
+
+## OAuth application registration and DPAPI
+
+The provider registration, redirect URI, minimum scopes, DPAPI entry aliases,
+Cloud secret boundary and real acceptance steps are documented in
+`cloud/tools/OAUTH-APP-REGISTRATION-CHECKLIST.md`. This is preparation only:
+no app registrations, provider secrets, DPAPI entries or Cloud secrets are
+created by this checklist. Outlook, Dropbox and Notion use the pinned D-067
+callback; Discord and Trello use the current Cloud origin callback; Telegram is
+BotFather token authentication and has no OAuth redirect.
 
