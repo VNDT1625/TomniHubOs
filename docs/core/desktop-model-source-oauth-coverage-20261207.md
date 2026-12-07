@@ -168,7 +168,7 @@ No app was created, registered, approved, or consented in the user's accounts by
 
 ## RAM and full-project typecheck
 
-At 20:48, Windows reported approximately 2,707 MB free physical memory out of 16,147 MB total. Full-project typecheck was not started because memory was not yet clear of other heavy workstreams. No other process was stopped. Recheck RAM before attempting typecheck; if still low near 22:30, report as not run rather than claiming green.
+At 20:48, Windows reported approximately 2,707 MB free physical memory out of 16,147 MB total. At 20:54, free physical memory had fallen to approximately 828 MB. Full-project typecheck was not started because memory was clearly insufficient and other heavy workstreams were active. No other process was stopped. Recheck RAM before attempting typecheck; if still low near 22:30, report as not run rather than claiming green.
 
 ## Remaining before packaging / 23:00
 
