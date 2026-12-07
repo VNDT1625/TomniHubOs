@@ -28,7 +28,7 @@ describe('Settings Guide tab targets', () => {
   const expectedTargets = BUILTIN_TAB_IDS.map((id) => `settings.${id}.tab`);
 
   it('keeps the Guide tab registry in the exact 14-tab builtin order', () => {
-    expect(BUILTIN_TAB_IDS).toHaveLength(14);
+        expect(BUILTIN_TAB_IDS).toEqual(['profile', 'billing', 'personal', 'model', 'capabilities', 'pipeline', 'aiconfig', 'display', 'notification', 'webui', 'resource', 'privacy', 'system', 'about']);
     expect(BUILTIN_TAB_IDS.map(getSettingsTabGuideTarget)).toEqual(expectedTargets);
     expect(new Set(expectedTargets).size).toBe(14);
     expect(getSettingsTabGuideTarget('ext.example')).toBeUndefined();

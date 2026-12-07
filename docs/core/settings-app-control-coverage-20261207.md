@@ -93,3 +93,56 @@ Nguồn thứ tự tab: `SettingsSider.BUILTIN_TAB_IDS`. Nội dung mục thử 
 ## 7. Giới hạn an toàn
 
 Không dùng `quit`, `direct_start`, restart, GPU restart, startup mutation, file association, cleanup, tải model, OAuth thật, public port, thay đổi whitelist thật hoặc revoke workspace trong lượt này. Desktop mouse/screenshot chỉ được dùng một lần cho kiểm tra trực quan Display sau khi desktop permission được cấp; không dùng thay thế App Control cho các phép đọc/ghi Settings. Theme/avatar không bị thay đổi.
+
+## 8. Cập nhật Desktop-3 — 08/12/2026, lượt 00:49–01:06 (+07)
+
+Phần này thay thế số liệu trạng thái cũ ở mục 1–6, giữ các mục cũ làm lịch sử kiểm thử.
+
+- Checkpoint Guide: `41224fe8`. OAuth UI: `14d54b409`. Harness/readback và model mặc định: `277502877`. Các commit đã được push fast-forward lên hai remote.
+- Guide: 14 tab có anchor, 56 anchor control/section literal không trùng trong source (gồm alias close_to_tray). 25/33 descriptor runtime có anchor source tương ứng; không đồng nghĩa Guide điều hướng được. DOM test cho 14 tab, System và default model đạt; static test chống trùng/thiếu anchor đạt.
+- Runtime PID 11492, settingsPermission=true. Catalog trả 33 descriptor, đọc lại 33/33 thành công, 8 lần ghi/đọc lại/khôi phục xác nhận lưu trữ; không tính các giá trị che/redacted là đã kiểm tra chức năng. Catalog runtime chưa có đủ 234 mục người dùng yêu cầu; không tìm thấy inventory đầy đủ để gán ID cho 201 mục còn lại.
+- Cài đặt gốc đã được phục hồi, bao gồm trạng thái chưa có persisted key bằng reset. closeToTray ban đầu bị guard SHOW_BEFORE_DISABLING_TRAY khi cửa sổ ẩn; gọi show rồi khôi phục false thành công. Cửa sổ hiện visible=true, khác trạng thái ban đầu minimized/hidden. Không restart, OAuth thật, thao tác bảo mật nhạy cảm hay tải model.
+
+| Descriptor runtime (đọc thành công) | Guide target | Anchor | Kiểm thử ghi và phục hồi |
+|---|---|---|---|
+| system.closeToTray | settings.system.closeToTray | Có trong source | false → true → false |
+| system.autoPreviewOfficeFiles | settings.system.autoPreviewOfficeFiles | Có trong source | false → true → false |
+| notification.enabled | settings.notification.enabled | Có trong source | Chỉ đọc; chưa thử ghi |
+| notification.cronEnabled | settings.notification.cronEnabled | Chưa có | Chỉ đọc; chưa thử ghi |
+| system.keepAwake | settings.system.keepAwake | Chưa có | false (unset) → true → reset (unset) |
+| system.saveUploadToWorkspace | settings.system.saveUploadToWorkspace | Có trong source | false (unset) → true → reset (unset) |
+| system.promptTimeout | settings.system.promptTimeout | Có trong source | Chỉ đọc; chưa thử ghi |
+| system.agentIdleTimeout | settings.system.agentIdleTimeout | Có trong source | Chỉ đọc; chưa thử ghi |
+| aiconfig.tomnyIdleTimeoutSeconds | settings.aiconfig.tomnyIdleTimeoutSeconds | Có trong source | Chỉ đọc; chưa thử ghi |
+| profile.offlineFirst | settings.profile.offlineFirst | Có trong source | Chỉ đọc; chưa thử ghi |
+| profile.trainingOptOut | settings.profile.trainingOptOut | Có trong source | Chỉ đọc; chưa thử ghi |
+| profile.language | settings.profile.language | Có, route system | Chỉ đọc; chưa thử ghi |
+| privacy.egressStrict | settings.privacy.egressStrict | Có trong source | Chỉ đọc; chưa thử ghi |
+| privacy.allowedDomains | settings.privacy.allowedDomains | Có trong source | Chỉ đọc; chưa thử ghi |
+| privacy.secretMasking | settings.privacy.secretMasking | Có trong source | Chỉ đọc; chưa thử ghi |
+| privacy.yoloMode | settings.privacy.yoloMode | Có trong source | Chỉ đọc; chưa thử ghi |
+| display.theme | settings.display.theme | Có trong source | dark → light → dark |
+| display.colorScheme | settings.display.colorScheme | Chưa có | unset → dark → reset (unset); schema mismatch, storage only |
+| display.zoomFactor | settings.display.zoomFactor | Chưa có | 1 (unset) → 1.05 → reset (unset) |
+| display.uconDisplay | settings.display.uconDisplay | Có trong source | Chỉ đọc; chưa thử ghi |
+| display.markdownTextColors | settings.display.markdownTextColors | Có trong source | Chỉ đọc; chưa thử ghi |
+| display.markdownTextStyles | settings.display.markdownTextStyles | Có trong source | unset → heading italic → reset (unset) |
+| display.defaultApps | settings.display.defaultApps | Có, route system | Chỉ đọc; chưa thử ghi |
+| browser.openLinksInApp | settings.display.openLinksInApp | Chưa có | Chỉ đọc; chưa thử ghi |
+| workspace.pasteConfirm | settings.system.pasteConfirm | Chưa có | Chỉ đọc; chưa thử ghi |
+| system.defaultWorkspace | settings.system.defaultWorkspace | Có trong source | Chỉ đọc; chưa thử ghi |
+| webui.allowRemote | settings.webui.allowRemote | Có trong source | Chỉ đọc; chưa thử ghi |
+| webui.enabled | settings.webui.enabled | Có trong source | Chỉ đọc; chưa thử ghi |
+| webui.port | settings.webui.port | Chưa có | Chỉ đọc; chưa thử ghi |
+| model.defaultMode | settings.model.defaultMode | Chưa có | Chỉ đọc; chưa thử ghi |
+| model.defaultModel | settings.model.defaultModel | Có trong source | Chỉ đọc; chưa thử ghi |
+| display.wallpaper | settings.display.wallpaper | Có trong source | Chỉ đọc; chưa thử ghi |
+| display.customCss | settings.display.customCss | Có trong source | Chỉ đọc; chưa thử ghi |
+
+### Handoff và giới hạn
+
+- App Control: chưa có settings_navigate; Guide chỉ công bố close_to_tray/sign_in/sign_out. Bổ sung 201 mục còn lại theo inventory 234 được xác nhận, bao gồm các thao tác fixture ở mục 3. Chưa có audit_log_get_masked ở runtime dù UI có anchor và action metadata. Bốn descriptor read-only mới trong source (system.backgroundSleepMetrics, resource.state, resource.systemMetrics, webui.status) đã có anchor nhưng chưa được runtime hiện tại công bố. Cần đối chiếu sau khi chạy build mới.
+- Đối chiếu các descriptor thiếu anchor: notification.cronEnabled (chưa tìm thấy toggle tại Settings), system.keepAwake (scheduled tasks), display.colorScheme (UI chỉ dùng default, schema Main light/dark/system không khớp; phép ghi chỉ xác minh lưu trữ), display.zoomFactor (khác fontSize), browser.openLinksInApp (chưa tìm thấy control Settings), workspace.pasteConfirm (paste dialog ngoài Settings), webui.port (chưa thấy input tương ứng), model.defaultMode (chat UI). Không tạo anchor giả. profile.language và display.defaultApps nằm ở route system, cần đồng bộ route Main. Không sửa phần Main/App Control ngoài phạm vi.
+- OAuth: form duy nhất dùng providerId, masked input, metadata source/maskedClientId, overwrite/default/clear; bỏ chỉ dẫn biến môi trường/restart Codex, thêm hướng dẫn Google và GitHub. Main registry hiện chưa cung cấp client fields cho grok-cli và glm (project token), chuyển Desktop-1; chưa xác minh đăng nhập thật. Test mock logo vì vendor asset không có trong worktree; không coi đây là xác minh build thật.
+- Harness: create/update phải có readback khớp id/revision/nội dung trước khi báo lưu; mismatch giữ draft để người dùng bỏ hoặc thử lại. Model mặc định cho hội thoại Tomny có readback, retry, giữ model đã lưu không còn khả dụng; chưa có schema override riêng cho từng Harness. Chưa kiểm chứng chạy pipeline/harness thật.
+- Test lượt này: OAuth + cutover 20/20; Harness, Local AI, System, default model, Guide 23/23; chạy lại 5 suite có anchor mới 18/18. Các lượt chồng lặp không cộng thành số test độc lập. Cảnh báo React autoSize từ mock Harness và một số lint có sẵn không ngăn test; chưa chạy typecheck/build toàn dự án. Không có ảnh mới trong lượt này.

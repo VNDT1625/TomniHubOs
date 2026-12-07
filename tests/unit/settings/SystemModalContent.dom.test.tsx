@@ -190,6 +190,14 @@ describe('SystemModalContent persisted preferences', () => {
   });
   afterEach(cleanup);
 
+    it('renders one Guide anchor per supported system setting', async () => {
+    const { container } = render(<SystemModalContent />);
+    await waitFor(() => expect(ipc.systemSettings.getCloseToTray.invoke).toHaveBeenCalled());
+    for (const target of ['settings.profile.language', 'settings.system.startOnBoot', 'settings.close_to_tray', 'settings.system.closeToTray', 'settings.system.promptTimeout', 'settings.system.agentIdleTimeout', 'settings.system.saveUploadToWorkspace', 'settings.system.autoPreviewOfficeFiles']) {
+      expect(container.querySelectorAll(`[data-tomny-guide="${target}"]`)).toHaveLength(1);
+    }
+  });
+
   it('loads persisted values and defaults through the IPC read path', async () => {
     state.closeToTray = true;
     state.saveUploadToWorkspace = true;
