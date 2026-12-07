@@ -19,9 +19,9 @@ describe('api service', () => {
     });
 
     it('overwrites previous configuration', () => {
-      configureApi('host-a', '1111', 'token-a');
-      configureApi('host-b', '2222', 'token-b');
-      expect(getBaseURL()).toBe('http://host-b:2222');
+      configureApi('192.168.1.2', '1111', 'token-a');
+      configureApi('https://host-b.example.com', '2222', 'token-b');
+      expect(getBaseURL()).toBe('https://host-b.example.com:2222');
       expect(getAuthToken()).toBe('token-b');
     });
   });

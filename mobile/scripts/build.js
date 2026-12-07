@@ -52,7 +52,7 @@ try {
 }
 
 // Build eas command args
-const outputExt = platform === 'ios' ? '.ipa' : '.apk';
+const outputExt = platform === 'ios' ? '.ipa' : profile === 'production' ? '.aab' : '.apk';
 const localOutputPath = path.join(__dirname, '..', `build-${Date.now()}${outputExt}`);
 let buildArgs = args.filter((a) => a !== '--auto-submit' && a !== '--direct-submit');
 
@@ -88,8 +88,8 @@ console.log(`\nRunning: ${easCommand}\n`);
 const appleEnv =
   platform === 'ios'
     ? {
-        EXPO_APPLE_TEAM_ID: process.env.EXPO_APPLE_TEAM_ID || 'M4AG47ZV62',
-        EXPO_APPLE_ID: process.env.EXPO_APPLE_ID || 'liangzhewei@gmail.com',
+        ...(process.env.EXPO_APPLE_TEAM_ID ? {EXPO_APPLE_TEAM_ID:process.env.EXPO_APPLE_TEAM_ID}:{}),
+        ...(process.env.EXPO_APPLE_ID ? {EXPO_APPLE_ID:process.env.EXPO_APPLE_ID}:{}),
         ...(applePassword ? { EXPO_APPLE_PASSWORD: applePassword } : {}),
       }
     : {};

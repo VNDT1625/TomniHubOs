@@ -14,11 +14,13 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     userInterfaceStyle: 'automatic',
     ios: {
       supportsTablet: true,
-      bundleIdentifier: 'ai.resopod.tomny',
+            bundleIdentifier: process.env.TOMNY_IOS_BUNDLE_IDENTIFIER || 'ai.resopod.tomny',
       buildNumber: String(VERSION.buildNumber),
       infoPlist: {
         ITSAppUsesNonExemptEncryption: false,
-        NSCameraUsageDescription: 'Tomny needs camera access to scan QR codes for server login.',
+                NSCameraUsageDescription: 'Tomny needs camera access to scan QR codes for server login.',
+        NSLocalNetworkUsageDescription: 'Connect to your own Tomny Desktop on your local network.',
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
       },
     },
     android: {
@@ -26,21 +28,23 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         foregroundImage: './assets/images/icon.png',
         backgroundColor: '#000000',
       },
-      package: 'ai.resopod.tomny',
+            package: process.env.TOMNY_ANDROID_PACKAGE || 'ai.resopod.tomny',
+            allowBackup: false,
+      ...(process.env.TOMNY_ANDROID_GOOGLE_SERVICES_FILE ? {googleServicesFile:process.env.TOMNY_ANDROID_GOOGLE_SERVICES_FILE}:{}),
+      permissions: ['android.permission.INTERNET','android.permission.ACCESS_NETWORK_STATE','android.permission.CAMERA','android.permission.POST_NOTIFICATIONS','android.permission.VIBRATE'],
+      blockedPermissions: ['android.permission.RECORD_AUDIO','android.permission.READ_EXTERNAL_STORAGE','android.permission.WRITE_EXTERNAL_STORAGE'],
       versionCode: VERSION.buildNumber,
     },
     web: {
       output: 'static',
       favicon: './assets/images/icon.png',
     },
-    plugins: ['expo-router', 'expo-secure-store', 'expo-dev-client', 'expo-camera'],
+        plugins: ['expo-router', ['expo-secure-store',{configureAndroidBackup:true}], 'expo-dev-client', ['expo-camera',{recordAudioAndroid:false}], ['expo-notifications',{defaultChannel:'tomny-cloud',icon:'./assets/images/notification-icon.png',color:'#8D38FF'}]],
     experiments: {
       typedRoutes: true,
     },
     extra: {
-      eas: {
-        projectId: '34b66303-fd5c-4d86-a790-0665d55f2017',
-      },
+            ...(process.env.TOMNY_EAS_PROJECT_ID ? { eas: { projectId: process.env.TOMNY_EAS_PROJECT_ID } } : {}),
     },
   };
 };

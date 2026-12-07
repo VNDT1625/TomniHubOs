@@ -5,8 +5,9 @@
   },
   "build": {
     "development": {
-      "developmentClient": true,
-      "distribution": "internal"
+            "developmentClient": true,
+      "distribution": "internal",
+      "android": {"buildType":"apk"}
     },
     "preview": {
       "distribution": "internal",
@@ -17,25 +18,15 @@
         "buildType": "apk"
       }
     },
-    "production": {
+        "production": {
       "ios": {},
       "android": {
-        "buildType": "apk"
+        "buildType": "app-bundle"
       }
     }
   },
   "submit": {
-    "production": {
-      "ios": {
-        "appleId": "liangzhewei@gmail.com",
-        "appleTeamId": "M4AG47ZV62"
-      }
-    },
-    "preview": {
-      "ios": {
-        "appleId": "liangzhewei@gmail.com",
-        "appleTeamId": "M4AG47ZV62"
-      }
-    }
+        "production": { "ios": {} },
+    "preview": { "ios": {} }
   }
 }

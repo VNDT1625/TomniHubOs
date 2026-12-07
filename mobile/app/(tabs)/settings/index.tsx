@@ -1,13 +1,15 @@
 import React from 'react';
 import { View, ScrollView, TouchableOpacity, StyleSheet, Alert, ActivityIndicator } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemedText } from '../../../src/components/ui/ThemedText';
 import { useConnection } from '../../../src/context/ConnectionContext';
 import { useThemeColor } from '../../../src/hooks/useThemeColor';
 
 export default function SettingsScreen() {
-  const { t } = useTranslation();
+    const { t } = useTranslation();
+  const router = useRouter();
   const { config, connectionState, disconnect, tryReconnect } = useConnection();
   const surface = useThemeColor({}, 'surface');
   const border = useThemeColor({}, 'border');
@@ -28,6 +30,10 @@ export default function SettingsScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+            <TouchableOpacity style={[styles.actionButton, { backgroundColor: surface }]} onPress={() => router.replace('/home')}>
+        <Ionicons name='home-outline' size={20} color={tint} />
+        <ThemedText>Tomny Home</ThemedText>
+      </TouchableOpacity>
       {/* Connection Section */}
       <View style={styles.section}>
         <ThemedText type='caption' style={styles.sectionTitle}>

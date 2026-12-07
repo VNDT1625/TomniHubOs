@@ -9,22 +9,9 @@ import { ThemedText } from '../src/components/ui/ThemedText';
 import { useConnection } from '../src/context/ConnectionContext';
 import { useThemeColor } from '../src/hooks/useThemeColor';
 import { wsService } from '../src/services/websocket';
+import { parseRemoteQr } from '../src/services/remoteOrigin';
 
-function parseQrLoginUrl(data: string): { host: string; port: string; qrToken: string } | null {
-  try {
-    const url = new URL(data);
-    if (url.pathname !== '/qr-login') return null;
-    const qrToken = url.searchParams.get('token');
-    if (!qrToken) return null;
-    return {
-      host: url.hostname,
-      port: url.port || '25808',
-      qrToken,
-    };
-  } catch {
-    return null;
-  }
-}
+const parseQrLoginUrl = parseRemoteQr;
 
 export default function ConnectScreen() {
   const { t } = useTranslation();
@@ -36,7 +23,7 @@ export default function ConnectScreen() {
 
   const [permission, requestPermission] = useCameraPermissions();
   const [isVerifying, setIsVerifying] = useState(false);
-  const [mode, setMode] = useState<'scan' | 'paste'>('scan');
+    const [mode, setMode] = useState<'scan' | 'paste'>('paste');
   const [pasteUrl, setPasteUrl] = useState('');
   const scannedRef = useRef(false);
   const insets = useSafeAreaInsets();
@@ -50,8 +37,8 @@ export default function ConnectScreen() {
 
     setIsVerifying(true);
     try {
-      const { host, port, qrToken } = parsed;
-      const response = await axios.post(`http://${host}:${port}/api/auth/qr-login`, {
+            const { host, port, qrToken, origin } = parsed;
+      const response = await axios.post(`${origin}/api/auth/qr-login`, {
         qrToken,
       });
       const jwt: string = response.data.token;
@@ -59,7 +46,7 @@ export default function ConnectScreen() {
       await connect(host, port, jwt);
 
       // Wait for WebSocket connection
-      await new Promise<void>((resolve, reject) => {
+            if (wsService.state !== 'connected') await new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => {
           unsub();
           reject(new Error('timeout'));
@@ -99,7 +86,7 @@ export default function ConnectScreen() {
   };
 
   // Still loading permission status
-  if (!permission) {
+    if (mode === 'scan' && !permission) {
     return (
       <SafeAreaView style={[styles.container, styles.center, { backgroundColor: background }]}>
         <ActivityIndicator size='large' color={tint} />
@@ -108,7 +95,7 @@ export default function ConnectScreen() {
   }
 
   // Permission not granted — show request UI
-  if (!permission.granted) {
+    if (mode === 'scan' && !permission?.granted) {
     return (
       <SafeAreaView style={[styles.container, styles.center, { backgroundColor: background }]}>
         <ThemedText type='title' style={styles.permissionTitle}>
@@ -116,7 +103,10 @@ export default function ConnectScreen() {
         </ThemedText>
         <ThemedText style={styles.permissionMessage}>{t('connect.cameraPermissionMessage')}</ThemedText>
         <TouchableOpacity style={[styles.permissionButton, { backgroundColor: tint }]} onPress={requestPermission}>
-          <ThemedText style={styles.permissionButtonText}>{t('connect.requestPermission')}</ThemedText>
+                    <ThemedText style={styles.permissionButtonText}>{t('connect.requestPermission')}</ThemedText>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.switchModeButton} onPress={() => setMode('paste')}>
+          <ThemedText style={{ color: tint }}>{t('connect.pasteLink')}</ThemedText>
         </TouchableOpacity>
       </SafeAreaView>
     );

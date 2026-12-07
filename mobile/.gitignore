@@ -1,11 +1,21 @@
 node_modules/
 .expo/
 dist/
-ios/
-android/
+/ios/
+/android/
+# Local Expo modules are source, not generated native projects.
+!modules/**/ios/
+!modules/**/ios/**
 *.tsbuildinfo
 .env
 .env.local
+.env.*.local
+google-services.json
+*.jks
+*.keystore
+*.p12
+*.p8
+credentials.json
 build-*.ipa
 build-*.apk
 build-*.aab

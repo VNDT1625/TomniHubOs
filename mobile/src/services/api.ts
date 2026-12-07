@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { remoteOrigin } from './remoteOrigin';
 
 let baseURL = '';
 let authToken: string | null = null;
@@ -13,7 +14,7 @@ export const api = axios.create({
  * Called when the user provides connection settings.
  */
 export const configureApi = (host: string, port: string, token: string) => {
-  baseURL = `http://${host}:${port}`;
+    baseURL = remoteOrigin(host, port);
   authToken = token;
   api.defaults.baseURL = baseURL;
   api.defaults.headers.common['Authorization'] = `Bearer ${token}`;

@@ -8,6 +8,7 @@
  */
 
 import { decodeJwtPayload } from '../utils/jwt';
+import { remoteSocket } from './remoteOrigin';
 
 type WSMessage = { name: string; data: unknown };
 type MessageHandler = (name: string, data: unknown) => void;
@@ -85,7 +86,8 @@ export class WebSocketService {
     this.shouldReconnect = true;
     this.setState('connecting');
 
-    const url = `ws://${this.host}:${this.port}`;
+        let url: string;
+    try { url = remoteSocket(this.host, this.port); } catch { this.setState('auth_failed'); return; }
 
     try {
       // Pass token via Sec-WebSocket-Protocol header (server supports this)

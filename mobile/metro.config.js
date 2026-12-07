@@ -2,12 +2,12 @@ const path = require('path');
 const { getDefaultConfig } = require('expo/metro-config');
 
 const projectRoot = __dirname;
-const workspaceRoot = path.resolve(projectRoot, '..');
+
 
 const config = getDefaultConfig(projectRoot);
 
-// Share pure functions from the main Tomny project
-config.watchFolders = [path.resolve(workspaceRoot, 'src/common')];
+// The iOS app is standalone; do not watch removed desktop source paths.
+config.watchFolders = [];
 
 // Resolve node_modules from mobile/ only
 config.resolver.nodeModulesPaths = [path.resolve(projectRoot, 'node_modules')];
@@ -19,9 +19,6 @@ config.resolver.blockList = [
   /@office-ai\/platform/,
 ];
 
-// Map path aliases for shared code
-config.resolver.extraNodeModules = {
-  '@common': path.resolve(workspaceRoot, 'src/common'),
-};
+
 
 module.exports = config;
