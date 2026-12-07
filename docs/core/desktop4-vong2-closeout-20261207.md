@@ -114,3 +114,43 @@ Store Desktop thuộc luồng khác; Desktop-4 không sửa hoặc stage Store.
 ## 6. Tomny Check
 
 Đã thử lấy quyền workspace capability để cập nhật Tomny Check; MCP trả `CAPABILITY_ACCESS_DENIED`. Không tiếp tục retry và không giả vờ đã cập nhật. Báo cáo này là bản ghi bàn giao trong repo để quản lý nhập vào Tomny Check khi quyền được cấp.
+
+## 7. Điều hướng tuần tự Thuận chốt 20:59 — đối soát 22:30
+
+### 1–3. D-029 → S2 → pre-Fix
+
+- D-029: đã có trên backup tại `d3c865c7978c8e9057d343cf7c9ca42383b40cb3`; exact alias-resolution test chạy lại 22:22, 1/1 PASS.
+- S2: đã có trên backup tại `0977afd1738c5205fa968cb8a6074e136809fc99`; regression đã xác nhận 16 files, 125 PASS, 1 SKIP.
+- Pre-Fix: tài liệu `docs/core/desktop4-pre-fix-20261207.md` nằm trong checkpoint S2; chỉ là phạm vi/kế hoạch, không triển khai Fix.
+
+### 4. S3 còn lại
+
+- D-028/D-030 code đã có trên backup tại `240cf4ad98abd1cc1842622e83fbe6ebc854edfb`.
+- D-031 PNG transport đã có trên backup tại `d949a3436b497b3700177f623ff948dbd58e6057`.
+- Lượt unit test kết hợp lúc 22:30:22: **4 files / 34 PASS / 0 FAIL** — `configureChromiumProfile.test.ts`, `omniGatewayStartupRetry.test.ts`, `credentialStore.test.ts`, `desktopNativeTransport.test.ts`.
+- D-031 vẫn còn TEST THẬT: cần capability media-save được phê duyệt và PNG thật được lưu/đối chiếu; không tự ghi file để lách quyền.
+
+### Social — ưu tiên bằng chứng provenance / C4
+
+Social S4f/S4c vẫn cần bằng chứng Main-owned provenance và host C4, dù S2 host search-source contract đã được bàn giao. Đã tạo tài liệu:
+`docs/core/desktop4-social-c4-provenance-handoff-20261207.md`.
+
+Tài liệu xác nhận:
+- Repo-to-Package đã có `RepoProvenance` (kind/url/commit/ref/subdirectory/packagedAt), ghi vào adapter provenance, ký archive và xác minh archive sau khi ghi.
+- Installed package record giữ provenance Main-owned; PackageManagerService xác minh manifest, chữ ký, artifact integrity và provenance gắn với version.
+- Social `aiAccess.ts` là declaration/policy, chưa phải C4 host operation bridge. `packageBridge.ts` hiện mới kích hoạt/dispose Social service; chưa chứng minh host provider gắn operation vào Social service và kiểm tra provenance/account/permission/consent mới ở mỗi lần gọi.
+- Social Feed adapter thật vẫn chưa được đăng ký. Không được tuyên bố S2 live Feed hay C4 live đã hoàn tất.
+
+Repo-to-Package suite có baseline lịch sử 11 files / 233 PASS trong hồ sơ S4g. Lượt chạy mới trong checkpoint này trả MCP internal error trước khi Vitest có summary; **không** tuyên bố đây là kết quả rerun mới.
+
+### 5–7. Mục 5 → Repo-to-Package → D-028/D-030
+
+- Mục 5 core/package (tool theo package, Blender/third-party package, Electron acceptance): chưa triển khai trong checkpoint này.
+- Repo-to-Package: code pipeline và provenance có sẵn; chưa hoàn tất nghiệm thu mới ở lượt này. Không coi việc tồn tại source là bằng chứng full acceptance.
+- D-028/D-030 code/unit đã được commit và push từ trước; combined targeted rerun 34/34 PASS ở trên. Live Dev profile và OS secure-storage recovery vẫn là TEST THẬT, không chạy vì quy tắc không restart/live trong vòng này.
+- Store Web thuộc quản lý ở mốc đóng gói; Desktop-4 không sửa Store.
+
+### Backup và giới hạn Tomny Check
+
+- Backup remote đã được fetch và xác nhận tại `ee6a1c3113746a159bb3aee6da6485208875783a` trước khi tạo checkpoint tài liệu này; các commit D-029, S2 và D-031 đều là ancestor.
+- Trong UI/tool hiện có, chỉ thấy Tomny Settings và Omni Monitor; không có cửa sổ/tab Tomny Check và không có connector/tool cập nhật các nút 226/187/126/214/139/282/227. Vì vậy không ghi nhận các nút đã được cập nhật. Tài liệu này là bằng chứng bàn giao để quản lý cập nhật khi có quyền truy cập phù hợp.
