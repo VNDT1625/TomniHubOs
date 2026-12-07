@@ -126,7 +126,11 @@ export async function exchange(p,form,request=fetch){
    const granted=typeof v.scope==='string'?v.scope.split(/\s+/).filter(Boolean):[];
    if(granted.length!==p.scopes.length||p.scopes.some(s=>!granted.includes(s))||typeof v.refresh_token!=='string'||!v.refresh_token||v.refresh_token.length>8192||/\s/.test(v.refresh_token))throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,undefined,grantShapeOf(v));
   }
-          if(p.mode==='hubspot-mcp'){
+             if(p.mode==='box-rest'){
+    const refresh=v.refresh_token;
+    if(typeof refresh!=='string'||!refresh||refresh.length>8192||/\\s/.test(refresh)||(form.grant_type==='refresh_token'&&refresh===form.refresh_token))throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,undefined,grantShapeOf(v));
+   }
+           if(p.mode==='hubspot-mcp'){
    const refresh=v.refresh_token;
    if(typeof refresh!=='string'||!refresh||refresh.length>8192||/\s/.test(refresh)||(form.grant_type==='refresh_token'&&refresh===form.refresh_token))throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,undefined,grantShapeOf(v));
   }

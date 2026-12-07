@@ -3,7 +3,7 @@
 import {spawnSync} from 'node:child_process';
 import {validBotToken} from './oauth-provider-strategies.mjs';
 import {validShopDomain} from './oauth-read-providers.mjs';
-const refs={asana:'asana-mcp','asana-api':'asana-api',slack:'slack','hubspot-mcp':'hubspot-mcp','google-cloud':'google-cloud','microsoft-enterprise':'microsoft-enterprise',hubspot:'hubspot',discord:'discord',trello:'trello',telegram:'telegram',outlook:'outlook',onedrive:'onedrive',dropbox:'dropbox',notion:'notion',zoom:'zoom',figma:'figma',canva:'canva',shopify:'shopify'};
+const refs={asana:'asana-mcp','asana-api':'asana-api',slack:'slack','hubspot-mcp':'hubspot-mcp','google-cloud':'google-cloud','microsoft-enterprise':'microsoft-enterprise',box:'box',hubspot:'hubspot',discord:'discord',trello:'trello',telegram:'telegram',outlook:'outlook',onedrive:'onedrive',dropbox:'dropbox',notion:'notion',zoom:'zoom',figma:'figma',canva:'canva',shopify:'shopify'};
 // D-067 is a local Windows registration lane, not a plaintext or cloud credential lane.
 export const D067_REDIRECT='https://omni-mcp.xyz/v1/oauth-mcp/callback';
 const d067Origin=new URL(D067_REDIRECT).origin;
@@ -20,7 +20,7 @@ try {
  $vault=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
  if($vault.version -ne 1){throw 'invalid'}
  $out=[ordered]@{}
-    foreach($name in @('asana-api','asana-mcp','slack','hubspot-mcp','google-cloud','microsoft-enterprise','hubspot','discord','trello','telegram','outlook','onedrive','dropbox','notion','zoom','figma','canva','shopify')){
+    foreach($name in @('asana-api','asana-mcp','slack','hubspot-mcp','google-cloud','microsoft-enterprise','box','hubspot','discord','trello','telegram','outlook','onedrive','dropbox','notion','zoom','figma','canva','shopify')){
    $e=$vault.entries.PSObject.Properties[$name]
    if($null -ne $e){if($name -eq 'telegram'){$out[$name]=@{botToken=$e.Value.botToken}}elseif($name -eq 'shopify'){$out[$name]=@{clientId=$e.Value.clientId;clientSecret=$e.Value.clientSecret;shopDomain=$e.Value.shopDomain}}else{$out[$name]=@{clientId=$e.Value.clientId;clientSecret=$e.Value.clientSecret}}}
  }

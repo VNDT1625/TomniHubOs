@@ -35,7 +35,7 @@ export function providerStrategy(p){
 export function providerAuthParams(p,params){
  if(!p.mode)params.set('resource',p.resource);
  else if(p.audience)params.set('resource',p.audience);
-   if(['hubspot-rest','slack-rest'].includes(p.mode)){params.delete('code_challenge');params.delete('code_challenge_method');}
+   if(['hubspot-rest','slack-rest','box-rest'].includes(p.mode)){params.delete('code_challenge');params.delete('code_challenge_method');}
  if(['asana-mcp','hubspot-mcp'].includes(p.mode))params.delete('scope');
     else params.set('scope',p.scopes.join(['slack-rest','shopify-rest'].includes(p.mode)?',':' '));
    if(p.mode==='slack-rest'){params.delete('scope');params.set('user_scope',p.scopes.join(','));}
@@ -50,7 +50,7 @@ export function providerAuthParams(p,params){
 }
 export function providerTokenParams(p,params,headers){
  if(!p.mode)params.set('resource',p.resource);
-  if(p.mode==='hubspot-rest')params.delete('code_verifier');
+  if(['hubspot-rest','box-rest'].includes(p.mode))params.delete('code_verifier');
  if(p.mode==='notion-rest'){
   params.delete('code_verifier');params.delete('client_id');
   headers.authorization='Basic '+Buffer.from(p.clientId+':'+p.clientSecret).toString('base64');

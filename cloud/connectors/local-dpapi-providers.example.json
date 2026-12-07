@@ -182,6 +182,15 @@
     "token": "https://login.microsoftonline.com/organizations/oauth2/v2.0/token",
     "resource": "https://graph.microsoft.com/v1.0/",
     "scopes": ["Sites.Read.All", "Team.ReadBasic.All", "Channel.ReadBasic.All", "offline_access"],
-    "tools": ["search_sites", "get_site", "list_joined_teams", "list_channels"]
+        "tools": ["search_sites", "get_site", "list_joined_teams", "list_channels"]
+  },
+  {
+    "id": "box",
+    "credentialRef": "box",
+    "authorize": "https://account.box.com/api/oauth2/authorize",
+    "token": "https://api.box.com/oauth2/token",
+    "resource": "https://api.box.com/2.0/",
+    "scopes": ["root_readonly"],
+    "tools": ["list_root_items", "get_file_metadata", "get_folder_metadata"]
   }
 ]

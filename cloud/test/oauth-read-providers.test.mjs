@@ -172,6 +172,81 @@ test('Canva reads design and folder metadata only; no temporary URLs',async()=>{
  await assert.rejects(run(p,'create_design',{},async()=>assert.fail()),{status:400});
 });
 
+test('Box OAuth uses root_readonly and the documented confidential-client flow',()=>{
+  const p=get('box');
+  assert.equal(p.mode,'box-rest');
+  assert.equal(p.authorize,'https://account.box.com/api/oauth2/authorize');
+  assert.equal(p.token,'https://api.box.com/oauth2/token');
+  assert.equal(p.resource,'https://api.box.com/2.0/');
+  assert.deepEqual(p.scopes,['root_readonly']);
+  assert.deepEqual(p.tools,['list_root_items','get_file_metadata','get_folder_metadata']);
+  const u=new URL(authorization(p,'fixture-state','fixture-verifier'));
+  assert.equal(u.searchParams.get('scope'),'root_readonly');
+  assert.equal(u.searchParams.get('state'),'fixture-state');
+  assert.equal(u.searchParams.has('code_challenge'),false);
+  assert.equal(u.searchParams.has('code_challenge_method'),false);
+  const example=JSON.parse(readFileSync(new URL('../connectors/local-dpapi-providers.example.json',import.meta.url),'utf8'));
+  const v=example.find(x=>x.id==='box');
+  assert.equal(v.credentialRef,'box');
+  assert.deepEqual(v.scopes,p.scopes);
+  assert.deepEqual(v.tools,p.tools);
+  assert.throws(()=>config([{...row('box'),scopes:['root_readwrite']}]));
+  assert.throws(()=>config([{...row('box'),tools:[...p.tools,'upload_file']}]));
+});
+test('Box OAuth exchanges and rotates a refresh token without unsupported PKCE fields',async()=>{
+  const p=get('box'),form={grant_type:'authorization_code',code:'fixture-code',redirect_uri:p.redirect,code_verifier:'must-not-be-sent'};
+  const grant={access_token:'fixture-access',refresh_token:'fixture-refresh',token_type:'bearer',expires_in:3600};
+  const result=await exchange(p,form,async(url,opt)=>{
+    assert.equal(url,p.token);
+    assert.equal(opt.body.get('client_id'),p.clientId);
+    assert.equal(opt.body.get('client_secret'),p.clientSecret);
+    assert.equal(opt.body.get('code_verifier'),null);
+    return Response.json(grant);
+  });
+  assert.equal(result.refresh,'fixture-refresh');
+  const refreshed=await exchange(p,{grant_type:'refresh_token',refresh_token:'old-refresh'},async(url,opt)=>{
+    assert.equal(url,p.token);assert.equal(opt.body.get('refresh_token'),'old-refresh');
+    return Response.json({...grant,refresh_token:'new-refresh'});
+  });
+  assert.equal(refreshed.refresh,'new-refresh');
+  await assert.rejects(exchange(p,form,async()=>Response.json({...grant,refresh_token:undefined})),{status:503});
+  await assert.rejects(exchange(p,{grant_type:'refresh_token',refresh_token:'old-refresh'},async()=>Response.json({...grant,refresh_token:'old-refresh'})),{status:503});
+});
+test('Box REST adapter exposes bounded metadata only and never downloads files',async()=>{
+  const p=get('box');
+  const item={id:'12345',type:'file',name:'report.pdf',size:4096,created_at:'2026-12-01T00:00:00Z',modified_at:'2026-12-06T00:00:00Z',shared_link:'https://box.example/private',content:'do-not-return'};
+  const list=await run(p,'list_root_items',{},async(u,o)=>{
+    assert.equal(u,p.resource+'folders/0/items?limit=25&offset=0&fields=id,type,name,size,created_at,modified_at');
+    assert.equal(o.method,'GET');assert.equal(o.headers.authorization,'Bearer fixture-access');assert.equal(o.redirect,'error');
+    return Response.json({entries:Array.from({length:40},(_,i)=>({...item,id:String(12345+i)})),total_count:40});
+  });
+  assert.equal(list.items.length,25);assert.equal(list.has_more,true);assert.ok(!JSON.stringify(list).includes('shared_link'));assert.ok(!JSON.stringify(list).includes('content'));
+  const file=await run(p,'get_file_metadata',{file_id:'12345'},async(u,o)=>{
+    assert.equal(u,p.resource+'files/12345?fields=id,type,name,size,created_at,modified_at');assert.equal(o.method,'GET');
+    return Response.json(item);
+  });
+  assert.deepEqual(file,{item_id:'12345',type:'file',name:'report.pdf',size:4096,created_at:'2026-12-01T00:00:00Z',modified_at:'2026-12-06T00:00:00Z'});
+  const folder=await run(p,'get_folder_metadata',{folder_id:'0'},async(u,o)=>{
+    assert.equal(u,p.resource+'folders/0?fields=id,type,name,created_at,modified_at');assert.equal(o.method,'GET');
+    return Response.json({id:'0',type:'folder',name:'All Files',created_at:'2026-12-01T00:00:00Z',modified_at:'2026-12-06T00:00:00Z'});
+  });
+  assert.equal(folder.type,'folder');
+  for(const args of [{file_id:'../files'},{file_id:'bad'},{file_id:'12345',extra:true}])await assert.rejects(run(p,'get_file_metadata',args,async()=>assert.fail()),{status:400});
+  for(const args of [{folder_id:'../folders'},{folder_id:'bad'},{folder_id:'0',extra:true}])await assert.rejects(run(p,'get_folder_metadata',args,async()=>assert.fail()),{status:400});
+  await assert.rejects(run(p,'download_file',{file_id:'12345'},async()=>assert.fail()),{status:400});
+});
+test('Box DPAPI binding and broker route remain provider-specific',async()=>{
+  const {clientId,clientSecret,mode,...provider}=row('box'),ref={...provider,credentialRef:'box'};
+  const rows=resolveProviderCredentials([ref],localEnv,()=>({box:{clientId,clientSecret}}));
+  assert.equal(rows[0].clientId,clientId);
+  assert.throws(()=>resolveProviderCredentials([{...ref,credentialRef:'asana'}],localEnv,()=>assert.fail()));
+  assert.equal(brokerMcpProvider('/v1/oauth-mcp/box/mcp'),'box');
+  let output;
+  await brokerMcpFacade({path:'/v1/oauth-mcp/box/mcp',method:'POST',owner:'fixture-owner',cfg:{providers:new Map()},send:(_r,status,value)=>output={status,value}});
+  assert.equal(output.status,503);
+  const tools=await restSession(get('box'),'fixture-access','list',{},async()=>assert.fail());
+  assert.deepEqual(tools.tools.map(t=>t.name),['list_root_items','get_file_metadata','get_folder_metadata']);
+});
 test('Microsoft enterprise uses a work-school OAuth authority and read-only Graph scopes',()=>{
   const p=get('microsoft-enterprise');
   assert.equal(p.mode,'microsoft-enterprise-rest');

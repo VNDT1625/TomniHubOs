@@ -87,7 +87,7 @@ async function main(){
    }
    if(!ready)return send(res,503,{error:'Starting'});
    const owner=await verifyOwner(req,identity);if(!accountAllowed(owner))return send(res,429,{error:'Rate limit reached'});
-   if(method==='POST'&&/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp|google-cloud|microsoft-enterprise|discord|trello|outlook|onedrive|dropbox|notion|zoom|figma|canva|shopify)\/start$/.test(path)&&!publicCallbackReady)return send(res,409,{error:'BROKER_PUBLIC_CALLBACK_PENDING'});
+   if(method==='POST'&&/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp|google-cloud|microsoft-enterprise|box|discord|trello|outlook|onedrive|dropbox|notion|zoom|figma|canva|shopify)\/start$/.test(path)&&!publicCallbackReady)return send(res,409,{error:'BROKER_PUBLIC_CALLBACK_PENDING'});
    const routeSend=(response,status,value)=>send(response,status,path==='/v1/oauth-mcp'&&method==='GET'&&status===200?{...value,publicCallbackReady}:value);
    const args={path,method,owner,db:store.db,transaction:store.transaction,cfg,req,res,body,send:routeSend};
    if(await brokerMcpFacade(args)||await oauthMcpRoute(args))return;
