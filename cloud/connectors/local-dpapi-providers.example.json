@@ -152,7 +152,13 @@
     "authorize": "https://www.canva.com/api/oauth/authorize",
     "token": "https://api.canva.com/rest/v1/oauth/token",
     "resource": "https://api.canva.com/rest/v1/",
-    "scopes": ["profile:read", "design:meta:read", "folder:read"],
+        "scopes": ["profile:read", "design:meta:read", "folder:read"],
     "tools": ["get_me", "list_designs", "list_folder_items"]
+  },
+  {
+    "id": "shopify",
+    "credentialRef": "shopify",
+    "scopes": ["read_products"],
+    "tools": ["get_shop", "list_products", "get_product"]
   }
 ]

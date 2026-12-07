@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID,createHmac} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {oauthMcpConfig,authorization,exchange} from '../src/oauth-mcp.mjs';
+import {oauthMcpConfig,authorization,exchange,oauthCallback,seal} from '../src/oauth-mcp.mjs';
 import {readDefinitions} from '../src/oauth-read-providers.mjs';
-import {restSession} from '../src/oauth-provider-strategies.mjs';
+import {restSession,shopifyCallbackValid} from '../src/oauth-provider-strategies.mjs';
 import {resolveProviderCredentials} from '../src/local-connector-vault.mjs';
 import {brokerMcpProvider,brokerMcpFacade} from '../src/broker-mcp-facade.mjs';
 const row=id=>({id,...readDefinitions[id],clientId:'fixture-'+id,clientSecret:randomBytes(24).toString('base64url')});
@@ -143,6 +143,86 @@ test('Canva reads design and folder metadata only; no temporary URLs',async()=>{
  for(const args of [{folder_id:'../root'},{folder_id:'FA fixture'}])await assert.rejects(run(p,'list_folder_items',args,async()=>assert.fail()),{status:400});
  await assert.rejects(run(p,'list_designs',{query:'x'.repeat(256)},async()=>assert.fail()),{status:400});
  await assert.rejects(run(p,'create_design',{},async()=>assert.fail()),{status:400});
+});
+
+const shopRow=()=>({id:'shopify',shopDomain:'fixture-shop.myshopify.com',scopes:['read_products'],tools:['get_shop','list_products','get_product'],clientId:'fixture-shopify',clientSecret:randomBytes(24).toString('base64url')});
+const getShop=()=>config([shopRow()]).providers.get('shopify');
+test('D-069 Shopify config derives per-shop hosts from the vault domain only; deny substitutions',()=>{
+ const p=getShop();
+ assert.equal(p.mode,'shopify-rest');
+ assert.equal(p.authorize,'https://fixture-shop.myshopify.com/admin/oauth/authorize');
+ assert.equal(p.token,'https://fixture-shop.myshopify.com/admin/oauth/access_token');
+ assert.equal(p.resource,'https://fixture-shop.myshopify.com/admin/api/2025-10/');
+ const base=shopRow();
+ for(const bad of [{...base,shopDomain:'fixture-shop.myshopify.com.attacker.example'},{...base,shopDomain:'https://fixture-shop.myshopify.com'},{...base,shopDomain:'Fixture-Shop.myshopify.com'},{...base,shopDomain:undefined},{...base,authorize:'https://fixture.invalid/authorize'},{...base,token:'https://fixture.invalid/token'},{...base,resource:'https://fixture.invalid/'},{...base,scopes:['read_products','write_products']},{...base,scopes:['read_orders']},{...base,tools:[...base.tools,'update_product']},{...base,clientSecret:''}])assert.throws(()=>config([bad]));
+ const example=JSON.parse(readFileSync(new URL('../connectors/local-dpapi-providers.example.json',import.meta.url),'utf8'));
+ const v=example.find(x=>x.id==='shopify');assert.equal(v.credentialRef,'shopify');assert.deepEqual(v.scopes,['read_products']);assert.deepEqual(v.tools,['get_shop','list_products','get_product']);assert.equal(v.authorize,undefined);assert.equal(v.shopDomain,undefined);assert.equal(v.clientSecret,undefined);
+ const {clientId,clientSecret,shopDomain,...ref}=base;
+ const rows=resolveProviderCredentials([{...ref,credentialRef:'shopify'}],{TOMNY_OAUTH_DPAPI_LOCAL_ENABLED:'true'},()=>({shopify:{clientId,clientSecret,shopDomain}}));assert.equal(rows[0].shopDomain,shopDomain);
+ assert.throws(()=>resolveProviderCredentials([{...ref,credentialRef:'shopify',shopDomain}],{TOMNY_OAUTH_DPAPI_LOCAL_ENABLED:'true'},()=>assert.fail()));
+ assert.throws(()=>resolveProviderCredentials([{...ref,credentialRef:'shopify'}],{TOMNY_OAUTH_DPAPI_LOCAL_ENABLED:'true'},()=>({shopify:{clientId,clientSecret,shopDomain:'evil.example'}})));
+ assert.equal(brokerMcpProvider('/v1/oauth-mcp/shopify/mcp'),'shopify');
+});
+test('Shopify authorization: per-shop host, comma scope, state nonce, no PKCE',()=>{
+ const p=getShop(),u=new URL(authorization(p,'fixture-state','fixture-verifier'));
+ assert.equal(u.origin+u.pathname,'https://fixture-shop.myshopify.com/admin/oauth/authorize');
+ assert.equal(u.searchParams.get('client_id'),p.clientId);
+ assert.equal(u.searchParams.get('scope'),'read_products');
+ assert.equal(u.searchParams.get('state'),'fixture-state');
+ assert.equal(u.searchParams.get('redirect_uri'),'https://fixture.invalid/v1/oauth-mcp/callback');
+ assert.equal(u.searchParams.has('code_challenge'),false);
+ assert.equal(u.searchParams.has('code_challenge_method'),false);
+ assert.equal(u.searchParams.has('resource'),false);
+});
+test('Shopify expiring-token exchange and refresh; exact read scope attestation',async()=>{
+ const p=getShop(),grant={access_token:'fixture-access',refresh_token:'fixture-refresh',scope:'read_products',expires_in:86400,refresh_token_expires_in:7776000};
+ const x=await exchange(p,{grant_type:'authorization_code',code:'fixture-code',redirect_uri:p.redirect,code_verifier:'fixture-verifier'},async(url,opt)=>{
+  assert.equal(url,p.token);assert.equal(opt.redirect,'error');assert.equal(opt.headers['content-type'],'application/x-www-form-urlencoded');assert.equal(opt.headers.authorization,undefined);
+  assert.equal(opt.body.get('client_id'),p.clientId);assert.equal(opt.body.get('client_secret'),p.clientSecret);assert.equal(opt.body.get('code'),'fixture-code');
+  assert.equal(opt.body.get('expiring'),'1');assert.equal(opt.body.get('grant_type'),null);assert.equal(opt.body.get('code_verifier'),null);assert.equal(opt.body.get('redirect_uri'),null);
+  return Response.json(grant);
+ });
+ assert.equal(x.access,'fixture-access');assert.equal(x.refresh,'fixture-refresh');
+ assert.ok(Date.parse(x.expiresAt)<=Date.now()+86400000);assert.ok(Date.parse(x.expiresAt)>Date.now()+80000000);
+ const next=await exchange(p,{grant_type:'refresh_token',refresh_token:x.refresh},async(url,opt)=>{
+  assert.equal(url,p.token);assert.equal(opt.body.get('grant_type'),'refresh_token');assert.equal(opt.body.get('refresh_token'),'fixture-refresh');assert.equal(opt.body.get('expiring'),null);assert.equal(opt.body.get('client_secret'),p.clientSecret);
+  return Response.json({...grant,access_token:'fixture-next',refresh_token:'fixture-rotated'});
+ });
+ assert.equal(next.access,'fixture-next');assert.equal(next.refresh,'fixture-rotated');
+ for(const bad of [{...grant,scope:'write_products'},{...grant,scope:'read_products,write_products'},{...grant,scope:'read_orders'},{...grant,scope:''},{...grant,scope:undefined},{...grant,refresh_token:undefined},{...grant,refresh_token:42},{...grant,expires_in:0},{...grant,expires_in:7776001},{...grant,refresh_token_expires_in:7776001},{...grant,access_token:'has space'}])await assert.rejects(exchange(p,{},async()=>Response.json(bad)),{status:503});
+});
+test('Shopify callback: shop binding and HMAC-SHA256 validation',async()=>{
+ const p=getShop(),state='x'.repeat(43);
+ const sign=params=>{const esc=s=>s.replace(/%/g,'%25').replace(/&/g,'%26').replace(/=/g,'%3D');const msg=Object.entries(params).sort(([a],[b])=>a<b?-1:1).map(([k,v])=>esc(k)+'='+esc(v)).join('&');return createHmac('sha256',p.clientSecret).update(msg).digest('hex');};
+ const params={code:'fixture-code',host:'Zml4dHVyZQ',shop:p.shopDomain,state,timestamp:'1765100000'};
+ const good=new URL('https://fixture.invalid/v1/oauth-mcp/callback');for(const [k,v] of Object.entries({...params,hmac:sign(params)}))good.searchParams.set(k,v);
+ assert.equal(shopifyCallbackValid(p,good),true);
+ const tampered=new URL(good);tampered.searchParams.set('code','fixture-other');assert.equal(shopifyCallbackValid(p,tampered),false);
+ const wrongShop={...params,shop:'other-shop.myshopify.com'};const wrong=new URL('https://fixture.invalid/v1/oauth-mcp/callback');for(const [k,v] of Object.entries({...wrongShop,hmac:sign(wrongShop)}))wrong.searchParams.set(k,v);
+ assert.equal(shopifyCallbackValid(p,wrong),false);
+ const noHmac=new URL(good);noHmac.searchParams.delete('hmac');assert.equal(shopifyCallbackValid(p,noHmac),false);
+ // End-to-end: a tampered callback never reaches the token exchange.
+ const cfg=config([shopRow()]),provider=cfg.providers.get('shopify');
+ const pendingScope='tomny-oauth-mcp:v1:owner:shopify:'+createHmac('sha256','x').update('').digest('hex');
+ let queries=0;
+ const transaction=fn=>fn({query:async(sql)=>{queries++;if(sql.startsWith('SELECT owner_id'))return {rowCount:1,rows:[{owner_id:'owner',connector_id:'shopify'}]};if(sql.startsWith('DELETE FROM hub_oauth_pending'))return {rowCount:1,rows:[{owner_id:'owner',connector_id:'shopify',verifier_box:'invalid'}]};return {rowCount:1,rows:[]};}});
+  const forged=new URL(good);forged.searchParams.set('code','fixture-forged');
+ await assert.rejects(oauthCallback({url:forged,cfg,transaction,request:()=>{throw Error('unexpected exchange');}}),{status:503});
+ assert.ok(queries>=2);
+ assert.equal(provider.shopDomain,p.shopDomain);assert.ok(pendingScope.length>0);assert.equal(typeof seal,'function');
+});
+test('Shopify reads fixed GraphQL metadata only; no descriptions, images or customer data',async()=>{
+ const p=getShop();
+ const shop=await run(p,'get_shop',{},async(u,o)=>{assert.equal(u,p.resource+'graphql.json');assert.equal(o.method,'POST');assert.equal(o.headers['x-shopify-access-token'],'fixture-access');assert.equal(o.headers.authorization,undefined);assert.deepEqual(JSON.parse(o.body),{query:'{shop{name myshopifyDomain currencyCode plan{displayName}}}'});return Response.json({data:{shop:{name:'Fixture Shop',myshopifyDomain:'fixture-shop.myshopify.com',currencyCode:'VND',plan:{displayName:'Basic'},email:'omit',billingAddress:{address1:'omit'}}}});});
+ assert.deepEqual(shop,{name:'Fixture Shop',domain:'fixture-shop.myshopify.com',currency:'VND',plan:'Basic'});
+ const list=await run(p,'list_products',{},async(u,o)=>{const b=JSON.parse(o.body);assert.ok(b.query.includes('products(first:25'));assert.equal(b.variables,undefined);return Response.json({data:{products:{nodes:Array.from({length:40},(_,i)=>({id:'gid://shopify/Product/'+(100+i),title:'Item '+i,status:'ACTIVE',updatedAt:'2026-12-07T01:00:00Z',description:'omit',featuredImage:{url:'omit'}})),pageInfo:{hasNextPage:true}}}});});
+ assert.equal(list.products.length,25);assert.equal(list.has_more,true);assert.ok(!JSON.stringify(list).includes('omit'));
+ const one=await run(p,'get_product',{product_id:'123456789'},async(u,o)=>{assert.deepEqual(JSON.parse(o.body).variables,{id:'gid://shopify/Product/123456789'});return Response.json({data:{product:{id:'gid://shopify/Product/123456789',title:'Shoes',status:'ACTIVE',updatedAt:'2026-12-07T01:00:00Z',description:'omit',variants:{nodes:[{id:'gid://shopify/ProductVariant/1',title:'42',price:'1500000.00',sku:'omit'}]}}}});});
+ assert.deepEqual(one,{id:'gid://shopify/Product/123456789',title:'Shoes',status:'ACTIVE',updated_at:'2026-12-07T01:00:00Z',variants:[{id:'gid://shopify/ProductVariant/1',title:'42',price:'1500000.00'}]});
+ for(const args of [{product_id:'gid://shopify/Product/1'},{product_id:'../1'},{product_id:'123',extra:true}])await assert.rejects(run(p,'get_product',args,async()=>assert.fail()),{status:400});
+ await assert.rejects(run(p,'get_shop',{},async()=>Response.json({errors:[{message:'omit'}]})),{status:503});
+ await assert.rejects(run(p,'list_products',{},async()=>Response.json({data:{products:{nodes:[]}}},{status:429})),{status:429});
+ await assert.rejects(run(p,'update_product',{},async()=>assert.fail()),{status:400});
 });
 test('vault refs and facade allowlists remain bound; unregistered providers stay unavailable',async()=>{
  for(const id of ids){

@@ -1,5 +1,6 @@
 // Provider-specific read-only pilot. Registration credentials remain server-side.
-import {readDefinitions,readTools,readProviderCall} from './oauth-read-providers.mjs';
+import {createHmac,timingSafeEqual} from 'node:crypto';
+import {readDefinitions,readTools,readProviderCall,validShopDomain,shopifyUrls} from './oauth-read-providers.mjs';
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const definitions={
  ...readDefinitions,
@@ -16,8 +17,15 @@ export function validBotToken(token){return typeof token==='string'&&token.lengt
 export function providerStrategy(p){
  const d=Object.hasOwn(definitions,p.id)?definitions[p.id]:null;
  if(!d)return {};
- if(d.mode==='telegram-bot'){
+  if(d.mode==='telegram-bot'){
   if(p.resource!==d.resource||p.scopes.length||!p.tools.length||p.tools.some(x=>!d.tools.includes(x))||!validBotToken(p.botToken))throw Error('Invalid provider-specific configuration');
+  return {mode:d.mode};
+ }
+ if(d.mode==='shopify-rest'){
+  // Per-shop hosts derive only from the vault shop domain; any other
+  // authorize/token/resource value is a substitution attempt.
+  const derived=validShopDomain(p.shopDomain)?shopifyUrls(p.shopDomain):null;
+  if(!derived||!p.clientSecret||p.authorize!==derived.authorize||p.token!==derived.token||p.resource!==derived.resource||!p.scopes.length||p.scopes.some(x=>!d.scopes.includes(x))||!p.tools.length||p.tools.some(x=>!d.tools.includes(x)))throw Error('Invalid provider-specific configuration');
   return {mode:d.mode};
  }
  if(!p.clientSecret||p.authorize!==d.authorize||p.token!==d.token||p.resource!==d.resource||p.scopes.some(x=>!d.scopes.includes(x))||p.tools.some(x=>!d.tools.includes(x))||(!p.tools.length&&d.mode!=='hubspot-rest'))throw Error('Invalid provider-specific configuration');
@@ -29,12 +37,13 @@ export function providerAuthParams(p,params){
  else if(p.audience)params.set('resource',p.audience);
    if(['hubspot-rest','slack-rest'].includes(p.mode)){params.delete('code_challenge');params.delete('code_challenge_method');}
  if(['asana-mcp','hubspot-mcp'].includes(p.mode))params.delete('scope');
- else params.set('scope',p.scopes.join(p.mode==='slack-rest'?',':' '));
+  else params.set('scope',p.scopes.join(['slack-rest','shopify-rest'].includes(p.mode)?',':' '));
   if(p.mode==='trello-rest')params.set('prompt','consent');
  if(p.mode==='outlook-rest')params.set('response_mode','query');
  if(p.mode==='dropbox-rest')params.set('token_access_type','offline');
   if(p.mode==='notion-rest'){params.delete('scope');params.delete('code_challenge');params.delete('code_challenge_method');params.set('owner','user');}
- if(p.mode==='zoom-rest'){params.delete('scope');params.delete('code_challenge');params.delete('code_challenge_method');}
+  if(p.mode==='zoom-rest'){params.delete('scope');params.delete('code_challenge');params.delete('code_challenge_method');}
+ if(p.mode==='shopify-rest'){params.delete('code_challenge');params.delete('code_challenge_method');}
  return params;
 }
 export function providerTokenParams(p,params,headers){
@@ -53,6 +62,13 @@ export function providerTokenParams(p,params,headers){
   params.delete('client_id');if(p.mode==='zoom-rest')params.delete('code_verifier');
   headers.authorization='Basic '+Buffer.from(p.clientId+':'+p.clientSecret).toString('base64');return;
  }
+  if(p.mode==='shopify-rest'){
+  // Shopify token endpoint takes client_id/client_secret/code in the body;
+  // expiring=1 requests the mandatory expiring offline token pair.
+  params.delete('code_verifier');params.delete('redirect_uri');
+  if(params.get('grant_type')==='authorization_code'){params.delete('grant_type');params.set('expiring','1');}
+  params.set('client_secret',p.clientSecret);return;
+ }
  if(p.mode==='slack-rest'){params.delete('code_verifier');
   params.delete('client_id');
   headers.authorization='Basic '+Buffer.from(p.clientId+':'+p.clientSecret).toString('base64');
@@ -64,6 +80,20 @@ export function slackGrant(p,v){
  const seconds=v.expires_in===undefined?2592000:v.expires_in;
  if(!Number.isSafeInteger(seconds)||seconds<1||seconds>2592000||v.expires_in!==undefined&&!(typeof v.refresh_token==='string'&&v.refresh_token.length>0&&v.refresh_token.length<=8192))fail(503,'Unsupported Slack rotation response');
  return {access:v.access_token,refresh:typeof v.refresh_token==='string'&&v.refresh_token.length<=8192?v.refresh_token:null,expiresAt:new Date(Date.now()+seconds*1000).toISOString()};
+}
+// Shopify callback validation: shop must equal the vault shop domain and
+// hmac must match HMAC-SHA256(client secret) over the remaining query
+// parameters sorted alphabetically with Shopify %/&/= escaping.
+export function shopifyCallbackValid(p,url){
+ if(!validShopDomain(p.shopDomain)||url.searchParams.get('shop')!==p.shopDomain)return false;
+ const provided=url.searchParams.get('hmac');
+ if(!provided||!/^[0-9a-f]{64}$/.test(provided))return false;
+ const esc=s=>s.replace(/%/g,'%25').replace(/&/g,'%26').replace(/=/g,'%3D');
+ const pairs=[...url.searchParams.entries()].filter(([k])=>k!=='hmac').sort(([a],[b])=>a<b?-1:a>b?1:0);
+ const message=pairs.map(([k,v])=>esc(k)+'='+esc(v)).join('&');
+ const expected=createHmac('sha256',p.clientSecret).update(message).digest();
+ const given=Buffer.from(provided,'hex');
+ return given.length===expected.length&&timingSafeEqual(given,expected);
 }
 const empty={type:'object',properties:{},additionalProperties:false};
 const gidSchema=key=>({type:'object',properties:{[key]:{type:'string',pattern:'^[0-9]{1,32}$'}},required:[key],additionalProperties:false});

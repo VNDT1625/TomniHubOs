@@ -2,7 +2,8 @@
 // Decrypted material crosses a private child-process pipe, never a file or a command-line argument.
 import {spawnSync} from 'node:child_process';
 import {validBotToken} from './oauth-provider-strategies.mjs';
-const refs={asana:'asana-mcp','asana-api':'asana-api',slack:'slack','hubspot-mcp':'hubspot-mcp',hubspot:'hubspot',discord:'discord',trello:'trello',telegram:'telegram',outlook:'outlook',dropbox:'dropbox',notion:'notion',zoom:'zoom',figma:'figma',canva:'canva'};
+import {validShopDomain} from './oauth-read-providers.mjs';
+const refs={asana:'asana-mcp','asana-api':'asana-api',slack:'slack','hubspot-mcp':'hubspot-mcp',hubspot:'hubspot',discord:'discord',trello:'trello',telegram:'telegram',outlook:'outlook',dropbox:'dropbox',notion:'notion',zoom:'zoom',figma:'figma',canva:'canva',shopify:'shopify'};
 const readSource=String.raw`
 $ErrorActionPreference='Stop'
 try {
@@ -14,9 +15,9 @@ try {
  $vault=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
  if($vault.version -ne 1){throw 'invalid'}
  $out=[ordered]@{}
-  foreach($name in @('asana-api','asana-mcp','slack','hubspot-mcp','hubspot','discord','trello','telegram','outlook','dropbox','notion','zoom','figma','canva')){
+    foreach($name in @('asana-api','asana-mcp','slack','hubspot-mcp','hubspot','discord','trello','telegram','outlook','dropbox','notion','zoom','figma','canva','shopify')){
    $e=$vault.entries.PSObject.Properties[$name]
-   if($null -ne $e){if($name -eq 'telegram'){$out[$name]=@{botToken=$e.Value.botToken}}else{$out[$name]=@{clientId=$e.Value.clientId;clientSecret=$e.Value.clientSecret}}}
+   if($null -ne $e){if($name -eq 'telegram'){$out[$name]=@{botToken=$e.Value.botToken}}elseif($name -eq 'shopify'){$out[$name]=@{clientId=$e.Value.clientId;clientSecret=$e.Value.clientSecret;shopDomain=$e.Value.shopDomain}}else{$out[$name]=@{clientId=$e.Value.clientId;clientSecret=$e.Value.clientSecret}}}
  }
  [Console]::OutputEncoding=[Text.Encoding]::UTF8
  [Console]::Write(($out|ConvertTo-Json -Compress -Depth 3))
@@ -39,11 +40,12 @@ export function resolveProviderCredentials(rows,env,loader=loadLocalConnectorVau
  return rows.map(row=>{
   if(!row||typeof row!=='object')throw Error('Invalid provider configuration');
   if(row.credentialRef===undefined)return row;
-  if(env.TOMNY_OAUTH_DPAPI_LOCAL_ENABLED!=='true'||!Object.hasOwn(refs,row.id)||refs[row.id]!==row.credentialRef||row.clientId!==undefined||row.clientSecret!==undefined||row.botToken!==undefined)throw Error('Invalid local connector credential reference');
+    if(env.TOMNY_OAUTH_DPAPI_LOCAL_ENABLED!=='true'||!Object.hasOwn(refs,row.id)||refs[row.id]!==row.credentialRef||row.clientId!==undefined||row.clientSecret!==undefined||row.botToken!==undefined||row.shopDomain!==undefined)throw Error('Invalid local connector credential reference');
   vault??=loader();
   const c=Object.hasOwn(vault,row.credentialRef)?vault[row.credentialRef]:null;
-      if(row.id==='telegram'){if(!validBotToken(c?.botToken))throw Error('Local connector credentials unavailable');return {...row,botToken:c.botToken};}
+            if(row.id==='telegram'){if(!validBotToken(c?.botToken))throw Error('Local connector credentials unavailable');return {...row,botToken:c.botToken};}
   if(!validClient(c))throw Error('Local connector credentials unavailable');
+  if(row.id==='shopify'){if(!validShopDomain(c.shopDomain))throw Error('Local connector credentials unavailable');return {...row,clientId:c.clientId,clientSecret:c.clientSecret,shopDomain:c.shopDomain};}
   return {...row,clientId:c.clientId,clientSecret:c.clientSecret};
  });
 }

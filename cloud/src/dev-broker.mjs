@@ -9,6 +9,7 @@ import {oauthMcpConfig,oauthCallback,oauthMcpRoute,isOauthCallbackPath,HUBSPOT_C
 import {brokerMcpFacade} from './broker-mcp-facade.mjs';
 import {loadLocalConnectorVault,validClient} from './local-connector-vault.mjs';
 import {validBotToken} from './oauth-provider-strategies.mjs';
+import {validShopDomain} from './oauth-read-providers.mjs';
 import {httpsOrigin,publicSupabaseKey} from './config.mjs';
 import {rateLimiter} from './rate-limit.mjs';
 const PORT=18443,HOST='127.0.0.1';
@@ -63,7 +64,7 @@ async function main(){
  const vault=loadLocalConnectorVault();
  const rows=[],unregistered=[];
  for(const row of declared){
-    if(row.credentialRef===undefined||(row.id==='telegram'?validBotToken(vault[row.credentialRef]?.botToken):validClient(vault[row.credentialRef])))rows.push(row);
+        if(row.credentialRef===undefined||(row.id==='telegram'?validBotToken(vault[row.credentialRef]?.botToken):row.id==='shopify'?validClient(vault[row.credentialRef])&&validShopDomain(vault[row.credentialRef]?.shopDomain):validClient(vault[row.credentialRef])))rows.push(row);
   else unregistered.push(row.id);
  }
  const cfg=oauthMcpConfig({TOMNY_OAUTH_MCP_ENABLED:'true',TOMNY_OAUTH_DPAPI_LOCAL_ENABLED:'true',TOMNY_OAUTH_MCP_ENCRYPTION_KEY:keys.grantKey,TOMNY_CLOUD_ORIGIN:'https://omni-mcp.xyz',TOMNY_OAUTH_MCP_PROVIDERS:JSON.stringify(rows)});
@@ -86,7 +87,7 @@ async function main(){
    }
    if(!ready)return send(res,503,{error:'Starting'});
    const owner=await verifyOwner(req,identity);if(!accountAllowed(owner))return send(res,429,{error:'Rate limit reached'});
-   if(method==='POST'&&/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp|discord|trello|outlook|dropbox|notion|zoom|figma|canva)\/start$/.test(path)&&!publicCallbackReady)return send(res,409,{error:'BROKER_PUBLIC_CALLBACK_PENDING'});
+   if(method==='POST'&&/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp|discord|trello|outlook|dropbox|notion|zoom|figma|canva|shopify)\/start$/.test(path)&&!publicCallbackReady)return send(res,409,{error:'BROKER_PUBLIC_CALLBACK_PENDING'});
    const routeSend=(response,status,value)=>send(response,status,path==='/v1/oauth-mcp'&&method==='GET'&&status===200?{...value,publicCallbackReady}:value);
    const args={path,method,owner,db:store.db,transaction:store.transaction,cfg,req,res,body,send:routeSend};
    if(await brokerMcpFacade(args)||await oauthMcpRoute(args))return;

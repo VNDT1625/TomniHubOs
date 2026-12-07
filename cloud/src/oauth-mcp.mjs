@@ -1,7 +1,7 @@
 import {createHash,randomBytes,createCipheriv,createDecipheriv,randomUUID} from 'node:crypto';
-import {providerStrategy,providerAuthParams,providerTokenParams,slackGrant,restSession,telegramSession,telegramValidate,rpcResponse} from './oauth-provider-strategies.mjs';
+import {providerStrategy,providerAuthParams,providerTokenParams,slackGrant,shopifyCallbackValid,restSession,telegramSession,telegramValidate,rpcResponse} from './oauth-provider-strategies.mjs';
 import {resolveProviderCredentials} from './local-connector-vault.mjs';
-import {notionGrant,figmaGrant} from './oauth-read-providers.mjs';
+import {notionGrant,figmaGrant,shopifyGrant,validShopDomain,shopifyUrls} from './oauth-read-providers.mjs';
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const idPattern=/^[a-z][a-z0-9-]{0,39}$/;
 const toolPattern=/^[A-Za-z0-9_.-]{1,100}$/;
@@ -25,8 +25,17 @@ export function oauthMcpConfig(env=process.env,vaultLoader){
   for(const p of rows){
   if(p.id==='telegram'){
    if(providers.has(p.id)||p.clientId!==undefined||p.clientSecret!==undefined||p.authorize!==undefined||p.token!==undefined||!Array.isArray(p.scopes)||p.scopes.length||!Array.isArray(p.tools)||!p.tools.length||p.tools.length>50||p.tools.some(t=>!toolPattern.test(t)))throw Error('Invalid OAuth/MCP provider');
-   const resource=https(p.resource);
+      const resource=https(p.resource);
    providers.set(p.id,{id:p.id,clientId:'telegram-bot',clientSecret:'',botToken:p.botToken,authorize:resource,token:resource,resource,scopes:[],tools:[...new Set(p.tools)],redirect:redirect.origin+'/v1/oauth-mcp/callback',...providerStrategy(p)});
+   continue;
+  }
+  if(p.id==='shopify'){
+   // Shop domain and credentials come only from the vault resolution;
+   // the config row must not carry URLs or a shop of its own.
+   if(providers.has(p.id)||p.authorize!==undefined||p.token!==undefined||p.resource!==undefined||!validShopDomain(p.shopDomain)||typeof p.clientId!=='string'||!p.clientId||p.clientId.length>512||typeof p.clientSecret!=='string'||!p.clientSecret||p.clientSecret.length>1024||!Array.isArray(p.scopes)||!p.scopes.length||p.scopes.length>20||p.scopes.some(v=>typeof v!=='string'||!(/^[!-~]{1,200}$/).test(v))||!Array.isArray(p.tools)||!p.tools.length||p.tools.length>50||p.tools.some(t=>!toolPattern.test(t)))throw Error('Invalid OAuth/MCP provider');
+   const derived=shopifyUrls(p.shopDomain);
+   const row={id:p.id,clientId:p.clientId,clientSecret:p.clientSecret,shopDomain:p.shopDomain,authorize:derived.authorize,token:derived.token,resource:derived.resource,scopes:[...new Set(p.scopes)],tools:[...new Set(p.tools)],redirect:redirect.origin+'/v1/oauth-mcp/callback'};
+   providers.set(p.id,{...row,...providerStrategy(row)});
    continue;
   }
   if(!idPattern.test(p.id)||providers.has(p.id)||typeof p.clientId!=='string'||!p.clientId||p.clientId.length>512||typeof p.clientSecret!=='string'||p.clientSecret.length>1024||!Array.isArray(p.scopes)||p.scopes.length>20||p.scopes.some(v=>typeof v!=='string'||!(/^[!-~]{1,200}$/).test(v))||!Array.isArray(p.tools)||p.tools.length>50||p.tools.some(t=>!toolPattern.test(t)))throw Error('Invalid OAuth/MCP provider');
@@ -45,7 +54,7 @@ export function unseal(key,scope,box){
  const d=createDecipheriv('aes-256-gcm',key,Buffer.from(iv,'base64url'));d.setAAD(Buffer.from(scope));d.setAuthTag(Buffer.from(tag,'base64url'));
  return JSON.parse(Buffer.concat([d.update(Buffer.from(bytes,'base64url')),d.final()]).toString());
 }
-const scope=(owner,p)=>'tomny-oauth-mcp:v1:'+owner+':'+p.id+':'+hash(JSON.stringify([p.clientId,p.authorize,p.token,p.resource,p.scopes,p.tools,...(p.botToken?['bot:'+hash(p.botToken)]:[])]));
+const scope=(owner,p)=>'tomny-oauth-mcp:v1:'+owner+':'+p.id+':'+hash(JSON.stringify([p.clientId,p.authorize,p.token,p.resource,p.scopes,p.tools,...(p.botToken?['bot:'+hash(p.botToken)]:[]),...(p.shopDomain?['shop:'+p.shopDomain]:[])]));
 // Old Asana pending sessions did not carry the updated disclosure. Invalidate only
 // those pending verifiers; keep existing grant encryption unchanged.
 const pendingScope=(owner,p)=>scope(owner,p)+':pending'+(p.mode==='asana-mcp'?':authority-v2':'');
@@ -79,7 +88,8 @@ export async function exchange(p,form,request=fetch){
  if(!v||typeof v!=='object'||Array.isArray(v))throw oauthFailure('TOKEN_RESPONSE_INVALID',503,r.status);
      if(p.mode==='slack-rest'){try{return slackGrant(p,v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,typeof v.error==='string'&&/^[a-z_]{1,64}$/.test(v.error)?v.error:undefined);}}
   if(p.mode==='notion-rest'){try{return notionGrant(v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status);}}
- if(p.mode==='figma-rest'){try{return figmaGrant(v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status);}}
+  if(p.mode==='figma-rest'){try{return figmaGrant(v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status);}}
+ if(p.mode==='shopify-rest'){try{return shopifyGrant(p,v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status);}}
  if(['outlook-rest','dropbox-rest'].includes(p.mode)&&v.scope!==undefined){
   if(typeof v.scope!=='string')throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
   const granted=v.scope.split(/\s+/).filter(Boolean);
@@ -153,7 +163,8 @@ export async function oauthCallback({url,transaction,cfg,request=fetch,diagnosti
   const pending=q.rows[0],p=cfg.providers.get(pending.connector_id);
   if(!p){report('CONFIG_UNAVAILABLE');return false;}
   if(url.pathname!==new URL(p.redirect).pathname){report('ROUTE_MISMATCH');return false;}
-  let grant,verifier;
+    let grant,verifier;
+  if(p.mode==='shopify-rest'&&!shopifyCallbackValid(p,url)){report('SHOPIFY_CALLBACK_REJECTED');return false;}
   try{verifier=unseal(cfg.key,pendingScope(pending.owner_id,p),pending.verifier_box);}
   catch{report('VERIFIER_UNSEAL_FAILED');return false;}
   try{grant=await exchange(p,{grant_type:'authorization_code',code,redirect_uri:p.redirect,code_verifier:verifier},request);}

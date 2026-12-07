@@ -6,8 +6,14 @@ export const readDefinitions={
   notion:{authorize:'https://api.notion.com/v1/oauth/authorize',token:'https://api.notion.com/v1/oauth/token',resource:'https://api.notion.com/v1/',scopes:[],tools:['search_pages','get_page','list_blocks'],mode:'notion-rest'},
  zoom:{authorize:'https://zoom.us/oauth/authorize',token:'https://zoom.us/oauth/token',resource:'https://api.zoom.us/v2/',scopes:['user:read:user','meeting:read:list_meetings','meeting:read:meeting'],tools:['get_me','list_meetings','get_meeting'],mode:'zoom-rest'},
  figma:{authorize:'https://www.figma.com/oauth',token:'https://api.figma.com/v1/oauth/token',resource:'https://api.figma.com/v1/',scopes:['current_user:read','file_metadata:read'],tools:['get_me','get_file_metadata'],mode:'figma-rest',refreshUrl:'https://api.figma.com/v1/oauth/refresh'},
- canva:{authorize:'https://www.canva.com/api/oauth/authorize',token:'https://api.canva.com/rest/v1/oauth/token',resource:'https://api.canva.com/rest/v1/',scopes:['profile:read','design:meta:read','folder:read'],tools:['get_me','list_designs','list_folder_items'],mode:'canva-rest'}
+  canva:{authorize:'https://www.canva.com/api/oauth/authorize',token:'https://api.canva.com/rest/v1/oauth/token',resource:'https://api.canva.com/rest/v1/',scopes:['profile:read','design:meta:read','folder:read'],tools:['get_me','list_designs','list_folder_items'],mode:'canva-rest'},
+ // D-069 Shopify: authorize/token/resource hosts are per-shop and derived
+ // from the vault shop domain in oauth-mcp config; never fixed here.
+ shopify:{scopes:['read_products'],tools:['get_shop','list_products','get_product'],mode:'shopify-rest'}
 };
+export const SHOPIFY_API_VERSION='2025-10';
+export function validShopDomain(v){return typeof v==='string'&&/^[a-z0-9][a-z0-9-]{0,60}\.myshopify\.com$/.test(v);}
+export function shopifyUrls(shop){return {authorize:'https://'+shop+'/admin/oauth/authorize',token:'https://'+shop+'/admin/oauth/access_token',resource:'https://'+shop+'/admin/api/'+SHOPIFY_API_VERSION+'/'};}
 const empty={type:'object',properties:{},additionalProperties:false};
 const uuid='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
 const idSchema=k=>({type:'object',properties:{[k]:{type:'string',pattern:uuid}},required:[k],additionalProperties:false});
@@ -15,13 +21,15 @@ const strSchema=(k,max)=>({type:'object',properties:{[k]:{type:'string',maxLengt
 const meetingSchema={type:'object',properties:{meeting_id:{type:'string',pattern:'^[0-9]{9,15}$'}},required:['meeting_id'],additionalProperties:false};
 const fileKeySchema={type:'object',properties:{file_key:{type:'string',pattern:'^[A-Za-z0-9]{10,64}$'}},required:['file_key'],additionalProperties:false};
 const folderSchema={type:'object',properties:{folder_id:{type:'string',pattern:'^(root|[A-Za-z0-9_-]{1,64})$'}},additionalProperties:false};
+const productSchema={type:'object',properties:{product_id:{type:'string',pattern:'^[0-9]{1,32}$'}},required:['product_id'],additionalProperties:false};
 export const readTools={
  'outlook-rest':[{name:'get_me',description:'Read basic Microsoft profile (no email)',inputSchema:empty,scope:'User.Read'},{name:'list_messages',description:'Read up to 25 message metadata entries; no body or attachments',inputSchema:empty,scope:'Mail.ReadBasic'}],
  'dropbox-rest':[{name:'get_me',description:'Read Dropbox account ID and display name only',inputSchema:empty,scope:'account_info.read'},{name:'list_folder',description:'Read up to 25 entries in one folder; no file content',inputSchema:strSchema('path',512),scope:'files.metadata.read'}],
   'notion-rest':[{name:'search_pages',description:'Search shared Notion pages by title',inputSchema:strSchema('query',200)},{name:'get_page',description:'Read one shared page title and metadata',inputSchema:idSchema('page_id')},{name:'list_blocks',description:'Read up to 25 immediate text blocks of a shared page or block',inputSchema:idSchema('block_id')}],
  'zoom-rest':[{name:'get_me',description:'Read Zoom user id, display name, type and timezone (no email)',inputSchema:empty,scope:'user:read:user'},{name:'list_meetings',description:'List up to 25 scheduled meetings; no join links or passwords',inputSchema:empty,scope:'meeting:read:list_meetings'},{name:'get_meeting',description:'Read one meeting schedule metadata; no join links or passwords',inputSchema:meetingSchema,scope:'meeting:read:meeting'}],
  'figma-rest':[{name:'get_me',description:'Read Figma user id and handle (no email)',inputSchema:empty,scope:'current_user:read'},{name:'get_file_metadata',description:'Read Figma file name, folder, editor type and timestamps; no content or thumbnails',inputSchema:fileKeySchema,scope:'file_metadata:read'}],
- 'canva-rest':[{name:'get_me',description:'Read Canva user and team IDs only',inputSchema:empty,scope:'profile:read'},{name:'list_designs',description:'List up to 25 design metadata entries; no design URLs or thumbnails',inputSchema:strSchema('query',255),scope:'design:meta:read'},{name:'list_folder_items',description:'List up to 25 items in one folder (default root); metadata only',inputSchema:folderSchema,scope:'folder:read'}]
+  'canva-rest':[{name:'get_me',description:'Read Canva user and team IDs only',inputSchema:empty,scope:'profile:read'},{name:'list_designs',description:'List up to 25 design metadata entries; no design URLs or thumbnails',inputSchema:strSchema('query',255),scope:'design:meta:read'},{name:'list_folder_items',description:'List up to 25 items in one folder (default root); metadata only',inputSchema:folderSchema,scope:'folder:read'}],
+ 'shopify-rest':[{name:'get_shop',description:'Read Shopify shop name, domain, currency and plan (no email or address)',inputSchema:empty,scope:'read_products'},{name:'list_products',description:'List up to 25 product metadata entries; no descriptions or images',inputSchema:empty,scope:'read_products'},{name:'get_product',description:'Read one product metadata and up to 5 variant prices; no descriptions or images',inputSchema:productSchema,scope:'read_products'}]
 };
 const text=(v,max=200)=>typeof v==='string'?v.slice(0,max):null;
 const object=v=>v&&typeof v==='object'&&!Array.isArray(v);
@@ -63,6 +71,24 @@ export async function readProviderCall(p,access,t,args,request,jsonResponse){
   if(t.name==='list_designs'&&optional(args,'query',255)){route='designs?limit=25'+(args.query?'&query='+encodeURIComponent(args.query):'');project=v=>({designs:arr(v?.items).map(d=>({id:text(d.id,128),title:text(d.title,200),page_count:int(d.page_count),created_at:int(d.created_at),updated_at:int(d.updated_at),design_types:Array.isArray(d.design_types)?d.design_types.slice(0,10).filter(x=>typeof x==='string').map(x=>x.slice(0,32)):[]})),has_more:typeof v.continuation==='string'&&v.continuation.length>0});}
   if(t.name==='list_folder_items'&&Object.keys(args).every(k=>k==='folder_id')&&(args.folder_id===undefined||typeof args.folder_id==='string'&&/^(root|[A-Za-z0-9_-]{1,64})$/.test(args.folder_id))){route='folders/'+(args.folder_id??'root')+'/items?limit=25';project=v=>({items:arr(v?.items).map(i=>{const s=object(i.design)?i.design:object(i.folder)?i.folder:object(i.image)?i.image:object(i.brand_template)?i.brand_template:{};return {type:text(i.type,32),id:text(s.id,128),name:text(s.title??s.name,200),updated_at:int(s.updated_at)};}),has_more:typeof v.continuation==='string'&&v.continuation.length>0});}
  }
+  if(p.mode==='shopify-rest'){
+  // Fixed GraphQL Admin API queries only; the shop host comes from the
+  // vault-derived resource, never from tool arguments.
+  let query,variables,projectShop;
+  const product=v=>({id:text(v?.id,128),title:text(v?.title,200),status:text(v?.status,32),updated_at:text(v?.updatedAt,64)});
+  if(t.name==='get_shop'&&none){query='{shop{name myshopifyDomain currencyCode plan{displayName}}}';projectShop=v=>{const s=object(v?.shop)?v.shop:null;if(!s||typeof s.myshopifyDomain!=='string'||!s.myshopifyDomain)fail(503,'Invalid provider read response');return {name:text(s.name,200),domain:text(s.myshopifyDomain,128),currency:text(s.currencyCode,16),plan:text(s.plan?.displayName,64)};};}
+  if(t.name==='list_products'&&none){query='{products(first:25,sortKey:UPDATED_AT,reverse:true){nodes{id title status updatedAt} pageInfo{hasNextPage}}}';projectShop=v=>({products:arr(v?.products?.nodes).map(product),has_more:v?.products?.pageInfo?.hasNextPage===true});}
+  if(t.name==='get_product'&&onlyPattern(args,'product_id',/^[0-9]{1,32}$/)){query='query($id:ID!){product(id:$id){id title status updatedAt variants(first:5){nodes{id title price}}}}';variables={id:'gid://shopify/Product/'+args.product_id};projectShop=v=>{if(!object(v?.product))fail(503,'Invalid provider read response');return {...product(v.product),variants:arr(v.product.variants?.nodes).slice(0,5).map(x=>({id:text(x.id,128),title:text(x.title,200),price:text(x.price,32)}))};};}
+  if(!query||!projectShop)fail(400,'Invalid REST arguments');
+  const shopUrl=new URL('graphql.json',p.resource);
+  if(!shopUrl.href.startsWith(p.resource))fail(400,'Invalid REST destination');
+  const shopResponse=await request(shopUrl.href,{method:'POST',headers:{'x-shopify-access-token':access,accept:'application/json','content-type':'application/json'},body:JSON.stringify({query,...(variables?{variables}:{})}),redirect:'error',signal:AbortSignal.timeout(15000)});
+  if(shopResponse.status===429){await shopResponse.body?.cancel();fail(429,'Provider rate limited');}
+  if(!shopResponse.ok){await shopResponse.body?.cancel();fail(503,'Provider REST request failed');}
+  const shopValue=await jsonResponse(shopResponse);
+  if(!object(shopValue)||Array.isArray(shopValue.errors)&&shopValue.errors.length||!object(shopValue.data))fail(503,'Invalid provider read response');
+  return {content:[{type:'text',text:JSON.stringify(projectShop(shopValue.data))}]};
+ }
  if(!route||!project)fail(400,'Invalid REST arguments');
  const url=new URL(route,p.resource);
  if(!url.href.startsWith(p.resource))fail(400,'Invalid REST destination');
@@ -99,4 +125,19 @@ export function figmaGrant(v){
  if(v.refresh_token!==undefined&&!valid(v.refresh_token))fail(503,'Invalid Figma grant');
  if(!Number.isSafeInteger(v.expires_in)||v.expires_in<1||v.expires_in>7776000)fail(503,'Invalid Figma grant lifetime');
  return {access:v.access_token,refresh:valid(v.refresh_token)?v.refresh_token:null,expiresAt:new Date(Date.now()+Math.min(v.expires_in,604800)*1000).toISOString()};
+}
+// Shopify expiring offline tokens (mandatory for apps created on or after
+// 2026-12-01): comma-separated scope string, rotating refresh token with a
+// 90-day lifetime, no token_type field. Require the refresh token so a
+// non-expiring grant can never be stored silently, attest exactly the
+// configured read scopes (any write_* rejects), cap local renewal at 7 days.
+export function shopifyGrant(p,v){
+ const valid=x=>typeof x==='string'&&x.length>0&&x.length<=8192&&!/\s/.test(x);
+ if(!valid(v.access_token)||!valid(v.refresh_token))fail(503,'Invalid Shopify grant');
+ if(typeof v.scope!=='string'||!v.scope)fail(503,'Invalid Shopify grant');
+ const granted=v.scope.split(',').map(s=>s.trim()).filter(Boolean);
+ if(granted.some(s=>s.startsWith('write_')||!p.scopes.includes(s))||p.scopes.some(s=>!granted.includes(s)))fail(503,'Invalid Shopify grant scopes');
+ if(!Number.isSafeInteger(v.expires_in)||v.expires_in<1||v.expires_in>7776000)fail(503,'Invalid Shopify grant lifetime');
+ if(v.refresh_token_expires_in!==undefined&&(!Number.isSafeInteger(v.refresh_token_expires_in)||v.refresh_token_expires_in<1||v.refresh_token_expires_in>7776000))fail(503,'Invalid Shopify grant lifetime');
+ return {access:v.access_token,refresh:v.refresh_token,expiresAt:new Date(Date.now()+Math.min(v.expires_in,604800)*1000).toISOString()};
 }
