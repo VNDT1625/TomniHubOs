@@ -10,7 +10,7 @@ Coordination with Muse. Baseline: connector-capability-parity.md. The 33-item sc
 | 04 | P0 | Google Contacts | registered OAuth — Google Workspace | Open — A: live read/write supported operations and provider-required confirmation; B: self-service OAuth consent and test; C: Muse verifies production external setup |
 | 05 | P0 | Google Sheets | registered OAuth — Google Workspace | Open — A: live read/write supported operations and provider-required confirmation; B: self-service OAuth consent and test; C: Muse verifies production external setup |
 | 06 | P2 | Box | registered OAuth | Open — Tenant admin approval required per Muse; verify permitted REST/MCP setup and actual admin policy. |
-| 07 | P2 | Google Cloud | registered OAuth | Open — Provider scope, API, IAM/resource policy and live execution still unverified. |
+| 07 | P2 | Google Cloud | registered OAuth | PARTIAL — A: read-only Resource Manager v3 adapter + unit tests; B: separate Web OAuth client, public callback and offline consent; C: enable Resource Manager API and grant `resourcemanager.projects.get` (Browser role or equivalent). Live read remains unverified. |
 | 08 | P1.1 | Asana | registered OAuth | Open — First: self-service Any workspace per Muse; choose official supported auth/API, verify renewal and live read. |
 | 09 | P1.1 | Slack | registered OAuth | Open — Second: user-scope desktop PKCE per Muse; REST fallback where official MCP unavailable, enforce history limits and workspace policy. |
 | 10 | P3 | Zoom | registered OAuth | Open — Blocked for external users pending publication review per Muse. |

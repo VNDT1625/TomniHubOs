@@ -1,6 +1,7 @@
 // D-067/D-068: official fixed provider endpoints; no credentials or console registration.
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 export const readDefinitions={
+  'google-cloud':{authorize:'https://accounts.google.com/o/oauth2/v2/auth',token:'https://oauth2.googleapis.com/token',resource:'https://cloudresourcemanager.googleapis.com/v3/',scopes:['https://www.googleapis.com/auth/cloud-platform.read-only'],tools:['search_projects','get_project'],mode:'google-cloud-rest'},
   outlook:{authorize:'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize',token:'https://login.microsoftonline.com/consumers/oauth2/v2.0/token',resource:'https://graph.microsoft.com/v1.0/',scopes:['User.Read','Mail.ReadBasic','offline_access'],tools:['get_me','list_messages'],mode:'outlook-rest'},
  onedrive:{authorize:'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize',token:'https://login.microsoftonline.com/consumers/oauth2/v2.0/token',resource:'https://graph.microsoft.com/v1.0/',scopes:['User.Read','Files.Read','offline_access'],tools:['get_me','list_drive_items','get_drive_item'],mode:'onedrive-rest'},
  dropbox:{authorize:'https://www.dropbox.com/oauth2/authorize',token:'https://api.dropboxapi.com/oauth2/token',resource:'https://api.dropboxapi.com/2/',scopes:['account_info.read','files.metadata.read'],tools:['get_me','list_folder'],mode:'dropbox-rest'},
@@ -26,8 +27,11 @@ const productSchema={type:'object',properties:{product_id:{type:'string',pattern
 const driveItemPattern='^[A-Za-z0-9!_-]{1,128}$';
 const driveItemSchema={type:'object',properties:{item_id:{type:'string',pattern:driveItemPattern}},required:['item_id'],additionalProperties:false};
 const driveListSchema={type:'object',properties:{item_id:{type:'string',pattern:driveItemPattern}},additionalProperties:false};
+const googleProjectQuerySchema={type:'object',properties:{query:{type:'string',maxLength:200}},additionalProperties:false};
+const googleProjectIdSchema={type:'object',properties:{project_id:{type:'string',pattern:'^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{6,30})$'}},required:['project_id'],additionalProperties:false};
 export const readTools={
-  'outlook-rest':[{name:'get_me',description:'Read basic Microsoft profile (no email)',inputSchema:empty,scope:'User.Read'},{name:'list_messages',description:'Read up to 25 message metadata entries; no body or attachments',inputSchema:empty,scope:'Mail.ReadBasic'}],
+    'outlook-rest':[{name:'get_me',description:'Read basic Microsoft profile (no email)',inputSchema:empty,scope:'User.Read'},{name:'list_messages',description:'Read up to 25 message metadata entries; no body or attachments',inputSchema:empty,scope:'Mail.ReadBasic'}],
+  'google-cloud-rest':[{name:'search_projects',description:'Search up to 25 Google Cloud projects the user can view; metadata only',inputSchema:googleProjectQuerySchema,scope:'https://www.googleapis.com/auth/cloud-platform.read-only'},{name:'get_project',description:'Read one Google Cloud project metadata record; no IAM policy or resource changes',inputSchema:googleProjectIdSchema,scope:'https://www.googleapis.com/auth/cloud-platform.read-only'}],
  'onedrive-rest':[{name:'get_me',description:'Read basic Microsoft profile (no email)',inputSchema:empty,scope:'User.Read'},{name:'list_drive_items',description:'List up to 25 OneDrive item metadata entries in the root or one folder; no file content or download links',inputSchema:driveListSchema,scope:'Files.Read'},{name:'get_drive_item',description:'Read one OneDrive item metadata entry; no file content or download links',inputSchema:driveItemSchema,scope:'Files.Read'}],
  'dropbox-rest':[{name:'get_me',description:'Read Dropbox account ID and display name only',inputSchema:empty,scope:'account_info.read'},{name:'list_folder',description:'Read up to 25 entries in one folder; no file content',inputSchema:strSchema('path',512),scope:'files.metadata.read'}],
   'notion-rest':[{name:'search_pages',description:'Search shared Notion pages by title',inputSchema:strSchema('query',200)},{name:'get_page',description:'Read one shared page title and metadata',inputSchema:idSchema('page_id')},{name:'list_blocks',description:'Read up to 25 immediate text blocks of a shared page or block',inputSchema:idSchema('block_id')}],
@@ -48,7 +52,12 @@ const rich=v=>Array.isArray(v)?v.slice(0,25).map(x=>text(x?.plain_text,1000)??''
 const page=v=>({id:text(v.id,128),title:rich(Object.values(object(v.properties)?v.properties:{}).find(p=>p?.type==='title')?.title),last_edited_time:text(v.last_edited_time,64)});
 export async function readProviderCall(p,access,t,args,request,jsonResponse){
  let route,body,project;
- const none=Object.keys(args).length===0;
+   const none=Object.keys(args).length===0;
+  if(p.mode==='google-cloud-rest'){
+   const projectView=v=>{const r=record(v,'projectId');return {project_id:text(r.projectId,128),resource_name:text(r.name,128),display_name:text(r.displayName,200),state:text(r.state,32),create_time:text(r.createTime,64),parent:text(r.parent,128)};};
+   if(t.name==='search_projects'&&optional(args,'query',200)){route='./projects:search?pageSize=25'+(args.query?'&query='+encodeURIComponent(args.query):'');project=v=>({projects:arr(v?.projects).map(projectView),has_more:typeof v?.nextPageToken==='string'&&v.nextPageToken.length>0});}
+   if(t.name==='get_project'&&onlyPattern(args,'project_id',/^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{6,30})$/)){route='projects/'+args.project_id;project=projectView;}
+  }
  if(p.mode==='outlook-rest'){
   if(t.name==='get_me'&&none){route='me?$select=id,displayName';project=v=>({id:text(record(v).id,512),display_name:text(v.displayName)});}
   if(t.name==='list_messages'&&none){route='me/messages?$top=25&$select=id,subject,receivedDateTime,isRead,hasAttachments';project=v=>({messages:arr(v?.value).map(m=>({id:text(m.id,1024),subject:text(m.subject,500),received_at:text(m.receivedDateTime,64),is_read:m.isRead===true,has_attachments:m.hasAttachments===true})),has_more:typeof v['@odata.nextLink']==='string'});}

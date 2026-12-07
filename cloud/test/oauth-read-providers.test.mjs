@@ -172,6 +172,76 @@ test('Canva reads design and folder metadata only; no temporary URLs',async()=>{
  await assert.rejects(run(p,'create_design',{},async()=>assert.fail()),{status:400});
 });
 
+test('Google Cloud uses a separate least-privilege offline OAuth client',()=>{
+  const p=get('google-cloud');
+  assert.equal(p.mode,'google-cloud-rest');
+  assert.equal(p.authorize,'https://accounts.google.com/o/oauth2/v2/auth');
+  assert.equal(p.token,'https://oauth2.googleapis.com/token');
+  assert.equal(p.resource,'https://cloudresourcemanager.googleapis.com/v3/');
+  assert.deepEqual(p.scopes,['https://www.googleapis.com/auth/cloud-platform.read-only']);
+  assert.deepEqual(p.tools,['search_projects','get_project']);
+  const u=new URL(authorization(p,'fixture-state','fixture-verifier'));
+  assert.equal(u.searchParams.get('scope'),p.scopes.join(' '));
+  assert.equal(u.searchParams.get('access_type'),'offline');
+  assert.equal(u.searchParams.get('prompt'),'consent');
+  assert.equal(u.searchParams.get('code_challenge_method'),'S256');
+  assert.equal(u.searchParams.has('resource'),false);
+  assert.equal(u.searchParams.has('include_granted_scopes'),false);
+  const example=JSON.parse(readFileSync(new URL('../connectors/local-dpapi-providers.example.json',import.meta.url),'utf8'));
+  const v=example.find(x=>x.id==='google-cloud');
+  assert.equal(v.credentialRef,'google-cloud');
+  assert.deepEqual(v.scopes,p.scopes);
+  assert.deepEqual(v.tools,p.tools);
+  assert.equal(v.clientSecret,undefined);
+  assert.throws(()=>config([{...row('google-cloud'),scopes:['https://www.googleapis.com/auth/cloud-platform']}]));
+  assert.throws(()=>config([{...row('google-cloud'),tools:[...p.tools,'create_project']}]));
+});
+test('Google Cloud OAuth exchange requires exact read-only scope and offline refresh token',async()=>{
+  const p=get('google-cloud'),form={grant_type:'authorization_code',code:'fixture-code',redirect_uri:p.redirect,code_verifier:'fixture-verifier'};
+  const grant={access_token:'fixture-access',refresh_token:'fixture-refresh',token_type:'Bearer',expires_in:3600,scope:p.scopes.join(' ')};
+  const result=await exchange(p,form,async(url,opt)=>{
+    assert.equal(url,p.token);
+    assert.equal(opt.body.get('client_id'),p.clientId);
+    assert.equal(opt.body.get('client_secret'),p.clientSecret);
+    assert.equal(opt.body.get('code_verifier'),'fixture-verifier');
+    return Response.json(grant);
+  });
+  assert.equal(result.access,'fixture-access');
+  assert.equal(result.refresh,'fixture-refresh');
+  await assert.rejects(exchange(p,form,async()=>Response.json({...grant,scope:'https://www.googleapis.com/auth/cloud-platform'})),{status:503});
+  await assert.rejects(exchange(p,form,async()=>Response.json({...grant,refresh_token:undefined})),{status:503});
+});
+test('Google Cloud Resource Manager reads bounded project metadata only',async()=>{
+  const p=get('google-cloud');
+  const sample={name:'projects/123456789',projectId:'fixture-project',displayName:'Fixture Project',state:'ACTIVE',createTime:'2026-12-07T00:00:00Z',parent:'organizations/123456',labels:{sensitive:'omit'},tags:{sensitive:'omit'}};
+  const list=await run(p,'search_projects',{query:'displayName:Fixture'},async(u,o)=>{
+    assert.equal(u,p.resource+'projects:search?pageSize=25&query=displayName%3AFixture');
+    assert.equal(o.method,'GET');assert.equal(o.headers.authorization,'Bearer fixture-access');assert.equal(o.redirect,'error');
+    return Response.json({projects:Array.from({length:40},()=>sample),nextPageToken:'omit-token'});
+  });
+  assert.equal(list.projects.length,25);assert.equal(list.has_more,true);assert.ok(!JSON.stringify(list).includes('omit'));
+  const one=await run(p,'get_project',{project_id:'fixture-project'},async(u,o)=>{
+    assert.equal(u,p.resource+'projects/fixture-project');assert.equal(o.method,'GET');
+    return Response.json(sample);
+  });
+  assert.deepEqual(one,{project_id:'fixture-project',resource_name:'projects/123456789',display_name:'Fixture Project',state:'ACTIVE',create_time:'2026-12-07T00:00:00Z',parent:'organizations/123456'});
+  for(const args of [{query:'x'.repeat(201)},{query:'displayName:Fixture',extra:true}])await assert.rejects(run(p,'search_projects',args,async()=>assert.fail()),{status:400});
+  for(const args of [{project_id:'../projects'},{project_id:'bad'},{project_id:'fixture-project',extra:true}])await assert.rejects(run(p,'get_project',args,async()=>assert.fail()),{status:400});
+  await assert.rejects(run(p,'create_project',{},async()=>assert.fail()),{status:400});
+  await assert.rejects(run(p,'get_project',{project_id:'fixture-project'},async()=>Response.json({error:'denied'},{status:403})),{status:503});
+});
+test('Google Cloud vault binding and broker route are provider-specific',async()=>{
+    const {clientId,clientSecret,mode,...provider}=row('google-cloud'),ref={...provider,credentialRef:'google-cloud'};
+  const rows=resolveProviderCredentials([ref],localEnv,()=>({'google-cloud':{clientId,clientSecret}}));
+    assert.equal(rows[0].clientId,clientId);
+  assert.throws(()=>resolveProviderCredentials([{...ref,credentialRef:'asana'}],localEnv,()=>assert.fail()));
+  assert.equal(brokerMcpProvider('/v1/oauth-mcp/google-cloud/mcp'),'google-cloud');
+  let output;
+  await brokerMcpFacade({path:'/v1/oauth-mcp/google-cloud/mcp',method:'POST',owner:'fixture-owner',cfg:{providers:new Map()},send:(_r,status,value)=>output={status,value}});
+  assert.equal(output.status,503);
+  const tools=await restSession(get('google-cloud'),'fixture-access','list',{},async()=>assert.fail());
+  assert.deepEqual(tools.tools.map(t=>t.name),['search_projects','get_project']);
+});
 const shopRow=()=>({id:'shopify',shopDomain:'fixture-shop.myshopify.com',scopes:['read_products'],tools:['get_shop','list_products','get_product'],clientId:'fixture-shopify',clientSecret:randomBytes(24).toString('base64url')});
 const getShop=()=>config([shopRow()]).providers.get('shopify');
 test('D-069 Shopify config derives per-shop hosts from the vault domain only; deny substitutions',()=>{

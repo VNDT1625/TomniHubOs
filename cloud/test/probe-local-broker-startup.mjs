@@ -25,7 +25,7 @@ try{
   const root='http://127.0.0.1:'+host.address().port,headers={authorization:'Bearer local-fixture-only','content-type':'application/json'};
   const result=await fetch(root+'/health/credential-count',{headers}).then(r=>r.json());
     if(result.count!==cfg.providers.size)throw Error('startup count');
-  const handshakeIds=['asana','asana-api','slack','discord','trello'].filter(id=>cfg.providers.has(id));
+  const handshakeIds=['asana','asana-api','slack','discord','trello','google-cloud'].filter(id=>cfg.providers.has(id));
   for(const id of handshakeIds){
    const r=await fetch(root+'/v1/oauth-mcp/'+id+'/mcp',{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-03-26'}})});
    const data=await r.json();if(!r.ok||!data.result?.capabilities?.tools)throw Error('handshake');

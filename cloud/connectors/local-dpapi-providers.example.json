@@ -160,10 +160,19 @@
         "scopes": ["profile:read", "design:meta:read", "folder:read"],
     "tools": ["get_me", "list_designs", "list_folder_items"]
   },
-  {
+    {
     "id": "shopify",
     "credentialRef": "shopify",
     "scopes": ["read_products"],
     "tools": ["get_shop", "list_products", "get_product"]
+  },
+  {
+    "id": "google-cloud",
+    "credentialRef": "google-cloud",
+    "authorize": "https://accounts.google.com/o/oauth2/v2/auth",
+    "token": "https://oauth2.googleapis.com/token",
+    "resource": "https://cloudresourcemanager.googleapis.com/v3/",
+    "scopes": ["https://www.googleapis.com/auth/cloud-platform.read-only"],
+    "tools": ["search_projects", "get_project"]
   }
 ]

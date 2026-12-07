@@ -40,6 +40,7 @@ export function providerAuthParams(p,params){
     else params.set('scope',p.scopes.join(['slack-rest','shopify-rest'].includes(p.mode)?',':' '));
    if(p.mode==='slack-rest'){params.delete('scope');params.set('user_scope',p.scopes.join(','));}
   if(p.mode==='trello-rest')params.set('prompt','consent');
+   if(p.mode==='google-cloud-rest'){params.set('access_type','offline');params.set('prompt','consent');}
   if(['outlook-rest','onedrive-rest'].includes(p.mode))params.set('response_mode','query');
  if(p.mode==='dropbox-rest')params.set('token_access_type','offline');
   if(p.mode==='notion-rest'){params.delete('scope');params.delete('code_challenge');params.delete('code_challenge_method');params.set('owner','user');}
