@@ -85,7 +85,14 @@ export const createAccountSessionService = (options: AccountSessionServiceOption
   ) {
     throw new AccountSessionError('ACCOUNT_SESSION_INVALID', 'Online validation maximum age is invalid.');
   }
-  let current: AuthenticatedAccountSession | undefined;
+    let current: AuthenticatedAccountSession | undefined;
+  let sessionEpoch = 0;
+  let vaultQueue: Promise<unknown> = Promise.resolve();
+  const serializeVault = <T>(operation: () => Promise<T>): Promise<T> => {
+    const next = vaultQueue.catch(() => undefined).then(operation);
+    vaultQueue = next;
+    return next;
+  };
     let onlineValidated = false;
   let renewalTimer:ReturnType<typeof setTimeout>|undefined;
   let renewalController:AbortController|undefined;
@@ -125,6 +132,7 @@ export const createAccountSessionService = (options: AccountSessionServiceOption
   };
 
     const invalidateCurrent = (): void => {
+        sessionEpoch++;
     cancelRenewal();
     current = undefined;
     onlineValidated = false;
@@ -133,15 +141,16 @@ export const createAccountSessionService = (options: AccountSessionServiceOption
 
   const clearInvalidPersistedSession = async (): Promise<void> => {
     invalidateCurrent();
-    await options.vault.clear();
+        await serializeVault(() => options.vault.clear());
   };
 
     const signOut = async (): Promise<void> => {
+        sessionEpoch++;
     cancelRenewal();
     current = undefined;
     onlineValidated = false;
     notify('signed_out');
-    await options.vault.clear();
+        await serializeVault(() => options.vault.clear());
   };
 
         const REFRESH_LEAD_MS=60_000;
@@ -207,7 +216,8 @@ export const createAccountSessionService = (options: AccountSessionServiceOption
 
   const recordVerifiedSession = async (
     session: AuthenticatedAccountSession,
-    reason: 'recorded' | 'restored' = 'recorded'
+        reason: 'recorded' | 'restored' = 'recorded',
+    epoch = ++sessionEpoch
   ): Promise<AccountSessionSnapshot> => {
     assertAuthenticatedAccountSession(session);
     const clock = now();
@@ -219,8 +229,14 @@ export const createAccountSessionService = (options: AccountSessionServiceOption
       verifiedAt: clock.toISOString(),
       ...(session.offlineLocalOnlyUntil === undefined ? {} : { offlineLocalOnlyUntil: session.offlineLocalOnlyUntil }),
     };
-    await options.vault.save(persisted);
-        cancelRenewal();
+        await serializeVault(async () => {
+      if (epoch === sessionEpoch) await options.vault.save(persisted);
+    });
+    if (epoch !== sessionEpoch) return snapshot();
+                    cancelRenewal();
+
+
+
     current = persisted;
     onlineValidated = true;
     notify(reason);
@@ -229,8 +245,14 @@ export const createAccountSessionService = (options: AccountSessionServiceOption
   };
 
   const restore = async (signal?: AbortSignal): Promise<AccountSessionSnapshot> => {
-        cancelRenewal();
-    current = await options.vault.load();
+                    cancelRenewal();
+
+
+
+        const epoch = ++sessionEpoch;
+    const loaded = await serializeVault(() => options.vault.load());
+    if (epoch !== sessionEpoch) return snapshot();
+    current = loaded;
     onlineValidated = false;
     if (current === undefined) {
       notify('restored');
@@ -245,8 +267,10 @@ export const createAccountSessionService = (options: AccountSessionServiceOption
       if (options.refreshSession !== undefined && current.refreshToken !== undefined) {
         try {
           const refreshed = await options.refreshSession(current, signal ?? new AbortController().signal);
-          if (refreshed.status === 'refreshed') return recordVerifiedSession(refreshed.session, 'restored');
+          if (epoch !== sessionEpoch) return snapshot();
+          if (refreshed.status === 'refreshed') return recordVerifiedSession(refreshed.session, 'restored', epoch);
         } catch (error) {
+          if (epoch !== sessionEpoch) return snapshot();
           if (signal?.aborted) throw error;
           if (current.offlineLocalOnlyUntil !== undefined && isFuture(current.offlineLocalOnlyUntil, clock)) {
             notify('restored');
@@ -263,18 +287,21 @@ export const createAccountSessionService = (options: AccountSessionServiceOption
       return snapshot();
     }
     try {
-      const result = await options.validateOnline(current, signal ?? new AbortController().signal);
+            const result = await options.validateOnline(current, signal ?? new AbortController().signal);
+      if (epoch !== sessionEpoch) return snapshot();
             if (result.status === 'revoked') {
         if (options.refreshSession !== undefined && current.refreshToken !== undefined) {
           const refreshed = await options.refreshSession(current, signal ?? new AbortController().signal);
-          if (refreshed.status === 'refreshed') return recordVerifiedSession(refreshed.session, 'restored');
+          if (epoch !== sessionEpoch) return snapshot();
+          if (refreshed.status === 'refreshed') return recordVerifiedSession(refreshed.session, 'restored', epoch);
         }
         await clearInvalidPersistedSession();
         return snapshot();
       }
-      return recordVerifiedSession(current, 'restored');
+            return recordVerifiedSession(current, 'restored', epoch);
     } catch (error) {
-      if (signal?.aborted) throw error;
+      if (epoch !== sessionEpoch) return snapshot();
+          if (signal?.aborted) throw error;
       if (current.offlineLocalOnlyUntil !== undefined && isFuture(current.offlineLocalOnlyUntil, clock)) {
                 notify('restored');
         scheduleRenewal(15_000);

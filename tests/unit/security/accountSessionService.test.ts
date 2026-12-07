@@ -158,6 +158,38 @@ describe('account session execution state', () => {
     }
   });
 
+    it('does not resurrect a session when logout races a refresh response during restore', async () => {
+    const persistedVault = vault();
+    await persistedVault.save({ ...session('2026-08-20T08:00:00.000Z'), refreshToken: 'fixture-old' });
+    let resolveRefresh!: (value: {status:'refreshed';session:AuthenticatedAccountSession})=>void;
+    const refreshSession = vi.fn(()=>new Promise<{status:'refreshed';session:AuthenticatedAccountSession}>(resolve=>{resolveRefresh=resolve;}));
+    const service = createAccountSessionService({vault:persistedVault,now:()=>new Date('2026-08-20T09:00:00Z'),validateOnline:async()=>({status:'valid'}),refreshSession});
+    const restoring=service.restore();
+    await vi.waitFor(()=>expect(refreshSession).toHaveBeenCalledOnce());
+    await service.signOut();
+    resolveRefresh({status:'refreshed',session:session('2026-08-20T11:00:00Z')});
+    await restoring;
+    expect(service.snapshot()).toEqual({phase:'unauthenticated'});
+    expect(await persistedVault.load()).toBeUndefined();
+  });
+  it('does not resurrect a session when logout races a pending vault save', async () => {
+    const persistedVault = vault();
+    const originalSave = persistedVault.save;
+    let finishSave!:()=>void;
+    const save = vi.spyOn(persistedVault,'save').mockImplementation(async value=>{
+      await new Promise<void>(resolve=>{finishSave=resolve;});
+      await originalSave(value);
+    });
+    const service=createAccountSessionService({vault:persistedVault,now:()=>new Date('2026-08-20T09:00:00Z'),validateOnline:async()=>({status:'valid'})});
+    const recording=service.recordVerifiedSession(session());
+    await vi.waitFor(()=>expect(save).toHaveBeenCalledOnce());
+    const logout=service.signOut();
+    finishSave();
+    await Promise.all([recording,logout]);
+    expect(service.snapshot()).toEqual({phase:'unauthenticated'});
+    expect(await persistedVault.load()).toBeUndefined();
+  });
+
   it('restores an expired session by refreshing instead of clearing it', async () => {
     const persistedVault = vault();
     await persistedVault.save({ ...session('2026-08-20T08:00:00.000Z'), refreshToken: 'refresh-token-1' });
