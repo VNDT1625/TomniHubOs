@@ -124,6 +124,7 @@ import { parseMediaDefaults } from '@/common/config/mediaDefaultsContract';
 import { registerGitManagerBridge } from '@process/git/gitManagerBridge';
 import { registerExperienceBridge } from '@process/experience/experienceBridge';
 import { getGitManagerServices } from '@process/git/gitManagerWiring';
+import { registerIdeMemoryBridge } from '@package-apps/ide/process/data/memory/ideMemoryBridge';
 
 import { applyConnectorPlan } from '@process/router9/router9Applier';
 import { router9ConfigSession } from '@process/router9/router9Lifecycle';
@@ -1274,6 +1275,7 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
     // ExpBase — debugging-experience memory. Lets the app/agent record fixes and
     // mistakes, then retrieve grounded lessons for similar bugs. `search` drains
     // the AI-free `mtui exp add` inbox + forget queue and rebuilds the MTUI
+
     // projection first, closing the capture → index → retrieve loop. Embeddings
     // are best-effort; without a provider it degrades to lexical + metadata.
     registerExperienceBridge();
@@ -1285,7 +1287,6 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
   try {
     // Session super-memory & repository secret vault bridge
     // Provides ide.memory-* and ide.repo-secret-* handlers across desktop
-    const { registerIdeMemoryBridge } = require('@package-apps/ide/process/data/memory/ideMemoryBridge');
     registerIdeMemoryBridge();
     console.log('[Bridge] Session super-memory & repo secret bridge registered.');
   } catch (error) {
