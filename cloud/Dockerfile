@@ -4,6 +4,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
 COPY src ./src
 COPY runtime/worker-client.mjs ./runtime/worker-client.mjs
+COPY runtime/token-stream.mjs ./runtime/token-stream.mjs
 COPY migrations ./migrations
 COPY web ./web
 USER node
