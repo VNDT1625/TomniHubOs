@@ -4,6 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import type { HubFileResult, LibraryEntrySummary } from '@/common/integrations/library/libraryContracts';
+import { fileViewerPath } from '@/renderer/pages/integrations/fileViewer/fileViewerRoute';
+import { ProviderUnavailableError, type SearchHit, type SearchProvider } from '../engine/types';
 import type { LocalEntry } from './localProvider';
 
 type Translate = (key: string) => string;
@@ -255,5 +258,50 @@ export const buildLocalEntries = ({ t, conversations, apps = [] }: LocalCorpusIn
     icon: 'action',
     action: { kind: 'command', command: 'restart-app' },
   });
+
   return entries;
+};
+
+/** Searches only the user's explicitly indexed Library documents; never scans arbitrary filesystem paths. */
+export const createLibraryFilesProvider = (
+  label: string,
+  entries: ReadonlyArray<LibraryEntrySummary>,
+  searchContentIndex?: (request: { query: string }) => Promise<HubFileResult<{ ids: string[]; stale: number; truncated: number }>>
+): SearchProvider | undefined => {
+  const indexedEntries = new Map<string, LibraryEntrySummary>(
+    entries.filter((entry) => entry.indexed && !entry.missing).map((entry) => [entry.id, entry] as const)
+  );
+  if (!searchContentIndex || indexedEntries.size === 0) return undefined;
+
+  return {
+    source: { id: 'files', kind: 'local', label, defaultAlias: 'file', includeInAllByDefault: true },
+    timeoutMs: 7_500,
+    search: async ({ query, limit, signal }) => {
+      const normalizedQuery = query.trim();
+      if (!normalizedQuery || signal.aborted) return [];
+      if (normalizedQuery.length > 512) throw new ProviderUnavailableError('File search query exceeds the supported limit.');
+      const result = await searchContentIndex({ query: normalizedQuery });
+      if (signal.aborted) return [];
+      if (!result.ok) throw new ProviderUnavailableError('Library content index is unavailable.');
+      if (!Array.isArray(result.data.ids)) throw new ProviderUnavailableError('Library content index returned invalid results.');
+      const seen = new Set<string>();
+      const hits: SearchHit[] = [];
+      for (const id of result.data.ids.slice(0, Math.min(8, Math.max(1, Math.floor(limit))))) {
+        if (typeof id !== 'string' || seen.has(id)) continue;
+        seen.add(id);
+        const entry = indexedEntries.get(id);
+        if (!entry) continue;
+        hits.push({
+          id: `file:${entry.id}`,
+          sourceId: 'files',
+          title: entry.name.slice(0, 160),
+          subtitle: entry.path.slice(0, 240),
+          score: 1,
+          icon: 'page' as const,
+          action: { kind: 'route' as const, path: fileViewerPath({ kind: 'library', id: entry.id }) },
+        });
+      }
+      return hits;
+    },
+  };
 };

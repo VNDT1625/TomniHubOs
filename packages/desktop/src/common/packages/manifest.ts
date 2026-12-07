@@ -189,6 +189,18 @@ const packageContributionsSchema = z
       )
       .max(10)
       .optional(),
+    searchSources: z
+      .array(
+        z.object({
+          id: contributionId,
+          sourceId: contributionId,
+          adapterId: contributionId,
+          requiredPermission: permission,
+          order: contributionOrder,
+        }).strict()
+      )
+      .max(16)
+      .optional(),
 
     themes: z
       .array(
@@ -536,6 +548,18 @@ export const packageManifestSchema = z
       }
     };
     validateUniqueIds(contributions.apps, 'apps');
+    validateUniqueIds(contributions.searchSources, 'searchSources');
+    const searchSourceIds = new Set<string>();
+    for (const [index, source] of (contributions.searchSources ?? []).entries()) {
+      if (searchSourceIds.has(source.sourceId)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['contributions', 'searchSources', index, 'sourceId'],
+          message: 'Search source ids must be unique within a package',
+        });
+      }
+      searchSourceIds.add(source.sourceId);
+    }
 
     validateUniqueIds(contributions.themes, 'themes');
     validateUniqueIds(contributions.mcpServers, 'mcpServers');

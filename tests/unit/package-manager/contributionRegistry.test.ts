@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { InstalledPackageRecord, PackageManifest } from '@/common/packages';
-import { PackageContributionRegistry } from '@process/extensions/package-manager';
+import { PackageContributionRegistry } from '@process/extensions/package-manager/contributionRegistry';
 
 const legacyCalculatorManifest: PackageManifest = {
   schemaVersion: 1,
@@ -39,7 +39,45 @@ const installedRecord = (manifest: PackageManifest): InstalledPackageRecord => (
   trust: 'signed-first-party',
 });
 
+const socialFeedManifest: PackageManifest = {
+  ...legacyCalculatorManifest,
+  id: 'com.tomni.social',
+  name: 'Social',
+  modules: [{ id: 'social', title: 'Social', surface: 'apps/social', pinnable: true, runtime: 'trusted-react', entrypoint: 'app.js' }],
+  permissions: ['social.feed.read'],
+  contributions: {
+    version: 1,
+    searchSources: [{ id: 'feed', sourceId: 'social-feed', adapterId: 'social-feed-v1', requiredPermission: 'social.feed.read' }],
+  },
+};
+
 describe('PackageContributionRegistry', () => {
+  it('exposes search sources only for enabled installed packages with the required permission', () => {
+    const registry = new PackageContributionRegistry();
+    const granted = registry.replace([installedRecord(socialFeedManifest)]);
+    expect(granted.searchSources).toEqual([
+      expect.objectContaining({
+        id: 'feed',
+        sourceId: 'social-feed',
+        adapterId: 'social-feed-v1',
+        requiredPermission: 'social.feed.read',
+        packageId: 'com.tomni.social',
+        packageVersion: '1.0.0',
+      }),
+    ]);
+
+    expect(registry.replace([{ ...installedRecord(socialFeedManifest), enabled: false }]).searchSources ?? []).toEqual([]);
+    const revoked = { ...socialFeedManifest, version: '1.0.1', permissions: [] };
+    expect(registry.replace([installedRecord(revoked)]).searchSources ?? []).toEqual([]);
+  });
+
+  it('rejects duplicate package search source ids across active packages', () => {
+    const second = { ...socialFeedManifest, id: 'com.tomni.social-two', name: 'Social Two' };
+    expect(() => new PackageContributionRegistry().replace([
+      installedRecord(socialFeedManifest),
+      installedRecord(second),
+    ])).toThrow('Search source id is already registered: social-feed');
+  });
   it('projects a sandboxed app module from a signed legacy manifest without app contributions', () => {
     const snapshot = new PackageContributionRegistry().replace([installedRecord(legacyCalculatorManifest)]);
 

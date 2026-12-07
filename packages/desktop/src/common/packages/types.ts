@@ -222,6 +222,18 @@ export type PackageMcpServerContribution = {
   envKeys?: string[];
 };
 
+/** Data-only declaration for a host-owned package search adapter. It never loads package UI code. */
+export type PackageSearchSourceContribution = {
+  id: string;
+  /** Stable, globally unique Super Search source id. */
+  sourceId: string;
+  /** Adapter implementation registered by trusted host/package code. */
+  adapterId: string;
+  /** Permission persisted in the installed manifest after user consent. */
+  requiredPermission: string;
+  order?: number;
+};
+
 /** Signed declarative file handler. A declaration is not a filesystem grant. */
 export type PackageFileHandlerContribution = {
   id: string;
@@ -260,6 +272,7 @@ export type PackageContributionContract = {
     realtimeWidgets?: PackageRealtimeWidgetContribution[];
   chatWidgets?: PackageChatWidgetContribution[];
   mcpServers?: PackageMcpServerContribution[];
+  searchSources?: PackageSearchSourceContribution[];
 
   themes?: PackageThemeContribution[];
   /** Data-only Canvas skins; absence/uninstall always falls back to Core. */
@@ -298,6 +311,8 @@ export type PackageContributionSnapshot = {
   commands: Array<RegisteredPackageContribution<PackageCommandContribution>>;
   settings: Array<RegisteredPackageContribution<PackageSettingContribution>>;
     mcpServers: Array<RegisteredPackageContribution<PackageMcpServerContribution>>;
+  /** Active, permission-granted search-source declarations only. */
+  searchSources?: Array<RegisteredPackageContribution<PackageSearchSourceContribution>>;
   harnessToolsets?: Array<RegisteredPackageContribution<HarnessToolsetContribution>>;
     harnessExecutions?: Array<RegisteredPackageContribution<HarnessExecutionContribution>>;
     harnessStages?: Array<RegisteredPackageContribution<HarnessStageContribution>>;

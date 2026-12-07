@@ -8,7 +8,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ipcBridge } from '@/common';
 import type { TChatConversation } from '@/common/config/storage';
-import type { PackageListing } from '@/common/packages';
+import type { PackageContributionState, PackageListing, PackageSearchSourceContribution, RegisteredPackageContribution } from '@/common/packages';
+import type { LibraryEntrySummary } from '@/common/integrations/library/libraryContracts';
 import { HUB_APPS } from '@/renderer/pages/guid/HubHome/catalog';
 import { getRunnablePackageModules } from '@/renderer/pages/hub/PackageAppHost';
 import { packageClient } from '@/renderer/pages/hub/packageClient';
@@ -21,7 +22,8 @@ import {
   type ConnectedServerInfo,
 } from './providers/connectedProvider';
 import { buildAppEntries, createAppsProvider } from './providers/appsProvider';
-import { buildLocalEntries } from './providers/localCorpus';
+import { buildLocalEntries, createLibraryFilesProvider } from './providers/localCorpus';
+import { createPackageSearchProviders, onPackageSearchSourceAdaptersChanged } from './providers/packageSources';
 import { createLocalProvider } from './providers/localProvider';
 import {
   createCustomProvider,
@@ -63,6 +65,9 @@ export const useSuperSearchSources = ({
   const [conversations, setConversations] = useState<TChatConversation[]>([]);
   const [servers, setServers] = useState<ConnectedServerInfo[]>([]);
   const [listings, setListings] = useState<PackageListing[]>([]);
+  const [libraryEntries, setLibraryEntries] = useState<LibraryEntrySummary[]>([]);
+  const [packageSearchSources, setPackageSearchSources] = useState<RegisteredPackageContribution<PackageSearchSourceContribution>[]>([]);
+  const [adapterRevision, setAdapterRevision] = useState(0);
 
   useEffect(() => {
     if (!active || mode !== 'hub') return undefined;
@@ -86,8 +91,64 @@ export const useSuperSearchSources = ({
         if (!cancelled && Array.isArray(items)) setListings(items);
       })
       .catch(() => {});
+    const libraryApi = window.electronAPI?.library;
+    if (libraryApi) {
+      void libraryApi.list().then((result) => {
+        if (!cancelled && result.ok) setLibraryEntries(result.data);
+      }).catch(() => {});
+    }
     return () => {
       cancelled = true;
+    };
+  }, [active, mode]);
+
+  useEffect(() => onPackageSearchSourceAdaptersChanged(() => setAdapterRevision((revision) => revision + 1)), []);
+
+  useEffect(() => {
+    if (!active || mode !== 'hub') {
+      setPackageSearchSources([]);
+      return undefined;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    const apply = (state: PackageContributionState): void => {
+      if (!cancelled) setPackageSearchSources(state.snapshot.searchSources ?? []);
+    };
+    const refresh = async (): Promise<number> => {
+      try {
+        const state = await packageClient.contributions();
+        apply(state);
+        return state.snapshot.revision;
+      } catch {
+        if (!cancelled) setPackageSearchSources([]);
+        return 0;
+      }
+    };
+    let unsubscribe = () => {};
+    try {
+      unsubscribe = packageClient.onContributionsChanged(() => { void refresh(); });
+    } catch {
+      // Missing push bridge: fail closed; no package source adapter can be invoked.
+    }
+    const poll = (revision: number): void => {
+      if (cancelled) return;
+      void packageClient.waitForContributions(revision, controller.signal)
+        .then((update) => {
+          if (cancelled) return;
+          apply(update.state);
+          poll(update.state.snapshot.revision);
+        })
+        .catch(() => {
+          if (!cancelled) setPackageSearchSources([]);
+        });
+    };
+    void refresh().then((revision) => {
+      if (typeof packageClient.contributionUpdateMode === 'function' && packageClient.contributionUpdateMode() === 'long-poll') poll(revision);
+    });
+    return () => {
+      cancelled = true;
+      controller.abort();
+      unsubscribe();
     };
   }, [active, mode]);
 
@@ -116,7 +177,15 @@ export const useSuperSearchSources = ({
       return WEB_ENGINES.filter((engine) => engine.isSearchEngine || engine.id === 'youtube').map(engineProvider);
     }
     const translate = (key: string): string => t(key);
+    const libraryProvider = createLibraryFilesProvider(
+      t('guid.hubHome.library.title'),
+      libraryEntries,
+      typeof window === 'undefined' ? undefined : window.electronAPI?.library?.searchContentIndex
+    );
+    const packageProviders = createPackageSearchProviders(packageSearchSources);
     return [
+      ...(libraryProvider ? [libraryProvider] : []),
+      ...packageProviders,
       createLocalProvider(t('common.superSearch.source.local'), () =>
         buildLocalEntries({ t: translate, conversations })
       ),
@@ -142,5 +211,5 @@ export const useSuperSearchSources = ({
         createConnectedProvider(tool, invokeConnected, aliasFromName(tool.serverName))
       ),
     ];
-  }, [t, mode, conversations, servers, listings, config.browserEngine, config.custom, invokeConnected]);
+  }, [t, mode, conversations, servers, listings, libraryEntries, packageSearchSources, adapterRevision, config.browserEngine, config.custom, invokeConnected]);
 };

@@ -19,6 +19,7 @@ import {
   type PackageManifest,
   type PackageOperationFailure,
   type PackageMcpServerContribution,
+  type PackageSearchSourceContribution,
   type PackageSettingContribution,
   type PackageContributionDiagnostic,
   type PackageContributionDiagnosticCode,
@@ -385,6 +386,8 @@ export class PackageContributionRegistry {
     const commands = new Map<string, RegisteredPackageContribution<PackageCommandContribution>>();
     const settings = new Map<string, RegisteredPackageContribution<PackageSettingContribution>>();
     const mcpServers = new Map<string, RegisteredPackageContribution<PackageMcpServerContribution>>();
+    const searchSources = new Map<string, RegisteredPackageContribution<PackageSearchSourceContribution>>();
+    const searchSourceIds = new Set<string>();
         const harnessToolsets = new Map<string, RegisteredPackageContribution<HarnessToolsetContribution>>();
     const harnessExecutions = new Map<string, RegisteredPackageContribution<HarnessExecutionContribution>>();
         const harnessStages = new Map<string, RegisteredPackageContribution<HarnessStageContribution>>();
@@ -416,6 +419,18 @@ export class PackageContributionRegistry {
       for (const contribution of contributions?.mcpServers ?? []) {
         registerUnique(mcpServers, contribution, manifest, 'MCP server');
       }
+      // Only permissions in the installed manifest (the consented permission set) can activate a source.
+      for (const contribution of contributions?.searchSources ?? []) {
+        if (!manifest.permissions.includes(contribution.requiredPermission)) continue;
+        if (searchSourceIds.has(contribution.sourceId)) {
+          throw new PackageContributionRegistryError(
+            'contribution-collision',
+            `Search source id is already registered: ${contribution.sourceId}`
+          );
+        }
+        searchSourceIds.add(contribution.sourceId);
+        registerUnique(searchSources, contribution, manifest, 'Search source');
+      }
     }
     for (const contribution of subtabs.values()) {
       const activityGroupKey = `com.tomni.ide/${contribution.activityGroupId}`;
@@ -436,6 +451,7 @@ export class PackageContributionRegistry {
       commands: [...commands.values()].toSorted(compareContributions),
       settings: [...settings.values()].toSorted(compareContributions),
             mcpServers: [...mcpServers.values()].toSorted(compareContributions),
+      ...(searchSources.size ? { searchSources: [...searchSources.values()].toSorted(compareContributions) } : {}),
       ...(harnessToolsets.size ? { harnessToolsets: [...harnessToolsets.values()].toSorted(compareContributions) } : {}),
       ...(harnessExecutions.size ? { harnessExecutions: [...harnessExecutions.values()].toSorted(compareContributions) } : {}),
             ...(harnessStages.size ? { harnessStages: [...harnessStages.values()].toSorted(compareContributions) } : {}),
