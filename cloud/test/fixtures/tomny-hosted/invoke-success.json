@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "model": { "id": "tomny-hosted-fast" },
+  "output": { "role": "assistant", "content": "A concise mock summary." },
+  "usage": { "inputTokens": 120, "outputTokens": 40, "totalTokens": 160 },
+  "charge": {
+    "currency": "TOM",
+    "unit": "TOM/1K_TOTAL_TOKENS",
+    "reservedTOM": 0.026764,
+    "chargedTOM": 0.001976,
+    "refundedTOM": 0.024788,
+    "balanceTOM": 42.498024
+  }
+}

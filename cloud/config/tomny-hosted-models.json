@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "currency": "TOM",
+  "pricingUnit": "TOM/1K_TOTAL_TOKENS",
+  "rounding": "CEIL_TO_0.000001_TOM",
+  "models": []
+}

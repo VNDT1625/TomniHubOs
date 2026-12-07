@@ -1,0 +1,36 @@
+{
+  "fixtureOnly": true,
+  "unauthorized": {
+    "status": 401,
+    "body": { "ok": false, "error": "UNAUTHORIZED" }
+  },
+  "accountNotFound": {
+    "status": 404,
+    "body": { "ok": false, "error": "TOM_ACCOUNT_NOT_FOUND" }
+  },
+  "insufficientBalance": {
+    "status": 402,
+    "body": {
+      "ok": false,
+      "error": "TOM_INSUFFICIENT_BALANCE",
+      "balanceTOM": 0.001,
+      "estimatedPriceTOM": 0.002
+    }
+  },
+  "idempotencyKeyRequired": {
+    "status": 400,
+    "body": { "ok": false, "error": "IDEMPOTENCY_KEY_REQUIRED" }
+  },
+  "idempotencyKeyReused": {
+    "status": 409,
+    "body": { "ok": false, "error": "IDEMPOTENCY_KEY_REUSED" }
+  },
+  "idempotencyInProgress": {
+    "status": 409,
+    "body": { "ok": false, "error": "IDEMPOTENCY_IN_PROGRESS" }
+  },
+  "providerUnavailable": {
+    "status": 503,
+    "body": { "ok": false, "error": "HOSTED_PROVIDER_UNAVAILABLE" }
+  }
+}
