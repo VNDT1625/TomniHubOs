@@ -188,7 +188,6 @@ describe('BrowserPage — perception layers + agent mode (Requirement 1, criteri
 
   it('reloads the active tab through the reload bridge instead of navigating to the URL again', async () => {
     primeReadyBridge([buildTab({ id: 'tab-1', url: 'http://127.0.0.1:47821/ide/mcp' })]);
-    const user = userEvent.setup();
     renderPage();
 
     // The active tab is selected asynchronously after the first listing; retry until it is.
@@ -245,7 +244,6 @@ describe('BrowserPage — perception layers + agent mode (Requirement 1, criteri
 
   it('toggling the Vietnamese subtitle overlay shows then hides the overlay (perception-layer switch)', async () => {
     primeReadyBridge();
-    const user = userEvent.setup();
     renderPage();
 
     // Overlay is hidden until the feature is switched on.
@@ -263,6 +261,39 @@ describe('BrowserPage — perception layers + agent mode (Requirement 1, criteri
       emitter.emit('browser.command', 'subtitles');
     });
     await waitFor(() => expect(screen.queryByText('browser.subtitle_overlay.idle')).not.toBeInTheDocument());
+  });
+
+    it('fills the Hub surface edge-to-edge with one consistent frame radius and no nested viewport gutter', async () => {
+    primeReadyBridge();
+    renderPage();
+
+    await waitFor(() => expect(bridgeMocks.listTabs).toHaveBeenCalled());
+    const surface = document.querySelector('.hub-route-surface--bleed');
+    const viewport = screen.getByTestId('browser-viewport');
+    const row = screen.getByTestId('browser-viewport-row');
+
+    expect(surface).toHaveClass('h-full', 'w-full', 'min-h-0', 'overflow-hidden', 'rd-12px');
+    expect(viewport).toHaveClass('flex-1', 'min-h-0', 'min-w-0', 'w-full', 'rd-12px');
+    expect(row).not.toHaveClass('gap-12px');
+  });
+
+  it('hides the chat side panel when fullscreen takes the whole Hub surface', async () => {
+    primeReadyBridge();
+    const user = userEvent.setup();
+    renderPage();
+
+    await expandControls();
+    await user.click(screen.getByRole('button', { name: 'browser.toolbar.showChat' }));
+    expect(await screen.findByText('browser.chat.title')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'browser.toolbar.fullscreen' }));
+    expect(await screen.findByTestId('browser-fullscreen-root')).toBeInTheDocument();
+    expect(screen.queryByText('browser.chat.title')).not.toBeInTheDocument();
+    expect(screen.getByTestId('browser-viewport')).toHaveClass('w-full', 'rd-12px');
+    expect(screen.getByTestId('browser-viewport-row')).not.toHaveClass('gap-12px');
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('browser-fullscreen-root')).toBeNull());
   });
 
   it('renders the friendly bridge notice (no crash) when the client rejects, and retries on demand', async () => {

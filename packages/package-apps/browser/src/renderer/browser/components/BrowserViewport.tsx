@@ -79,7 +79,8 @@ const BrowserViewport: React.FC<{
   return (
     <div
       ref={regionRef}
-      className='relative flex-1 min-h-0 w-full overflow-hidden bg-fill-1'
+      data-testid='browser-viewport'
+      className='relative flex-1 min-h-0 min-w-0 w-full overflow-hidden bg-fill-1 rd-12px'
     >
       {snapshot && <img src={snapshot} alt='' draggable={false} className='absolute inset-0 size-full object-fill' />}
       {!hasActiveTab && (

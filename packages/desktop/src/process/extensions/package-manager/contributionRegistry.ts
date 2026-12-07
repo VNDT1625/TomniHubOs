@@ -5,7 +5,12 @@
  */
 
 import semver from 'semver';
-import type { HarnessToolsetContribution, HarnessExecutionContribution, HarnessStageContribution, HarnessMechanismContribution } from '@/common/types/harnessPackage';
+import type {
+  HarnessToolsetContribution,
+  HarnessExecutionContribution,
+  HarnessStageContribution,
+  HarnessMechanismContribution,
+} from '@/common/types/harnessPackage';
 import {
   parsePackageManifest,
   PackageDependencyResolutionError,
@@ -52,7 +57,7 @@ export class PackageContributionRegistryError extends Error {
 }
 
 const clone = <T>(value: T): T => structuredClone(value);
-const trustedProtectedNamespace = new Set(['trusted-first-party', 'signed-first-party']);
+const trustedProtectedNamespace = new Set(['trusted-first-party', 'signed-first-party', 'dev-signed']);
 const initialSnapshot = (): PackageContributionSnapshot => ({
   revision: 0,
   packageIds: [],
@@ -388,17 +393,21 @@ export class PackageContributionRegistry {
     const mcpServers = new Map<string, RegisteredPackageContribution<PackageMcpServerContribution>>();
     const searchSources = new Map<string, RegisteredPackageContribution<PackageSearchSourceContribution>>();
     const searchSourceIds = new Set<string>();
-        const harnessToolsets = new Map<string, RegisteredPackageContribution<HarnessToolsetContribution>>();
+    const harnessToolsets = new Map<string, RegisteredPackageContribution<HarnessToolsetContribution>>();
     const harnessExecutions = new Map<string, RegisteredPackageContribution<HarnessExecutionContribution>>();
-        const harnessStages = new Map<string, RegisteredPackageContribution<HarnessStageContribution>>();
+    const harnessStages = new Map<string, RegisteredPackageContribution<HarnessStageContribution>>();
     const harnessMechanisms = new Map<string, RegisteredPackageContribution<HarnessMechanismContribution>>();
     for (const { manifest, record } of active.values()) {
       const contributions = manifest.contributions;
       if (record.trust !== 'unsigned-revoked' && manifest.type === 'agent-capsule') {
-        for (const item of contributions?.harnessToolsets ?? []) registerUnique(harnessToolsets, item, manifest, 'Harness toolset');
-        for (const item of contributions?.harnessExecutions ?? []) registerUnique(harnessExecutions, item, manifest, 'Harness execution');
-                for (const item of contributions?.harnessStages ?? []) registerUnique(harnessStages, item, manifest, 'Harness stage');
-        for (const item of contributions?.harnessMechanisms ?? []) registerUnique(harnessMechanisms, item, manifest, 'Harness mechanism');
+        for (const item of contributions?.harnessToolsets ?? [])
+          registerUnique(harnessToolsets, item, manifest, 'Harness toolset');
+        for (const item of contributions?.harnessExecutions ?? [])
+          registerUnique(harnessExecutions, item, manifest, 'Harness execution');
+        for (const item of contributions?.harnessStages ?? [])
+          registerUnique(harnessStages, item, manifest, 'Harness stage');
+        for (const item of contributions?.harnessMechanisms ?? [])
+          registerUnique(harnessMechanisms, item, manifest, 'Harness mechanism');
       }
       for (const contribution of contributions?.apps ?? []) registerUnique(apps, contribution, manifest, 'App');
       for (const contribution of fallbackSandboxedAppContributions(manifest)) {
@@ -450,12 +459,18 @@ export class PackageContributionRegistry {
       subtabs: [...subtabs.values()].toSorted(compareContributions),
       commands: [...commands.values()].toSorted(compareContributions),
       settings: [...settings.values()].toSorted(compareContributions),
-            mcpServers: [...mcpServers.values()].toSorted(compareContributions),
+      mcpServers: [...mcpServers.values()].toSorted(compareContributions),
       ...(searchSources.size ? { searchSources: [...searchSources.values()].toSorted(compareContributions) } : {}),
-      ...(harnessToolsets.size ? { harnessToolsets: [...harnessToolsets.values()].toSorted(compareContributions) } : {}),
-      ...(harnessExecutions.size ? { harnessExecutions: [...harnessExecutions.values()].toSorted(compareContributions) } : {}),
-            ...(harnessStages.size ? { harnessStages: [...harnessStages.values()].toSorted(compareContributions) } : {}),
-      ...(harnessMechanisms.size ? { harnessMechanisms: [...harnessMechanisms.values()].toSorted(compareContributions) } : {}),
+      ...(harnessToolsets.size
+        ? { harnessToolsets: [...harnessToolsets.values()].toSorted(compareContributions) }
+        : {}),
+      ...(harnessExecutions.size
+        ? { harnessExecutions: [...harnessExecutions.values()].toSorted(compareContributions) }
+        : {}),
+      ...(harnessStages.size ? { harnessStages: [...harnessStages.values()].toSorted(compareContributions) } : {}),
+      ...(harnessMechanisms.size
+        ? { harnessMechanisms: [...harnessMechanisms.values()].toSorted(compareContributions) }
+        : {}),
     };
   }
 }

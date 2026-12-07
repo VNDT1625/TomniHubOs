@@ -1064,7 +1064,7 @@ export const parseRemotePackageCatalog = (
     const parsed = downloadableEntry(entry, publisherKeyAdmission);
     if (ids.has(parsed.manifest.id)) throw new Error(`Duplicate Store package: ${parsed.manifest.id}`);
     ids.add(parsed.manifest.id);
-        // An expired catalog can be inspected by the publisher or cache recovery, but never grants download authority.
+    // An expired catalog can be inspected by the publisher or cache recovery, but never grants download authority.
     if (expiresMs > now.getTime()) bindVerifiedRemoteStoreArtifact(parsed);
     return parsed;
   });
@@ -1087,6 +1087,7 @@ export const parseRemotePackageCatalog = (
 const PACKAGE_TRUST_RANK: Readonly<Record<PackageTrust, number>> = {
   // Never present in a catalog; ranked lowest so it can never outrank a catalog entry.
   'local-built': 0,
+  'dev-signed': 0,
   'unsigned-revoked': 0,
   'signed-store': 1,
   'signed-first-party': 2,
@@ -1103,7 +1104,7 @@ const mergeCatalogs = (
     // A signed revocation can supersede the bundled record only for the exact signed artifact.
     // This allows an emergency revocation without turning a same-version remote record into an
     // arbitrary package replacement.
-        const exactRevocation =
+    const exactRevocation =
       existing !== undefined &&
       entry.revocation !== undefined &&
       packageArtifactManifestsMatch(existing.manifest, entry.manifest);
@@ -1313,7 +1314,7 @@ export const createRemotePackageCatalogLoader = ({
       if (egress.decision !== 'allow') {
         throw new Error(`Remote Store catalog egress denied: ${egress.code}.`);
       }
-            // Only the pinned GitHub Release endpoint may redirect to its first-party asset CDN.
+      // Only the pinned GitHub Release endpoint may redirect to its first-party asset CDN.
       // The signed catalog and immutable revision remain mandatory after the CDN fetch.
       const pinnedGithubCatalog =
         catalogUrl.hostname === 'github.com' &&

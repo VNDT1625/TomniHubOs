@@ -13,6 +13,8 @@ import {
   type PackageManifest,
 } from '../../packages/desktop/src/common/packages';
 import { loadPackageSigningKey } from './signing';
+import { verifyArtifactSignature } from '../../packages/desktop/src/process/extensions/package-manager/artifactSecurity';
+import { createPackageBuildProvenance } from './buildProvenance';
 
 const repo = path.resolve(__dirname, '../..');
 const pkg = path.join(repo, 'packages/package-apps/connector-blender');
@@ -82,8 +84,10 @@ const main = async (): Promise<void> => {
     sizeBytes += file.content.length;
   }
   const key = await loadPackageSigningKey();
+  const buildProvenance = createPackageBuildProvenance(repo, 'tomny-blender-support-builder@1');
   const unsigned: PackageManifest = {
     ...raw,
+    buildProvenance,
     artifact: {
       integrity: 'sha256-' + hash.digest('hex'),
       sizeBytes,
@@ -95,6 +99,7 @@ const main = async (): Promise<void> => {
     ...unsigned,
     artifact: { ...unsigned.artifact!, signature: { ...unsigned.artifact!.signature, value: signature } },
   };
+  verifyArtifactSignature(manifest, { [key.keyId]: key.publicKey });
   if (!packageManifestSchema.safeParse(manifest).success)
     throw new Error('Signed manifest fails Store schema validation');
   const archive = new JSZip();

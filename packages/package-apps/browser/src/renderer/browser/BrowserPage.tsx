@@ -163,11 +163,11 @@ const BrowserPage: React.FC = () => {
   useAddEventListener(
     'browser.openUrl',
     () => {
-            if (status !== 'ready') return;
+      if (status !== 'ready') return;
       const url = consumeRequestedBrowserUrl();
       if (url) void navigate(url);
     },
-        [navigate, status]
+    [navigate, status]
   );
 
   // The header Super Search carries the nav controls now that the page has no address row.
@@ -307,53 +307,72 @@ const BrowserPage: React.FC = () => {
   // whole window. It is rendered through a portal into document.body so no
   // ancestor stacking-context / transform / overflow can trap the fixed overlay
   // or let the app sidebar bleed over the browser toolbar.
-  const innerClass = fullscreen ? 'flex flex-col gap-10px h-full w-full' : 'flex flex-col gap-12px min-h-0 flex-1';
+  const innerClass = 'flex flex-col h-full w-full min-h-0 flex-1 overflow-hidden';
+
+  const toggleFullscreen = () => {
+    setFullscreen((current) => {
+      if (!current) setChatOpen(false);
+      return !current;
+    });
+  };
 
   const shellContent = (
     <div className={innerClass}>
-      <div className='flex flex-col gap-8px shrink-0'>
-                <div className='browser-tab-row'>
-            <TabStrip
-              tabs={tabs}
-              activeTabId={activeTabId}
-              disabled={controlsDisabled}
-              onSelect={selectTab}
-              onClose={(id) => void closeTab(id)}
-              onNewTab={() => void openTab()}
-                        />
+      <div className='flex flex-col gap-8px shrink-0 px-12px pt-12px pb-8px'>
+        <div className='browser-tab-row'>
+          <TabStrip
+            tabs={tabs}
+            activeTabId={activeTabId}
+            disabled={controlsDisabled}
+            onSelect={selectTab}
+            onClose={(id) => void closeTab(id)}
+            onNewTab={() => void openTab()}
+          />
         </div>
         {controlsExpanded && (
-            <div className='browser-agent-controls flex items-center gap-10px flex-wrap'>
-              <AgentModePicker
-                hasActiveTab={hasActiveTab}
-                agentModel={agentModel}
-                agentMode={agentMode}
-                onModelChange={setAgentModel}
-                onToggle={toggleAgentMode}
-                onOverlayOpen={beginOverlay}
-                onOverlayClose={endOverlay}
+          <div className='browser-agent-controls flex items-center gap-10px flex-wrap'>
+            <AgentModePicker
+              hasActiveTab={hasActiveTab}
+              agentModel={agentModel}
+              agentMode={agentMode}
+              onModelChange={setAgentModel}
+              onToggle={toggleAgentMode}
+              onOverlayOpen={beginOverlay}
+              onOverlayClose={endOverlay}
+            />
+            <BrowserToolbar
+              zoom={zoom}
+              fullscreen={fullscreen}
+              chatOpen={chatOpen}
+              disabled={controlsDisabled || !hasActiveTab}
+              onZoomIn={() => applyZoom(stepZoom(zoom, 'in'))}
+              onZoomOut={() => applyZoom(stepZoom(zoom, 'out'))}
+              onZoomReset={() => applyZoom(DEFAULT_ZOOM)}
+              onToggleFullscreen={toggleFullscreen}
+              onToggleChat={() => setChatOpen((v) => !v)}
+            />
+            <div className='browser-agent-controls__preferences'>
+              <span className='text-12px text-t-secondary'>{t('browser.openLinksInApp.description')}</span>
+              <Switch
+                size='small'
+                aria-label={t('browser.openLinksInApp.description')}
+                checked={openLinksInApp}
+                onChange={updateOpenLinksInApp}
               />
-              <BrowserToolbar
-                zoom={zoom}
-                fullscreen={fullscreen}
-                chatOpen={chatOpen}
-                disabled={controlsDisabled || !hasActiveTab}
-                onZoomIn={() => applyZoom(stepZoom(zoom, 'in'))}
-                onZoomOut={() => applyZoom(stepZoom(zoom, 'out'))}
-                onZoomReset={() => applyZoom(DEFAULT_ZOOM)}
-                onToggleFullscreen={() => setFullscreen((v) => !v)}
-                                onToggleChat={() => setChatOpen((v) => !v)}
-              />
-              <div className='browser-agent-controls__preferences'>
-                <span className='text-12px text-t-secondary'>{t('browser.openLinksInApp.description')}</span>
-                <Switch size='small' aria-label={t('browser.openLinksInApp.description')} checked={openLinksInApp} onChange={updateOpenLinksInApp} />
-                {defaultBrowser?.supported && !defaultBrowser.isDefault && <Button size='mini' loading={settingDefaultBrowser} onClick={registerDefaultBrowser}>{t('browser.defaultBrowser.action')}</Button>}
-              </div>
-                        </div>
+              {defaultBrowser?.supported && !defaultBrowser.isDefault && (
+                <Button size='mini' loading={settingDefaultBrowser} onClick={registerDefaultBrowser}>
+                  {t('browser.defaultBrowser.action')}
+                </Button>
+              )}
+            </div>
+          </div>
         )}
       </div>
 
-      <div className='flex gap-12px flex-1 min-h-0'>
+      <div
+        data-testid='browser-viewport-row'
+        className={`flex flex-1 min-h-0 min-w-0 overflow-hidden ${showChat ? 'gap-12px' : ''}`}
+      >
         {showChat && chatSide === 'left' && chatNode}
         <BrowserViewport
           hasActiveTab={hasActiveTab}
@@ -371,12 +390,21 @@ const BrowserPage: React.FC = () => {
   if (fullscreen) {
     // Top-level overlay above all app chrome (sider ~z-100, modals ~z-1001+).
     return createPortal(
-      <div className='fixed inset-0 z-[2000] flex flex-col gap-10px p-12px bg-base'>{shellContent}</div>,
+      <div
+        data-testid='browser-fullscreen-root'
+        className='fixed inset-0 z-[2000] flex flex-col bg-base rd-12px overflow-hidden'
+      >
+        {shellContent}
+      </div>,
       document.body
     );
   }
 
-  return <div className='hub-route-surface hub-route-surface--bleed flex flex-col h-full w-full'>{shellContent}</div>;
+  return (
+    <div className='hub-route-surface hub-route-surface--bleed flex flex-col h-full w-full min-h-0 overflow-hidden rd-12px'>
+      {shellContent}
+    </div>
+  );
 };
 
 export default BrowserPage;

@@ -102,12 +102,14 @@ const parseInstalledPackageRecord = (value: unknown): InstalledPackageRecord | u
       record.trust === 'trusted-first-party' ||
       record.trust === 'signed-first-party' ||
       record.trust === 'signed-store' ||
+      record.trust === 'dev-signed' ||
       record.trust === 'local-built' ||
       record.trust === 'unsigned-revoked') &&
     (!record.previousTrust ||
       record.previousTrust === 'trusted-first-party' ||
       record.previousTrust === 'signed-first-party' ||
       record.previousTrust === 'signed-store' ||
+      record.previousTrust === 'dev-signed' ||
       record.previousTrust === 'local-built' ||
       record.previousTrust === 'unsigned-revoked') &&
     (record.publicationReview === undefined || isValidPublicationReview(record.publicationReview)) &&

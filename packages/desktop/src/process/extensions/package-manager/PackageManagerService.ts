@@ -15,8 +15,13 @@ import {
   parseCommerceOrderLifecycle,
   parsePackageManifest,
   parseProductOffer,
+  packageBuildProvenanceSchema,
 } from '../../../common/packages/manifest';
-import { PackageOperationError, resolvePackageDependencyResult, toPackageOperationFailure } from '../../../common/packages/dependencyResolver';
+import {
+  PackageOperationError,
+  resolvePackageDependencyResult,
+  toPackageOperationFailure,
+} from '../../../common/packages/dependencyResolver';
 import type {
   CommerceOrderLifecycle,
   InstalledPackageRecord,
@@ -49,7 +54,6 @@ import { downloadPackageArtifact } from './packageDownloader';
 import { PackageContributionRegistry, PackageContributionRegistryError } from './contributionRegistry';
 import { retainVerifiedRemoteStoreArtifactBinding, verifiedRemoteStoreArtifactBindingFor } from './remoteCatalog';
 const LOCAL_DEV_STORE_KEY_ID = 'tomni-store-dev-local';
-
 
 export type PackageSandboxMutationLease = {
   release: () => void;
@@ -107,7 +111,7 @@ export type PackageManagerServiceDeps = {
   resolveArtifactUrl?: (url: string) => string;
   allowLocalArtifactUrls?: boolean;
   /** Optional Main-owned local artifact transport for isolated development profiles. */
-    readArtifactBytes?: (url: string) => Promise<Buffer | undefined>;
+  readArtifactBytes?: (url: string) => Promise<Buffer | undefined>;
   /** Compiled-in first-party metadata for reconciliation, never a source of executable payload bytes. */
   firstPartyCatalog?: readonly PackageCatalogEntry[];
   contributionHostApiVersion?: string;
@@ -120,7 +124,7 @@ export type PackageManagerServiceDeps = {
    * for their verified artifact-read leases. This is not a package callback.
    */
   quiescePackageRuntime?: (packageId: string) => Promise<void>;
-    /** Reconciles a fixed host against the durable post-mutation state on success or failure. */
+  /** Reconciles a fixed host against the durable post-mutation state on success or failure. */
   resumePackageRuntime?: (packageId: string) => Promise<void>;
   /**
    * Declares the commercial owner and offer for a paid package. Returning
@@ -220,7 +224,7 @@ const PACKAGE_PUBLIC_ERROR_CODES = new Set<PackagePublicErrorCode>([
   'PACKAGE_DEPENDENCY_QUARANTINED',
   'PACKAGE_PAYLOAD_INCONSISTENT',
   'PACKAGE_PAYLOAD_MISSING',
-    'PACKAGE_CORE_REPAIR_REQUIRED',
+  'PACKAGE_CORE_REPAIR_REQUIRED',
   'PACKAGE_CATALOG_AUTHORITY_REQUIRED',
   'PACKAGE_OPERATION_FAILED',
   'PACKAGE_QUARANTINED',
@@ -374,12 +378,20 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
       if (entry.trust === 'local-built') {
         throw new Error(`Package ${entry.manifest.id} cannot claim local-built trust from a catalog.`);
       }
-                              const isLocalDevSigned =
+      // Incomplete development provenance is not an installable catalog entry.
+      if (
+        entry.trust === 'dev-signed' &&
+        !packageBuildProvenanceSchema.safeParse(entry.manifest.buildProvenance).success
+      ) {
+        continue;
+      }
+      const isLocalDevSigned =
         deps.allowLocalArtifactUrls === true &&
         entry.delivery === 'downloaded-package' &&
         entry.trust === 'dev-signed' &&
         entry.manifest.publisherId === 'com.tomni' &&
         entry.manifest.artifact?.signature.keyId === LOCAL_DEV_STORE_KEY_ID &&
+        packageBuildProvenanceSchema.safeParse(entry.manifest.buildProvenance).success &&
         typeof deps.trustedKeys?.[LOCAL_DEV_STORE_KEY_ID] === 'string';
       if (entry.manifest.artifact?.signature.keyId === LOCAL_DEV_STORE_KEY_ID && !isLocalDevSigned) {
         throw new Error(`Package ${entry.manifest.id} cannot use the local development Store key as production trust.`);
@@ -427,8 +439,8 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
       throw new Error(`Local package key id is not allowed: ${keyId}`);
     }
   }
-          /** Each trust tier receives only its own keys; the local development Store key is never a production Store key. */
-      const keysFor = (trust: PackageTrust | undefined): Readonly<Record<string, string>> => {
+  /** Each trust tier receives only its own keys; the local development Store key is never a production Store key. */
+  const keysFor = (trust: PackageTrust | undefined): Readonly<Record<string, string>> => {
     if (trust === 'local-built') return localTrustedKeys;
     if (trust === 'dev-signed') {
       const key = trustedKeys[LOCAL_DEV_STORE_KEY_ID];
@@ -437,7 +449,6 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
     // Build this view at verification time so live key withdrawal remains effective.
     return Object.fromEntries(Object.entries(trustedKeys).filter(([keyId]) => keyId !== LOCAL_DEV_STORE_KEY_ID));
   };
-
 
   const now = deps.now ?? Date.now;
   const randomId = deps.randomId ?? randomUUID;
@@ -530,6 +541,7 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
       scope: entry.installScope ?? fallbackScope ?? 'optional',
       version: entry.manifest.version,
       ...(integrity ? { integrity } : {}),
+      ...(entry.manifest.buildProvenance ? { buildProvenance: entry.manifest.buildProvenance } : {}),
     };
   };
 
@@ -812,18 +824,18 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
       evidence.manifest !== undefined &&
       packageArtifactManifestsMatch(evidence.manifest, manifest) &&
       manifest.publisherId === 'com.tomni' &&
-            manifest.artifact?.signature.keyId === LOCAL_DEV_STORE_KEY_ID &&
-            keysFor('dev-signed')[LOCAL_DEV_STORE_KEY_ID] !== undefined &&
-
-
-      evidence.provenance?.scope !== undefined &&
+      manifest.artifact?.signature.keyId === LOCAL_DEV_STORE_KEY_ID &&
+      keysFor('dev-signed')[LOCAL_DEV_STORE_KEY_ID] !== undefined &&
+      packageBuildProvenanceSchema.safeParse(manifest.buildProvenance).success &&
+      evidence.provenance?.buildProvenance !== undefined &&
+      JSON.stringify(evidence.provenance.buildProvenance) === JSON.stringify(manifest.buildProvenance) &&
+      evidence.provenance.scope !== undefined &&
       evidence.provenance.version === manifest.version &&
       evidence.provenance.integrity === manifest.artifact?.integrity;
-        if (evidence.trust === 'dev-signed' && !durableDevIdentity) {
+    if (evidence.trust === 'dev-signed' && !durableDevIdentity) {
       throw new Error('Owned development Store payload is missing valid durable provenance.');
     }
     const trust: PackageTrust = durableFirstPartyIdentity
-
       ? 'signed-first-party'
       : durableDevIdentity
         ? 'dev-signed'
@@ -1499,7 +1511,7 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
     if ('error' in result) throw new PackageOperationError(result.error);
   };
 
-    const installArtifact = async (entry: PackageCatalogEntry): Promise<ArtifactInstallTransaction> => {
+  const installArtifact = async (entry: PackageCatalogEntry): Promise<ArtifactInstallTransaction> => {
     let sourceDirectory = entry.sourceDirectory;
     let downloadedSource: string | undefined;
     if (!sourceDirectory && entry.artifactUrl) {
@@ -1513,7 +1525,7 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
           verifiedArtifactBinding === undefined && deps.allowLocalArtifactUrls === true
             ? (deps.resolveArtifactUrl?.(entry.artifactUrl) ?? entry.artifactUrl)
             : entry.artifactUrl;
-                // Signed Store assets are always downloaded. No packaged fallback may silently reinstall an app.
+        // Signed Store assets are always downloaded. No packaged fallback may silently reinstall an app.
         await downloadPackageArtifact(artifactUrl, downloadedSource, {
           expectedManifest: entry.manifest,
           trustedKeys,
@@ -2167,7 +2179,7 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
       .then(async (): Promise<PackageListing> => {
         if (kind !== 'enabling') await deps.quiescePackageRuntime?.(id);
         await waitForAssetReadLeases(id);
-                try {
+        try {
           return await operation();
         } finally {
           // Resolve the durable state after every mutation, not only failures:
@@ -2218,9 +2230,16 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
     ) {
       throw new Error(`Local package ${manifest.id} cannot replace an installed catalog package.`);
     }
-        if (installed?.state === 'installed' && installed.trust === 'local-built' && installed.version === manifest.version &&
-        installed.manifest && !packageArtifactManifestsMatch(installed.manifest, manifest)) {
-      throw new Error(`Local package ${manifest.id}@${manifest.version} has changed content. Rebuild with a higher --version to update it; the installed artifact is unchanged.`);
+    if (
+      installed?.state === 'installed' &&
+      installed.trust === 'local-built' &&
+      installed.version === manifest.version &&
+      installed.manifest &&
+      !packageArtifactManifestsMatch(installed.manifest, manifest)
+    ) {
+      throw new Error(
+        `Local package ${manifest.id}@${manifest.version} has changed content. Rebuild with a higher --version to update it; the installed artifact is unchanged.`
+      );
     }
     localEntries.set(manifest.id, entry);
     catalog.set(manifest.id, entry);

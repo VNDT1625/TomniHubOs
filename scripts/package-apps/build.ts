@@ -17,9 +17,16 @@ import {
   type PackageManifest,
   type PackageModuleContribution,
 } from '../../packages/desktop/src/common/packages';
+import type { PackageBuildProvenance } from '../../packages/desktop/src/common/packages/types';
+import { verifyArtifactSignature } from '../../packages/desktop/src/process/extensions/package-manager/artifactSecurity';
+import { createPackageBuildProvenance } from './buildProvenance';
 
 import { loadPackageSigningKey, type PackageSigningKey } from './signing';
-import { SOCIAL_PACKAGE_ID, SOCIAL_MODULE_ID, SOCIAL_PACKAGE_PERMISSIONS } from '../../packages/desktop/src/common/packages/socialPackage';
+import {
+  SOCIAL_PACKAGE_ID,
+  SOCIAL_MODULE_ID,
+  SOCIAL_PACKAGE_PERMISSIONS,
+} from '../../packages/desktop/src/common/packages/socialPackage';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const OUTPUT_ROOT = path.resolve(process.env.TOMNI_PACKAGE_OUTPUT_ROOT ?? path.join(REPO_ROOT, 'store-artifacts'));
@@ -38,7 +45,7 @@ type PackageArtifactFormat = 'json-bundle' | 'tomny-zip';
 type PackageDefinition = {
   id:
     | typeof SOCIAL_PACKAGE_ID
-        | 'com.tomni.automation-studio'
+    | 'com.tomni.automation-studio'
     | 'com.tomni.browser'
     | 'com.tomni.ide'
     | 'com.tomni.company'
@@ -88,11 +95,18 @@ const definitions: PackageDefinition[] = [
     tags: ['social', 'feed', 'reels', 'messaging'],
     surfaceModuleId: SOCIAL_MODULE_ID,
     modules: [
-      { id: SOCIAL_MODULE_ID, title: 'Social', surface: 'apps/social', pinnable: true, runtime: 'trusted-react', entrypoint: 'app.js' },
+      {
+        id: SOCIAL_MODULE_ID,
+        title: 'Social',
+        surface: 'apps/social',
+        pinnable: true,
+        runtime: 'trusted-react',
+        entrypoint: 'app.js',
+      },
     ],
   },
   {
-        id: 'com.tomni.browser',
+    id: 'com.tomni.browser',
     artifactFormat: 'tomny-zip',
     entry: 'packages/package-apps/browser/src/entry.tsx',
     name: 'Browser',
@@ -103,12 +117,18 @@ const definitions: PackageDefinition[] = [
     enginesTomni: FIRST_PARTY_ENGINE_RANGE,
     surfaceModuleId: 'browser',
     modules: [
-      { id: 'browser', title: 'Browser', surface: 'apps/browser', pinnable: true,
-        runtime: 'trusted-react', entrypoint: 'app.js' },
+      {
+        id: 'browser',
+        title: 'Browser',
+        surface: 'apps/browser',
+        pinnable: true,
+        runtime: 'trusted-react',
+        entrypoint: 'app.js',
+      },
     ],
   },
   {
-        id: 'com.tomni.ide',
+    id: 'com.tomni.ide',
     artifactFormat: 'tomny-zip',
     entry: 'packages/package-apps/ide/src/entry.tsx',
     name: 'IDE',
@@ -119,12 +139,11 @@ const definitions: PackageDefinition[] = [
     enginesTomni: FIRST_PARTY_ENGINE_RANGE,
     surfaceModuleId: 'ide',
     modules: [
-      { id: 'ide', title: 'IDE', surface: 'apps/ide', pinnable: true,
-        runtime: 'trusted-react', entrypoint: 'app.js' },
+      { id: 'ide', title: 'IDE', surface: 'apps/ide', pinnable: true, runtime: 'trusted-react', entrypoint: 'app.js' },
     ],
   },
   {
-        id: 'com.tomni.automation-studio',
+    id: 'com.tomni.automation-studio',
     artifactFormat: 'tomny-zip',
     entry: 'packages/desktop/src/renderer/package-apps/automation/index.tsx',
     name: 'Automation Studio',
@@ -157,7 +176,7 @@ const definitions: PackageDefinition[] = [
     ],
   },
   {
-            id: 'com.tomni.company',
+    id: 'com.tomni.company',
     entry: 'packages/package-apps/company/src/renderer/company/CompanyPage.tsx',
     name: 'Company',
     description: 'A signed multi-agent company workspace installed as a package.',
@@ -178,7 +197,7 @@ const definitions: PackageDefinition[] = [
     ],
   },
   {
-            id: 'com.tomni.knowledge',
+    id: 'com.tomni.knowledge',
     entry: 'packages/package-apps/knowledge/src/renderer/knowledge/RealtimeKnowledgePage.tsx',
     name: 'Knowledge',
     description: 'A signed realtime knowledge inspector installed as a package.',
@@ -200,7 +219,7 @@ const definitions: PackageDefinition[] = [
   },
 
   {
-            id: 'com.tomni.pet',
+    id: 'com.tomni.pet',
     entry: 'packages/package-apps/pet/src/renderer/PetPage.tsx',
     name: 'Pet',
     description: 'A signed desktop companion controls package.',
@@ -214,7 +233,7 @@ const definitions: PackageDefinition[] = [
     ],
   },
   {
-        id: 'com.tomni.document-studio',
+    id: 'com.tomni.document-studio',
     artifactFormat: 'tomny-zip',
     entry: 'packages/package-apps/document-studio/src/renderer/entry.tsx',
     name: 'Document Studio',
@@ -236,7 +255,7 @@ const definitions: PackageDefinition[] = [
     ],
   },
   {
-            id: 'com.tomni.design-studio',
+    id: 'com.tomni.design-studio',
     entry: 'packages/package-apps/design/src/renderer/index.tsx',
     runtimeEntry: 'packages/package-apps/design/src/process/viuMcpProcess.ts',
     runtimeOutput: 'runtime/design-viu-v1.cjs',
@@ -389,7 +408,7 @@ const definitions: PackageDefinition[] = [
     ],
   },
   {
-            id: 'com.tomni.studio',
+    id: 'com.tomni.studio',
     entry: 'packages/desktop/src/renderer/package-apps/studio.tsx',
     name: 'Studio',
     description: 'A production suite for documents, UI design, media creation and automation.',
@@ -500,7 +519,8 @@ type BuiltPackage = {
 const buildPackage = async (
   definition: PackageDefinition,
   signingKey: PackageSigningKey,
-  version: string
+  version: string,
+  buildProvenance: PackageBuildProvenance
 ): Promise<BuiltPackage> => {
   const outputDirectory = path.join(BUILD_ROOT, definition.id);
   if ((definition.runtimeEntry === undefined) !== (definition.runtimeOutput === undefined)) {
@@ -690,6 +710,7 @@ const buildPackage = async (
     ...(definition.aiAccess ? { aiAccess: definition.aiAccess } : {}),
     ...(definition.mainContributions ? { mainContributions: definition.mainContributions } : {}),
     tags: definition.tags,
+    buildProvenance,
     artifact: {
       ...integrity,
       signature: { algorithm: 'ed25519', keyId: signingKey.keyId, value: '' },
@@ -705,7 +726,9 @@ const buildPackage = async (
       signature: { ...unsignedManifest.artifact!.signature, value: signature },
     },
   };
-    // Production assets are portable .tomny ZIPs. Keep legacy JSON dev fixtures unchanged.
+  verifyArtifactSignature(manifest, { [signingKey.keyId]: signingKey.publicKey });
+
+  // Production assets are portable .tomny ZIPs. Keep legacy JSON dev fixtures unchanged.
   const artifactFormat = signingKey.production ? 'tomny-zip' : (definition.artifactFormat ?? 'json-bundle');
   const artifactName = artifactNameFor(manifest, signingKey.production, artifactFormat);
   if (artifactFormat === 'tomny-zip') {
@@ -736,6 +759,7 @@ const main = async (): Promise<void> => {
   await mkdir(OUTPUT_ROOT, { recursive: true });
   await mkdir(BUILD_ROOT, { recursive: true });
   const signingKey = await loadPackageSigningKey();
+  const buildProvenance = createPackageBuildProvenance(REPO_ROOT, 'tomny-package-apps-build@1');
   const requestedVersion = process.env.TOMNI_PACKAGE_VERSION?.trim() || '1.0.0';
   const version = semver.valid(requestedVersion);
   if (!version) throw new Error(`TOMNI_PACKAGE_VERSION must be a valid semantic version: ${requestedVersion}`);
@@ -749,7 +773,9 @@ const main = async (): Promise<void> => {
     requestedIds.size === 0 ? definitions : definitions.filter(({ id }) => requestedIds.has(id));
   if (selectedDefinitions.length === 0) throw new Error('TOMNI_PACKAGE_TARGETS did not match a package definition.');
   const packages: BuiltPackage[] = [];
-  for (const definition of selectedDefinitions) packages.push(await buildPackage(definition, signingKey, version));
+  for (const definition of selectedDefinitions) {
+    packages.push(await buildPackage(definition, signingKey, version, buildProvenance));
+  }
   let preservedPackages: Array<{ artifactUrl: string; manifest: PackageManifest }> = [];
   if (signingKey.production && selectedDefinitions.length !== definitions.length) {
     try {

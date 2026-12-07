@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { PackageCatalogEntry, PackageManifest } from '@/common/packages';
+import type { PackageBuildProvenance, PackageCatalogEntry, PackageManifest } from '@/common/packages';
 import { packageSignaturePayload } from '@/common/packages';
 import {
   computeArtifactIntegrity,
@@ -12,6 +12,18 @@ import {
 } from '@process/extensions/package-manager';
 
 const LOCAL_DEV_STORE_KEY_ID = 'tomni-store-dev-local';
+const BUILD_PROVENANCE: PackageBuildProvenance = {
+  sourceRepository: 'https://github.com/VNDT1625/TomniHubOs',
+  commitHash: 'a'.repeat(40),
+  buildTime: '2026-12-07T14:00:00.000Z',
+  builder: 'tomny-package-apps-build@1',
+  verificationChain: [
+    'source-repository-resolved',
+    'commit-hash-resolved',
+    'artifact-integrity-computed',
+    'signature-verified',
+  ],
+};
 const roots: string[] = [];
 
 const tempRoot = async (): Promise<string> => {
@@ -47,20 +59,23 @@ const createSignedEntry = async (options: {
     bundleKind: 'single',
     version: '1.0.0',
     engines: { tomni: '>=0.0.0' },
-    modules: [{
-      id: 'main',
-      title: 'Main',
-      surface: 'audit/main',
-      pinnable: true,
-      runtime: options.runtime,
-      entrypoint,
-    }],
+    modules: [
+      {
+        id: 'main',
+        title: 'Main',
+        surface: 'audit/main',
+        pinnable: true,
+        runtime: options.runtime,
+        entrypoint,
+      },
+    ],
     ...(options.runtime === 'trusted-react'
       ? { contributions: { version: 1 as const, apps: [{ id: 'main', title: 'Audit fixture', moduleId: 'main' }] } }
       : {}),
     permissions: [],
     dependencies: [],
     tags: ['audit'],
+    buildProvenance: BUILD_PROVENANCE,
     artifact: {
       ...artifact,
       signature: { algorithm: 'ed25519', keyId: options.keyId, value: '' },
@@ -103,14 +118,15 @@ describe('Store package lifecycle audit', () => {
     });
     const stateFile = path.join(rootDir, 'installed.json');
     const trustedKeys = { [LOCAL_DEV_STORE_KEY_ID]: fixture.publicKey };
-    const createService = (stateStore: JsonPackageStateStore) => createPackageManagerService({
-      rootDir,
-      appVersion: '1.2.0',
-      catalog: [fixture.entry],
-      stateStore,
-      trustedKeys,
-      allowLocalArtifactUrls: true,
-    });
+    const createService = (stateStore: JsonPackageStateStore) =>
+      createPackageManagerService({
+        rootDir,
+        appVersion: '1.2.0',
+        catalog: [fixture.entry],
+        stateStore,
+        trustedKeys,
+        allowLocalArtifactUrls: true,
+      });
     const stateStore = new JsonPackageStateStore(stateFile);
     await stateStore.initialize();
     const service = createService(stateStore);
@@ -145,6 +161,57 @@ describe('Store package lifecycle audit', () => {
     });
   });
 
+  it.each(['sourceRepository', 'commitHash', 'buildTime', 'builder', 'verificationChain'] as const)(
+    'quarantines a dev-signed install when persisted provenance omits %s',
+    async (missingField) => {
+      const rootDir = await tempRoot();
+      const id = 'com.tomni.audit-dev-' + missingField.toLowerCase();
+      const fixture = await createSignedEntry({
+        id,
+        publisherId: 'com.tomni',
+        keyId: LOCAL_DEV_STORE_KEY_ID,
+        trust: 'dev-signed',
+        runtime: 'trusted-react',
+      });
+      const stateFile = path.join(rootDir, 'installed.json');
+      const createService = (stateStore: JsonPackageStateStore) =>
+        createPackageManagerService({
+          rootDir,
+          appVersion: '1.2.0',
+          catalog: [fixture.entry],
+          stateStore,
+          trustedKeys: { [LOCAL_DEV_STORE_KEY_ID]: fixture.publicKey },
+          allowLocalArtifactUrls: true,
+        });
+      const stateStore = new JsonPackageStateStore(stateFile);
+      await stateStore.initialize();
+      const service = createService(stateStore);
+      await service.initialize();
+      await expect(service.install(id)).resolves.toMatchObject({ state: 'installed', trust: 'dev-signed' });
+
+      const persisted = stateStore.get(id);
+      expect(persisted?.provenance?.buildProvenance).toEqual(BUILD_PROVENANCE);
+      const incompleteBuild = { ...persisted!.provenance!.buildProvenance } as unknown as Record<string, unknown>;
+      delete incompleteBuild[missingField];
+      await stateStore.save({
+        ...persisted!,
+        provenance: {
+          ...persisted!.provenance!,
+          buildProvenance: incompleteBuild as unknown as PackageBuildProvenance,
+        },
+      });
+
+      const restarted = createService(new JsonPackageStateStore(stateFile));
+      await restarted.initialize();
+      await expect(restarted.status(id)).resolves.toMatchObject({
+        state: 'quarantined',
+        enabled: false,
+        installedTrust: 'dev-signed',
+        lastError: 'PACKAGE_PAYLOAD_INCONSISTENT',
+      });
+    }
+  );
+
   it('rejects the local development signing key when a catalog labels it as production signed-store trust', async () => {
     const rootDir = await tempRoot();
     const fixture = await createSignedEntry({
@@ -154,13 +221,15 @@ describe('Store package lifecycle audit', () => {
       trust: 'dev-signed',
       runtime: 'trusted-react',
     });
-    expect(() => createPackageManagerService({
-      rootDir,
-      appVersion: '1.2.0',
-      catalog: [{ ...fixture.entry, trust: 'signed-store' }],
-      trustedKeys: { [LOCAL_DEV_STORE_KEY_ID]: fixture.publicKey },
-      allowLocalArtifactUrls: true,
-    })).toThrow(/local development Store key as production trust/i);
+    expect(() =>
+      createPackageManagerService({
+        rootDir,
+        appVersion: '1.2.0',
+        catalog: [{ ...fixture.entry, trust: 'signed-store' }],
+        trustedKeys: { [LOCAL_DEV_STORE_KEY_ID]: fixture.publicKey },
+        allowLocalArtifactUrls: true,
+      })
+    ).toThrow(/local development Store key as production trust/i);
   });
 
   it('moves a missing signed Store payload to needs-download and repairs it disabled before explicit re-enable', async () => {
@@ -175,15 +244,16 @@ describe('Store package lifecycle audit', () => {
       runtime: 'sandboxed-web',
     });
     const stateFile = path.join(rootDir, 'installed.json');
-    const createService = (stateStore: JsonPackageStateStore) => createPackageManagerService({
-      rootDir,
-      appVersion: '1.2.0',
-      catalog: [fixture.entry],
-      stateStore,
-      trustedKeys: { 'store-audit-key': fixture.publicKey },
-      isPackageSandboxActive: () => false,
-      reservePackageSandboxMutation: () => ({ release: () => undefined }),
-    });
+    const createService = (stateStore: JsonPackageStateStore) =>
+      createPackageManagerService({
+        rootDir,
+        appVersion: '1.2.0',
+        catalog: [fixture.entry],
+        stateStore,
+        trustedKeys: { 'store-audit-key': fixture.publicKey },
+        isPackageSandboxActive: () => false,
+        reservePackageSandboxMutation: () => ({ release: () => undefined }),
+      });
     const stateStore = new JsonPackageStateStore(stateFile);
     await stateStore.initialize();
     const service = createService(stateStore);

@@ -6,7 +6,12 @@
 
 import semver from 'semver';
 import { avatarSkinSchema } from './avatarSkinContract';
-import { harnessToolsetSchema, harnessExecutionSchema, harnessStageSchema, harnessMechanismSchema } from '../types/harnessPackage';
+import {
+  harnessToolsetSchema,
+  harnessExecutionSchema,
+  harnessStageSchema,
+  harnessMechanismSchema,
+} from '../types/harnessPackage';
 import { z } from 'zod';
 import type {
   AcquisitionGrant,
@@ -19,6 +24,7 @@ import type {
   Entitlement,
   PackageIdentity,
   PackageMainContribution,
+  PackageBuildProvenance,
   PackageManifest,
   PackageSyscallEnvelope,
   PaymentEvent,
@@ -63,6 +69,21 @@ const httpsUrl = z
   .max(2048)
   .refine((value) => new URL(value).protocol === 'https:', 'Expected an HTTPS URL');
 
+export const packageBuildProvenanceSchema = z
+  .object({
+    sourceRepository: httpsUrl,
+    commitHash: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u),
+    buildTime: z.string().datetime({ offset: true }),
+    builder: nonBlank.max(128),
+    verificationChain: z.tuple([
+      z.literal('source-repository-resolved'),
+      z.literal('commit-hash-resolved'),
+      z.literal('artifact-integrity-computed'),
+      z.literal('signature-verified'),
+    ]),
+  })
+  .strict() satisfies z.ZodType<PackageBuildProvenance>;
+
 const contributionId = z.string().max(MAX_CONTRIBUTION_ID_LENGTH).regex(CONTRIBUTION_ID);
 const surface = z.string().max(MAX_SURFACE_LENGTH).regex(SURFACE);
 const permission = z.string().max(MAX_PERMISSION_LENGTH).regex(PERMISSION);
@@ -104,26 +125,46 @@ const packageMainContributionsSchema = z
     }
   });
 const fileExtensionSchema = z.string().regex(/^\.[a-z0-9][a-z0-9+_-]{0,15}$/);
-const fileHandlerSchema = z.object({
-  id: contributionId,
-  moduleId: contributionId,
-  apiVersion: z.literal(1),
-  types: z.array(z.object({
-    extensions: z.array(fileExtensionSchema).min(1).max(32).refine((items) => new Set(items).size === items.length),
-    mimeTypes: z.array(z.string().min(1).max(120)).max(16).optional(),
-    actions: z.array(z.enum(['view', 'edit', 'create'])).min(1).max(3)
-      .refine((items) => new Set(items).size === items.length),
-    fidelity: z.enum(['full', 'partial']),
-    maxBytes: z.number().int().positive().max(1024 * 1024 * 1024),
-  }).strict()).min(1).max(16),
-  rank: z.enum(['primary', 'alternate']).optional(),
-}).strict();
+const fileHandlerSchema = z
+  .object({
+    id: contributionId,
+    moduleId: contributionId,
+    apiVersion: z.literal(1),
+    types: z
+      .array(
+        z
+          .object({
+            extensions: z
+              .array(fileExtensionSchema)
+              .min(1)
+              .max(32)
+              .refine((items) => new Set(items).size === items.length),
+            mimeTypes: z.array(z.string().min(1).max(120)).max(16).optional(),
+            actions: z
+              .array(z.enum(['view', 'edit', 'create']))
+              .min(1)
+              .max(3)
+              .refine((items) => new Set(items).size === items.length),
+            fidelity: z.enum(['full', 'partial']),
+            maxBytes: z
+              .number()
+              .int()
+              .positive()
+              .max(1024 * 1024 * 1024),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(16),
+    rank: z.enum(['primary', 'alternate']).optional(),
+  })
+  .strict();
 const packageContributionsSchema = z
   .object({
-        version: z.literal(1),
+    version: z.literal(1),
     harnessToolsets: z.array(harnessToolsetSchema).max(4).optional(),
-        harnessExecutions: z.array(harnessExecutionSchema).max(4).optional(),
-        harnessStages: z.array(harnessStageSchema).max(16).optional(),
+    harnessExecutions: z.array(harnessExecutionSchema).max(4).optional(),
+    harnessStages: z.array(harnessStageSchema).max(16).optional(),
     harnessMechanisms: z.array(harnessMechanismSchema).max(8).optional(),
     fileHandlers: z.array(fileHandlerSchema).max(32).optional(),
     apps: z
@@ -139,14 +180,14 @@ const packageContributionsSchema = z
           .strict()
       )
       // One Package App exposes one user-facing Surface. Additional modules
-            // remain internal contributions of that Surface, not extra applications.
+      // remain internal contributions of that Surface, not extra applications.
       .max(1)
       .optional(),
 
     // Declarative cards only; the source is mapped to the host's existing, approved Main provider.
     realtimeWidgets: z
       .array(
-                z
+        z
           .object({
             id: contributionId,
             title: contributionTitle,
@@ -159,20 +200,51 @@ const packageContributionsSchema = z
       .max(8)
       .optional(),
 
-        chatWidgets: z.array(z.object({
-      id: contributionId,
-      title: contributionTitle,
-      apiVersion: z.literal(1),
+    chatWidgets: z
+      .array(
+        z
+          .object({
+            id: contributionId,
+            title: contributionTitle,
+            apiVersion: z.literal(1),
             mode: z.enum(['auto', 'metrics', 'table', 'bar', 'line', 'custom']),
-      panels: z.array(z.object({
-        title: contributionTitle,
-        fields: z.array(z.object({
-          key: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/u).refine(key=>key!=='constructor'&&key!=='prototype'),
-          label: contributionTitle,
-          unit: z.string().max(24).optional(),
-        }).strict()).min(1).max(6).refine(fields=>new Set(fields.map(field=>field.key)).size===fields.length),
-      }).strict()).min(1).max(4).optional(),
-    }).strict().refine(widget=>(widget.mode==='custom')===Boolean(widget.panels), 'Custom chat widgets require panels; other modes cannot define them')).max(8).refine(items=>new Set(items.map(item=>item.id)).size===items.length, 'Duplicate chat widget id').optional(),
+            panels: z
+              .array(
+                z
+                  .object({
+                    title: contributionTitle,
+                    fields: z
+                      .array(
+                        z
+                          .object({
+                            key: z
+                              .string()
+                              .regex(/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/u)
+                              .refine((key) => key !== 'constructor' && key !== 'prototype'),
+                            label: contributionTitle,
+                            unit: z.string().max(24).optional(),
+                          })
+                          .strict()
+                      )
+                      .min(1)
+                      .max(6)
+                      .refine((fields) => new Set(fields.map((field) => field.key)).size === fields.length),
+                  })
+                  .strict()
+              )
+              .min(1)
+              .max(4)
+              .optional(),
+          })
+          .strict()
+          .refine(
+            (widget) => (widget.mode === 'custom') === Boolean(widget.panels),
+            'Custom chat widgets require panels; other modes cannot define them'
+          )
+      )
+      .max(8)
+      .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'Duplicate chat widget id')
+      .optional(),
 
     mcpServers: z
       .array(
@@ -191,13 +263,15 @@ const packageContributionsSchema = z
       .optional(),
     searchSources: z
       .array(
-        z.object({
-          id: contributionId,
-          sourceId: contributionId,
-          adapterId: contributionId,
-          requiredPermission: permission,
-          order: contributionOrder,
-        }).strict()
+        z
+          .object({
+            id: contributionId,
+            sourceId: contributionId,
+            adapterId: contributionId,
+            requiredPermission: permission,
+            order: contributionOrder,
+          })
+          .strict()
       )
       .max(16)
       .optional(),
@@ -215,7 +289,7 @@ const packageContributionsSchema = z
       )
       .max(50)
       .optional(),
-                    avatarSkins: z
+    avatarSkins: z
       .array(avatarSkinSchema)
       .max(32)
       .superRefine((skins, context) => {
@@ -347,6 +421,8 @@ export const packageManifestSchema = z
     contributions: packageContributionsSchema.optional(),
     mainContributions: packageMainContributionsSchema.optional(),
     tags: z.array(nonBlank.max(64)).max(50),
+    buildProvenance: packageBuildProvenanceSchema.optional(),
+
     screenshots: z
       .array(
         z
@@ -374,15 +450,46 @@ export const packageManifestSchema = z
       .optional(),
   })
   .strict()
-    .superRefine((manifest, context) => {
-    if (manifest.contributions?.harnessToolsets?.length || manifest.contributions?.harnessExecutions?.length || manifest.contributions?.harnessStages?.length || manifest.contributions?.harnessMechanisms?.length) {
-      if (manifest.type !== 'agent-capsule') context.addIssue({ code: z.ZodIssueCode.custom, path: ['contributions'], message: 'Harness modules require agent-capsule packages, not App packages' });
-      const entries = [...(manifest.contributions?.harnessToolsets ?? []), ...(manifest.contributions?.harnessExecutions ?? []), ...(manifest.contributions?.harnessStages ?? []), ...(manifest.contributions?.harnessMechanisms ?? [])];
-      if (new Set(entries.map(entry => entry.id)).size !== entries.length) context.addIssue({ code: z.ZodIssueCode.custom, path: ['contributions'], message: 'Duplicate harness contribution id' });
-      const bytes = [...(manifest.contributions?.harnessExecutions ?? []), ...(manifest.contributions?.harnessStages ?? []), ...(manifest.contributions?.harnessMechanisms ?? [])].reduce((n, e) => n + e.wasm.length, 0) + (manifest.contributions?.harnessToolsets ?? []).flatMap(t => t.tools).reduce((n, t) => n + t.wasm.length, 0);
-      if (bytes > 1024 * 1024) context.addIssue({ code: z.ZodIssueCode.custom, path: ['contributions'], message: 'Harness module size exceeds limit' });
+  .superRefine((manifest, context) => {
+    if (
+      manifest.contributions?.harnessToolsets?.length ||
+      manifest.contributions?.harnessExecutions?.length ||
+      manifest.contributions?.harnessStages?.length ||
+      manifest.contributions?.harnessMechanisms?.length
+    ) {
+      if (manifest.type !== 'agent-capsule')
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['contributions'],
+          message: 'Harness modules require agent-capsule packages, not App packages',
+        });
+      const entries = [
+        ...(manifest.contributions?.harnessToolsets ?? []),
+        ...(manifest.contributions?.harnessExecutions ?? []),
+        ...(manifest.contributions?.harnessStages ?? []),
+        ...(manifest.contributions?.harnessMechanisms ?? []),
+      ];
+      if (new Set(entries.map((entry) => entry.id)).size !== entries.length)
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['contributions'],
+          message: 'Duplicate harness contribution id',
+        });
+      const bytes =
+        [
+          ...(manifest.contributions?.harnessExecutions ?? []),
+          ...(manifest.contributions?.harnessStages ?? []),
+          ...(manifest.contributions?.harnessMechanisms ?? []),
+        ].reduce((n, e) => n + e.wasm.length, 0) +
+        (manifest.contributions?.harnessToolsets ?? []).flatMap((t) => t.tools).reduce((n, t) => n + t.wasm.length, 0);
+      if (bytes > 1024 * 1024)
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['contributions'],
+          message: 'Harness module size exceeds limit',
+        });
     }
-            if (manifest.contributions?.avatarSkins?.length && manifest.type !== 'ui') {
+    if (manifest.contributions?.avatarSkins?.length && manifest.type !== 'ui') {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['contributions', 'avatarSkins'],
@@ -393,23 +500,37 @@ export const packageManifestSchema = z
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['modules'], message: 'App packages need a module' });
     }
 
-        for (const [index, handler] of (manifest.contributions?.fileHandlers ?? []).entries()) {
+    for (const [index, handler] of (manifest.contributions?.fileHandlers ?? []).entries()) {
       if (!manifest.modules.some((module) => module.id === handler.moduleId)) {
-        context.addIssue({ code: z.ZodIssueCode.custom,
-          path: ['contributions', 'fileHandlers', index, 'moduleId'], message: 'File handler module does not exist' });
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['contributions', 'fileHandlers', index, 'moduleId'],
+          message: 'File handler module does not exist',
+        });
       }
       if (!manifest.permissions.includes('workspace.read')) {
-        context.addIssue({ code: z.ZodIssueCode.custom,
-          path: ['contributions', 'fileHandlers', index], message: 'File handler requires workspace.read' });
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['contributions', 'fileHandlers', index],
+          message: 'File handler requires workspace.read',
+        });
       }
-      if (handler.types.some((type) => type.actions.some((action) => action !== 'view')) &&
-          !manifest.permissions.includes('workspace.write')) {
-        context.addIssue({ code: z.ZodIssueCode.custom,
-          path: ['contributions', 'fileHandlers', index], message: 'Editing files requires workspace.write' });
+      if (
+        handler.types.some((type) => type.actions.some((action) => action !== 'view')) &&
+        !manifest.permissions.includes('workspace.write')
+      ) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['contributions', 'fileHandlers', index],
+          message: 'Editing files requires workspace.write',
+        });
       }
       if (manifest.contributions?.fileHandlers?.findIndex((item) => item.id === handler.id) !== index) {
-        context.addIssue({ code: z.ZodIssueCode.custom,
-          path: ['contributions', 'fileHandlers', index, 'id'], message: 'Duplicate file handler id' });
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['contributions', 'fileHandlers', index, 'id'],
+          message: 'Duplicate file handler id',
+        });
       }
     }
 

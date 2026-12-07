@@ -6,7 +6,12 @@
 
 import type { ComponentType } from 'react';
 import type { PackageAvatarSkinContribution } from './avatarSkinContract';
-import type { HarnessToolsetContribution, HarnessExecutionContribution, HarnessStageContribution, HarnessMechanismContribution } from '../types/harnessPackage';
+import type {
+  HarnessToolsetContribution,
+  HarnessExecutionContribution,
+  HarnessStageContribution,
+  HarnessMechanismContribution,
+} from '../types/harnessPackage';
 
 export type PackageType = 'app' | 'ui' | 'agent-capsule';
 export type PackageBundleKind = 'single' | 'suite';
@@ -24,6 +29,7 @@ export type PackageTrust =
   | 'trusted-first-party'
   | 'signed-first-party'
   | 'signed-store'
+  | 'dev-signed'
   | 'local-built'
   | 'unsigned-revoked';
 
@@ -251,25 +257,25 @@ export type PackageFileHandlerContribution = {
 
 export type PackageChatWidgetPanel = {
   title: string;
-  fields: Array<{key:string;label:string;unit?:string}>;
+  fields: Array<{ key: string; label: string; unit?: string }>;
 };
 /** Data-only chat presentation preset; confers no tool or host permissions. */
 export type PackageChatWidgetContribution = {
   id: string;
   title: string;
   apiVersion: 1;
-    mode: 'auto' | 'metrics' | 'table' | 'bar' | 'line' | 'custom';
+  mode: 'auto' | 'metrics' | 'table' | 'bar' | 'line' | 'custom';
   panels?: PackageChatWidgetPanel[];
 };
 export type PackageContributionContract = {
-    version: 1;
+  version: 1;
   harnessToolsets?: HarnessToolsetContribution[];
-    harnessExecutions?: HarnessExecutionContribution[];
-    harnessStages?: HarnessStageContribution[];
+  harnessExecutions?: HarnessExecutionContribution[];
+  harnessStages?: HarnessStageContribution[];
   harnessMechanisms?: HarnessMechanismContribution[];
   fileHandlers?: PackageFileHandlerContribution[];
-    apps?: PackageAppContribution[];
-    realtimeWidgets?: PackageRealtimeWidgetContribution[];
+  apps?: PackageAppContribution[];
+  realtimeWidgets?: PackageRealtimeWidgetContribution[];
   chatWidgets?: PackageChatWidgetContribution[];
   mcpServers?: PackageMcpServerContribution[];
   searchSources?: PackageSearchSourceContribution[];
@@ -310,12 +316,12 @@ export type PackageContributionSnapshot = {
   subtabs: Array<RegisteredPackageContribution<PackageIdeSubtabContribution>>;
   commands: Array<RegisteredPackageContribution<PackageCommandContribution>>;
   settings: Array<RegisteredPackageContribution<PackageSettingContribution>>;
-    mcpServers: Array<RegisteredPackageContribution<PackageMcpServerContribution>>;
+  mcpServers: Array<RegisteredPackageContribution<PackageMcpServerContribution>>;
   /** Active, permission-granted search-source declarations only. */
   searchSources?: Array<RegisteredPackageContribution<PackageSearchSourceContribution>>;
   harnessToolsets?: Array<RegisteredPackageContribution<HarnessToolsetContribution>>;
-    harnessExecutions?: Array<RegisteredPackageContribution<HarnessExecutionContribution>>;
-    harnessStages?: Array<RegisteredPackageContribution<HarnessStageContribution>>;
+  harnessExecutions?: Array<RegisteredPackageContribution<HarnessExecutionContribution>>;
+  harnessStages?: Array<RegisteredPackageContribution<HarnessStageContribution>>;
   harnessMechanisms?: Array<RegisteredPackageContribution<HarnessMechanismContribution>>;
 };
 
@@ -395,6 +401,8 @@ export type PackageManifest = {
   mainContributions?: PackageMainContribution[];
   tags: string[];
   screenshots?: PackageScreenshot[];
+  /** Signed source/build/verification evidence for packages built from a repository. */
+  buildProvenance?: PackageBuildProvenance;
   artifact?: PackageArtifact;
 };
 
@@ -470,7 +478,7 @@ export type PackageOperationFailureCode =
   | 'PACKAGE_DEPENDENCY_QUARANTINED'
   | 'PACKAGE_PAYLOAD_INCONSISTENT'
   | 'PACKAGE_PAYLOAD_MISSING'
-    | 'PACKAGE_CORE_REPAIR_REQUIRED'
+  | 'PACKAGE_CORE_REPAIR_REQUIRED'
   | 'PACKAGE_CATALOG_AUTHORITY_REQUIRED'
   | 'PACKAGE_OPERATION_FAILED';
 
@@ -490,11 +498,33 @@ export type PackagePublicErrorCode = PackageOperationFailureCode | 'PACKAGE_QUAR
 export type PackageInstallSource = 'bundled' | 'store';
 export type PackageInstallScope = 'core' | 'optional';
 
+export type PackageBuildVerificationStep =
+  | 'source-repository-resolved'
+  | 'commit-hash-resolved'
+  | 'artifact-integrity-computed'
+  | 'signature-verified';
+
+/** Immutable evidence signed as part of the package manifest. */
+export type PackageBuildProvenance = Readonly<{
+  sourceRepository: string;
+  commitHash: string;
+  buildTime: string;
+  builder: string;
+  verificationChain: readonly [
+    'source-repository-resolved',
+    'commit-hash-resolved',
+    'artifact-integrity-computed',
+    'signature-verified',
+  ];
+}>;
+
 export type PackageInstallProvenance = {
   source: PackageInstallSource;
   scope: PackageInstallScope;
   version: string;
   integrity?: string;
+  /** Copied from the signed manifest and rechecked during recovery. */
+  buildProvenance?: PackageBuildProvenance;
 };
 
 /**
@@ -920,5 +950,5 @@ const ORDER_TRANSITIONS: Readonly<Record<CommerceOrderState, readonly CommerceOr
 };
 export const assertCommerceOrderTransition = (from: CommerceOrderState, to: CommerceOrderState): CommerceOrderState => {
   if (!ORDER_TRANSITIONS[from].includes(to)) throw new Error(`Invalid Store order transition: ${from} -> ${to}.`);
-    return to;
+  return to;
 };
