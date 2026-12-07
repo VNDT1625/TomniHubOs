@@ -112,26 +112,23 @@ const SystemModalContent: React.FC = () => {
     void loadSystemSettings();
   }, [loadSystemSettings]);
 
-  useEffect(() => {
-    if (!isDesktop) return;
+    useEffect(()=>{
+    if(!isDesktop)return;
     return ipcBridge.systemSettings.closeToTrayChanged.on(setCloseToTray);
-  }, [isDesktop]);
+  },[isDesktop]);
 
-  const handleCloseToTrayChange = useCallback(
-    async (checked: boolean) => {
-      const previous = closeToTray;
-      setCloseToTray(checked);
-      try {
-        await ipcBridge.systemSettings.setCloseToTray.invoke({ enabled: checked });
-        const persisted = await ipcBridge.systemSettings.getCloseToTray.invoke();
-        if (persisted !== checked) throw new Error('CLOSE_TO_TRAY_READBACK_MISMATCH');
-      } catch {
-        setCloseToTray(previous);
-        Message.error(t('settings.systemSettingUpdateFailed'));
-      }
-    },
-    [closeToTray, t]
-  );
+    const handleCloseToTrayChange = useCallback(async (checked: boolean) => {
+    const previous = closeToTray;
+    setCloseToTray(checked);
+    try {
+      await ipcBridge.systemSettings.setCloseToTray.invoke({ enabled: checked });
+      const persisted = await ipcBridge.systemSettings.getCloseToTray.invoke();
+      if (persisted !== checked) throw new Error('CLOSE_TO_TRAY_READBACK_MISMATCH');
+    } catch {
+      setCloseToTray(previous);
+      Message.error(t('settings.systemSettingUpdateFailed'));
+    }
+  }, [closeToTray, t]);
 
   const handleHardwareAccelerationChange = useCallback(
     (checked: boolean) => {
@@ -238,37 +235,31 @@ const SystemModalContent: React.FC = () => {
     })();
   }, [agentIdleTimeout, t]);
 
-  const handleSaveUploadToWorkspaceChange = useCallback(
-    async (checked: boolean) => {
-      const previous = saveUploadToWorkspace;
-      setSaveUploadToWorkspace(checked);
-      try {
-        await ipcBridge.systemSettings.setSaveUploadToWorkspace.invoke({ enabled: checked });
-        const persisted = await ipcBridge.systemSettings.getSaveUploadToWorkspace.invoke();
-        if (persisted !== checked) throw new Error('SAVE_UPLOAD_READBACK_MISMATCH');
-      } catch {
-        setSaveUploadToWorkspace(previous);
-        Message.error(t('settings.systemSettingUpdateFailed'));
-      }
-    },
-    [saveUploadToWorkspace, t]
-  );
+    const handleSaveUploadToWorkspaceChange = useCallback(async (checked: boolean) => {
+    const previous = saveUploadToWorkspace;
+    setSaveUploadToWorkspace(checked);
+    try {
+      await ipcBridge.systemSettings.setSaveUploadToWorkspace.invoke({ enabled: checked });
+      const persisted = await ipcBridge.systemSettings.getSaveUploadToWorkspace.invoke();
+      if (persisted !== checked) throw new Error('SAVE_UPLOAD_READBACK_MISMATCH');
+    } catch {
+      setSaveUploadToWorkspace(previous);
+      Message.error(t('settings.systemSettingUpdateFailed'));
+    }
+  }, [saveUploadToWorkspace, t]);
 
-  const handleAutoPreviewOfficeFilesChange = useCallback(
-    async (checked: boolean) => {
-      const previous = autoPreviewOfficeFiles;
-      setAutoPreviewOfficeFiles(checked);
-      try {
-        await ipcBridge.systemSettings.setAutoPreviewOfficeFiles.invoke({ enabled: checked });
-        const persisted = await ipcBridge.systemSettings.getAutoPreviewOfficeFiles.invoke();
-        if (persisted !== checked) throw new Error('AUTO_PREVIEW_READBACK_MISMATCH');
-      } catch {
-        setAutoPreviewOfficeFiles(previous);
-        Message.error(t('settings.systemSettingUpdateFailed'));
-      }
-    },
-    [autoPreviewOfficeFiles, t]
-  );
+    const handleAutoPreviewOfficeFilesChange = useCallback(async (checked: boolean) => {
+    const previous = autoPreviewOfficeFiles;
+    setAutoPreviewOfficeFiles(checked);
+    try {
+      await ipcBridge.systemSettings.setAutoPreviewOfficeFiles.invoke({ enabled: checked });
+      const persisted = await ipcBridge.systemSettings.getAutoPreviewOfficeFiles.invoke();
+      if (persisted !== checked) throw new Error('AUTO_PREVIEW_READBACK_MISMATCH');
+    } catch {
+      setAutoPreviewOfficeFiles(previous);
+      Message.error(t('settings.systemSettingUpdateFailed'));
+    }
+  }, [autoPreviewOfficeFiles, t]);
 
   // Get system directory info
   const { data: systemInfo } = useSWR('system.dir.info', () => ipcBridge.application.systemInfo.invoke());
@@ -306,11 +297,7 @@ const SystemModalContent: React.FC = () => {
     {
       key: 'closeToTray',
       label: t('settings.closeToTray'),
-      component: (
-        <span data-tomny-guide='settings.close_to_tray'>
-          <Switch checked={closeToTray} onChange={handleCloseToTrayChange} />
-        </span>
-      ),
+            component: <span data-tomny-guide='settings.close_to_tray'><Switch checked={closeToTray} onChange={handleCloseToTrayChange} /></span>,
     },
     ...(isDesktop && gpuStatus
       ? [

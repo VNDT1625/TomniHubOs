@@ -127,8 +127,8 @@
     "removeVariableAria": "Xóa biến"
   },
   "title": "Cài đặt",
-  "systemSettingUpdateFailed": "Cập nhật cài đặt hệ thống thất bại.",
-  "systemSettingsLoadFailed": "Tải cài đặt hệ thống thất bại.",
+    "systemSettingsLoadFailed": "Không đọc được các tùy chọn hệ thống.",
+  "systemSettingUpdateFailed": "Không lưu được tùy chọn. Giá trị trước đó đã được khôi phục.",
   "systemSettingsRetry": "Thử lại",
   "assistantPromptsTitle": "Gợi ý mẫu",
   "assistantPromptPlaceholder": "Gợi ý mẫu",

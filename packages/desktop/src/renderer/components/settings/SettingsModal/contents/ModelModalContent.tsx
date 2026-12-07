@@ -242,7 +242,7 @@ const ModelModalContent: React.FC = () => {
     setQueuedChecks(prev=>({...prev,[key]:false}));
     const started=Date.now();
     let result:ProviderModelTestNativeResult;
-    try { result = await testSavedProviderModel(platform.id, modelName); }
+            try { result = await testSavedProviderModel(platform.id, modelName); }
     catch{result={ok:false,code:'MODEL_TEST_FAILED'};}
     const latency=result.ok?result.latencyMs:Date.now()-started;
     const observation={result,latency,checkedAt:Date.now()};
