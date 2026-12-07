@@ -1,5 +1,13 @@
 import { defineConfig } from 'vitest/config';
+import fs from 'fs';
 import path from 'path';
+
+// Mirror electron.vite.config.ts: AboutModalContent renders __APP_VERSION__
+// from the repo-root package.json. Without this define the component throws
+// a ReferenceError under Vitest and cannot be unit-tested.
+const rootPackageJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, './package.json'), 'utf-8')) as {
+  version?: string;
+};
 
 const aliases = {
   '@package-apps/browser/': path.resolve(__dirname, './packages/package-apps/browser/src') + '/',
@@ -18,6 +26,9 @@ const aliases = {
 };
 
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(rootPackageJson.version ?? '0.0.0'),
+  },
   resolve: {
     alias: aliases,
   },
