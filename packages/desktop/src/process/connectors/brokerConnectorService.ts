@@ -3,9 +3,9 @@ import type {McpRegistry} from '@process/resources/mcpRegistry/mcpRegistry';
 import type {IMcpServer} from '@/common/config/storage';
 import type {McpTestResult} from '@process/resources/nativePlatform/mcpDrivers';
 import {isBrokerReadTool,brokerProviderForEndpoint} from './brokerRuntimeAccess';
-const ids=['asana','asana-api','slack','hubspot-mcp','discord','trello'] as const;
-const labels={'asana':'Asana MCP','asana-api':'Asana API','slack':'Slack','hubspot-mcp':'HubSpot MCP','discord':'Discord','trello':'Trello'};
-const authorize={asana:'https://app.asana.com/-/oauth_authorize','asana-api':'https://app.asana.com/-/oauth_authorize',slack:'https://slack.com/oauth/v2_user/authorize','hubspot-mcp':'https://mcp.hubspot.com/oauth/authorize/user',discord:'https://discord.com/oauth2/authorize',trello:'https://auth.atlassian.com/authorize'};
+const ids=['asana','asana-api','slack','hubspot-mcp','discord','trello','telegram'] as const;
+const labels={'asana':'Asana MCP','asana-api':'Asana API','slack':'Slack','hubspot-mcp':'HubSpot MCP','discord':'Discord','trello':'Trello','telegram':'Telegram'};
+const authorize={asana:'https://app.asana.com/-/oauth_authorize','asana-api':'https://app.asana.com/-/oauth_authorize',slack:'https://slack.com/oauth/v2_user/authorize','hubspot-mcp':'https://mcp.hubspot.com/oauth/authorize/user',discord:'https://discord.com/oauth2/authorize',trello:'https://auth.atlassian.com/authorize',telegram:'https://api.telegram.org/'};
 type Session={subjectId:string;accessToken:string};
 type Ports={origin:string|null;session:()=>Session;registry:Pick<McpRegistry,'list'|'create'|'recordTest'|'toggle'|'invalidateConnectorEndpoint'>;probe:(server:IMcpServer)=>Promise<McpTestResult>;open:(url:string)=>Promise<void>;request?:typeof fetch};
 export function parseBrokerConnectorRequest(raw:unknown):BrokerConnectorRequest{
@@ -53,8 +53,13 @@ export function createBrokerConnectorService(p:Ports){
        if(input.action==='start'){
      if(id==='asana'&&input.acknowledgeAsanaMcpScope!==true)throw Error('BROKER_ASANA_SCOPE_ACK_REQUIRED');
     const current=(await status()).find(v=>v.id===id);if(!current?.configured)throw Error('BROKER_NOT_CONFIGURED');
+        if(current.connected)throw Error('BROKER_ALREADY_CONNECTED');
+    if(id==='telegram'){
+     const verified=await call(route+'/start','POST',{confirm:true});
+     if(verified?.ok!==true||verified?.connected!==true||verified?.url!==undefined)throw Error('BROKER_VERIFY_FAILED');
+     assertOwner();return {items:await status()};
+    }
     if(current.callbackReady===false)throw Error('BROKER_PUBLIC_CALLBACK_PENDING');
-     if(current.connected)throw Error('BROKER_ALREADY_CONNECTED');
     const result=await call(route+'/start','POST',{confirm:true,...(id==='asana'?{acknowledgeAsanaMcpScope:true}:{})});
     let u:URL;
      try{u=new URL(result.url);}catch{throw Error('BROKER_AUTHORIZATION_URL_DENIED');}

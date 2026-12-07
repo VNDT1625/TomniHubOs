@@ -7,11 +7,17 @@ const definitions={
  'asana-api':{authorize:'https://app.asana.com/-/oauth_authorize',token:'https://app.asana.com/-/oauth_token',resource:'https://app.asana.com/api/1.0/',scopes:['users:read','tasks:read','projects:read','workspaces:read'],tools:['get_me','get_task','list_projects','list_tasks'],mode:'asana-rest'},
   slack:{authorize:'https://slack.com/oauth/v2_user/authorize',token:'https://slack.com/api/oauth.v2.user.access',resource:'https://slack.com/api/',scopes:['channels:read','channels:history'],tools:['auth_test','list_channels','read_channel_history'],mode:'slack-rest'},
  discord:{authorize:'https://discord.com/oauth2/authorize',token:'https://discord.com/api/oauth2/token',resource:'https://discord.com/api/v10/',scopes:['identify','guilds','guilds.members.read','connections'],tools:['get_me','list_guilds','get_guild_member','list_connections'],mode:'discord-rest'},
- trello:{authorize:'https://auth.atlassian.com/authorize',token:'https://auth.atlassian.com/oauth/token',resource:'https://trello.com/1/',scopes:['read:member:trello','read:board:trello','read:organization:trello','offline_access'],tools:['get_me','list_boards','list_lists','list_cards','list_workspaces'],mode:'trello-rest'}
+ trello:{authorize:'https://auth.atlassian.com/authorize',token:'https://auth.atlassian.com/oauth/token',resource:'https://trello.com/1/',scopes:['read:member:trello','read:board:trello','read:organization:trello','offline_access'],tools:['get_me','list_boards','list_lists','list_cards','list_workspaces'],mode:'trello-rest'},
+ telegram:{resource:'https://api.telegram.org/',scopes:[],tools:['get_me','get_chat','get_chat_member_count','get_chat_administrators'],mode:'telegram-bot'}
 };
+export function validBotToken(token){return typeof token==='string'&&token.length<=256&&/^[0-9]{5,16}:[A-Za-z0-9_-]{30,}$/.test(token);}
 export function providerStrategy(p){
  const d=Object.hasOwn(definitions,p.id)?definitions[p.id]:null;
  if(!d)return {};
+ if(d.mode==='telegram-bot'){
+  if(p.resource!==d.resource||p.scopes.length||!p.tools.length||p.tools.some(x=>!d.tools.includes(x))||!validBotToken(p.botToken))throw Error('Invalid provider-specific configuration');
+  return {mode:d.mode};
+ }
  if(!p.clientSecret||p.authorize!==d.authorize||p.token!==d.token||p.resource!==d.resource||p.scopes.some(x=>!d.scopes.includes(x))||p.tools.some(x=>!d.tools.includes(x))||(!p.tools.length&&d.mode!=='hubspot-rest'))throw Error('Invalid provider-specific configuration');
  if(!['asana-mcp','hubspot-mcp'].includes(d.mode)&&!p.scopes.length)throw Error('Explicit REST scopes required');
  return {mode:d.mode,...(d.audience?{audience:d.audience}:{})};
@@ -45,6 +51,8 @@ const gidSchema=key=>({type:'object',properties:{[key]:{type:'string',pattern:'^
 const boardSchema={type:'object',properties:{board_id:{type:'string',pattern:'^[0-9a-zA-Z]{8,32}$'}},required:['board_id'],additionalProperties:false};
 const validBoard=args=>Object.keys(args).length===1&&typeof args.board_id==='string'&&/^[0-9a-zA-Z]{8,32}$/.test(args.board_id);
 const validGid=(args,key)=>Object.keys(args).length===1&&typeof args[key]==='string'&&/^[0-9]{1,32}$/.test(args[key]);
+const chatSchema={type:'object',properties:{chat_id:{type:'string',pattern:'^-?[0-9]{1,20}$|^@[A-Za-z0-9_]{5,32}$'}},required:['chat_id'],additionalProperties:false};
+const validChat=args=>Object.keys(args).length===1&&typeof args.chat_id==='string'&&(/^-?[0-9]{1,20}$/.test(args.chat_id)||/^@[A-Za-z0-9_]{5,32}$/.test(args.chat_id));
 // Conservative process-wide pilot limit: no more than one Slack history call/minute.
 // Distributed broker instances still need a shared workspace/app rate limiter.
 let lastSlackHistoryAt=0;
@@ -52,7 +60,8 @@ const tools={
  'asana-rest':[{name:'get_me',description:'Read authenticated Asana user',inputSchema:empty,scope:'users:read'},{name:'get_task',description:'Read a task by GID',inputSchema:{type:'object',properties:{task_gid:{type:'string',pattern:'^[0-9]{1,32}$'}},required:['task_gid'],additionalProperties:false},scope:'tasks:read'},{name:'list_projects',description:'List up to ten projects in one workspace.',inputSchema:gidSchema('workspace_gid'),scope:'projects:read'},{name:'list_tasks',description:'List up to ten tasks in one project.',inputSchema:gidSchema('project_gid'),scope:'tasks:read'}],
   'slack-rest':[{name:'auth_test',description:'Check Slack authenticated user',inputSchema:empty},{name:'list_channels',description:'List public channels, max 15',inputSchema:{type:'object',properties:{cursor:{type:'string',maxLength:512}},additionalProperties:false},scope:'channels:read'},{name:'read_channel_history',description:'Read up to five recent messages from one authorized public channel.',inputSchema:{type:'object',properties:{channel:{type:'string',pattern:'^C[A-Z0-9]{1,39}$'}},required:['channel'],additionalProperties:false},scope:'channels:history'}],
  'discord-rest':[{name:'get_me',description:'Read authenticated Discord user (no email)',inputSchema:empty,scope:'identify'},{name:'list_guilds',description:'List up to 25 guilds the user belongs to',inputSchema:empty,scope:'guilds'},{name:'get_guild_member',description:'Read the user membership in one guild',inputSchema:gidSchema('guild_id'),scope:'guilds.members.read'},{name:'list_connections',description:'List up to 25 linked third-party accounts',inputSchema:empty,scope:'connections'}],
-  'trello-rest':[{name:'get_me',description:'Read authenticated Trello member (no email)',inputSchema:empty,scope:'read:member:trello'},{name:'list_boards',description:'List up to 25 open boards',inputSchema:empty,scope:'read:board:trello'},{name:'list_lists',description:'List up to 25 lists in one board',inputSchema:boardSchema,scope:'read:board:trello'},{name:'list_cards',description:'List up to 25 cards in one board',inputSchema:boardSchema,scope:'read:board:trello'},{name:'list_workspaces',description:'List up to 25 workspaces',inputSchema:empty,scope:'read:organization:trello'}]
+  'trello-rest':[{name:'get_me',description:'Read authenticated Trello member (no email)',inputSchema:empty,scope:'read:member:trello'},{name:'list_boards',description:'List up to 25 open boards',inputSchema:empty,scope:'read:board:trello'},{name:'list_lists',description:'List up to 25 lists in one board',inputSchema:boardSchema,scope:'read:board:trello'},{name:'list_cards',description:'List up to 25 cards in one board',inputSchema:boardSchema,scope:'read:board:trello'},{name:'list_workspaces',description:'List up to 25 workspaces',inputSchema:empty,scope:'read:organization:trello'}],
+ 'telegram-bot':[{name:'get_me',description:'Read the Telegram bot identity',inputSchema:empty},{name:'get_chat',description:'Read public info about one chat the bot can access',inputSchema:chatSchema},{name:'get_chat_member_count',description:'Count members of one chat',inputSchema:chatSchema},{name:'get_chat_administrators',description:'List up to 25 administrators of one chat (ids only)',inputSchema:chatSchema}]
 };
 export async function restSession(p,access,action,input,request,jsonResponse){
  const allowed=(tools[p.mode]??[]).filter(t=>p.tools.includes(t.name)&&(!t.scope||p.scopes.includes(t.scope)));
@@ -108,6 +117,47 @@ export async function restSession(p,access,action,input,request,jsonResponse){
    return {workspaces:v.slice(0,25).map(w=>({id:w.id,name:typeof w.name==='string'?w.name.slice(0,100):'',display_name:typeof w.displayName==='string'?w.displayName.slice(0,100):null}))};
   };
   const data=p.mode==='trello-rest'?trelloData():p.mode==='discord-rest'?discordData():p.mode==='asana-rest'?v.data:t.name==='auth_test'?{user_id:v.user_id,team_id:v.team_id}:t.name==='read_channel_history'?{messages:Array.isArray(v.messages)?v.messages.slice(0,5).map(m=>({ts:m.ts,text:typeof m.text==='string'?m.text.slice(0,2000):''})):[]}:{channels:Array.isArray(v.channels)?v.channels.slice(0,15).map(x=>({id:x.id,name:x.name})):[],cursor:v.response_metadata?.next_cursor??''};
+  return {content:[{type:'text',text:JSON.stringify(data)}]};
+}
+// Telegram bot-token mode: the token rides in the Bot API URL path, so URLs are
+// built server-side only and never logged or echoed in errors.
+let lastTelegramAt=0;
+async function telegramCall(p,access,method,params,request,jsonResponse){
+ if(!validBotToken(access))fail(503,'Telegram grant rejected');
+ const wait=lastTelegramAt+250-Date.now();if(wait>0)await new Promise(r=>setTimeout(r,wait));lastTelegramAt=Date.now();
+  const url=new URL('/bot'+access+'/'+method,p.resource);
+ for(const [k,v] of Object.entries(params))url.searchParams.set(k,v);
+ if(!url.href.startsWith(p.resource+'bot'))fail(400,'Invalid Telegram request');
+ let response;
+ try{response=await request(url.href,{method:'GET',headers:{accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(15000)});}
+ catch{fail(503,'Telegram request unavailable');}
+ if(response.status===429){await response.body?.cancel();fail(429,'Provider rate limited');}
+ let v;try{v=await jsonResponse(response,262144,true);}catch{fail(503,'Telegram request unavailable');}
+ if(!v||typeof v!=='object'||v.ok!==true||!('result' in v))fail(v?.error_code===429?429:503,v?.error_code===429?'Provider rate limited':'Telegram grant rejected');
+ return v.result;
+}
+export async function telegramValidate(p,request,jsonResponse){
+ const me=await telegramCall(p,p.botToken,'getMe',{},request,jsonResponse);
+ if(!me||typeof me!=='object'||typeof me.id!=='number'||me.is_bot!==true)fail(503,'Telegram grant rejected');
+ return {access:p.botToken,expiresAt:new Date(Date.now()+365*86400000).toISOString()};
+}
+export async function telegramSession(p,access,action,input,request,jsonResponse){
+ const allowed=(tools[p.mode]??[]).filter(t=>p.tools.includes(t.name));
+ if(action==='list')return {tools:allowed.map(({scope,...t})=>t)};
+ const t=allowed.find(x=>x.name===input.name),args=input.arguments;
+ if(action!=='call'||!t||input.confirm!==true||!args||typeof args!=='object'||Array.isArray(args))fail(400,'Tool not allowed or explicit consent missing');
+ let method,params={};
+ if(t.name==='get_me'&&Object.keys(args).length===0)method='getMe';
+ if(t.name==='get_chat'&&validChat(args)){method='getChat';params={chat_id:args.chat_id};}
+ if(t.name==='get_chat_member_count'&&validChat(args)){method='getChatMemberCount';params={chat_id:args.chat_id};}
+ if(t.name==='get_chat_administrators'&&validChat(args)){method='getChatAdministrators';params={chat_id:args.chat_id};}
+ if(!method)fail(400,'Invalid Telegram arguments');
+ const r=await telegramCall(p,access,method,params,request,jsonResponse);
+ let data;
+ if(t.name==='get_me'){if(!r||typeof r!=='object'||typeof r.id!=='number')fail(503,'Telegram request failed');data={id:r.id,username:typeof r.username==='string'?r.username.slice(0,64):null,first_name:typeof r.first_name==='string'?r.first_name.slice(0,64):'',can_join_groups:r.can_join_groups===true,can_read_all_group_messages:r.can_read_all_group_messages===true};}
+ else if(t.name==='get_chat'){if(!r||typeof r!=='object'||typeof r.id!=='number'||typeof r.type!=='string')fail(503,'Telegram request failed');data={id:r.id,type:r.type.slice(0,32),title:typeof r.title==='string'?r.title.slice(0,128):null,username:typeof r.username==='string'?r.username.slice(0,64):null,description:typeof r.description==='string'?r.description.slice(0,200):null};}
+ else if(t.name==='get_chat_member_count'){if(!Number.isSafeInteger(r)||r<0)fail(503,'Telegram request failed');data={count:r};}
+ else{if(!Array.isArray(r))fail(503,'Telegram request failed');data={administrators:r.slice(0,25).filter(m=>m&&typeof m==='object'&&typeof m.user?.id==='number'&&typeof m.status==='string').map(m=>({user_id:m.user.id,status:m.status.slice(0,32),is_bot:m.user.is_bot===true}))};}
  return {content:[{type:'text',text:JSON.stringify(data)}]};
 }
 export async function rpcResponse(res,id,jsonResponse){

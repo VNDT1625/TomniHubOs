@@ -6,7 +6,8 @@ const reads={
  'asana-api':['get_me','get_task','list_projects','list_tasks'],
    slack:['auth_test','list_channels','read_channel_history'],
  discord:['get_me','list_guilds','get_guild_member','list_connections'],
- trello:['get_me','list_boards','list_lists','list_cards','list_workspaces'],
+  trello:['get_me','list_boards','list_lists','list_cards','list_workspaces'],
+ telegram:['get_me','get_chat','get_chat_member_count','get_chat_administrators'],
 } as const;
 type Provider=keyof typeof reads;
 type Session={subjectId:string;accessToken:string};
@@ -18,7 +19,7 @@ export function brokerProviderForEndpoint(name:string,endpoint:string,origin=por
  let u:URL;
  try{u=new URL(endpoint);}catch{return undefined;}
  if(u.origin!==origin||u.protocol!=='https:'||u.username||u.password||u.hash||u.search)return undefined;
- const p=/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp|discord|trello)\/mcp$/.exec(u.pathname)?.[1] as Provider|undefined;
+ const p=/^\/v1\/oauth-mcp\/(asana|asana-api|slack|hubspot-mcp|discord|trello|telegram)\/mcp$/.exec(u.pathname)?.[1] as Provider|undefined;
  return p&&name==='connector-'+p?p:undefined;
 }
 export function isBrokerReadTool(name:string,endpoint:string,tool:string):boolean{

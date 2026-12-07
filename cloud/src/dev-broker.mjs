@@ -8,6 +8,7 @@ import {devBrokerDirectory,localBrokerKeys,localBrokerTls,createDevBrokerStorage
 import {oauthMcpConfig,oauthCallback,oauthMcpRoute,isOauthCallbackPath,HUBSPOT_CALLBACK} from './oauth-mcp.mjs';
 import {brokerMcpFacade} from './broker-mcp-facade.mjs';
 import {loadLocalConnectorVault,validClient} from './local-connector-vault.mjs';
+import {validBotToken} from './oauth-provider-strategies.mjs';
 import {httpsOrigin,publicSupabaseKey} from './config.mjs';
 import {rateLimiter} from './rate-limit.mjs';
 const PORT=18443,HOST='127.0.0.1';
@@ -62,7 +63,7 @@ async function main(){
  const vault=loadLocalConnectorVault();
  const rows=[],unregistered=[];
  for(const row of declared){
-  if(row.credentialRef===undefined||validClient(vault[row.credentialRef]))rows.push(row);
+    if(row.credentialRef===undefined||(row.id==='telegram'?validBotToken(vault[row.credentialRef]?.botToken):validClient(vault[row.credentialRef])))rows.push(row);
   else unregistered.push(row.id);
  }
  const cfg=oauthMcpConfig({TOMNY_OAUTH_MCP_ENABLED:'true',TOMNY_OAUTH_DPAPI_LOCAL_ENABLED:'true',TOMNY_OAUTH_MCP_ENCRYPTION_KEY:keys.grantKey,TOMNY_CLOUD_ORIGIN:'https://omni-mcp.xyz',TOMNY_OAUTH_MCP_PROVIDERS:JSON.stringify(rows)});

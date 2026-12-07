@@ -86,7 +86,19 @@
       "list_boards",
       "list_lists",
       "list_cards",
-      "list_workspaces"
+            "list_workspaces"
+    ]
+  },
+  {
+    "id": "telegram",
+    "credentialRef": "telegram",
+    "resource": "https://api.telegram.org/",
+    "scopes": [],
+    "tools": [
+      "get_me",
+      "get_chat",
+      "get_chat_member_count",
+      "get_chat_administrators"
     ]
   }
 ]

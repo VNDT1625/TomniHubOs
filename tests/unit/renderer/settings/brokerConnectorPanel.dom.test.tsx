@@ -4,11 +4,11 @@ import {describe,it,expect,vi,afterEach} from 'vitest';
 import type {BrokerConnectorId,BrokerConnectorStatus} from '@/common/types/platform/electron';
 vi.mock('react-i18next',()=>({useTranslation:()=>({i18n:{language:'en-US'}})}));
 import {BrokerConnectorPanel} from '@/renderer/pages/settings/ToolsSettings/BrokerConnectorPanel';
-const ids:BrokerConnectorId[]=['asana','asana-api','slack','hubspot-mcp','discord','trello'];
+const ids:BrokerConnectorId[]=['asana','asana-api','slack','hubspot-mcp','discord','trello','telegram'];
 const state=(id?:BrokerConnectorId,ready=false):BrokerConnectorStatus[]=>ids.map(p=>({id:p,configured:true,connected:p===id,ready:p===id&&ready,expiresAt:null}));
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 describe('broker connector panel',()=>{
-  it('shows all six providers and connects only after explicit browser confirmation',async()=>{
+  it('shows all seven providers and connects only after explicit browser confirmation',async()=>{
   const invoke=vi.fn().mockResolvedValueOnce({items:state()}).mockResolvedValueOnce({items:state()}).mockResolvedValueOnce({items:state('asana-api',true)}).mockResolvedValueOnce({items:state()});
   vi.stubGlobal('electronAPI',{accountSession:{brokerConnectors:invoke}});
   const changed=vi.fn();render(<BrokerConnectorPanel onChanged={changed}/>);
@@ -54,6 +54,22 @@ describe('broker connector panel',()=>{
   fireEvent.click(within(row).getByRole('button',{name:'Connect'}));fireEvent.click(await screen.findByRole('button',{name:'Open browser'}));
   await waitFor(()=>expect(row).toHaveTextContent('Awaiting authorization'));
   fireEvent.click(within(row).getByRole('button',{name:'Verify connection'}));
-  await screen.findByText(/BROKER_AUTHORIZATION_PENDING/);expect(row).not.toHaveTextContent('Ready in Agent');
+  await screen.findByText(/BROKER_AUTHORIZATION_PENDING/);  expect(row).not.toHaveTextContent('Ready in Agent');
+ });
+ it('verifies Telegram bot token in place with BotFather guidance and no browser step',async()=>{
+  const invoke=vi.fn().mockResolvedValueOnce({items:state()}).mockResolvedValueOnce({items:state('telegram')}).mockResolvedValueOnce({items:state('telegram',true)});
+  vi.stubGlobal('electronAPI',{accountSession:{brokerConnectors:invoke}});
+  const changed=vi.fn();render(<BrokerConnectorPanel onChanged={changed}/>);
+  fireEvent.click(screen.getByRole('button',{name:'Refresh status'}));
+  const row=screen.getByTestId('broker-telegram');
+  await waitFor(()=>expect(within(row).getByRole('button',{name:'Connect'})).not.toBeDisabled());
+  fireEvent.click(within(row).getByRole('button',{name:'Connect'}));
+  expect(await screen.findByText(/BotFather/)).toBeInTheDocument();
+  expect(invoke).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button',{name:'Verify bot token'}));
+  await waitFor(()=>expect(invoke).toHaveBeenLastCalledWith({action:'start',id:'telegram'}));
+  await waitFor(()=>expect(row).toHaveTextContent('Authorized; verify tools'));
+  fireEvent.click(within(row).getByRole('button',{name:'Verify connection'}));
+  await waitFor(()=>expect(row).toHaveTextContent('Ready in Agent'));expect(changed).toHaveBeenCalledOnce();
  });
 });

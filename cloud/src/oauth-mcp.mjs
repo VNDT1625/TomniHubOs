@@ -1,5 +1,5 @@
 import {createHash,randomBytes,createCipheriv,createDecipheriv,randomUUID} from 'node:crypto';
-import {providerStrategy,providerAuthParams,providerTokenParams,slackGrant,restSession,rpcResponse} from './oauth-provider-strategies.mjs';
+import {providerStrategy,providerAuthParams,providerTokenParams,slackGrant,restSession,telegramSession,telegramValidate,rpcResponse} from './oauth-provider-strategies.mjs';
 import {resolveProviderCredentials} from './local-connector-vault.mjs';
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const idPattern=/^[a-z][a-z0-9-]{0,39}$/;
@@ -21,7 +21,13 @@ export function oauthMcpConfig(env=process.env,vaultLoader){
  const rows=resolveProviderCredentials(JSON.parse(env.TOMNY_OAUTH_MCP_PROVIDERS||'[]'),env,vaultLoader);
  if(!Array.isArray(rows)||rows.length<1||rows.length>20)throw Error('Configure 1-20 connector providers');
  const providers=new Map();
- for(const p of rows){
+  for(const p of rows){
+  if(p.id==='telegram'){
+   if(providers.has(p.id)||p.clientId!==undefined||p.clientSecret!==undefined||p.authorize!==undefined||p.token!==undefined||!Array.isArray(p.scopes)||p.scopes.length||!Array.isArray(p.tools)||!p.tools.length||p.tools.length>50||p.tools.some(t=>!toolPattern.test(t)))throw Error('Invalid OAuth/MCP provider');
+   const resource=https(p.resource);
+   providers.set(p.id,{id:p.id,clientId:'telegram-bot',clientSecret:'',botToken:p.botToken,authorize:resource,token:resource,resource,scopes:[],tools:[...new Set(p.tools)],redirect:redirect.origin+'/v1/oauth-mcp/callback',...providerStrategy(p)});
+   continue;
+  }
   if(!idPattern.test(p.id)||providers.has(p.id)||typeof p.clientId!=='string'||!p.clientId||p.clientId.length>512||typeof p.clientSecret!=='string'||p.clientSecret.length>1024||!Array.isArray(p.scopes)||p.scopes.length>20||p.scopes.some(v=>typeof v!=='string'||!(/^[!-~]{1,200}$/).test(v))||!Array.isArray(p.tools)||p.tools.length>50||p.tools.some(t=>!toolPattern.test(t)))throw Error('Invalid OAuth/MCP provider');
   providers.set(p.id,{id:p.id,clientId:p.clientId,clientSecret:p.clientSecret,authorize: https(p.authorize),token: https(p.token),resource:https(p.resource),scopes:[...new Set(p.scopes)],tools:[...new Set(p.tools)],redirect:['hubspot','hubspot-mcp'].includes(p.id)?HUBSPOT_CALLBACK:redirect.origin+'/v1/oauth-mcp/callback',...providerStrategy(p)});
  }
@@ -38,7 +44,7 @@ export function unseal(key,scope,box){
  const d=createDecipheriv('aes-256-gcm',key,Buffer.from(iv,'base64url'));d.setAAD(Buffer.from(scope));d.setAuthTag(Buffer.from(tag,'base64url'));
  return JSON.parse(Buffer.concat([d.update(Buffer.from(bytes,'base64url')),d.final()]).toString());
 }
-const scope=(owner,p)=>'tomny-oauth-mcp:v1:'+owner+':'+p.id+':'+hash(JSON.stringify([p.clientId,p.authorize,p.token,p.resource,p.scopes,p.tools]));
+const scope=(owner,p)=>'tomny-oauth-mcp:v1:'+owner+':'+p.id+':'+hash(JSON.stringify([p.clientId,p.authorize,p.token,p.resource,p.scopes,p.tools,...(p.botToken?['bot:'+hash(p.botToken)]:[])]));
 // Old Asana pending sessions did not carry the updated disclosure. Invalidate only
 // those pending verifiers; keep existing grant encryption unchanged.
 const pendingScope=(owner,p)=>scope(owner,p)+':pending'+(p.mode==='asana-mcp'?':authority-v2':'');
@@ -159,7 +165,15 @@ export async function oauthMcpRoute({path,method,owner,db,req,res,body,send,tran
  const p=cfg?.providers.get(m[1]);if(!p)fail(503,'Connector not configured');
  if(method==='POST'&&m[2]==='start'){
   const i=await body(req);if(i.confirm!==true)fail(400,'Consent required');
-   if(p.mode==='asana-mcp'&&i.acknowledgeAsanaMcpScope!==true)fail(400,'Asana MCP authority acknowledgement required');
+      if(p.mode==='asana-mcp'&&i.acknowledgeAsanaMcpScope!==true)fail(400,'Asana MCP authority acknowledgement required');
+  if(p.mode==='telegram-bot'){
+   const grant=await telegramValidate(p,request,jsonResponse);
+   await transaction(async c=>{
+    await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[owner]);
+    await c.query('DELETE FROM hub_oauth_pending WHERE owner_id=$1 AND connector_id=$2',[owner,p.id]);
+    await c.query('INSERT INTO hub_oauth_connections(owner_id,connector_id,token_box,expires_at) VALUES($1,$2,$3,$4) ON CONFLICT(owner_id,connector_id) DO UPDATE SET token_box=excluded.token_box,expires_at=excluded.expires_at,updated_at=now()',[owner,p.id,seal(cfg.key,scope(owner,p),grant),grant.expiresAt]);
+   });send(res,200,{ok:true,connected:true});return true;
+  }
   const state=randomBytes(32).toString('base64url'),verifier=randomBytes(32).toString('base64url');
   await transaction(async c=>{
    await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[owner]);
@@ -175,13 +189,18 @@ export async function oauthMcpRoute({path,method,owner,db,req,res,body,send,tran
    const q=await c.query('SELECT token_box FROM hub_oauth_connections WHERE owner_id=$1 AND connector_id=$2',[owner,p.id]);
    if(!q.rowCount)fail(404,'Connect first');
    let grant=unseal(cfg.key,scope(owner,p),q.rows[0].token_box);
-   if(Date.parse(grant.expiresAt)<=Date.now()+30000){
-    if(!grant.refresh)fail(409,'Reconnect expired OAuth grant');
-    const next=await exchange(p,{grant_type:'refresh_token',refresh_token:grant.refresh},request);
-    grant={...next,refresh:next.refresh||grant.refresh};
+      if(Date.parse(grant.expiresAt)<=Date.now()+30000){
+    if(p.mode==='telegram-bot'){
+     let next;try{next=await telegramValidate(p,request,jsonResponse);}catch(e){return {ok:false,status:e?.status===429?429:409};}
+     grant=next;
+    }else{
+     if(!grant.refresh)fail(409,'Reconnect expired OAuth grant');
+     const next=await exchange(p,{grant_type:'refresh_token',refresh_token:grant.refresh},request);
+     grant={...next,refresh:next.refresh||grant.refresh};
+    }
     await c.query('UPDATE hub_oauth_connections SET token_box=$3,expires_at=$4,updated_at=now() WHERE owner_id=$1 AND connector_id=$2',[owner,p.id,seal(cfg.key,scope(owner,p),grant),grant.expiresAt]);
    }
-      try{return {ok:true,value:await (p.mode?.endsWith('-rest')?restSession(p,grant.access,m[2]==='tools'?'list':'call',input,request,jsonResponse):mcpSession(p,grant.access,m[2]==='tools'?'list':'call',input,request))};}catch(e){return {ok:false,status:[400,429].includes(e.status)?e.status:503};}
+      try{return {ok:true,value:await (p.mode==='telegram-bot'?telegramSession(p,grant.access,m[2]==='tools'?'list':'call',input,request,jsonResponse):p.mode?.endsWith('-rest')?restSession(p,grant.access,m[2]==='tools'?'list':'call',input,request,jsonResponse):mcpSession(p,grant.access,m[2]==='tools'?'list':'call',input,request))};}catch(e){return {ok:false,status:[400,429].includes(e.status)?e.status:503};}
   });if(!value.ok)fail(value.status,'MCP request failed');send(res,200,value.value);return true;
  }
  fail(404,'Unknown connector action');

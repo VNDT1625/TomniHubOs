@@ -114,6 +114,32 @@ describe('broker connection onboarding',()=>{
   expect((await f.service.run({action:'verify',id:'asana'})).error).toBe('BROKER_TOOL_DISCOVERY_FAILED');expect((await f.registry.list())[0].enabled).toBe(false);
   let subject='one';
   const service=createBrokerConnectorService({origin,session:()=>({...session(),subjectId:subject}),registry:f.registry,open:f.open,probe:f.probe,request:async()=>{subject='two';return Response.json({items:[]});}});
-  expect((await service.run({action:'status'})).error).toBe('BROKER_ACCOUNT_CHANGED');
+    expect((await service.run({action:'status'})).error).toBe('BROKER_ACCOUNT_CHANGED');
+ });
+ it('verifies Telegram bot token in place without opening a browser or requiring public callback',async()=>{
+  const f=setup();
+  expect(parseBrokerConnectorRequest({action:'start',id:'telegram'})).toEqual({action:'start',id:'telegram'});
+  const before=await f.service.run({action:'status'});
+  expect(before.items.find(x=>x.id==='telegram')).toMatchObject({configured:false,connected:false,ready:false});
+  expect((await f.service.run({action:'start',id:'telegram'})).error).toBe('BROKER_NOT_CONFIGURED');
+  let tgConnected=false;
+  f.request.mockImplementation(async(url,init)=>{
+   const u=new URL(String(url));expect(new Headers(init?.headers).get('authorization')).toBe('Bearer '+session().accessToken);
+   if(u.pathname==='/v1/oauth-mcp')return Response.json({items:[{id:'telegram',connected:tgConnected,expiresAt:null}],publicCallbackReady:false});
+   if(u.pathname==='/v1/oauth-mcp/telegram/start'){expect(JSON.parse(String(init?.body))).toEqual({confirm:true});tgConnected=true;return Response.json({ok:true,connected:true});}
+   throw Error('unexpected');
+  });
+  f.probe.mockResolvedValue({success:true,tools:[{name:'get_me'},{name:'send_message'}]});
+  expect((await f.service.run({action:'start',id:'telegram'})).error).toBeUndefined();
+  expect(f.open).not.toHaveBeenCalled();
+  const result=await f.service.run({action:'verify',id:'telegram'});
+  expect(result.items.find(x=>x.id==='telegram')).toMatchObject({connected:true,ready:true});
+  const [server]=await f.registry.list();expect(server.name).toBe('connector-telegram');expect(server.tools?.map(t=>t.name)).toEqual(['get_me']);
+  expect(JSON.stringify(server)).not.toContain(session().accessToken);
+  tgConnected=false;
+  f.request.mockImplementationOnce(async()=>Response.json({items:[{id:'telegram',connected:false}]}))
+   .mockImplementationOnce(async()=>Response.json({url:'https://evil.test/authorize'}));
+  expect((await f.service.run({action:'start',id:'telegram'})).error).toBe('BROKER_VERIFY_FAILED');
+  expect(f.open).not.toHaveBeenCalled();
  });
 });

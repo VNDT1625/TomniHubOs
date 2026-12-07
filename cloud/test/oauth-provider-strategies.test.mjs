@@ -1,13 +1,16 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {oauthMcpConfig,authorization,exchange,mcpSession} from '../src/oauth-mcp.mjs';
-import {restSession} from '../src/oauth-provider-strategies.mjs';
+import {restSession,telegramSession,telegramValidate,validBotToken} from '../src/oauth-provider-strategies.mjs';
+import {resolveProviderCredentials} from '../src/local-connector-vault.mjs';
 const base={clientId:'fixture-mcp',clientSecret:'fixture-only',authorize:'https://app.asana.com/-/oauth_authorize',token:'https://app.asana.com/-/oauth_token'};
 const mcp={...base,id:'asana',resource:'https://mcp.asana.com/v2/mcp',scopes:['default'],tools:['get_me']};
 const api={...base,id:'asana-api',clientId:'fixture-api',resource:'https://app.asana.com/api/1.0/',scopes:['users:read','tasks:read'],tools:['get_me','get_task']};
 const slack={...base,id:'slack',clientId:'fixture-slack',authorize:'https://slack.com/oauth/v2_user/authorize',token:'https://slack.com/api/oauth.v2.user.access',resource:'https://slack.com/api/',scopes:['channels:read'],tools:['auth_test','list_channels']};
 const discord={...base,id:'discord',clientId:'fixture-discord',authorize:'https://discord.com/oauth2/authorize',token:'https://discord.com/api/oauth2/token',resource:'https://discord.com/api/v10/',scopes:['identify','guilds','guilds.members.read','connections'],tools:['get_me','list_guilds','get_guild_member','list_connections']};
 const trello={...base,id:'trello',clientId:'fixture-trello',authorize:'https://auth.atlassian.com/authorize',token:'https://auth.atlassian.com/oauth/token',resource:'https://trello.com/1/',scopes:['read:member:trello','read:board:trello','read:organization:trello','offline_access'],tools:['get_me','list_boards','list_lists','list_cards','list_workspaces']};
+const telegramToken='123456789:AAEfixturetoken_1234567890abcd';
+const telegram={id:'telegram',botToken:telegramToken,resource:'https://api.telegram.org/',scopes:[],tools:['get_me','get_chat','get_chat_member_count','get_chat_administrators']};
 const config=(rows)=>oauthMcpConfig({TOMNY_OAUTH_MCP_ENABLED:'true',TOMNY_OAUTH_MCP_ENCRYPTION_KEY:Buffer.alloc(32,1).toString('base64'),TOMNY_CLOUD_ORIGIN:'https://test.example.com',TOMNY_OAUTH_MCP_PROVIDERS:JSON.stringify(rows)});
 const get=p=>config([p]).providers.get(p.id);
 test('reject shared Asana registration, wrong endpoint and write tool',()=>{
@@ -216,5 +219,69 @@ test('MCP accepts SSE response and paginated approved tools only',async()=>{
   const value=i.method==='initialize'?{protocolVersion:'2025-03-26',capabilities:{tools:{}}}:i.params.cursor?{tools:[{name:'get_me',inputSchema:{type:'object'}}]}:{tools:[{name:'delete_task'}],nextCursor:'next'};
   return new Response('data: '+JSON.stringify({jsonrpc:'2.0',id:i.id,result:value})+'\n\n',{headers:{'content-type':'text/event-stream'}});
  });
- assert.deepEqual(result.tools.map(t=>t.name),['get_me']);
+  assert.deepEqual(result.tools.map(t=>t.name),['get_me']);
+});
+test('Telegram config accepts only bot-token mode with fixed resource and read tools',()=>{
+ const p=get(telegram);assert.equal(p.mode,'telegram-bot');assert.equal(p.botToken,telegramToken);
+ assert.equal(validBotToken(telegramToken),true);
+ for(const bad of ['','123:short','abc:AAEfixturetoken_1234567890abcd','123456789:AAE fixturetoken_1234567890abcd',123456789])assert.equal(validBotToken(bad),false);
+ assert.throws(()=>get({...telegram,scopes:['bot']}));
+ assert.throws(()=>get({...telegram,resource:'https://api.telegram.org'}));
+ assert.throws(()=>get({...telegram,resource:'https://evil.example.com/'}));
+ assert.throws(()=>get({...telegram,tools:['get_me','send_message']}));
+ assert.throws(()=>get({...telegram,tools:[]}));
+ assert.throws(()=>get({...telegram,botToken:'123:short'}));
+ assert.throws(()=>get({...telegram,clientSecret:'fixture-only'}));
+ assert.throws(()=>get({...telegram,authorize:'https://api.telegram.org/'}));
+});
+test('Telegram vault resolution requires DPAPI bot token and rejects inline tokens',()=>{
+ const env={TOMNY_OAUTH_DPAPI_LOCAL_ENABLED:'true'};
+ const rows=resolveProviderCredentials([{id:'telegram',credentialRef:'telegram',resource:'https://api.telegram.org/',scopes:[],tools:['get_me']}],env,()=>({telegram:{botToken:telegramToken}}));
+ assert.equal(rows[0].botToken,telegramToken);
+ assert.throws(()=>resolveProviderCredentials([{id:'telegram',credentialRef:'telegram',botToken:telegramToken}],env,()=>({telegram:{botToken:telegramToken}})));
+ assert.throws(()=>resolveProviderCredentials([{id:'telegram',credentialRef:'telegram'}],env,()=>({telegram:{botToken:'123:short'}})));
+ assert.throws(()=>resolveProviderCredentials([{id:'telegram',credentialRef:'telegram'}],env,()=>({})));
+});
+test('Telegram validate seals a rolling grant only for a live bot token',async()=>{
+ const p=get(telegram);
+ const grant=await telegramValidate(p,async(url,opt)=>{
+  assert.equal(url,'https://api.telegram.org/bot'+telegramToken+'/getMe');assert.equal(opt.redirect,'error');assert.equal(opt.headers.authorization,undefined);
+  return Response.json({ok:true,result:{id:42,is_bot:true,username:'fixture_bot',first_name:'Fixture'}});
+ },r=>r.json());
+ assert.equal(grant.access,telegramToken);
+ const days=(Date.parse(grant.expiresAt)-Date.now())/86400000;assert.ok(days>364&&days<=365);
+ await assert.rejects(telegramValidate(p,async()=>Response.json({ok:false,error_code:401,description:'Unauthorized'},{status:401}),r=>r.json()),e=>e.status===503&&e.message==='Telegram grant rejected'&&!e.message.includes(telegramToken)&&!e.message.includes('Unauthorized'));
+ await assert.rejects(telegramValidate(p,async()=>Response.json({ok:true,result:{id:42,is_bot:false}}),r=>r.json()),{status:503});
+});
+test('Telegram read tools minimize bot, chat, count and administrator data',async()=>{
+ const p=get(telegram),run=(name,args,request)=>telegramSession(p,telegramToken,'call',{name,arguments:args,confirm:true},request,r=>r.json());
+ const listed=await telegramSession(p,telegramToken,'list',{},async()=>{throw Error('unexpected');},r=>r.json());
+ assert.deepEqual(listed.tools.map(t=>t.name),['get_me','get_chat','get_chat_member_count','get_chat_administrators']);
+ const me=await run('get_me',{},async(url,opt)=>{
+  assert.equal(url,'https://api.telegram.org/bot'+telegramToken+'/getMe');assert.equal(opt.method,'GET');assert.equal(opt.headers.authorization,undefined);
+  return Response.json({ok:true,result:{id:42,is_bot:true,username:'fixture_bot',first_name:'Fixture',can_join_groups:true,can_read_all_group_messages:false,supports_inline_queries:true}});
+ });
+ assert.deepEqual(JSON.parse(me.content[0].text),{id:42,username:'fixture_bot',first_name:'Fixture',can_join_groups:true,can_read_all_group_messages:false});
+ const chat=await run('get_chat',{chat_id:'@fixture_channel'},async url=>{
+  assert.equal(url,'https://api.telegram.org/bot'+telegramToken+'/getChat?chat_id=%40fixture_channel');
+  return Response.json({ok:true,result:{id:-100123,type:'channel',title:'Fixture Channel',username:'fixture_channel',description:'d'.repeat(300),photo:{small_file_id:'must-not-leak'},pinned_message:{text:'must-not-leak'}}});
+ });
+ assert.deepEqual(JSON.parse(chat.content[0].text),{id:-100123,type:'channel',title:'Fixture Channel',username:'fixture_channel',description:'d'.repeat(200)});
+ const count=await run('get_chat_member_count',{chat_id:'-100123'},async url=>{
+  assert.equal(new URL(url).pathname,'/bot'+telegramToken+'/getChatMemberCount');assert.equal(new URL(url).searchParams.get('chat_id'),'-100123');
+  return Response.json({ok:true,result:128});
+ });
+ assert.deepEqual(JSON.parse(count.content[0].text),{count:128});
+ const admins=await run('get_chat_administrators',{chat_id:'-100123'},async url=>{
+  assert.equal(new URL(url).pathname,'/bot'+telegramToken+'/getChatAdministrators');
+  return Response.json({ok:true,result:Array.from({length:30},(_,i)=>({user:{id:1000+i,is_bot:i===0,first_name:'must-not-leak'},status:i===0?'creator':'administrator',custom_title:'must-not-leak'}))});
+ });
+ const parsed=JSON.parse(admins.content[0].text).administrators;
+ assert.equal(parsed.length,25);assert.deepEqual(parsed[0],{user_id:1000,status:'creator',is_bot:true});assert.deepEqual(parsed[1],{user_id:1001,status:'administrator',is_bot:false});
+ await assert.rejects(run('get_chat',{chat_id:'../getMe'},()=>{throw Error('unexpected');}),{status:400});
+ await assert.rejects(run('get_chat',{chat_id:'@bad'},()=>{throw Error('unexpected');}),{status:400});
+ await assert.rejects(run('send_message',{chat_id:'-100123'},()=>{throw Error('unexpected');}),{status:400});
+ await assert.rejects(run('get_me',{extra:1},()=>{throw Error('unexpected');}),{status:400});
+ await assert.rejects(run('get_me',{},async()=>Response.json({ok:false,error_code:429,description:'Too Many Requests'},{status:429})),{status:429});
+ await assert.rejects(run('get_chat_member_count',{chat_id:'-100123'},async()=>Response.json({ok:true,result:'128'})),{status:503});
 });

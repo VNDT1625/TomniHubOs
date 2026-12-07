@@ -1,6 +1,6 @@
 # Telegram connector — bot-token vault mode design (D-066 remainder)
 
-Status: design only, no code yet. Recorded 2026-12-07 (Round 26 prep) so implementation
+Status: implemented 2026-12-07 (Round 27) — cloud telegram-bot mode, DPAPI vault entry, verify-only connect, desktop wiring and tests landed; live Connect still needs a BotFather bot token in DPAPI plus Tomny re-login. Recorded 2026-12-07 (Round 26 prep) so implementation
 does not force Telegram into the OAuth authorization-code flow. Trello left this design
 bucket in Round 25 after Atlassian Trello OAuth 2.0 3LO was verified; Telegram has no
 user-OAuth flow for bots, so it needs the token-vault mode below.
