@@ -101,7 +101,7 @@ export async function exchange(p,form,request=fetch){
      if(p.mode==='notion-rest'){try{return notionGrant(v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,undefined,grantShapeOf(v));}}
      if(p.mode==='figma-rest'){try{return figmaGrant(v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,undefined,grantShapeOf(v));}}
    if(p.mode==='shopify-rest'){try{return shopifyGrant(p,v);}catch{throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,undefined,grantShapeOf(v));}}
- if(['outlook-rest','dropbox-rest'].includes(p.mode)&&v.scope!==undefined){
+  if(['outlook-rest','onedrive-rest','dropbox-rest'].includes(p.mode)&&v.scope!==undefined){
   if(typeof v.scope!=='string')throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
   const granted=v.scope.split(/\s+/).filter(Boolean);
   if(p.scopes.some(x=>x!=='offline_access'&&!granted.includes(x)))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);

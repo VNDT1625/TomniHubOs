@@ -1,7 +1,8 @@
 // D-067/D-068: official fixed provider endpoints; no credentials or console registration.
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 export const readDefinitions={
- outlook:{authorize:'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize',token:'https://login.microsoftonline.com/consumers/oauth2/v2.0/token',resource:'https://graph.microsoft.com/v1.0/',scopes:['User.Read','Mail.ReadBasic','offline_access'],tools:['get_me','list_messages'],mode:'outlook-rest'},
+  outlook:{authorize:'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize',token:'https://login.microsoftonline.com/consumers/oauth2/v2.0/token',resource:'https://graph.microsoft.com/v1.0/',scopes:['User.Read','Mail.ReadBasic','offline_access'],tools:['get_me','list_messages'],mode:'outlook-rest'},
+ onedrive:{authorize:'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize',token:'https://login.microsoftonline.com/consumers/oauth2/v2.0/token',resource:'https://graph.microsoft.com/v1.0/',scopes:['User.Read','Files.Read','offline_access'],tools:['get_me','list_drive_items','get_drive_item'],mode:'onedrive-rest'},
  dropbox:{authorize:'https://www.dropbox.com/oauth2/authorize',token:'https://api.dropboxapi.com/oauth2/token',resource:'https://api.dropboxapi.com/2/',scopes:['account_info.read','files.metadata.read'],tools:['get_me','list_folder'],mode:'dropbox-rest'},
   notion:{authorize:'https://api.notion.com/v1/oauth/authorize',token:'https://api.notion.com/v1/oauth/token',resource:'https://api.notion.com/v1/',scopes:[],tools:['search_pages','get_page','list_blocks'],mode:'notion-rest'},
  zoom:{authorize:'https://zoom.us/oauth/authorize',token:'https://zoom.us/oauth/token',resource:'https://api.zoom.us/v2/',scopes:['user:read:user','meeting:read:list_meetings','meeting:read:meeting'],tools:['get_me','list_meetings','get_meeting'],mode:'zoom-rest'},
@@ -22,8 +23,12 @@ const meetingSchema={type:'object',properties:{meeting_id:{type:'string',pattern
 const fileKeySchema={type:'object',properties:{file_key:{type:'string',pattern:'^[A-Za-z0-9]{10,64}$'}},required:['file_key'],additionalProperties:false};
 const folderSchema={type:'object',properties:{folder_id:{type:'string',pattern:'^(root|[A-Za-z0-9_-]{1,64})$'}},additionalProperties:false};
 const productSchema={type:'object',properties:{product_id:{type:'string',pattern:'^[0-9]{1,32}$'}},required:['product_id'],additionalProperties:false};
+const driveItemPattern='^[A-Za-z0-9!_-]{1,128}$';
+const driveItemSchema={type:'object',properties:{item_id:{type:'string',pattern:driveItemPattern}},required:['item_id'],additionalProperties:false};
+const driveListSchema={type:'object',properties:{item_id:{type:'string',pattern:driveItemPattern}},additionalProperties:false};
 export const readTools={
- 'outlook-rest':[{name:'get_me',description:'Read basic Microsoft profile (no email)',inputSchema:empty,scope:'User.Read'},{name:'list_messages',description:'Read up to 25 message metadata entries; no body or attachments',inputSchema:empty,scope:'Mail.ReadBasic'}],
+  'outlook-rest':[{name:'get_me',description:'Read basic Microsoft profile (no email)',inputSchema:empty,scope:'User.Read'},{name:'list_messages',description:'Read up to 25 message metadata entries; no body or attachments',inputSchema:empty,scope:'Mail.ReadBasic'}],
+ 'onedrive-rest':[{name:'get_me',description:'Read basic Microsoft profile (no email)',inputSchema:empty,scope:'User.Read'},{name:'list_drive_items',description:'List up to 25 OneDrive item metadata entries in the root or one folder; no file content or download links',inputSchema:driveListSchema,scope:'Files.Read'},{name:'get_drive_item',description:'Read one OneDrive item metadata entry; no file content or download links',inputSchema:driveItemSchema,scope:'Files.Read'}],
  'dropbox-rest':[{name:'get_me',description:'Read Dropbox account ID and display name only',inputSchema:empty,scope:'account_info.read'},{name:'list_folder',description:'Read up to 25 entries in one folder; no file content',inputSchema:strSchema('path',512),scope:'files.metadata.read'}],
   'notion-rest':[{name:'search_pages',description:'Search shared Notion pages by title',inputSchema:strSchema('query',200)},{name:'get_page',description:'Read one shared page title and metadata',inputSchema:idSchema('page_id')},{name:'list_blocks',description:'Read up to 25 immediate text blocks of a shared page or block',inputSchema:idSchema('block_id')}],
  'zoom-rest':[{name:'get_me',description:'Read Zoom user id, display name, type and timezone (no email)',inputSchema:empty,scope:'user:read:user'},{name:'list_meetings',description:'List up to 25 scheduled meetings; no join links or passwords',inputSchema:empty,scope:'meeting:read:list_meetings'},{name:'get_meeting',description:'Read one meeting schedule metadata; no join links or passwords',inputSchema:meetingSchema,scope:'meeting:read:meeting'}],
@@ -48,7 +53,15 @@ export async function readProviderCall(p,access,t,args,request,jsonResponse){
   if(t.name==='get_me'&&none){route='me?$select=id,displayName';project=v=>({id:text(record(v).id,512),display_name:text(v.displayName)});}
   if(t.name==='list_messages'&&none){route='me/messages?$top=25&$select=id,subject,receivedDateTime,isRead,hasAttachments';project=v=>({messages:arr(v?.value).map(m=>({id:text(m.id,1024),subject:text(m.subject,500),received_at:text(m.receivedDateTime,64),is_read:m.isRead===true,has_attachments:m.hasAttachments===true})),has_more:typeof v['@odata.nextLink']==='string'});}
  }
- if(p.mode==='dropbox-rest'){
+   if(p.mode==='onedrive-rest'){
+   const item=v=>({id:text(v.id,256),name:text(v.name,255),kind:object(v.folder)?'folder':object(v.file)?'file':'item',size:Number.isSafeInteger(v.size)?v.size:null,mime_type:text(v.file?.mimeType,128),child_count:int(v.folder?.childCount),modified_at:text(v.lastModifiedDateTime,64)});
+   const validItem=args=>Object.keys(args).every(k=>k==='item_id')&&(args.item_id===undefined||typeof args.item_id==='string'&&/^[A-Za-z0-9!_-]{1,128}$/.test(args.item_id));
+   const select='$top=25&$select=id,name,size,file,folder,lastModifiedDateTime';
+   if(t.name==='get_me'&&none){route='me?$select=id,displayName';project=v=>({id:text(record(v).id,512),display_name:text(v.displayName)});}
+   if(t.name==='list_drive_items'&&validItem(args)){route=(args.item_id?'me/drive/items/'+args.item_id+'/children?':'me/drive/root/children?')+select;project=v=>({items:arr(v?.value).map(item),has_more:typeof v['@odata.nextLink']==='string'});}
+   if(t.name==='get_drive_item'&&onlyPattern(args,'item_id',/^[A-Za-z0-9!_-]{1,128}$/)){route='me/drive/items/'+args.item_id+'?$select=id,name,size,file,folder,lastModifiedDateTime,createdDateTime';project=v=>({...item(record(v)),created_at:text(v.createdDateTime,64)});}
+  }
+  if(p.mode==='dropbox-rest'){
   if(t.name==='get_me'&&none){route='users/get_current_account';body=null;project=v=>({id:text(record(v,'account_id').account_id,128),display_name:text(v.name?.display_name)});}
   if(t.name==='list_folder'&&optional(args,'path',512)&&(!args.path||args.path.startsWith('/')&&!args.path.split('/').some(x=>x==='.'||x==='..'))){route='files/list_folder';body={path:args.path??'',recursive:false,include_deleted:false,limit:25};project=v=>({entries:arr(v?.entries).map(e=>({id:text(e.id,128),kind:text(e['.tag'],32),name:text(e.name,255),path:text(e.path_display,512),size:Number.isSafeInteger(e.size)?e.size:null})),has_more:v.has_more===true});}
  }

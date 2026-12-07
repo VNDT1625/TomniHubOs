@@ -8,7 +8,7 @@ import {restSession,shopifyCallbackValid} from '../src/oauth-provider-strategies
 import {resolveProviderCredentials} from '../src/local-connector-vault.mjs';
 import {brokerMcpProvider,brokerMcpFacade} from '../src/broker-mcp-facade.mjs';
 const row=id=>({id,...readDefinitions[id],clientId:'fixture-'+id,clientSecret:randomBytes(24).toString('base64url')});
-const d067=new Set(['outlook','dropbox','notion']);
+const d067=new Set(['outlook','onedrive','dropbox','notion']);
 const localEnv={TOMNY_OAUTH_DPAPI_LOCAL_ENABLED:'true',TOMNY_CLOUD_ORIGIN:'https://omni-mcp.xyz'};
 const config=rows=>{
  const vault={},local=rows.some(r=>d067.has(r.id));
@@ -17,7 +17,7 @@ const config=rows=>{
 };
 const get=id=>config([row(id)]).providers.get(id);
 const run=(p,name,args,request,confirm=true)=>restSession(p,'fixture-access','call',{name,arguments:args,confirm},request,r=>r.json()).then(x=>JSON.parse(x.content[0].text));
-const ids=['outlook','dropbox','notion','zoom','figma','canva'];
+const ids=['outlook','onedrive','dropbox','notion','zoom','figma','canva'];
 test('D-067/D-068 configs match official fixed endpoints; deny write scopes, tools and URL substitutions',()=>{
  for(const id of ids){
   const p=row(id);
@@ -35,12 +35,12 @@ test('provider authorization: personal Outlook PKCE, Dropbox offline PKCE, Notio
     if(id==='notion'){assert.equal(u.searchParams.get('owner'),'user');assert.equal(u.searchParams.has('scope'),false);assert.equal(u.searchParams.has('code_challenge'),false);}
   else if(id==='zoom'){assert.equal(u.searchParams.has('scope'),false);assert.equal(u.searchParams.has('code_challenge'),false);assert.equal(u.searchParams.has('code_challenge_method'),false);}
   else{assert.equal(u.searchParams.get('code_challenge_method'),'S256');assert.equal(u.searchParams.get('code_challenge').length,43);assert.equal(u.searchParams.get('scope'),p.scopes.join(' '));}
-  if(id==='outlook')assert.equal(u.searchParams.get('response_mode'),'query');
+     if(['outlook','onedrive'].includes(id))assert.equal(u.searchParams.get('response_mode'),'query');
   if(id==='dropbox')assert.equal(u.searchParams.get('token_access_type'),'offline');
  }
 });
 test('Outlook and Dropbox form exchange, refresh, Bearer and scope validation',async()=>{
- for(const id of ['outlook','dropbox']){
+ for(const id of ['outlook','onedrive','dropbox']){
   const p=get(id),grant={access_token:'fixture-access',refresh_token:'fixture-refresh',token_type:'Bearer',expires_in:3600,scope:p.scopes.filter(s=>s!=='offline_access').join(' ')};
   const x=await exchange(p,{grant_type:'authorization_code',code:'fixture-code',redirect_uri:p.redirect,code_verifier:'fixture-verifier'},async(url,opt)=>{
    assert.equal(url,p.token);assert.equal(opt.redirect,'error');assert.equal(opt.headers['content-type'],'application/x-www-form-urlencoded');assert.equal(opt.body.get('client_id'),p.clientId);assert.equal(opt.body.get('client_secret'),p.clientSecret);assert.equal(opt.body.get('code_verifier'),'fixture-verifier');return Response.json(grant);
@@ -73,6 +73,27 @@ test('Outlook reads bounded metadata only; rejects raw URL, missing consent and 
  for(const [name,args,confirm] of [['list_messages',{url:'https://fixture.invalid'},true],['send_mail',{},true],['get_me',{},false]])await assert.rejects(run(p,name,args,async()=>assert.fail(),confirm),{status:400});
  const limited=config([{...row('outlook'),scopes:['User.Read']}]).providers.get('outlook');
  assert.deepEqual((await restSession(limited,'fixture','list',{},async()=>assert.fail())).tools.map(x=>x.name),['get_me']);
+});
+test('OneDrive reads bounded item metadata only; rejects path ids, write tools and unavailable scope',async()=>{
+ const p=get('onedrive');
+ const profile=await run(p,'get_me',{},async(u,o)=>{assert.equal(u,p.resource+'me?$select=id,displayName');assert.equal(o.method,'GET');return Response.json({id:'fixture-id',displayName:'Fixture',mail:'omit'});});
+ assert.deepEqual(profile,{id:'fixture-id',display_name:'Fixture'});
+ const root=await run(p,'list_drive_items',{},async(u,o)=>{assert.equal(u,p.resource+'me/drive/root/children?$top=25&$select=id,name,size,file,folder,lastModifiedDateTime');assert.equal(o.redirect,'error');return Response.json({value:[{id:'01FIXTURE',name:'Docs',size:0,folder:{childCount:3},webUrl:'omit',lastModifiedDateTime:'2026-12-07T01:00:00Z'},{id:'1234ABC!42',name:'a.txt',size:5,file:{mimeType:'text/plain'},'@microsoft.graph.downloadUrl':'omit'}],'@odata.nextLink':'https://fixture.invalid/never-follow'});});
+ assert.deepEqual(root,{items:[{id:'01FIXTURE',name:'Docs',kind:'folder',size:0,mime_type:null,child_count:3,modified_at:'2026-12-07T01:00:00Z'},{id:'1234ABC!42',name:'a.txt',kind:'file',size:5,mime_type:'text/plain',child_count:null,modified_at:null}],has_more:true});
+ const folder=await run(p,'list_drive_items',{item_id:'01FIXTURE'},async(u)=>{assert.equal(u,p.resource+'me/drive/items/01FIXTURE/children?$top=25&$select=id,name,size,file,folder,lastModifiedDateTime');return Response.json({value:[]});});
+ assert.deepEqual(folder,{items:[],has_more:false});
+ const one=await run(p,'get_drive_item',{item_id:'1234ABC!42'},async(u)=>{assert.equal(u,p.resource+'me/drive/items/1234ABC!42?$select=id,name,size,file,folder,lastModifiedDateTime,createdDateTime');return Response.json({id:'1234ABC!42',name:'a.txt',size:5,file:{mimeType:'text/plain'},createdDateTime:'2026-12-01T01:00:00Z',lastModifiedDateTime:'2026-12-07T01:00:00Z',webUrl:'omit',parentReference:{path:'omit'}});});
+ assert.deepEqual(one,{id:'1234ABC!42',name:'a.txt',kind:'file',size:5,mime_type:'text/plain',child_count:null,modified_at:'2026-12-07T01:00:00Z',created_at:'2026-12-01T01:00:00Z'});
+ assert.ok(!JSON.stringify([root,one]).includes('omit'));
+ await assert.rejects(run(p,'get_drive_item',{item_id:'../secret'},async()=>assert.fail()),{status:400});
+ await assert.rejects(run(p,'get_drive_item',{item_id:'a/b'},async()=>assert.fail()),{status:400});
+ await assert.rejects(run(p,'list_drive_items',{item_id:'x',extra:true},async()=>assert.fail()),{status:400});
+ await assert.rejects(run(p,'delete_item',{item_id:'01FIXTURE'},async()=>assert.fail()),{status:400});
+ await assert.rejects(run(p,'list_drive_items',{},async()=>Response.json({value:[]},{status:429})),{status:429});
+ await assert.rejects(run(p,'get_drive_item',{item_id:'01FIXTURE'},async()=>Response.json({error:'fixture'})),{status:503});
+ const limited=config([{...row('onedrive'),scopes:['User.Read']}]).providers.get('onedrive');
+ assert.deepEqual((await restSession(limited,'fixture','list',{},async()=>assert.fail())).tools.map(x=>x.name),['get_me']);
+ assert.equal(brokerMcpProvider('/v1/oauth-mcp/onedrive/mcp'),'onedrive');
 });
 test('Dropbox fixed read-only POST routes, path validation and minimized response',async()=>{
  const p=get('dropbox');
