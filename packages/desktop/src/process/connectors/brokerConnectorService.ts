@@ -3,9 +3,9 @@ import type {McpRegistry} from '@process/resources/mcpRegistry/mcpRegistry';
 import type {IMcpServer} from '@/common/config/storage';
 import type {McpTestResult} from '@process/resources/nativePlatform/mcpDrivers';
 import {isBrokerReadTool,brokerProviderForEndpoint} from './brokerRuntimeAccess';
-const ids=['asana','asana-api','slack','hubspot-mcp','discord','trello','telegram','outlook','dropbox','notion','zoom','figma','canva'] as const;
-const labels={'asana':'Asana MCP','asana-api':'Asana API','slack':'Slack','hubspot-mcp':'HubSpot MCP','discord':'Discord','trello':'Trello','telegram':'Telegram','outlook':'Outlook','dropbox':'Dropbox','notion':'Notion','zoom':'Zoom','figma':'Figma','canva':'Canva'};
-const authorize={asana:'https://app.asana.com/-/oauth_authorize','asana-api':'https://app.asana.com/-/oauth_authorize',slack:'https://slack.com/oauth/v2_user/authorize','hubspot-mcp':'https://mcp.hubspot.com/oauth/authorize/user',discord:'https://discord.com/oauth2/authorize',trello:'https://auth.atlassian.com/authorize',telegram:'https://api.telegram.org/',outlook:'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize',dropbox:'https://www.dropbox.com/oauth2/authorize',notion:'https://api.notion.com/v1/oauth/authorize',zoom:'https://zoom.us/oauth/authorize',figma:'https://www.figma.com/oauth',canva:'https://www.canva.com/api/oauth/authorize'};
+const ids=['asana','asana-api','slack','hubspot-mcp','discord','trello','telegram','outlook','dropbox','notion','zoom','figma','canva','shopify'] as const;
+const labels={'asana':'Asana MCP','asana-api':'Asana API','slack':'Slack','hubspot-mcp':'HubSpot MCP','discord':'Discord','trello':'Trello','telegram':'Telegram','outlook':'Outlook','dropbox':'Dropbox','notion':'Notion','zoom':'Zoom','figma':'Figma','canva':'Canva','shopify':'Shopify'};
+const authorize={asana:'https://app.asana.com/-/oauth_authorize','asana-api':'https://app.asana.com/-/oauth_authorize',slack:'https://slack.com/oauth/v2_user/authorize','hubspot-mcp':'https://mcp.hubspot.com/oauth/authorize/user',discord:'https://discord.com/oauth2/authorize',trello:'https://auth.atlassian.com/authorize',telegram:'https://api.telegram.org/',outlook:'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize',dropbox:'https://www.dropbox.com/oauth2/authorize',notion:'https://api.notion.com/v1/oauth/authorize',zoom:'https://zoom.us/oauth/authorize',figma:'https://www.figma.com/oauth',canva:'https://www.canva.com/api/oauth/authorize',shopify:'https://shop.myshopify.com/admin/oauth/authorize'};
 type Session={subjectId:string;accessToken:string};
 type Ports={origin:string|null;session:()=>Session;registry:Pick<McpRegistry,'list'|'create'|'recordTest'|'toggle'|'invalidateConnectorEndpoint'>;probe:(server:IMcpServer)=>Promise<McpTestResult>;open:(url:string)=>Promise<void>;request?:typeof fetch};
 export function parseBrokerConnectorRequest(raw:unknown):BrokerConnectorRequest{
@@ -63,10 +63,14 @@ export function createBrokerConnectorService(p:Ports){
     const result=await call(route+'/start','POST',{confirm:true,...(id==='asana'?{acknowledgeAsanaMcpScope:true}:{})});
     let u:URL;
      try{u=new URL(result.url);}catch{throw Error('BROKER_AUTHORIZATION_URL_DENIED');}
-     const expected=new URL(authorize[id]);
+          const expected=new URL(authorize[id]);
     const redirect=u.searchParams.get('redirect_uri');
     const expectedRedirect=id==='hubspot-mcp'?'https://omni-mcp.xyz/oauth/callback/hubspot':(p.origin==='https://127.0.0.1:18443'?'https://omni-mcp.xyz':p.origin)+'/v1/oauth-mcp/callback';
-    if(u.origin!==expected.origin||u.pathname!==expected.pathname||u.username||u.password||u.hash||redirect!==expectedRedirect||!(/^[A-Za-z0-9_-]{43}$/.test(u.searchParams.get('state')??''))||u.searchParams.get('response_type')!=='code'||(id==='hubspot-mcp'&&u.searchParams.get('code_challenge_method')!=='S256'))throw Error('BROKER_AUTHORIZATION_URL_DENIED');
+    // Shopify authorize hosts are per-shop; the broker vault owns the shop
+    // value, so pin the anchored myshopify.com pattern + fixed path here
+    // and let the broker re-validate shop + HMAC at the callback.
+    const authorizePinned=id==='shopify'?(/^https:\/\/[a-z0-9][a-z0-9-]{0,60}\.myshopify\.com$/.test(u.origin)&&u.pathname==='/admin/oauth/authorize'):(u.origin===expected.origin&&u.pathname===expected.pathname);
+    if(!authorizePinned||u.username||u.password||u.hash||redirect!==expectedRedirect||!(/^[A-Za-z0-9_-]{43}$/.test(u.searchParams.get('state')??''))||u.searchParams.get('response_type')!=='code'||(id==='hubspot-mcp'&&u.searchParams.get('code_challenge_method')!=='S256'))throw Error('BROKER_AUTHORIZATION_URL_DENIED');
     assertOwner();
      try{await p.open(u.href);}catch{throw Error('BROKER_BROWSER_OPEN_FAILED');}
      assertOwner();

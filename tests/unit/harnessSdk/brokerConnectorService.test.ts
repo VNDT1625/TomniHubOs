@@ -69,7 +69,7 @@ describe('broker connection onboarding',()=>{
   expect(f.open).toHaveBeenCalledOnce();
   });
       it('reports D-067/D-068 providers unconfigured until registered, then opens only their pinned authorize URLs',async()=>{
-   const cases=[['outlook','https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize'],['dropbox','https://www.dropbox.com/oauth2/authorize'],['notion','https://api.notion.com/v1/oauth/authorize'],['zoom','https://zoom.us/oauth/authorize'],['figma','https://www.figma.com/oauth'],['canva','https://www.canva.com/api/oauth/authorize']] as const;
+      const cases=[['outlook','https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize'],['dropbox','https://www.dropbox.com/oauth2/authorize'],['notion','https://api.notion.com/v1/oauth/authorize'],['zoom','https://zoom.us/oauth/authorize'],['figma','https://www.figma.com/oauth'],['canva','https://www.canva.com/api/oauth/authorize']] as const;
    for(const [id,pinned] of cases){
     const f=setup();
     expect(parseBrokerConnectorRequest({action:'start',id})).toEqual({action:'start',id});
@@ -91,6 +91,30 @@ describe('broker connection onboarding',()=>{
     expect((await f.service.run({action:'start',id})).error).toBe('BROKER_AUTHORIZATION_URL_DENIED');
     expect(f.open).toHaveBeenCalledOnce();
    }
+  });
+      it('reports Shopify unconfigured until registered, then opens only per-shop myshopify.com authorize URLs',async()=>{
+   const f=setup();
+   expect(parseBrokerConnectorRequest({action:'start',id:'shopify'})).toEqual({action:'start',id:'shopify'});
+   const before=await f.service.run({action:'status'});
+   expect(before.items.find(x=>x.id==='shopify')).toMatchObject({configured:false,connected:false,ready:false});
+   expect((await f.service.run({action:'start',id:'shopify'})).error).toBe('BROKER_NOT_CONFIGURED');
+   expect(f.open).not.toHaveBeenCalled();
+   const shopUrl=(host:string)=>'https://'+host+'/admin/oauth/authorize?response_type=code&redirect_uri='+encodeURIComponent(origin+'/v1/oauth-mcp/callback')+'&state='+'s'.repeat(43);
+   f.request.mockImplementation(async(url,init)=>{
+    const u=new URL(String(url));expect(new Headers(init?.headers).get('authorization')).toBe('Bearer '+session().accessToken);
+    if(u.pathname==='/v1/oauth-mcp')return Response.json({items:[{id:'shopify',connected:false,expiresAt:null}]});
+    if(u.pathname==='/v1/oauth-mcp/shopify/start')return Response.json({url:shopUrl('fixture-shop.myshopify.com')});
+    throw Error('unexpected');
+   });
+   expect((await f.service.run({action:'start',id:'shopify'})).error).toBeUndefined();
+   expect(f.open).toHaveBeenCalledOnce();
+   expect(String(f.open.mock.calls[0][0])).toContain('https://fixture-shop.myshopify.com/admin/oauth/authorize');
+   for(const host of ['fixture-shop.myshopify.com.attacker.example','evil.example','myshopify.com']){
+    f.request.mockImplementationOnce(async()=>Response.json({items:[{id:'shopify',connected:false}]}))
+     .mockImplementationOnce(async()=>Response.json({url:shopUrl(host)}));
+    expect((await f.service.run({action:'start',id:'shopify'})).error).toBe('BROKER_AUTHORIZATION_URL_DENIED');
+   }
+   expect(f.open).toHaveBeenCalledOnce();
   });
    it('blocks Asana MCP authorization from old clients without explicit scope acknowledgement',async()=>{
   const f=setup();

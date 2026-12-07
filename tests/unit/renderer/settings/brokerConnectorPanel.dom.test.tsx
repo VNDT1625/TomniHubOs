@@ -4,11 +4,11 @@ import {describe,it,expect,vi,afterEach} from 'vitest';
 import type {BrokerConnectorId,BrokerConnectorStatus} from '@/common/types/platform/electron';
 vi.mock('react-i18next',()=>({useTranslation:()=>({i18n:{language:'en-US'}})}));
 import {BrokerConnectorPanel} from '@/renderer/pages/settings/ToolsSettings/BrokerConnectorPanel';
-const ids:BrokerConnectorId[]=['asana','asana-api','slack','hubspot-mcp','discord','trello','telegram','outlook','dropbox','notion','zoom','figma','canva'];
+const ids:BrokerConnectorId[]=['asana','asana-api','slack','hubspot-mcp','discord','trello','telegram','outlook','dropbox','notion','zoom','figma','canva','shopify'];
 const state=(id?:BrokerConnectorId,ready=false):BrokerConnectorStatus[]=>ids.map(p=>({id:p,configured:true,connected:p===id,ready:p===id&&ready,expiresAt:null}));
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 describe('broker connector panel',()=>{
-  it('shows all thirteen providers and connects only after explicit browser confirmation',async()=>{
+  it('shows all fourteen providers and connects only after explicit browser confirmation',async()=>{
   const invoke=vi.fn().mockResolvedValueOnce({items:state()}).mockResolvedValueOnce({items:state()}).mockResolvedValueOnce({items:state('asana-api',true)}).mockResolvedValueOnce({items:state()});
   vi.stubGlobal('electronAPI',{accountSession:{brokerConnectors:invoke}});
   const changed=vi.fn();render(<BrokerConnectorPanel onChanged={changed}/>);

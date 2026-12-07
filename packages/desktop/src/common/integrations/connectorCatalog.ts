@@ -319,12 +319,19 @@ export const CONNECTOR_CATALOG: readonly ConnectorPreset[] = Object.freeze([
                 "documentation": "https://www.canva.dev/docs/apps/mcp/access/",
     "url": "https://mcp.canva.com/mcp"
   },
-  {
+    {
     "id": "canva",
     "name": "Canva",
     "category": "creative",
     "setup": "api-adapter",
     "documentation": "https://www.canva.dev/docs/apps/rest-apis/"
+  },
+  {
+    "id": "shopify",
+    "name": "Shopify",
+    "category": "business",
+    "setup": "api-adapter",
+    "documentation": "https://shopify.dev/docs/api/admin-graphql"
   },
   {
     "id": "photoshop",

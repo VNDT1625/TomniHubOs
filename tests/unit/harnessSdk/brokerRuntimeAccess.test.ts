@@ -16,7 +16,8 @@ describe('Main-owned broker runtime transport',()=>{
       expect(brokerProviderForEndpoint('connector-notion',url('notion'),origin)).toBe('notion');
    expect(brokerProviderForEndpoint('connector-zoom',url('zoom'),origin)).toBe('zoom');
    expect(brokerProviderForEndpoint('connector-figma',url('figma'),origin)).toBe('figma');
-   expect(brokerProviderForEndpoint('connector-canva',url('canva'),origin)).toBe('canva');
+      expect(brokerProviderForEndpoint('connector-canva',url('canva'),origin)).toBe('canva');
+   expect(brokerProviderForEndpoint('connector-shopify',url('shopify'),origin)).toBe('shopify');
   for(const [name,endpoint] of [['connector-slack',url('asana')],['connector-asana',url('asana')+'?next=1'],['connector-asana','http://broker.example.test/v1/oauth-mcp/asana/mcp'],['connector-asana','https://evil.example.test/v1/oauth-mcp/asana/mcp']]){
    expect(brokerProviderForEndpoint(name,endpoint,origin)).toBeUndefined();
   }
@@ -34,7 +35,7 @@ describe('Main-owned broker runtime transport',()=>{
   await expect(fetcher(url('asana'))).rejects.toThrow('BROKER_CREDENTIAL_ECHO');
  });
  it('calls each broker MCP server through the actual Agent dispatcher and normal authorization seam',async()=>{
-    const tools={asana:'get_projects','asana-api':'list_projects',slack:'list_channels',discord:'list_guilds',trello:'list_boards',telegram:'get_me',outlook:'list_messages',dropbox:'list_folder',notion:'search_pages',zoom:'list_meetings',figma:'get_file_metadata',canva:'list_designs'};
+    const tools={asana:'get_projects','asana-api':'list_projects',slack:'list_channels',discord:'list_guilds',trello:'list_boards',telegram:'get_me',outlook:'list_messages',dropbox:'list_folder',notion:'search_pages',zoom:'list_meetings',figma:'get_file_metadata',canva:'list_designs',shopify:'list_products'};
   let invocations=0;
   const request=vi.fn<typeof fetch>(async(destination,init)=>{
    const p=new URL(String(destination)).pathname.split('/')[3] as keyof typeof tools;
@@ -64,8 +65,8 @@ describe('Main-owned broker runtime transport',()=>{
    }
    denied=true;
    await expect(dispatcher.invoke(names[2],{},'denied')).rejects.toThrow('DENIED');
-            expect(invocations).toBe(12);
-      expect(authorize).toHaveBeenCalledTimes(13);
+            expect(invocations).toBe(13);
+      expect(authorize).toHaveBeenCalledTimes(14);
    expect(JSON.stringify(servers)).not.toContain(session().accessToken);
   }finally{await dispatcher.close();}
  });
