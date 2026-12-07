@@ -136,12 +136,17 @@ describe('Tomny-hosted model source — frozen Cloud v1 contract', () => {
     expect(fetchImpl).toHaveBeenCalledWith(new URL('https://cloud.tomny.test/v1/billing/tom-balance'), expect.any(Object));
   });
 
-  it('invokes the selected model-specific endpoint with the frozen request schema and idempotency key', async () => {
-    const fetchImpl = vi.fn(async () => json(invokeResult));
+  it('invokes the selected model-specific endpoint and refreshes the balance after success', async () => {
+    const balance = { balanceTOM: 42.499753, currency: 'TOM' as const, updatedAt: '2026-12-08T03:40:00.000Z' };
+    const onBalanceUpdated = vi.fn();
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(json(invokeResult))
+      .mockResolvedValueOnce(json(balance));
     const source = createTomnyHostedModelSource({
       accountSession: accountSession(),
       baseUrl: 'https://cloud.tomny.test',
       fetchImpl: fetchImpl as typeof fetch,
+      onBalanceUpdated,
     });
     const result = await source.invoke({
       modelId: 'tomny-reasoner',
@@ -150,7 +155,8 @@ describe('Tomny-hosted model source — frozen Cloud v1 contract', () => {
       idempotencyKey: 'request-123456',
     });
     expect(result).toEqual(invokeResult);
-    expect(fetchImpl).toHaveBeenCalledWith(
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      1,
       new URL('https://cloud.tomny.test/v1/models/tomny-hosted/tomny-reasoner/invoke'),
       expect.objectContaining({
         method: 'POST',
@@ -158,6 +164,39 @@ describe('Tomny-hosted model source — frozen Cloud v1 contract', () => {
         body: JSON.stringify({ messages: [{ role: 'user', content: 'hello' }], maxOutputTokens: 512 }),
       })
     );
+    await vi.waitFor(() => expect(onBalanceUpdated).toHaveBeenCalledWith({ status: 'refreshed', balance }));
+    expect(fetchImpl).toHaveBeenNthCalledWith(2, new URL('https://cloud.tomny.test/v1/billing/tom-balance'), expect.any(Object));
+  });
+
+  it('refreshes the balance after an insufficient-TOM invoke while preserving price details', async () => {
+    const balance = { balanceTOM: 0.001, currency: 'TOM' as const, updatedAt: '2026-12-08T03:40:00.000Z' };
+    const onBalanceUpdated = vi.fn();
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(json({
+        ok: false,
+        error: 'TOM_INSUFFICIENT_BALANCE',
+        balanceTOM: 0.001,
+        estimatedPriceTOM: 0.002,
+      }, 402))
+      .mockResolvedValueOnce(json(balance));
+    const source = createTomnyHostedModelSource({
+      accountSession: accountSession(),
+      baseUrl: 'https://cloud.tomny.test',
+      fetchImpl: fetchImpl as typeof fetch,
+      onBalanceUpdated,
+    });
+
+    await expect(source.invoke({
+      modelId: 'tomny-reasoner',
+      messages: [{ role: 'user', content: 'hello' }],
+      maxOutputTokens: 64,
+      idempotencyKey: 'request-123456',
+    })).rejects.toMatchObject({
+      code: 'TOM_INSUFFICIENT_BALANCE',
+      details: { balanceTOM: 0.001, estimatedPriceTOM: 0.002 },
+    });
+    await vi.waitFor(() => expect(onBalanceUpdated).toHaveBeenCalledWith({ status: 'refreshed', balance }));
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
   it('maps the frozen 401, 402, 400, 404 and 409 Cloud errors without losing insufficient-balance details', async () => {

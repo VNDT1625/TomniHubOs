@@ -19,7 +19,10 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { useProvidersQuery } from '@/renderer/hooks/agent/useModelProviderList';
 import { tomnyHostedModelChannels } from '@/common/types/provider/tomnyHostedModelChannels';
-import type { TomnyHostedCatalogSnapshot } from '@/common/types/provider/tomnyHostedModelChannels';
+import type {
+  TomnyHostedBalanceUpdate,
+  TomnyHostedCatalogSnapshot,
+} from '@/common/types/provider/tomnyHostedModelChannels';
 
 type ProviderLogoProps = { platform?: string };
 const ProviderLogo: React.FC<ProviderLogoProps> = ({ platform }) => {
@@ -73,12 +76,31 @@ const GuidModelSelector: React.FC<GuidModelSelectorProps> = ({
   // 获取模型配置数据（包含健康状态）
   const { data: modelConfig } = useProvidersQuery();
   const [hostedCatalog, setHostedCatalog] = React.useState<TomnyHostedCatalogSnapshot | null>(null);
+  const pendingBalanceUpdate = React.useRef<TomnyHostedBalanceUpdate | null>(null);
   React.useEffect(() => {
     let active = true;
+    const applyBalanceUpdate = (
+      snapshot: TomnyHostedCatalogSnapshot,
+      update: TomnyHostedBalanceUpdate
+    ): TomnyHostedCatalogSnapshot =>
+      update.status === 'refreshed'
+        ? { ...snapshot, balance: update.balance, balanceError: undefined }
+        : { ...snapshot, balanceError: update.error.code };
+
+    const unsubscribe = tomnyHostedModelChannels.balanceUpdated.on((update) => {
+      pendingBalanceUpdate.current = update;
+      setHostedCatalog((current) => current ? applyBalanceUpdate(current, update) : current);
+    });
     void tomnyHostedModelChannels.catalog.invoke().then((result) => {
-      if (active && result.ok) setHostedCatalog(result.data);
+      if (!active || !result.ok) return;
+      const pending = pendingBalanceUpdate.current;
+      setHostedCatalog(pending ? applyBalanceUpdate(result.data, pending) : result.data);
+      pendingBalanceUpdate.current = null;
     }).catch((error) => console.warn('Hosted model catalog is unavailable:', error));
-    return () => { active = false; };
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   // 过滤掉被禁用的 provider

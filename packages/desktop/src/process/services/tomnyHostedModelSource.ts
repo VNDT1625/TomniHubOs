@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { TomnyHostedBalanceUpdate } from '@/common/types/provider/tomnyHostedModelChannels';
 import type { AccountSessionService } from './security/accountSession/accountSessionService';
 
 export const TOMNY_HOSTED_PRICING_UNIT = 'TOM/1K_TOTAL_TOKENS' as const;
@@ -94,6 +95,8 @@ export type TomnyHostedModelSourceOptions = Readonly<{
   baseUrl?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** Main-process notification sent to the renderer after every hosted invoke attempt. */
+  onBalanceUpdated?: (update: TomnyHostedBalanceUpdate) => void;
 }>;
 
 export type TomnyHostedModelErrorCode =
@@ -330,12 +333,34 @@ export const createTomnyHostedModelSource = (options: TomnyHostedModelSourceOpti
     }
   };
 
+  const getBalance = async (): Promise<TomnyHostedBalance> =>
+    parseBalance(await request('/v1/billing/tom-balance'));
+
+  const refreshBalance = async (): Promise<void> => {
+    let update: TomnyHostedBalanceUpdate;
+    try {
+      update = { status: 'refreshed', balance: await getBalance() };
+    } catch (error) {
+      update = {
+        status: 'unavailable',
+        error: {
+          code: error instanceof TomnyHostedModelError ? error.code : 'TOMNY_HOSTED_BALANCE_REFRESH_FAILED',
+        },
+      };
+    }
+    try {
+      options.onBalanceUpdated?.(update);
+    } catch {
+      // A closed renderer must never turn a successful model invocation into a failure.
+    }
+  };
+
   return {
     async listModels() {
       return parseCatalog(await request('/v1/models/tomny-hosted'));
     },
     async getBalance() {
-      return parseBalance(await request('/v1/billing/tom-balance'));
+      return getBalance();
     },
     async invoke(input) {
       if (!boundedText(input.modelId, 80) || !/^[a-z0-9][a-z0-9._-]{0,79}$/u.test(input.modelId) ||
@@ -348,15 +373,20 @@ export const createTomnyHostedModelSource = (options: TomnyHostedModelSourceOpti
         throw new TomnyHostedModelError('TOMNY_HOSTED_REQUEST_INVALID', 400);
       }
       const canonicalRequest = createTomnyHostedCanonicalRequest(input);
-      const payload = await request('/v1/models/tomny-hosted/' + encodeURIComponent(canonicalRequest.modelId) + '/invoke', {
-        method: 'POST',
-        headers: { 'Idempotency-Key': input.idempotencyKey },
-        body: JSON.stringify({
-          messages: canonicalRequest.messages,
-          maxOutputTokens: canonicalRequest.maxOutputTokens,
-        }),
-      });
-      return parseInvokeResult(payload, input.modelId);
+      try {
+        const payload = await request('/v1/models/tomny-hosted/' + encodeURIComponent(canonicalRequest.modelId) + '/invoke', {
+          method: 'POST',
+          headers: { 'Idempotency-Key': input.idempotencyKey },
+          body: JSON.stringify({
+            messages: canonicalRequest.messages,
+            maxOutputTokens: canonicalRequest.maxOutputTokens,
+          }),
+        });
+        return parseInvokeResult(payload, input.modelId);
+      } finally {
+        // Refresh asynchronously so the chat response/error is never delayed by a second GET.
+        void refreshBalance();
+      }
     },
   };
 };
