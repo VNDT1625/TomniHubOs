@@ -70,6 +70,17 @@ export type NativeResult = {
   ok?: boolean;
 };
 export type DesktopNative = (request: NativeRequest) => Promise<NativeResult>;
+
+const isPngBase64 = (value: unknown): value is string => {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 5_000_000 || value.length % 4 !== 0) return false;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(value)) return false;
+  const bytes = Buffer.from(value, 'base64');
+  if (bytes.toString('base64') !== value || bytes.length < 33) return false;
+  if (!bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return false;
+  return bytes.readUInt32BE(8) === 13 && bytes.toString('ascii', 12, 16) === 'IHDR' &&
+    bytes.readUInt32BE(16) > 0 && bytes.readUInt32BE(20) > 0;
+};
+
 const runFile = promisify(execFile);
 
 // This source is constant. The operation and its values travel only as base64 JSON;
@@ -298,7 +309,10 @@ export function parseDesktopNativeOutput(request: NativeRequest, stdout: string)
   try { parsed = JSON.parse(stdout.trim()); }
   catch { throw new Error('DESKTOP_NATIVE_OUTPUT_INVALID'); }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('DESKTOP_NATIVE_OUTPUT_INVALID');
-  const result = parsed as NativeResult;
+    const result = parsed as NativeResult;
+  if ((request.operation === 'capture' || request.operation === 'fullCapture') && !isPngBase64(result.png)) {
+    throw new Error('DESKTOP_CAPTURE_INVALID_PNG');
+  }
   if (request.operation === 'windows' && !Array.isArray(result.windows)) throw new Error('DESKTOP_NATIVE_OUTPUT_INVALID');
   return result;
 }

@@ -12,9 +12,10 @@
 | S2 — Library + package Super Search | 16 files: 125 PASS, 1 SKIP; 0 FAIL | `7e39ade9674b870180279f31d986e8db1b001c03` | `0977afd1738c5205fa968cb8a6074e136809fc99` |
 | D-028 — Dev clean profile | 3/3 PASS | `62d18c4e39f7d72ea0be34f614a910a83a83e8a7` | `240cf4ad98abd1cc1842622e83fbe6ebc854edfb` |
 | D-030 — credential fail-closed message | 15/15 PASS gồm retry-message + credential-store + D-028 suites | `62d18c4e39f7d72ea0be34f614a910a83a83e8a7` | `240cf4ad98abd1cc1842622e83fbe6ebc854edfb` |
+| D-031 — PNG transport validation | 2 suites: 39 PASS; bounded canonical base64 + PNG signature/IHDR validation; media-save còn TEST THẬT | Follow-up checkpoint | Follow-up backup checkpoint |
 
 Remote backup verification:
-- `refs/heads/backup/desktop-20261207 = 240cf4ad98abd1cc1842622e83fbe6ebc854edfb` theo `git ls-remote`.
+- D-028/D-030 checkpoint: `refs/heads/backup/desktop-20261207 = 240cf4ad98abd1cc1842622e83fbe6ebc854edfb`; closeout-doc checkpoint sau đó: `f6918a7159c0e36ce5d84e4c1e0f93ad46418a7e`. D-031 là follow-up riêng.
 - Đã kiểm tra các checkpoint S1, 4.6, D-029 và S2 đều là ancestor của backup tip.
 - D-028/D-030 cherry-pick từ main sang backup theo fast-forward; remote khớp local backup worktree.
 
@@ -48,6 +49,11 @@ S2 chỉ hoàn thiện host contract và provider boundary. Social Feed adapter 
 - `packages/desktop/src/process/omni-gateway/registerOmniGateway.ts`
 - `tests/unit/omni-gateway/omniGatewayStartupRetry.test.ts`
 
+### D-031 — PNG transport validation
+- `packages/desktop/src/process/system/desktopAgent/desktopNative.ts`
+- `tests/unit/desktop/desktopNativeTransport.test.ts`
+- `capture`/`fullCapture` output now rejects oversized, malformed base64 and non-PNG payloads before the controller returns them. Existing native capture still returns PNG base64; approved MCP media-save and a real file under `docs/assets/` remain outstanding.
+
 ### Báo cáo pre-Fix
 - `docs/core/desktop4-pre-fix-20261207.md`
 - Chỉ ghi phạm vi và kế hoạch agent sửa điện thoại qua Hub Cloud; Android ưu tiên, iOS giới hạn theo API/OS. Không triển khai.
@@ -57,7 +63,7 @@ S2 chỉ hoàn thiện host contract và provider boundary. Social Feed adapter 
 | Mục | Trạng thái | Việc còn lại |
 |---|---|---|
 | S2 — Social Feed | Chặn adapter thật | Social thêm manifest declaration và trusted adapter; kiểm tra quyền `social.feed.read` |
-| D-031 — native process + PNG | Chưa làm code | Cần chốt lỗi native control và cung cấp đường screenshot/media-save được phê duyệt; không dùng ghi file tùy ý |
+| D-031 — native process + PNG | Đã thêm kiểm tra PNG ở transport; chưa hoàn tất | Cần MCP media-save được phê duyệt và bằng chứng PNG thật; không dùng ghi file tùy ý |
 | S3 — D-028 live | TEST THẬT | Chưa chạy Electron Dev để xác nhận profile thực tế |
 | S3 — D-030 live | TEST THẬT | Chưa mô phỏng OS secure storage unavailable trên máy thật |
 | S4 — onboarding | Chặn | Phụ thuộc D-027/D-028 và Dev build; chưa chạy profile sạch |
