@@ -48,6 +48,8 @@ import { JsonPackageStateStore, type PackageStateStore } from './packageStore';
 import { downloadPackageArtifact } from './packageDownloader';
 import { PackageContributionRegistry, PackageContributionRegistryError } from './contributionRegistry';
 import { retainVerifiedRemoteStoreArtifactBinding, verifiedRemoteStoreArtifactBindingFor } from './remoteCatalog';
+const LOCAL_DEV_STORE_KEY_ID = 'tomni-store-dev-local';
+
 
 export type PackageSandboxMutationLease = {
   release: () => void;
@@ -372,10 +374,22 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
       if (entry.trust === 'local-built') {
         throw new Error(`Package ${entry.manifest.id} cannot claim local-built trust from a catalog.`);
       }
+                              const isLocalDevSigned =
+        deps.allowLocalArtifactUrls === true &&
+        entry.delivery === 'downloaded-package' &&
+        entry.trust === 'dev-signed' &&
+        entry.manifest.publisherId === 'com.tomni' &&
+        entry.manifest.artifact?.signature.keyId === LOCAL_DEV_STORE_KEY_ID &&
+        typeof deps.trustedKeys?.[LOCAL_DEV_STORE_KEY_ID] === 'string';
+      if (entry.manifest.artifact?.signature.keyId === LOCAL_DEV_STORE_KEY_ID && !isLocalDevSigned) {
+        throw new Error(`Package ${entry.manifest.id} cannot use the local development Store key as production trust.`);
+      }
+
       if (
         entry.delivery === 'downloaded-package' &&
         entry.trust !== 'signed-store' &&
-        entry.trust !== 'signed-first-party'
+        entry.trust !== 'signed-first-party' &&
+        !isLocalDevSigned
       ) {
         throw new Error(`Downloaded package ${entry.manifest.id} must use signed package trust.`);
       }
@@ -413,9 +427,18 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
       throw new Error(`Local package key id is not allowed: ${keyId}`);
     }
   }
-  /** `local-built` packages are verified only with local keys; every other tier only with Store keys. */
-  const keysFor = (trust: PackageTrust | undefined): Readonly<Record<string, string>> =>
-    trust === 'local-built' ? localTrustedKeys : trustedKeys;
+          /** Each trust tier receives only its own keys; the local development Store key is never a production Store key. */
+      const keysFor = (trust: PackageTrust | undefined): Readonly<Record<string, string>> => {
+    if (trust === 'local-built') return localTrustedKeys;
+    if (trust === 'dev-signed') {
+      const key = trustedKeys[LOCAL_DEV_STORE_KEY_ID];
+      return key === undefined ? {} : { [LOCAL_DEV_STORE_KEY_ID]: key };
+    }
+    // Build this view at verification time so live key withdrawal remains effective.
+    return Object.fromEntries(Object.entries(trustedKeys).filter(([keyId]) => keyId !== LOCAL_DEV_STORE_KEY_ID));
+  };
+
+
   const now = deps.now ?? Date.now;
   const randomId = deps.randomId ?? randomUUID;
   const readAssetFile = deps.readAssetFile ?? ((assetPath: string): Promise<string> => readFile(assetPath, 'utf8'));
@@ -783,13 +806,32 @@ export const createPackageManagerService = (deps: PackageManagerServiceDeps): Pa
       evidence.provenance?.scope !== undefined &&
       evidence.provenance.version === manifest.version &&
       evidence.provenance.integrity === manifest.artifact?.integrity;
+    const durableDevIdentity =
+      evidence.trust === 'dev-signed' &&
+      deps.allowLocalArtifactUrls === true &&
+      evidence.manifest !== undefined &&
+      packageArtifactManifestsMatch(evidence.manifest, manifest) &&
+      manifest.publisherId === 'com.tomni' &&
+            manifest.artifact?.signature.keyId === LOCAL_DEV_STORE_KEY_ID &&
+            keysFor('dev-signed')[LOCAL_DEV_STORE_KEY_ID] !== undefined &&
+
+
+      evidence.provenance?.scope !== undefined &&
+      evidence.provenance.version === manifest.version &&
+      evidence.provenance.integrity === manifest.artifact?.integrity;
+        if (evidence.trust === 'dev-signed' && !durableDevIdentity) {
+      throw new Error('Owned development Store payload is missing valid durable provenance.');
+    }
     const trust: PackageTrust = durableFirstPartyIdentity
+
       ? 'signed-first-party'
-      : revokedLocalKey
-        ? 'unsigned-revoked'
-        : evidence.trust === 'local-built'
-          ? 'local-built'
-          : 'signed-store';
+      : durableDevIdentity
+        ? 'dev-signed'
+        : revokedLocalKey
+          ? 'unsigned-revoked'
+          : evidence.trust === 'local-built'
+            ? 'local-built'
+            : 'signed-store';
     const provenance =
       evidence.provenance?.scope &&
       evidence.provenance.version === manifest.version &&
