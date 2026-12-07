@@ -484,6 +484,68 @@ export class TelegramChannelService {
     this.deps.events.statusChanged(await this.status());
   }
 
+    /**
+   * Desktop Agent outbound notification. Reuses the native bot vault and
+   * verified private pairing; never accepts a caller-supplied chat id.
+   */
+    public async notificationReady(): Promise<boolean> {
+    await this.ready;
+    try {
+      this.requireExecutionAccess();
+      return this.isExternalAuthorityGranted() && Boolean(this.state.enabled && this.state.secretHandle && this.state.botUsername) &&
+        this.state.users.filter(entry => entry.platformType === 'telegram').length === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  public async notifyPairedUser(
+    message: string,
+        approve: (detail: string) => Promise<boolean>,
+    signal?: AbortSignal,
+    scopeActive: () => boolean = () => true
+  ): Promise<{ delivered: true }> {
+    await this.ready;
+    const check = () => {
+            signal?.throwIfAborted();
+      if (!scopeActive()) throw new Error('TELEGRAM_NOTIFICATION_DENIED');
+      this.requireExecutionAccess();
+      this.requireExternalAuthority();
+      if (!this.state.enabled || !this.state.secretHandle || !this.state.botUsername) {
+        throw new Error('TELEGRAM_NOT_CONFIGURED');
+      }
+    };
+    check();
+    const safe = redactSecretText(message);
+    if (!message.trim() || message.length > 1000 || safe.redacted) throw new Error('TELEGRAM_NOTIFICATION_INVALID_OR_SECRET');
+    const users = this.state.users.filter((entry) => entry.platformType === 'telegram');
+    if (users.length !== 1) throw new Error('TELEGRAM_NOTIFICATION_REQUIRES_ONE_VERIFIED_RECIPIENT');
+    const user = users[0];
+    const chatId = Number(user.platformUserId);
+    if (!Number.isSafeInteger(chatId) || chatId <= 0) throw new Error('TELEGRAM_NOTIFICATION_INVALID_RECIPIENT');
+    const handle = this.state.secretHandle;
+    const stillAuthorized = () => {
+      check();
+      if (this.state.secretHandle !== handle || this.state.users.filter((entry) => entry.platformType === 'telegram').length !== 1 ||
+          !this.state.users.some((entry) => entry.id === user.id && entry.platformUserId === user.platformUserId)) {
+        throw new Error('TELEGRAM_NOTIFICATION_RECIPIENT_CHANGED');
+      }
+    };
+    if (!(await approve('Send Telegram notification to verified private chat ' + chatId + ':\n' + message))) {
+      throw new Error('TELEGRAM_NOTIFICATION_DENIED');
+    }
+    stillAuthorized();
+    try {
+      const credential = await this.token();
+      stillAuthorized();
+            if (message.includes(credential)) throw new Error('TELEGRAM_NOTIFICATION_INVALID_OR_SECRET');
+      await this.call(credential, 'sendMessage', { chat_id: chatId, text: message }, signal, stillAuthorized);
+    } catch {
+      throw new Error('TELEGRAM_NOTIFICATION_DELIVERY_FAILED');
+    }
+    return { delivered: true };
+  }
+
   public async pendingPairings(): Promise<IChannelPairingRequest[]> {
     await this.ready;
     const now = Date.now();
@@ -1104,7 +1166,8 @@ export class TelegramChannelService {
     token: string,
     method: string,
     body?: Record<string, unknown>,
-    signal?: AbortSignal
+        signal?: AbortSignal,
+    beforeRequest?: () => void
   ): Promise<T> {
     this.requireExternalAuthority();
     if (!token) throw new Error('Telegram bot token is required.');
@@ -1114,11 +1177,15 @@ export class TelegramChannelService {
     const combinedSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const traceId = method === 'getUpdates' ? undefined : this.traffic?.begin(`api-${Date.now()}`, 'Telegram API', method,
       { method, timeoutMs, hasText: typeof body?.text === 'string', bytes: typeof body?.text === 'string' ? body.text.length : 0 });
-    try {
+        try {
+    beforeRequest?.();
+    combinedSignal.throwIfAborted();
     const response = await this.fetchImpl(`${policy.apiBase}/bot${token}/${method}`, {
       method: body ? 'POST' : 'GET',
       headers: body ? { 'content-type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
+            body: body ? JSON.stringify(body) : undefined,
+      ...(beforeRequest ? { redirect: 'error' as const } : {}),
+
             signal: combinedSignal,
     });
     const result = (await response.json()) as TelegramResult<T>;

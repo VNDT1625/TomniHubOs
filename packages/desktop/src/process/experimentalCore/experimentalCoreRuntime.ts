@@ -395,7 +395,10 @@ const secretContextPolicyFor = (
 
 const requiresFreshOrchestrationApproval = (tool: string): boolean =>
   tool === 'orchestration.create.team' ||
-  tool === 'orchestration.create.company' ||
+    tool === 'orchestration.create.company' ||
+    tool === 'mcp__tomny-telegram-notify__telegram_notify' ||
+  tool === 'mcp__tomny_telegram_notify__telegram_notify' ||
+  tool === 'telegram_notify' ||
   // A connector tool that runs code or deletes data is asked every time and its answer never becomes a grant.
   getConnectorToolGate()?.neverRemember(tool) === true;
 

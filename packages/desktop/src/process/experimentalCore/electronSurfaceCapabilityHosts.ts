@@ -98,6 +98,10 @@ export const createElectronSurfaceCapabilityHosts = (
     configureSecretContextVault(vault);
   }
         const registry = new ElectronSurfaceCapabilityHosts(async name => {
+            if (name === 'tomny-telegram-notify') {
+        const { telegramNotificationAvailable } = await import('@process/services/telegram/agentNotification');
+        return telegramNotificationAvailable();
+      }
       const group = groupForPackageHost(name);
       return !group || packageCapabilityReady(await capabilityAvailability(group));
     });
@@ -217,6 +221,23 @@ export const createElectronSurfaceCapabilityHosts = (
     false,
     false
   );
+    // Native Telegram bot: a scoped outbound tool, separate from read-only broker connectors.
+  registry.register('tomny-telegram-notify', async (context) => {
+    const { startTelegramNotificationHost } = await import('@process/services/telegram/agentNotification');
+    const { getConfiguredFoundationTrustRuntime } = await import('@process/bridge/foundationBridge');
+    const trust = getConfiguredFoundationTrustRuntime();
+    const actor = trust?.actorId;
+    const host = await startTelegramNotificationHost({
+      authorize: context?.surface === 'chat' && context.permissionMode !== 'read-only' && context.requestPermission && actor && trust
+        ? async (detail) => {
+            if (getConfiguredFoundationTrustRuntime() !== trust || !trust.isActorActive(actor)) return false;
+            return context.requestPermission!({ tool: 'mcp__tomny-telegram-notify__telegram_notify', detail });
+          }
+        : undefined,
+      active: () => Boolean(actor && trust && getConfiguredFoundationTrustRuntime() === trust && trust.isActorActive(actor)),
+    });
+    return { name: 'tomny-telegram-notify', url: host.url, headers: host.headers };
+  }, false, false);
   // Read-only notification tools; one host serves every conversation and holds no per-session authority.
   registry.register(BUILTIN_NOTIFICATION_HUB_NAME, async () => {
     const [{ startNotificationMcpHost }, { getNotificationHub }] = await Promise.all([

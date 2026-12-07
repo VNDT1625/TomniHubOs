@@ -19,6 +19,7 @@ const tool = (name: string, server: string, description: string, keywords: strin
  * instead of incorrectly reporting that no surface tool exists.
  */
 export const BUILTIN_MCP_TOOL_CATALOG: readonly CatalogEntry[] = [
+  tool('telegram_notify', 'tomny-telegram-notify', 'Send one short notification to the verified private Telegram recipient using the existing paired bot, after user approval.', ['telegram', 'notification', 'notify', 'thông báo', 'gửi tin', 'báo cáo']),
   tool('ui_guide', 'tomny-tool-selector', 'Read the safe Tomny UI theme contract.', [
     'theme',
     'CSS',
@@ -744,6 +745,7 @@ export const BUILTIN_MCP_TOOL_CATALOG: readonly CatalogEntry[] = [
 
 /** Tool groups a person or the pipeline can ask about: Surface capability id, short alias and the server that serves it. */
 const GUIDE_GROUPS = [
+  { capabilityId: 'core.telegram-notify', alias: 'telegram', server: 'tomny-telegram-notify', label: 'Telegram paired-bot notification (approval required)' },
   {
     capabilityId: 'core.desktop-control',
     alias: 'desktop',
@@ -845,7 +847,7 @@ export const renderToolNameGuide = (groups?: readonly string[], allowedPatterns?
     .map((group) => {
       const own = 'names' in group ? new Set<string>(group.names) : undefined;
       const names = BUILTIN_MCP_TOOL_CATALOG.filter((entry) =>
-                (!groupForPackageHost(entry.server ?? '') || availableServers.has(entry.server ?? '')) && (own ? own.has(entry.name) : entry.server === group.server && !claimed.has(entry.name))
+                (!(entry.server === 'tomny-telegram-notify' || groupForPackageHost(entry.server ?? '')) || availableServers.has(entry.server ?? '')) && (own ? own.has(entry.name) : entry.server === group.server && !claimed.has(entry.name))
       )
         .map((entry) => entry.name)
         .filter((name) => !allowedPatterns || toolNameAllowed(name, allowedPatterns));
@@ -887,7 +889,7 @@ const purposeOf = (description: string): string => {
 export const renderSurfaceToolGuide = (patterns: readonly string[], availableServers: ReadonlySet<string> = new Set()): string => {
   const wanted = patterns.map((pattern) => pattern.trim()).filter(Boolean);
   const entries = BUILTIN_MCP_TOOL_CATALOG.filter((entry) =>
-        (!groupForPackageHost(entry.server ?? '') || availableServers.has(entry.server ?? '')) && wanted.some((pattern) => matchesToolPattern(entry.name, pattern))
+        (!(entry.server === 'tomny-telegram-notify' || groupForPackageHost(entry.server ?? '')) || availableServers.has(entry.server ?? '')) && wanted.some((pattern) => matchesToolPattern(entry.name, pattern))
   );
   if (entries.length === 0) return '';
   const labels = new Map<string, string>(GUIDE_GROUPS.map((group) => [group.server, group.label]));

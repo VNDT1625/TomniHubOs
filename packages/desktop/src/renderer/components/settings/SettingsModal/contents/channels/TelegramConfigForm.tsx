@@ -459,7 +459,10 @@ const TelegramConfigForm: React.FC<TelegramConfigFormProps> = ({
   }> = availableAgents.length > 0 ? availableAgents : [{ agent_type: 'tomnyagentic', name: 'Tomny Agentic' }];
 
   return (
-    <div className='flex flex-col gap-24px'>
+        <div className='flex flex-col gap-24px'>
+      <div className='text-12px text-t-secondary'>
+        {t('settings.assistant.telegramNotifyExistingBot', 'Bot đã ghép nối cũng nhận thông báo từ Agent Desktop. Khi chỉ có một người dùng đã xác minh, Agent có thể dùng telegram_notify sau khi bạn duyệt nội dung gửi. Không cần tạo bot mới.')}
+      </div>
       <PreferenceRow
         label={t('settings.assistant.botToken', 'Bot Token')}
         description={t(

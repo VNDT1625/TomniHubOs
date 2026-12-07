@@ -5,6 +5,10 @@ does not force Telegram into the OAuth authorization-code flow. Trello left this
 bucket in Round 25 after Atlassian Trello OAuth 2.0 3LO was verified; Telegram has no
 user-OAuth flow for bots, so it needs the token-vault mode below.
 
+## Native bot reuse — Desktop notifications (2026-12-08)
+
+The native voice/remote-control bot already owns its encrypted secret, pairing, polling, and response/file forwarding. Desktop Agent notifications now use that same service via the local scoped `telegram_notify` tool. This path requires one verified private recipient, active native channel and account, granted external authority, and fresh approval of each exact outbound message. No extra BotFather registration, DPAPI copy, getUpdates consumer, or broker connection is needed. Disable/revoke prevents new deliveries. The tool sends short text only; existing Telegram-started conversation replies and artifacts continue to use the native flow. It does not read personal inboxes or allow arbitrary recipients. The broker adapter described below is a separate optional read-only metadata path, not a prerequisite for notification use. Live delivery remains to be accepted.
+
 ## Why a separate mode
 
 - Telegram bots authenticate with a BotFather bot token, not OAuth. There is no

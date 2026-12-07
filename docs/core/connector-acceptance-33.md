@@ -22,7 +22,7 @@ Coordination with Muse. Baseline: connector-capability-parity.md. The 33-item sc
 | 16 | P1.4 | Dropbox | API adapter | Open — Pilot <=50 users and reported two-week production clock; verify exact policy before enablement. |
 | 17 | P1.3 | Trello | API adapter | Open — Self-service API key/token per Muse; secure credential store and scoped REST adapter. |
 | 18 | P1.3 | Discord | API adapter | Open — Bot only; below 100 servers per Muse; no self-bot/user-account automation; permissions/intents. |
-| 19 | P1.3 | Telegram | API adapter | Open — Bot model only for first pilot; secure token, chat permission, no personal inbox claim. |
+| 19 | P1.3 | Telegram | API adapter + native paired bot | PARTIAL — Reuse the existing native Telegram bot for approved Desktop Agent text notifications (telegram_notify); no second bot/credential required for this path. Existing broker remains optional read-only. Real delivery and connected app Guide Map still pending. No personal inbox claim. |
 | 20 | P2 | Teams | API adapter | PARTIAL — A: Graph read-only `list_joined_teams`/`list_channels` metadata adapter + unit tests; B: same enterprise Web OAuth client; C: tenant consent/policy for `Team.ReadBasic.All` and `Channel.ReadBasic.All`; user must belong to the team for joined-team reads. Live read remains unverified. |
 | 21 | P3 | Shopify | API adapter | Open — Blocked pending hosted exchange, app/data review, compliant web surface and operator cost approval. |
 | 22 | P3 | Figma | special setup | Open — Blocked for external users pending public OAuth review; hosted exchange and official client eligibility. |

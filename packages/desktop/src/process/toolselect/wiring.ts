@@ -510,6 +510,10 @@ export const getToolSelectorServices = (): ToolSelectorServerDeps => {
       const registered = capabilityRegistrySource ? (await capabilityRegistrySource()).filter(server => !server.extension?.pluginScope) : [];
       const names = [...new Set([...builtin.map(entry => entry.server ?? ''), ...registered.map(server => server.name)])];
       const available = new Map(await Promise.all(names.map(async name => {
+                if (name === 'tomny-telegram-notify') {
+          const { telegramNotificationAvailable } = await import('@process/services/telegram/agentNotification');
+          return [name, await telegramNotificationAvailable()] as const;
+        }
         const group = groupForPackageHost(name);
         return [name, !group || packageCapabilityReady(await capabilityAvailability(group))] as const;
       })));
@@ -540,7 +544,7 @@ export const getToolSelectorServices = (): ToolSelectorServerDeps => {
     },
     availablePackageServers: async () => {
       const entries = await catalog.list();
-      return new Set(entries.filter(entry => entry.server && groupForPackageHost(entry.server)).map(entry => entry.server!));
+      return new Set(entries.filter(entry => entry.server && (entry.server === 'tomny-telegram-notify' || groupForPackageHost(entry.server))).map(entry => entry.server!));
     },
     capabilityFallback: createCapabilityFallback(loadCandidatesById),
   };

@@ -1,11 +1,14 @@
 import { telegramChannel } from '@/common/adapter/ipcBridge';
 import type { TelegramChannelService } from './service';
+import { registerTelegramNotificationPort } from './agentNotification';
 
 let registered = false;
 
 export const registerTelegramChannelBridge = (service: TelegramChannelService): void => {
   if (registered) return;
-  registered = true;
+    registered = true;
+  registerTelegramNotificationPort(service);
+
   telegramChannel.getPluginStatus.provider(async () => [await service.status()]);
   telegramChannel.enablePlugin.provider(async ({ plugin_id, config }) => {
     if (plugin_id !== 'telegram') throw new Error('Native Telegram bridge only accepts telegram.');
