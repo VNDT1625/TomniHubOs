@@ -8,7 +8,9 @@ import { FoundationTrustRuntime } from '@process/foundation/runKernel';
 import { TrustBroker } from '@process/foundation/trustBroker';
 import { createProviderChat } from '@process/services/agentChat';
 import {
-  createProviderExecutionBroker,
+    createProviderExecutionBroker,
+  downloadValidatedXaiVideo,
+
   codexCatalogRows,
   codexCatalogModelId,
   formatProviderPayload,
@@ -19,6 +21,58 @@ import { createProviderDestinationAuthority } from '@process/services/security/p
 import { createSemanticEgressGuard, type SemanticEgressGuard } from '@process/services/security/semanticEgressGuard';
 
 const servers: Server[] = [];
+
+describe('downloadValidatedXaiVideo — pinned artifact transport', () => {
+  it('downloads only the validated xAI host with a bounded unauthenticated identity-encoded GET', async () => {
+    const videoBytes = Buffer.from('video-bytes');
+    const postRequest = vi.fn(async () => ({
+      status: 200,
+      body: '',
+      bodyBytes: videoBytes,
+      headers: { 'content-type': 'video/mp4; codecs=h264' },
+    }));
+    const controller = new AbortController();
+    const url = 'https://vidgen.x.ai/generated.mp4?signature=temporary';
+
+    await expect(
+      downloadValidatedXaiVideo(url, controller.signal, 25_000, undefined, postRequest),
+    ).resolves.toEqual({ mediaBytes: videoBytes, contentType: 'video/mp4' });
+
+    expect(postRequest).toHaveBeenCalledWith(
+      url,
+      { accept: 'video/mp4', 'accept-encoding': 'identity' },
+      undefined,
+      controller.signal,
+      25_000,
+      undefined,
+      undefined,
+      true,
+      undefined,
+      100 * 1024 * 1024,
+      'GET',
+    );
+  });
+
+  it('rejects an untrusted host before opening any download transport', async () => {
+    const postRequest = vi.fn(async () => ({
+      status: 200,
+      body: '',
+      bodyBytes: Buffer.from('should-not-download'),
+      headers: { 'content-type': 'video/mp4' },
+    }));
+
+    await expect(
+      downloadValidatedXaiVideo(
+        'https://evil.example/generated.mp4',
+        new AbortController().signal,
+        25_000,
+        undefined,
+        postRequest,
+      ),
+    ).rejects.toThrow('PROVIDER_EXECUTION_RESPONSE_INVALID');
+    expect(postRequest).not.toHaveBeenCalled();
+  });
+});
 
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
@@ -55,7 +109,9 @@ const createBroker = (
   semanticEgressGuard?: SemanticEgressGuard,
   semanticEgressAuditSink?: { append(record: unknown): Promise<void> },
   resolveProviderCredential?: (provider: IProvider) => Promise<string | undefined>,
-  resolveClaudeLinkedCredential?: (provider: IProvider) => string | undefined
+      resolveClaudeLinkedCredential?: (provider: IProvider) => string | undefined,
+  requestMediaConsent: (request: unknown) => Promise<boolean> = async () => true,
+      downloadXaiVideo?: (url: string, signal: AbortSignal, timeoutMs: number, maxOutputBytes: number) => Promise<Readonly<{ mediaBytes: Buffer; contentType: string }>>
 ) => {
   let id = 0;
   const destinationAuthority = createProviderDestinationAuthority({
@@ -63,7 +119,7 @@ const createBroker = (
     providerStore: {
       getDestinationBinding: vi.fn(async (providerId: string) =>
         providerId === current.id
-          ? { providerId, endpoint: current.base_url, isFullUrl: current.is_full_url === true, version: 1 }
+          ? { providerId, endpoint: current.base_url, isFullUrl: current.is_full_url === true, version: 1, platform: current.platform }
           : undefined
       ),
     },
@@ -79,6 +135,8 @@ const createBroker = (
     newId: () => `opaque-${++id}`,
     semanticEgressGuard,
     semanticEgressAuditSink: semanticEgressAuditSink ?? { append: async () => undefined },
+            requestMediaConsent,
+    downloadXaiVideo,
     resolveProviderCredential,
     resolveClaudeLinkedCredential,
   });
@@ -96,6 +154,46 @@ const startProvider = async (responseBody: unknown = { choices: [{ message: { co
       requests.push({ body: Buffer.concat(chunks).toString('utf8'), authorization: request.headers.authorization });
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(JSON.stringify(responseBody));
+    });
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const port = (server.address() as AddressInfo).port;
+  return { url: `http://127.0.0.1:${port}/v1/chat/completions`, requests };
+};
+
+type MediaServerResponse = Readonly<{
+  status?: number;
+  contentType?: string;
+  body: Buffer | string | Record<string, unknown>;
+}>;
+
+const startMediaProvider = async (
+  handler: (request: { method: string; url: string; headers: import('node:http').IncomingHttpHeaders; body: Buffer }) => MediaServerResponse,
+): Promise<{
+  url: string;
+  requests: Array<{ method: string; url: string; headers: import('node:http').IncomingHttpHeaders; body: Buffer }>;
+}> => {
+  const requests: Array<{ method: string; url: string; headers: import('node:http').IncomingHttpHeaders; body: Buffer }> = [];
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      const captured = {
+        method: request.method ?? 'GET',
+        url: request.url ?? '/',
+        headers: request.headers,
+        body: Buffer.concat(chunks),
+      };
+      requests.push(captured);
+      const result = handler(captured);
+      const body = Buffer.isBuffer(result.body)
+        ? result.body
+        : typeof result.body === 'string'
+          ? result.body
+          : JSON.stringify(result.body);
+      response.writeHead(result.status ?? 200, { 'content-type': result.contentType ?? 'application/json' });
+      response.end(body);
     });
   });
   servers.push(server);
@@ -123,6 +221,175 @@ describe('ProviderExecutionBroker', () => {
     await expect(broker.execute({...request,requireExactModel:false})).rejects.toThrow('PROVIDER_EXECUTION_DENIED');
     expect(server.requests).toHaveLength(1);
   });
+  it('executes TTS through the exact saved provider, trust gates and binary response transport', async () => {
+    const audio = Buffer.from('test-mp3-audio');
+    const server = await startMediaProvider(() => ({ contentType: 'audio/mpeg', body: audio }));
+    const current = { ...provider(server.url), models: ['tts-1'] };
+    const audit = { append: vi.fn(async () => undefined) };
+    const broker = createBroker(createRuntime(), current, undefined, audit);
+
+    const result = await broker.executeMedia({
+      model: formatGatewayModelId(current.id, 'tts-1'),
+      kind: 'tts',
+      text: 'Hello from Tomny',
+    });
+
+    expect(result).toMatchObject({
+      providerId: current.id,
+      model: 'tts-1',
+      kind: 'tts',
+      contentType: 'audio/mpeg',
+      mediaBytes: audio,
+    });
+    expect(server.requests).toHaveLength(1);
+    expect(server.requests[0].method).toBe('POST');
+    expect(server.requests[0].url).toBe('/v1/audio/speech');
+    expect(server.requests[0].headers.authorization).toBe('Bearer do-not-leak-provider-secret');
+    expect(JSON.parse(server.requests[0].body.toString('utf8'))).toMatchObject({
+      model: 'tts-1',
+      input: 'Hello from Tomny',
+      voice: 'alloy',
+    });
+    expect(server.requests[0].body.toString('utf8')).not.toContain('do-not-leak-provider-secret');
+    expect(audit.append).toHaveBeenCalledOnce();
+  });
+
+  it('executes remote STT only after explicit confirmation and records an audio hash, not audio content', async () => {
+    const audio = Buffer.from('private voice recording bytes');
+    const server = await startMediaProvider(() => ({
+      contentType: 'application/json',
+      body: { text: 'The meeting starts at nine.' },
+    }));
+        const current = { ...provider(server.url), models: ['whisper-1'] };
+            const audit = { append: vi.fn(async (_record: unknown) => undefined) };
+    const consent = vi.fn(async (_request: unknown) => true);
+    const broker = createBroker(createRuntime(), current, undefined, audit, undefined, undefined, consent);
+
+    const result = await broker.executeMedia({
+      model: formatGatewayModelId(current.id, 'whisper-1'),
+      kind: 'stt',
+      audioBytes: audio,
+      fileName: 'meeting.wav',
+      mimeType: 'audio/wav',
+      languageHint: 'en',
+    });
+
+            expect(result).toMatchObject({ kind: 'stt', text: 'The meeting starts at nine.' });
+    expect(consent).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'stt',
+      providerName: current.name,
+      model: 'whisper-1',
+      audioBytes: audio.byteLength,
+    }));
+    expect(server.requests).toHaveLength(1);
+    expect(server.requests[0].url).toBe('/v1/audio/transcriptions');
+    expect(server.requests[0].headers['content-type']).toMatch(/^multipart\/form-data; boundary=/u);
+    expect(server.requests[0].body.includes(audio)).toBe(true);
+    expect(String(audit.append.mock.calls[0]?.[0])).not.toContain(audio.toString('utf8'));
+    expect(audit.append).toHaveBeenCalledOnce();
+  });
+
+  it('routes ElevenLabs music generation through its saved provider key and returns audio bytes', async () => {
+    const audio = Buffer.from('test-music-audio');
+    const server = await startMediaProvider(() => ({ contentType: 'audio/mpeg', body: audio }));
+    const current = { ...provider(server.url), platform: 'elevenlabs', models: ['music_v2_5'] };
+    const broker = createBroker(createRuntime(), current);
+
+    const result = await broker.executeMedia({
+      model: formatGatewayModelId(current.id, 'music_v2_5'),
+      kind: 'audioGeneration',
+      prompt: 'A short instrumental lo-fi track',
+      durationMs: 20_000,
+    });
+
+    expect(result.mediaBytes).toEqual(audio);
+    expect(server.requests[0].url).toBe('/v1/music');
+    expect(server.requests[0].headers['xi-api-key']).toBe('do-not-leak-provider-secret');
+    expect(JSON.parse(server.requests[0].body.toString('utf8'))).toMatchObject({
+      model_id: 'music_v2_5',
+      prompt: 'A short instrumental lo-fi track',
+      music_length_ms: 20_000,
+    });
+  });
+
+  it('submits and polls an exact xAI video job without following an untrusted provider URL', async () => {
+    const server = await startMediaProvider((request) =>
+      request.method === 'POST'
+        ? { contentType: 'application/json', body: { request_id: 'job_123' } }
+        : { contentType: 'application/json', body: { status: 'done', video: { url: 'https://vidgen.x.ai/generated.mp4' } } },
+    );
+        const current = { ...provider(server.url), platform: 'xai', models: ['grok-imagine-video-1.5'] };
+    const videoBytes = Buffer.from('bounded-video-bytes');
+                const downloadXaiVideo = vi.fn(async (url: string, _signal: AbortSignal, _timeoutMs: number, maxOutputBytes: number) => {
+      expect(maxOutputBytes).toBe(64);
+      expect(url).toBe('https://vidgen.x.ai/generated.mp4');
+      return { mediaBytes: videoBytes, contentType: 'video/mp4' };
+    });
+    const broker = createBroker(createRuntime(), current, undefined, undefined, undefined, undefined, undefined, downloadXaiVideo);
+
+    const result = await broker.executeMedia({
+      model: formatGatewayModelId(current.id, 'grok-imagine-video-1.5'),
+      kind: 'video',
+            prompt: 'A cinematic aerial shot over a quiet coastline',
+      durationSeconds: 6,
+      timeoutMs: 1_000,
+      pollIntervalMs: 1,
+      maxOutputBytes: 64,
+    });
+
+                expect(result).toMatchObject({ kind: 'video', mediaBytes: videoBytes, contentType: 'video/mp4' });
+    expect(result).not.toHaveProperty('url');
+    expect(downloadXaiVideo).toHaveBeenCalledOnce();
+                expect(downloadXaiVideo).toHaveBeenCalledWith('https://vidgen.x.ai/generated.mp4', expect.any(AbortSignal), 1_000, 64);
+    expect(server.requests.map((request) => [request.method, request.url])).toEqual([
+      ['POST', '/v1/videos/generations'],
+      ['GET', '/v1/videos/job_123'],
+    ]);
+    expect(server.requests.every((request) => request.headers.authorization === 'Bearer do-not-leak-provider-secret')).toBe(true);
+  });
+
+    it('rejects an untrusted xAI video artifact URL before any download request', async () => {
+    const server = await startMediaProvider((request) =>
+      request.method === 'POST'
+        ? { contentType: 'application/json', body: { request_id: 'job_unsafe' } }
+        : { contentType: 'application/json', body: { status: 'done', video: { url: 'https://evil.example/generated.mp4' } } },
+    );
+    const current = { ...provider(server.url), platform: 'xai', models: ['grok-imagine-video-1.5'] };
+    const downloadXaiVideo = vi.fn(async () => ({ mediaBytes: Buffer.from('unsafe'), contentType: 'video/mp4' }));
+    const broker = createBroker(createRuntime(), current, undefined, undefined, undefined, undefined, undefined, downloadXaiVideo);
+
+    await expect(
+      broker.executeMedia({
+        model: formatGatewayModelId(current.id, 'grok-imagine-video-1.5'),
+        kind: 'video',
+        prompt: 'A cinematic aerial shot over a quiet coastline',
+        durationSeconds: 6,
+        timeoutMs: 1_000,
+        pollIntervalMs: 1,
+      }),
+    ).rejects.toThrow('PROVIDER_EXECUTION_RESPONSE_INVALID');
+
+    expect(downloadXaiVideo).not.toHaveBeenCalled();
+    expect(server.requests.map((request) => [request.method, request.url])).toEqual([
+      ['POST', '/v1/videos/generations'],
+      ['GET', '/v1/videos/job_unsafe'],
+    ]);
+  });
+
+  it('denies media when the user declines consent and never sends a request', async () => {
+    const server = await startMediaProvider(() => ({ contentType: 'audio/mpeg', body: Buffer.from('audio') }));
+    const current = { ...provider(server.url), models: ['tts-1'] };
+    const broker = createBroker(createRuntime(), current, undefined, undefined, undefined, undefined, async () => false);
+    await expect(
+      broker.executeMedia({
+        model: formatGatewayModelId(current.id, 'tts-1'),
+        kind: 'tts',
+        text: 'Hello',
+      }),
+    ).rejects.toThrow('PROVIDER_EXECUTION_DENIED');
+    expect(server.requests).toHaveLength(0);
+  });
+
   it('rejects remote media URL and missing image instead of fetching or claiming output',async()=>{
     const server=await startProvider({choices:[{message:{images:[{type:'image_url',image_url:{url:'https://example.test/fixture.png'}}]}}]});
     const current=provider(server.url);
@@ -847,7 +1114,7 @@ describe('ProviderExecutionBroker', () => {
 
   it('records hash-only semantic evidence before the provider socket opens', async () => {
     const server = await startProvider();
-    const append = vi.fn(async () => undefined);
+    const append = vi.fn(async (_record: unknown) => undefined);
     const secret = 'do-not-persist-this-payload';
     const broker = createBroker(createRuntime(), provider(server.url), undefined, { append });
 

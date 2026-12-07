@@ -1,0 +1,56 @@
+# D-027 — Desktop-1 checkpoint, 07/12/2026 (+07)
+
+Scope: code and unit tests only; no live provider calls, OAuth account operations, UI acceptance, deployment or billing after instruction 18:33. Shared main worktree, selective commits only.
+
+## Changes
+
+- Main Provider Execution Broker: explicit consent, exact saved provider/model, destination authority, semantic egress inspection and account checks, cancellation; image transport retained. New bounded video, music, TTS and STT protocol/payload handling. STT audit projects audio hash and size, not raw recording.
+- MakeVideo: voice/video adapters select Settings media default in Main; renderer stores voice ID and duration only, scrubs legacy credentials. Video submit/poll/download uses exact xAI artifact host, pinned transport without redirect or credentials on artifact GET, bounded MP4 and cancellation/account checks; writes local clip only on broker output.
+- Gateway compatibility: restored stable `transcribeSpeech` export; `registerSpeechTranscriptionBridge` configures the single transcriber and IPC uses the same export. Before composition, reject `PROVIDER_EXECUTION_BROKER_REQUIRED`. No change to gateway lifecycle.ts.
+- Settings modality options follow supported provider/model combinations. No claim that provider API availability is verified. Audio generation transport is brokered; separate Music package UI call site is not verified in this checkpoint.
+
+## Unit evidence (read from JSON reports)
+
+Previous full run, exit 0, 17.013 s: `.omni/d027-desktop1-final-20261207.json` (15 files, 109/109, no failed or skipped tests).
+Command prefix: `bunx vitest run`; suffix: `--maxWorkers=1 --reporter=json --outputFile=.omni/d027-desktop1-final-20261207.json --silent`.
+
+| Test path under tests/ | Pass/total |
+|---|---:|
+| unit/agentChat/providerExecutionBroker.test.ts | 46/46 |
+| unit/agentChat/providerMediaPayload.test.ts | 5/5 |
+| unit/agentChat/providerMediaProtocol.test.ts | 6/6 |
+| unit/agentChat/providerDestinationAuthority.test.ts | 6/6 |
+| unit/contentExtract/speechTranscription.test.ts | 5/5 |
+| unit/settings/mediaModelDefaults.dom.test.tsx | 6/6 |
+| integration/makevideoVoiceEgressComposition.test.ts | 2/2 |
+| integration/makevideoVoiceEgressAuthorityContract.test.ts | 1/1 |
+| unit/makevideo/voiceEgressAuthority.test.ts | 5/5 |
+| unit/makevideo/videoClipGen.test.ts | 8/8 |
+| unit/makevideo/voiceGen.test.ts | 6/6 |
+| regression/wave0/providerExecutionMigrationInventory.test.ts | 3/3 |
+| unit/makevideo/useMakeVideoConfig.test.ts | 2/2 |
+| unit/makevideo/videoClipEgressAuthority.test.ts | 6/6 |
+| integration/makevideoVideoEgressComposition.test.ts | 2/2 |
+
+Latest focused rerun after restoring gateway export and rechecking actor/destination before video download, awaiting the download before grant revocation:
+```
+node --max-old-space-size=768 node_modules/vitest/vitest.mjs run tests/unit/contentExtract/speechTranscription.test.ts tests/unit/agentChat/providerExecutionBroker.test.ts --maxWorkers=1 --reporter=json --outputFile=.omni/d027-stt-export-broker-20261207.json --silent
+```
+Exit 0, 11.295 s: SpeechTranscription 6/6, ProviderExecutionBroker 46/46, total 52/52. The added test imports the gateway export, checks denial before configuration and invokes it after composition. These results overlap the earlier run; do not add the two totals. Latest full rerun pending resource availability.
+
+Typecheck: NOT RUN to completion for this changed tree. At 18:39 approximately 1.09 GiB free; then 0.54 GiB; most recent resource probe returned FreePhysicalMemory 63880 KiB / TotalVisibleMemorySize 16534840 KiB and timed out after 27187 ms. Do not start root tsc until adequate RAM and no concurrent tsc. Previous Social typecheck is not proof for current changed files.
+
+## Deferred TEST THAT — Tomny Check
+
+Do not execute during build rounds. Use the initialized Main broker and saved provider config, not direct raw HTTP or credentials. Explicitly authorize any cost-bearing operation first, using synthetic inputs and a separate test project. Record model/provider IDs, stable error code, elapsed time, output type/size/hash and sanitized audit receipt. Never record API keys, OAuth tokens, signed URLs, raw audio, private transcript or private account screenshots.
+
+| ID | Prerequisite / steps | Expected |
+|---|---|---|
+| D027-V | xAI key stored securely, supported saved video model enabled; choose as default, MakeVideo test frame, generate 5s clip, approve one-time consent | exact provider submit/poll; pinned artifact GET without key, local playable MP4 (size/hash), no external URL fallback |
+| D027-A | ElevenLabs key and supported music model, selected audioGeneration default; run broker acceptance adapter with synthetic music prompt | exact provider audio bytes, playable audio, hash, receipt; verify Music UI separately if not wired |
+| D027-T | OpenAI compatible TTS key/model, supported voice; select TTS default; MakeVideo synthetic narration | approve consent, MP3 persisted and playable, exact model; cancel -> no network request or artifact |
+| D027-S | OpenAI/Deepgram/ElevenLabs saved STT key/model; synthetic WAV with known phrase; select STT default | before consent no external request; approve -> text matches fixture, audio hash/length in audit, no raw audio logged; decline -> denied |
+| D027-DENY | Synthetic requests; decline, revoke/change account/provider or cancel while running | deny/cancel with stable code; no fallback, no output written after cancellation, no secret in logs |
+
+Provider live results: all NOT RUN by explicit instruction; availability/key/cost not checked. Do not report as PASS or assume missing credentials.
+Future script: `docs/core/tomny-check/d027-media-acceptance.ts` is a deferred Main-injected runner (no automatic calls on import); execute only once integrated in Tomny Check with the actual Main broker. It is not a production IPC or credential bypass.

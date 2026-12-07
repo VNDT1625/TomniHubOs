@@ -38,7 +38,11 @@ export type { MarkdownMessageNormalizerDeps } from './markdownMessageNormalizer'
 import type { AgentChat, ChatMessageInput } from './types';
 import { withCliAgent } from './cliAgentChat';
 import type { DirectCliExecutionContext } from './directCliAgent';
-import type { ProviderExecutionBroker } from '@process/services/security/providerExecution/providerExecutionBroker';
+import type {
+  ProviderExecutionBroker,
+  ProviderMediaExecutionRequest,
+  ProviderMediaExecutionResult,
+} from '@process/services/security/providerExecution/providerExecutionBroker';
 
 let sharedProviderExecutionBroker: ProviderExecutionBroker | undefined;
 
@@ -46,6 +50,14 @@ let sharedProviderExecutionBroker: ProviderExecutionBroker | undefined;
 export const configureProviderChatBroker = (broker: ProviderExecutionBroker): void => {
   sharedProviderExecutionBroker = broker;
 };
+
+/** Main-only media egress through the same account-bound provider broker. */
+export async function executeExactProviderMedia(
+  request: ProviderMediaExecutionRequest
+): Promise<ProviderMediaExecutionResult> {
+  if (!sharedProviderExecutionBroker) throw new Error('PROVIDER_EXECUTION_BROKER_REQUIRED');
+  return sharedProviderExecutionBroker.executeMedia(request);
+}
 
 /** A flat completion call shared by the non-runner bridges. */
 export type FlatChat = (model: string, messages: ChatMessageInput[], signal?: AbortSignal) => Promise<string>;

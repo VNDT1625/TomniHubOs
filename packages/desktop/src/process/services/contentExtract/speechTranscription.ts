@@ -1,51 +1,87 @@
 /** Speech-transcription boundary for desktop and gateway callers. */
 import { ipcBridge } from '@/common';
-import type { SpeechToTextConfig, SpeechToTextRequest, SpeechToTextResult } from '@/common/types/provider/speech';
-
-/**
- * Future Main-only admission contract for remote audio disclosure. It is
- * deliberately secret-free: it receives bounded request metadata, never a
- * provider configuration, endpoint, credential, or audio bytes.
- *
- * This declaration does not enable outbound transcription. A future transport
- * must additionally bind account, run, destination, final-payload inspection,
- * opaque credential lease, cancellation, and durable receipt through Trust.
- */
-export type SpeechTranscriptionEgressAuthority = Readonly<{
-  authorize(request: SpeechTranscriptionEgressRequest): Promise<SpeechTranscriptionEgressDecision>;
-}>;
-
-export type SpeechTranscriptionEgressRequest = Readonly<{
-  operation: 'speech-transcription';
-  audioByteLength: number;
-  fileName: string;
-  languageHint?: string;
-  maxAudioBytes: number;
-  mimeType: string;
-}>;
-
-export type SpeechTranscriptionEgressDecision = Readonly<{
-  decision: 'allow' | 'deny';
-}>;
+import type { MediaReference } from '@/common/config/mediaDefaultsContract';
+import { formatGatewayModelId } from '@/common/models/gatewayModelId';
+import type { SpeechToTextRequest, SpeechToTextResult } from '@/common/types/provider/speech';
+import type {
+  ProviderMediaExecutionRequest,
+  ProviderMediaExecutionResult,
+} from '@process/services/security/providerExecution/providerExecutionBroker';
 
 export type SpeechTranscriptionOptions = Readonly<{
-  /** Reserved for the future governed Main-only transport. */
-  authority?: SpeechTranscriptionEgressAuthority;
+  /** Reads the Main-owned, provider/model-only media default. */
+  resolveModel: () => Promise<MediaReference | undefined>;
+  /** Main-owned Provider Execution Broker; it performs consent and all egress checks. */
+  executeMedia: (request: ProviderMediaExecutionRequest) => Promise<ProviderMediaExecutionResult>;
 }>;
 
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+
+const toAudioBytes = (value: SpeechToTextRequest['audioBuffer']): Uint8Array => {
+  if (value instanceof Uint8Array) {
+    if (value.byteLength < 1 || value.byteLength > MAX_AUDIO_BYTES) throw new Error('STT_AUDIO_SIZE_INVALID');
+    return new Uint8Array(value);
+  }
+  if (Array.isArray(value)) {
+    if (value.length < 1 || value.length > MAX_AUDIO_BYTES) throw new Error('STT_AUDIO_SIZE_INVALID');
+    if (!value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+      throw new Error('STT_AUDIO_BUFFER_INVALID');
+    }
+    return Uint8Array.from(value);
+  }
+  const entries = Object.entries(value)
+    .map(([key, byte]) => [Number(key), byte] as const)
+    .sort(([left], [right]) => left - right);
+  if (
+    entries.length < 1 ||
+    entries.length > MAX_AUDIO_BYTES ||
+    entries.some(([index, byte], position) => index !== position || !Number.isInteger(byte) || byte < 0 || byte > 255)
+  ) {
+    throw new Error('STT_AUDIO_BUFFER_INVALID');
+  }
+  return Uint8Array.from(entries.map(([, byte]) => byte));
+};
+
+const resultProvider = (platform: string): SpeechToTextResult['provider'] => {
+  if (platform === 'deepgram') return 'deepgram';
+  if (platform === 'elevenlabs') return 'elevenlabs';
+  return 'openai';
+};
+
 /**
- * Remote transcription is disabled until a fully governed Main transport
- * exists. This is deliberately before provider configuration, credentials,
- * audio serialization, remote effects, or authority invocation.
+ * Remote STT is enabled only through the Main Provider Execution Broker.
+ * No caller-supplied endpoint, provider config, or credential is read.
  */
-export const createSpeechTranscriber =
-  (_options: SpeechTranscriptionOptions = {}) =>
-  async (_request: SpeechToTextRequest, _config?: SpeechToTextConfig): Promise<SpeechToTextResult> => {
-    throw new Error('STT_REMOTE_TRANSPORT_DISABLED');
+export const createSpeechTranscriber = (options: SpeechTranscriptionOptions) =>
+  async (request: SpeechToTextRequest): Promise<SpeechToTextResult> => {
+    const reference = await options.resolveModel();
+    if (!reference) throw new Error('STT_MEDIA_MODEL_NOT_CONFIGURED');
+    const audioBytes = toAudioBytes(request.audioBuffer);
+    const result = await options.executeMedia({
+      model: formatGatewayModelId(reference.providerId, reference.modelId),
+      kind: 'stt',
+      audioBytes,
+      fileName: request.file_name,
+      mimeType: request.mimeType,
+      ...(request.languageHint ? { languageHint: request.languageHint } : {}),
+    });
+    if (result.kind !== 'stt' || !result.text) throw new Error('STT_PROVIDER_RESPONSE_INVALID');
+    return {
+      model: result.model,
+      provider: resultProvider(result.platform),
+      text: result.text,
+    };
   };
 
-export const transcribeSpeech = createSpeechTranscriber();
+let configuredTranscriber: ReturnType<typeof createSpeechTranscriber> | undefined;
 
-export const registerSpeechTranscriptionBridge = (): void => {
-  ipcBridge.speechToText.transcribe.provider((request) => transcribeSpeech(request));
+/** Stable Main entry point for both IPC and the loopback gateway. Fail closed before bootstrap. */
+export const transcribeSpeech = async (request: SpeechToTextRequest): Promise<SpeechToTextResult> => {
+  if (!configuredTranscriber) throw new Error('PROVIDER_EXECUTION_BROKER_REQUIRED');
+  return configuredTranscriber(request);
+};
+
+export const registerSpeechTranscriptionBridge = (options: SpeechTranscriptionOptions): void => {
+  configuredTranscriber = createSpeechTranscriber(options);
+  ipcBridge.speechToText.transcribe.provider(transcribeSpeech);
 };

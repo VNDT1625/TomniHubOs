@@ -215,51 +215,21 @@ export type MakeVideoResult<T> =
 // ---------------------------------------------------------------------------
 
 /**
- * OpenAI-compatible TTS provider.
- * Endpoint: POST {base_url}/v1/audio/speech
- * Body: { model, input, voice, response_format? }
- * Returns: binary audio (mp3/opus/aac/flac)
+ * Renderer-owned MakeVideo preference only. Provider and model are selected
+ * from Main-owned Settings > Media Models; credentials never enter this config.
  */
-export type VoiceConfigOpenAI = {
-  type: 'openai';
-  /** Base URL of the provider (e.g. "https://api.openai.com"). */
-  base_url: string;
-  /** API key. */
-  api_key: string;
-  /** TTS model id (e.g. "tts-1", "tts-1-hd", "gpt-4o-mini-tts"). */
-  model: string;
-  /** Voice id (e.g. "alloy", "echo", "fable", "onyx", "nova", "shimmer"). */
-  voice: string;
-  /** Output format. Defaults to "mp3". */
-  response_format?: 'mp3' | 'opus' | 'aac' | 'flac' | 'wav';
-};
-
-/**
- * ElevenLabs TTS provider.
- * Endpoint: POST https://api.elevenlabs.io/v1/text-to-speech/{voice_id}
- * Header: xi-api-key
- * Body: { text, model_id }
- * Returns: binary audio
- */
-export type VoiceConfigElevenLabs = {
-  type: 'elevenlabs';
-  /** ElevenLabs API key. */
-  api_key: string;
-  /** Voice ID from ElevenLabs voice library. */
-  voice_id: string;
-  /** Model id (e.g. "eleven_multilingual_v2", "eleven_turbo_v2_5"). */
-  model_id: string;
-};
-
-export type VoiceConfig = VoiceConfigOpenAI | VoiceConfigElevenLabs;
+export type VoiceConfig = Readonly<{
+  /** Provider-specific voice name or ID, validated again by the Main media payload builder. */
+  voiceId: string;
+}>;
 
 // ---------------------------------------------------------------------------
 // Video-clip (image-to-video) config
 // ---------------------------------------------------------------------------
 
 /**
- * fal.ai image-to-video provider.
- * Uses the fal.ai queue API:
+   * Renderer-owned clip duration only; provider/model are selected from Settings > Media Models.
+  * Legacy Fal queue examples below are documentation only and are not used by this runtime.
  *   POST https://queue.fal.run/{model_id}  → { request_id }
  *   GET  https://queue.fal.run/{model_id}/requests/{request_id}/status
  *   GET  https://queue.fal.run/{model_id}/requests/{request_id}
@@ -270,17 +240,9 @@ export type VoiceConfig = VoiceConfigOpenAI | VoiceConfigElevenLabs;
  *   fal-ai/wan/v2.2-5b/image-to-video
  *   fal-ai/ltxv-13b-098-distilled/image-to-video
  */
-export type VideoClipConfigFal = {
-  type: 'fal';
-  /** fal.ai API key (FAL_KEY). */
-  api_key: string;
-  /** Full model path on fal.ai (e.g. "fal-ai/kling-video/v2.1/standard/image-to-video"). */
-  model_id: string;
-  /** Clip duration in seconds (model-dependent, typically 5 or 10). */
-  duration?: 5 | 10;
-};
-
-export type VideoClipConfig = VideoClipConfigFal;
+export type VideoClipConfig = Readonly<{
+        duration?: 5 | 10;
+}>;
 
 // ---------------------------------------------------------------------------
 // Request / result types for new bridge channels

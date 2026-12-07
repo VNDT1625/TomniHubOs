@@ -36,6 +36,7 @@ const defaultFs: VoiceGenFs = {
 
 export type VoiceGenErrorCode =
   | 'VOICE_EGRESS_AUTHORITY_REQUIRED'
+  | 'VOICE_MEDIA_MODEL_NOT_CONFIGURED'
   | 'VOICE_GENERATION_ABORTED'
   | 'VOICE_GENERATION_TIMEOUT'
   | 'VOICE_GENERATION_RESPONSE_INVALID'
@@ -52,11 +53,8 @@ export class VoiceGenError extends Error {
 
 /** A secret-free request handed to the one Main-owned TTS transport authority. */
 export type VoiceGenerationRequest = Readonly<{
-  provider: 'openai' | 'elevenlabs';
   text: string;
-  model: string;
   voiceId: string;
-  responseFormat: 'mp3' | 'opus' | 'aac' | 'flac' | 'wav';
 }>;
 
 /**
@@ -84,22 +82,10 @@ export type VoiceGenDeps = {
 const DEFAULT_TTS_TIMEOUT_MS = 90_000;
 const MAX_TTS_AUDIO_BYTES = 32 * 1024 * 1024;
 
-const makeRequest = (text: string, config: VoiceConfig): VoiceGenerationRequest =>
-  config.type === 'openai'
-    ? {
-        provider: 'openai',
-        text,
-        model: config.model,
-        voiceId: config.voice,
-        responseFormat: config.response_format ?? 'mp3',
-      }
-    : {
-        provider: 'elevenlabs',
-        text,
-        model: config.model_id,
-        voiceId: config.voice_id,
-        responseFormat: 'mp3',
-      };
+const makeRequest = (text: string, config: VoiceConfig): VoiceGenerationRequest => ({
+  text,
+  voiceId: config.voiceId,
+});
 
 const isValidTimeout = (timeoutMs: number): boolean => Number.isSafeInteger(timeoutMs) && timeoutMs > 0;
 
@@ -177,7 +163,7 @@ export const generateVoice = async (
     if (audio.byteLength > MAX_TTS_AUDIO_BYTES) throw new VoiceGenError('VOICE_GENERATION_RESPONSE_TOO_LARGE');
     throwIfAborted(bounded.signal, bounded.wasTimedOut);
 
-    const ext = config.type === 'openai' ? (config.response_format ?? 'mp3') : 'mp3';
+        const ext = 'mp3';
     const fileName = `voice-${projectId}-${sceneId}.${ext}`;
     const audioDir =
       deps?.audioDir ?? path.join(process.env['APPDATA'] ?? process.env['HOME'] ?? '', 'make-video', 'audio');

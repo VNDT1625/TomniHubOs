@@ -1,28 +1,21 @@
 /**
- * Bounded Main-process adapter contract for MakeVideo text-to-speech egress.
- *
- * ProviderExecutionBroker is intentionally text/JSON-only. Binary narration
- * therefore has its own narrow authority seam rather than widening the chat
- * broker or restoring a direct provider fetch. The admission implementation
- * owns saved-destination resolution and the opaque credential lease; neither
- * caller configuration nor secret/base URL reaches this contract.
+ * Main-process adapter that binds MakeVideo TTS preferences to the shared
+ * Provider Execution Broker. It owns no credentials, endpoint, or transport.
  */
-
+import { formatGatewayModelId } from '@/common/models/gatewayModelId';
+import type { MediaReference } from '@/common/config/mediaDefaultsContract';
+import type {
+  ProviderMediaExecutionRequest,
+  ProviderMediaExecutionResult,
+} from '@process/services/security/providerExecution/providerExecutionBroker';
 import type { VoiceEgressAuthority, VoiceGenerationRequest } from './voiceGen';
-
-const MAKEVIDEO_VOICE_ORIGIN = 'tomny://makevideo-voice';
-const MAX_TTS_TEXT_BYTES = 64 * 1024;
-const MAX_TTS_RESPONSE_BYTES = 32 * 1024 * 1024;
 
 export type VoiceEgressAuthorityErrorCode =
   | 'VOICE_EGRESS_ABORTED'
-  | 'VOICE_EGRESS_DENIED'
   | 'VOICE_EGRESS_INVALID_REQUEST'
-  | 'VOICE_EGRESS_RESPONSE_INVALID'
-  | 'VOICE_EGRESS_RESPONSE_TOO_LARGE'
-  | 'VOICE_EGRESS_UNSUPPORTED_PROVIDER';
+  | 'VOICE_MEDIA_MODEL_NOT_CONFIGURED'
+  | 'VOICE_GENERATION_RESPONSE_INVALID';
 
-/** Stable, redacted authority error for the MakeVideo Main-process boundary. */
 export class VoiceEgressAuthorityError extends Error {
   public constructor(public readonly code: VoiceEgressAuthorityErrorCode) {
     super(code);
@@ -30,141 +23,52 @@ export class VoiceEgressAuthorityError extends Error {
   }
 }
 
-/**
- * Opaque destination/secret evidence retained by the Main-owned admission
- * implementation. It deliberately carries no URL, API key, or header value.
- */
-export type VoiceEgressLease = Readonly<{
-  id: string;
-  providerId: string;
-  destinationKind: 'openai-audio-speech';
-  expiresAt: number;
+export type VoiceEgressAuthorityOptions = Readonly<{
+  resolveModel: () => Promise<MediaReference | undefined>;
+  executeMedia: (request: ProviderMediaExecutionRequest) => Promise<ProviderMediaExecutionResult>;
 }>;
 
-export type VoiceEgressAdmissionRequest = Readonly<{
-  origin: typeof MAKEVIDEO_VOICE_ORIGIN;
-  operation: 'text-to-speech';
-  provider: 'openai';
-  mediaType: 'audio/mpeg';
-  request: Readonly<{
-    text: string;
-    model: string;
-    voiceId: string;
-    responseFormat: 'mp3';
-  }>;
-}>;
+const normalize = (request: VoiceGenerationRequest): VoiceGenerationRequest => {
+  const keys = Object.keys(request);
+  if (
+    keys.length !== 2 ||
+    !keys.includes('text') ||
+    !keys.includes('voiceId') ||
+    typeof request.text !== 'string' ||
+    !request.text.trim() ||
+    request.text.length > 16_000 ||
+    typeof request.voiceId !== 'string' ||
+    !/^[a-z0-9_-]{1,128}$/iu.test(request.voiceId)
+  ) {
+    throw new VoiceEgressAuthorityError('VOICE_EGRESS_INVALID_REQUEST');
+  }
+  return { text: request.text, voiceId: request.voiceId };
+};
 
-export type VoiceEgressAdmission = Readonly<{
-  decision: 'allow' | 'deny';
-  lease?: VoiceEgressLease;
-}>;
-
-/**
- * Main-only implementer: binds an account/run grant, exact saved destination,
- * final serialized payload inspection, opaque secret lease, and receipt. The
- * destination URL and credential are resolved internally, never from this API.
- */
-export type VoiceEgressAdmissionAuthority = Readonly<{
-  admit(request: VoiceEgressAdmissionRequest): Promise<VoiceEgressAdmission>;
-}>;
-
-/**
- * Main-only binary transport. Its implementation must use the opaque lease to
- * resolve its already-admitted destination and credential, reject redirects,
- * honor cancellation, and persist a durable transport receipt.
- */
-export type VoiceEgressTransport = Readonly<{
-  synthesize(
-    input: Readonly<{
-      lease: VoiceEgressLease;
-      request: VoiceEgressAdmissionRequest['request'];
-      signal: AbortSignal;
-      timeoutMs: number;
-    }>
-  ): Promise<Uint8Array>;
-}>;
-
-export type CreateVoiceEgressAuthorityOptions = Readonly<{
-  admissionAuthority: VoiceEgressAdmissionAuthority;
-  transport: VoiceEgressTransport;
-}>;
-
-const abortIfNeeded = (signal: AbortSignal): void => {
+const assertNotAborted = (signal: AbortSignal): void => {
   if (signal.aborted) throw new VoiceEgressAuthorityError('VOICE_EGRESS_ABORTED');
 };
 
-const hasExactRequestShape = (request: VoiceGenerationRequest): boolean => {
-  const allowedKeys = ['provider', 'text', 'model', 'voiceId', 'responseFormat'];
-  const keys = Object.keys(request);
-  return keys.length === allowedKeys.length && keys.every((key) => allowedKeys.includes(key));
-};
-
-const normalize = (request: VoiceGenerationRequest): VoiceEgressAdmissionRequest['request'] => {
-  if (
-    !hasExactRequestShape(request) ||
-    request.provider !== 'openai' ||
-    request.responseFormat !== 'mp3' ||
-    !request.text.trim() ||
-    !request.model.trim() ||
-    !request.voiceId.trim() ||
-    Buffer.byteLength(request.text, 'utf8') > MAX_TTS_TEXT_BYTES
-  ) {
-    throw new VoiceEgressAuthorityError(
-      request.provider === 'openai' ? 'VOICE_EGRESS_INVALID_REQUEST' : 'VOICE_EGRESS_UNSUPPORTED_PROVIDER'
-    );
-  }
-  return {
-    text: request.text,
-    model: request.model,
-    voiceId: request.voiceId,
-    responseFormat: 'mp3',
-  };
-};
-
-const isAdmitted = (
-  admission: VoiceEgressAdmission
-): admission is Readonly<{ decision: 'allow'; lease: VoiceEgressLease }> =>
-  admission.decision === 'allow' &&
-  admission.lease !== undefined &&
-  admission.lease.destinationKind === 'openai-audio-speech' &&
-  Boolean(admission.lease.id.trim()) &&
-  Boolean(admission.lease.providerId.trim()) &&
-  Number.isFinite(admission.lease.expiresAt);
-
-/**
- * Creates the sole supported MakeVideo TTS transport seam: saved OpenAI-style
- * TTS ending in MP3. ElevenLabs and arbitrary media/destinations stay denied
- * until they receive a separate governed contract and evidence.
- */
-export const createVoiceEgressAuthority = (options: CreateVoiceEgressAuthorityOptions): VoiceEgressAuthority => ({
+/** Uses the saved TTS model and delegates consent, Trust, secret lease, DNS and audit to the broker. */
+export const createVoiceEgressAuthority = (options: VoiceEgressAuthorityOptions): VoiceEgressAuthority => ({
   async synthesize(request, transportOptions): Promise<Uint8Array> {
-    abortIfNeeded(transportOptions.signal);
+    assertNotAborted(transportOptions.signal);
     const normalized = normalize(request);
-    const admissionRequest: VoiceEgressAdmissionRequest = {
-      origin: MAKEVIDEO_VOICE_ORIGIN,
-      operation: 'text-to-speech',
-      provider: 'openai',
-      mediaType: 'audio/mpeg',
-      request: normalized,
-    };
-    const admission = await options.admissionAuthority.admit(admissionRequest);
-    if (!isAdmitted(admission) || admission.lease.expiresAt <= Date.now()) {
-      throw new VoiceEgressAuthorityError('VOICE_EGRESS_DENIED');
-    }
-    abortIfNeeded(transportOptions.signal);
-    const audio = await options.transport.synthesize({
-      lease: admission.lease,
-      request: normalized,
+    const model = await options.resolveModel();
+    if (!model) throw new VoiceEgressAuthorityError('VOICE_MEDIA_MODEL_NOT_CONFIGURED');
+    assertNotAborted(transportOptions.signal);
+    const result = await options.executeMedia({
+      model: formatGatewayModelId(model.providerId, model.modelId),
+      kind: 'tts',
+      text: normalized.text,
+      voiceId: normalized.voiceId,
       signal: transportOptions.signal,
       timeoutMs: transportOptions.timeoutMs,
     });
-    abortIfNeeded(transportOptions.signal);
-    if (!(audio instanceof Uint8Array) || audio.byteLength === 0) {
-      throw new VoiceEgressAuthorityError('VOICE_EGRESS_RESPONSE_INVALID');
+    assertNotAborted(transportOptions.signal);
+    if (result.kind !== 'tts' || !result.mediaBytes || result.mediaBytes.byteLength < 1) {
+      throw new VoiceEgressAuthorityError('VOICE_GENERATION_RESPONSE_INVALID');
     }
-    if (audio.byteLength > MAX_TTS_RESPONSE_BYTES) {
-      throw new VoiceEgressAuthorityError('VOICE_EGRESS_RESPONSE_TOO_LARGE');
-    }
-    return audio;
+    return result.mediaBytes;
   },
 });

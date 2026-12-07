@@ -3,11 +3,8 @@
  * Copyright 2025 Tomny (github.com/VNDT1625/OmniAgent)
  * SPDX-License-Identifier: Apache-2.0
  *
- * Unit tests for process/makevideo/videoClipGen. The legacy direct fal.ai
- * transport is deliberately disabled. A future Main-only authority receives
- * secret-free request data and owns provider transport.
+ * MakeVideo image-to-video tests: frame bytes only cross to a Main-owned authority.
  */
-
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -18,7 +15,7 @@ import type {
   VideoClipEgressRequest,
   VideoClipEgressResult,
 } from '@/process/makevideo/videoClipGen';
-import type { VideoClipConfigFal } from '@/process/makevideo/makeVideoTypes';
+import type { VideoClipConfig } from '@/process/makevideo/makeVideoTypes';
 
 let frameDir: string;
 let framePath: string;
@@ -33,26 +30,23 @@ afterAll(async () => {
   await fs.promises.rm(frameDir, { recursive: true, force: true });
 });
 
-const CONFIG: VideoClipConfigFal = {
-  type: 'fal',
-  api_key: 'fal-key-must-not-reach-authority',
-  model_id: 'fal-ai/kling-video/v2.1/standard/image-to-video',
-  duration: 5,
-};
+const CONFIG: VideoClipConfig = { duration: 5 };
 
-/** Output fs that records writes without touching disk. */
 const outFs = () => {
-  const writes: string[] = [];
+  const writes: Array<{ path: string; bytes: number }> = [];
   return {
     writes,
     mkdir: vi.fn(async () => undefined),
-    writeFile: vi.fn(async (filePath: string) => {
-      writes.push(filePath);
+    writeFile: vi.fn(async (filePath: string, data: Buffer) => {
+      writes.push({ path: filePath, bytes: data.byteLength });
     }),
   };
 };
 
-const createAuthority = (result: VideoClipEgressResult = { videoBytes: new Uint8Array([9, 9, 9]) }) => {
+const createAuthority = (result: VideoClipEgressResult = {
+  videoBytes: new Uint8Array([9, 9, 9]),
+  contentType: 'video/mp4',
+}) => {
   const generateVideoClip = vi.fn(async (_request: VideoClipEgressRequest) => result);
   return {
     authority: { generateVideoClip } satisfies VideoClipEgressAuthority,
@@ -60,7 +54,7 @@ const createAuthority = (result: VideoClipEgressResult = { videoBytes: new Uint8
   };
 };
 
-describe('generateVideoClip — Main-only egress containment', () => {
+describe('generateVideoClip — Main-only broker egress', () => {
   it('fails closed before source reads, authority invocation, or artifact writes when no authority exists', async () => {
     const fsOut = outFs();
 
@@ -68,17 +62,18 @@ describe('generateVideoClip — Main-only egress containment', () => {
       generateVideoClip('/does-not-exist.png', null, 'pan left', CONFIG, 'p1', 's1', {
         fs: fsOut,
         clipsDir: '/clips',
-      })
+      }),
     ).rejects.toThrow('MAKEVIDEO_VIDEO_CLIP_EGRESS_AUTHORITY_REQUIRED');
 
     expect(fsOut.mkdir).not.toHaveBeenCalled();
     expect(fsOut.writeFile).not.toHaveBeenCalled();
   });
 
-  it('passes only secret-free request data to the authority and writes its bounded artifact', async () => {
+  it('passes only bounded frame bytes and non-secret preferences to Main, then persists its MP4 bytes', async () => {
     const fsOut = outFs();
+    const videoBytes = new Uint8Array([1, 2, 3]);
     const { authority, generateVideoClip: authorityGenerate } = createAuthority({
-      videoBytes: new Uint8Array([1, 2, 3]),
+      videoBytes,
       contentType: 'video/mp4',
     });
 
@@ -91,21 +86,43 @@ describe('generateVideoClip — Main-only egress containment', () => {
     });
 
     expect(outputPath).toMatch(/clip-p1-s1\.mp4$/);
-    expect(fsOut.writes).toHaveLength(1);
-    expect(authorityGenerate).toHaveBeenCalledTimes(1);
+    expect(fsOut.writes).toEqual([{ path: outputPath, bytes: 3 }]);
+    expect(authorityGenerate).toHaveBeenCalledOnce();
 
     const request = authorityGenerate.mock.calls[0]?.[0];
     expect(request).toMatchObject({
-      modelId: CONFIG.model_id,
+      imageMimeType: 'image/png',
       prompt: 'pan left',
       duration: 5,
       timeoutMs: 10_000,
       maxOutputBytes: 32,
     });
-    expect(request?.imageDataUri).toMatch(/^data:image\/png;base64,/);
-    expect(JSON.stringify(request)).not.toContain(CONFIG.api_key);
-    expect(request).not.toHaveProperty('api_key');
+        expect(request?.imageBytes).toBeInstanceOf(Uint8Array);
+    expect(Array.from(request!.imageBytes)).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    expect(JSON.stringify(request)).not.toContain('api_key');
+    expect(request).not.toHaveProperty('modelId');
     expect(request).not.toHaveProperty('providerUrl');
+  });
+
+  it('sends an optional end frame as bytes with its own validated media type', async () => {
+    const endFrame = path.join(frameDir, 'end.webp');
+    await fs.promises.writeFile(endFrame, Buffer.from([0x52, 0x49, 0x46, 0x46]));
+    const { authority, generateVideoClip: authorityGenerate } = createAuthority();
+
+    await generateVideoClip(framePath, endFrame, 'zoom out', CONFIG, 'p2', 's2', {
+      fs: outFs(),
+      clipsDir: '/clips',
+      egressAuthority: authority,
+    });
+
+    expect(authorityGenerate.mock.calls[0]?.[0]).toMatchObject({
+      imageMimeType: 'image/png',
+      endImageMimeType: 'image/webp',
+      prompt: 'zoom out',
+    });
+        const endBytes = authorityGenerate.mock.calls[0]?.[0].endImageBytes;
+    expect(endBytes).toBeInstanceOf(Uint8Array);
+    expect(Array.from(endBytes!)).toEqual([0x52, 0x49, 0x46, 0x46]);
   });
 
   it('returns a stable redacted error and leaves no artifact when the authority fails', async () => {
@@ -121,7 +138,7 @@ describe('generateVideoClip — Main-only egress containment', () => {
         fs: fsOut,
         clipsDir: '/clips',
         egressAuthority: authority,
-      })
+      }),
     ).rejects.toThrow('MAKEVIDEO_VIDEO_CLIP_EGRESS_FAILED');
 
     expect(fsOut.mkdir).not.toHaveBeenCalled();
@@ -130,7 +147,10 @@ describe('generateVideoClip — Main-only egress containment', () => {
 
   it('does not write an oversized authority result', async () => {
     const fsOut = outFs();
-    const { authority } = createAuthority({ videoBytes: new Uint8Array([1, 2, 3]) });
+    const { authority } = createAuthority({
+      videoBytes: new Uint8Array([1, 2, 3]),
+      contentType: 'video/mp4',
+    });
 
     await expect(
       generateVideoClip(framePath, null, 'pan left', CONFIG, 'p1', 's3', {
@@ -138,10 +158,28 @@ describe('generateVideoClip — Main-only egress containment', () => {
         clipsDir: '/clips',
         egressAuthority: authority,
         maxOutputBytes: 2,
-      })
+      }),
     ).rejects.toThrow('MAKEVIDEO_VIDEO_CLIP_OUTPUT_TOO_LARGE');
 
     expect(fsOut.mkdir).not.toHaveBeenCalled();
+    expect(fsOut.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('rejects non-MP4 responses before writing an artifact', async () => {
+    const fsOut = outFs();
+    const { authority } = createAuthority({
+      videoBytes: new Uint8Array([1, 2, 3]),
+      contentType: 'text/html',
+    });
+
+    await expect(
+      generateVideoClip(framePath, null, 'pan left', CONFIG, 'p1', 's4', {
+        fs: fsOut,
+        clipsDir: '/clips',
+        egressAuthority: authority,
+      }),
+    ).rejects.toThrow('MAKEVIDEO_VIDEO_CLIP_INVALID_RESPONSE');
+
     expect(fsOut.writeFile).not.toHaveBeenCalled();
   });
 
@@ -152,20 +190,11 @@ describe('generateVideoClip — Main-only egress containment', () => {
     controller.abort();
 
     await expect(
-      generateVideoClip(
-        framePath,
-        null,
-        'pan left',
-        CONFIG,
-        'p1',
-        's4',
-        {
-          fs: fsOut,
-          clipsDir: '/clips',
-          egressAuthority: authority,
-        },
-        controller.signal
-      )
+      generateVideoClip(framePath, null, 'pan left', CONFIG, 'p1', 's5', {
+        fs: fsOut,
+        clipsDir: '/clips',
+        egressAuthority: authority,
+      }, controller.signal),
     ).rejects.toThrow('MAKEVIDEO_VIDEO_CLIP_ABORTED');
 
     expect(authorityGenerate).not.toHaveBeenCalled();
@@ -181,17 +210,17 @@ describe('generateVideoClip — Main-only egress containment', () => {
         (request: VideoClipEgressRequest) =>
           new Promise<VideoClipEgressResult>(() => {
             authoritySignal = request.signal;
-          })
+          }),
       ),
     };
 
     await expect(
-      generateVideoClip(framePath, null, 'pan left', CONFIG, 'p1', 's5', {
+      generateVideoClip(framePath, null, 'pan left', CONFIG, 'p1', 's6', {
         fs: fsOut,
         clipsDir: '/clips',
         egressAuthority: authority,
         timeoutMs: 1,
-      })
+      }),
     ).rejects.toThrow('MAKEVIDEO_VIDEO_CLIP_TIMED_OUT');
 
     expect(authoritySignal?.aborted).toBe(true);

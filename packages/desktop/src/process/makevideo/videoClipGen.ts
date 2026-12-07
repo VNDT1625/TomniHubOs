@@ -5,25 +5,17 @@
  */
 
 /**
- * Image-to-video clip generation for the Make Video feature.
+ * Main-owned image-to-video generation.
  *
- * Clip generation is disabled unless a Main-only authority is supplied. The
- * prior direct fal.ai queue transport accepted a renderer-provided API key and
- * bypassed the shared Trust/secret/egress seam, so it must not be enabled.
- *
- * A future authority owns saved credentials, provider destination admission,
- * final serialized-payload inspection, no-redirect/DNS-bounded transport,
- * cancellation, timeout, output-size enforcement, and the durable receipt.
- * This module receives no secret value or provider URL from that authority.
- *
- * Process boundary: Main-process (Node.js) module. No DOM APIs.
+ * This module reads bounded local frame bytes and delegates all provider/model
+ * selection, consent, Trust, credentials, destination checks, submit/poll,
+ * pinned artifact download and audit to a Main-only authority.
+ * No provider URL, model ID or secret crosses from the renderer.
  */
-
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { VideoClipConfig, VideoClipConfigFal } from './makeVideoTypes';
+import type { VideoClipConfig } from './makeVideoTypes';
 
-/** Minimal fs surface needed (injectable for tests). */
 export type VideoClipGenFs = {
   mkdir(dirPath: string, options: { recursive: true }): Promise<string | undefined>;
   writeFile(filePath: string, data: Buffer): Promise<void>;
@@ -34,27 +26,13 @@ const defaultFs: VideoClipGenFs = {
   writeFile: (filePath, data) => fs.promises.writeFile(filePath, data),
 };
 
-export type VideoClipGenDeps = {
-  fs?: VideoClipGenFs;
-  /** Override output directory (defaults to userData/make-video/clips). */
-  clipsDir?: string;
-  /**
-   * Main-only transport authority. It is deliberately secret-free: callers
-   * cannot pass an API key or arbitrary provider URL through this contract.
-   */
-  egressAuthority?: VideoClipEgressAuthority;
-  /** Requested authority deadline, bounded to five minutes. */
-  timeoutMs?: number;
-  /** Requested maximum returned artifact bytes, bounded to 100 MiB. */
-  maxOutputBytes?: number;
-};
-
 export type VideoClipEgressRequest = Readonly<{
-  modelId: string;
-  imageDataUri: string;
-  endImageDataUri?: string;
+  imageBytes: Uint8Array;
+  imageMimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  endImageBytes?: Uint8Array;
+  endImageMimeType?: 'image/png' | 'image/jpeg' | 'image/webp';
   prompt: string;
-  duration?: 5 | 10;
+  duration: 5 | 10;
   timeoutMs: number;
   maxOutputBytes: number;
   signal: AbortSignal;
@@ -62,19 +40,21 @@ export type VideoClipEgressRequest = Readonly<{
 
 export type VideoClipEgressResult = Readonly<{
   videoBytes: Uint8Array;
-  contentType?: string;
+  contentType: string;
 }>;
 
-/**
- * Main-process authority contract for image-to-video egress. Its implementation
- * must bind the request to a run/origin/capability, resolve an opaque secret
- * lease itself, validate the stored provider destination and final payload, and
- * record cancellation plus a terminal transport receipt. It must never be
- * constructed from renderer-provided credentials or endpoint strings.
- */
 export type VideoClipEgressAuthority = Readonly<{
   generateVideoClip(request: VideoClipEgressRequest): Promise<VideoClipEgressResult>;
 }>;
+
+export type VideoClipGenDeps = {
+  fs?: VideoClipGenFs;
+  clipsDir?: string;
+  /** Main-only authority; provider/model/credential fields are deliberately absent. */
+  egressAuthority?: VideoClipEgressAuthority;
+  timeoutMs?: number;
+  maxOutputBytes?: number;
+};
 
 const CLIP_EGRESS_AUTHORITY_REQUIRED = 'MAKEVIDEO_VIDEO_CLIP_EGRESS_AUTHORITY_REQUIRED';
 const CLIP_ABORTED = 'MAKEVIDEO_VIDEO_CLIP_ABORTED';
@@ -83,7 +63,6 @@ const CLIP_EGRESS_FAILED = 'MAKEVIDEO_VIDEO_CLIP_EGRESS_FAILED';
 const CLIP_INVALID_RESPONSE = 'MAKEVIDEO_VIDEO_CLIP_INVALID_RESPONSE';
 const CLIP_OUTPUT_TOO_LARGE = 'MAKEVIDEO_VIDEO_CLIP_OUTPUT_TOO_LARGE';
 const CLIP_INPUT_TOO_LARGE = 'MAKEVIDEO_VIDEO_CLIP_INPUT_TOO_LARGE';
-const CLIP_MODEL_INVALID = 'MAKEVIDEO_VIDEO_CLIP_MODEL_INVALID';
 
 const DEFAULT_TIMEOUT_MS = 300_000;
 const MAX_TIMEOUT_MS = 300_000;
@@ -92,7 +71,32 @@ const MAX_OUTPUT_BYTES = 100 * 1024 * 1024;
 const MAX_FRAME_BYTES = 20 * 1024 * 1024;
 const MAX_PROMPT_CHARS = 4_000;
 
-/** Generate a video clip from a start-frame image (and optional end-frame). */
+const boundedLimit = (value: number | undefined, fallback: number, maximum: number): number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? Math.min(value, maximum) : fallback;
+
+const throwIfAborted = (signal: AbortSignal | undefined): void => {
+  if (signal?.aborted) throw new Error(CLIP_ABORTED);
+};
+
+const imageMimeType = (imagePath: string): VideoClipEgressRequest['imageMimeType'] => {
+  const ext = path.extname(imagePath).toLowerCase();
+  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+  if (ext === '.png') return 'image/png';
+  if (ext === '.webp') return 'image/webp';
+  throw new Error(CLIP_INVALID_RESPONSE);
+};
+
+const imageToBytes = async (
+  imagePath: string
+): Promise<Readonly<{ bytes: Buffer; mimeType: VideoClipEgressRequest['imageMimeType'] }>> => {
+  const stat = await fs.promises.stat(imagePath);
+  if (!stat.isFile() || stat.size < 1 || stat.size > MAX_FRAME_BYTES) throw new Error(CLIP_INPUT_TOO_LARGE);
+  const bytes = await fs.promises.readFile(imagePath);
+  if (bytes.byteLength < 1 || bytes.byteLength > MAX_FRAME_BYTES) throw new Error(CLIP_INPUT_TOO_LARGE);
+  return { bytes, mimeType: imageMimeType(imagePath) };
+};
+
+/** Generate and persist an MP4 only after the Main authority returns bounded video bytes. */
 export const generateVideoClip = async (
   frameStartPath: string,
   frameEndPath: string | null | undefined,
@@ -103,53 +107,27 @@ export const generateVideoClip = async (
   deps?: VideoClipGenDeps,
   signal?: AbortSignal
 ): Promise<string> => {
-  if (config.type === 'fal') {
-    if (!deps?.egressAuthority) throw new Error(CLIP_EGRESS_AUTHORITY_REQUIRED);
-    throwIfAborted(signal);
-    return generateVideoClipFal(frameStartPath, frameEndPath, prompt, config, projectId, sceneId, deps, signal);
-  }
-  throw new Error(`Unsupported video clip provider type: ${(config as { type: string }).type}`);
-};
-
-/** Convert a bounded local image file to a data URI for the authority. */
-const imageToDataUri = async (imagePath: string): Promise<string> => {
-  const stat = await fs.promises.stat(imagePath);
-  if (!stat.isFile() || stat.size > MAX_FRAME_BYTES) throw new Error(CLIP_INPUT_TOO_LARGE);
-  const data = await fs.promises.readFile(imagePath);
-  if (data.byteLength > MAX_FRAME_BYTES) throw new Error(CLIP_INPUT_TOO_LARGE);
-  const ext = path.extname(imagePath).toLowerCase().replace('.', '');
-  const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'png' ? 'image/png' : 'image/webp';
-  return `data:${mime};base64,${data.toString('base64')}`;
-};
-
-const generateVideoClipFal = async (
-  frameStartPath: string,
-  frameEndPath: string | null | undefined,
-  prompt: string,
-  config: VideoClipConfigFal,
-  projectId: string,
-  sceneId: string,
-  deps?: VideoClipGenDeps,
-  signal?: AbortSignal
-): Promise<string> => {
-  const fsImpl = deps?.fs ?? defaultFs;
   const authority = deps?.egressAuthority;
   if (!authority) throw new Error(CLIP_EGRESS_AUTHORITY_REQUIRED);
-  if (!isValidModelId(config.model_id)) throw new Error(CLIP_MODEL_INVALID);
-  if (prompt.length > MAX_PROMPT_CHARS) throw new Error(CLIP_INVALID_RESPONSE);
+  throwIfAborted(signal);
+  if (typeof prompt !== 'string' || prompt.length > MAX_PROMPT_CHARS) throw new Error(CLIP_INVALID_RESPONSE);
 
   const timeoutMs = boundedLimit(deps?.timeoutMs, DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
   const maxOutputBytes = boundedLimit(deps?.maxOutputBytes, DEFAULT_MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES);
-  const imageDataUri = await imageToDataUri(frameStartPath);
-  const endImageDataUri = frameEndPath ? await imageToDataUri(frameEndPath) : undefined;
+  const startFrame = await imageToBytes(frameStartPath);
+  const endFrame = frameEndPath ? await imageToBytes(frameEndPath) : undefined;
+  throwIfAborted(signal);
+
   const result = await executeThroughAuthority(
     authority,
     {
-      modelId: config.model_id,
-      imageDataUri,
-      ...(endImageDataUri ? { endImageDataUri } : {}),
-      prompt: prompt || 'Cinematic motion, smooth camera movement.',
-      ...(config.duration ? { duration: config.duration } : {}),
+      imageBytes: startFrame.bytes,
+      imageMimeType: startFrame.mimeType,
+      ...(endFrame
+        ? { endImageBytes: endFrame.bytes, endImageMimeType: endFrame.mimeType }
+        : {}),
+      prompt: prompt.trim() || 'Cinematic motion, smooth camera movement.',
+      duration: config.duration === 10 ? 10 : 5,
       timeoutMs,
       maxOutputBytes,
     },
@@ -160,26 +138,15 @@ const generateVideoClipFal = async (
     throw new Error(CLIP_INVALID_RESPONSE);
   }
   if (result.videoBytes.byteLength > maxOutputBytes) throw new Error(CLIP_OUTPUT_TOO_LARGE);
-  if (result.contentType && !/^video\/[a-z0-9.+-]+$/i.test(result.contentType)) {
-    throw new Error(CLIP_INVALID_RESPONSE);
-  }
+  if (result.contentType.trim().toLowerCase() !== 'video/mp4') throw new Error(CLIP_INVALID_RESPONSE);
 
   const clipsDir =
     deps?.clipsDir ?? path.join(process.env['APPDATA'] ?? process.env['HOME'] ?? '', 'make-video', 'clips');
+  const fsImpl = deps?.fs ?? defaultFs;
   await fsImpl.mkdir(clipsDir, { recursive: true });
-  const fileName = `clip-${projectId}-${sceneId}.mp4`;
-  const filePath = path.join(clipsDir, fileName);
+  const filePath = path.join(clipsDir, `clip-${projectId}-${sceneId}.mp4`);
   await fsImpl.writeFile(filePath, Buffer.from(result.videoBytes));
   return filePath;
-};
-
-const boundedLimit = (value: number | undefined, fallback: number, maximum: number): number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? Math.min(value, maximum) : fallback;
-
-const isValidModelId = (modelId: string): boolean => /^[a-z0-9][a-z0-9._/-]{0,191}$/i.test(modelId);
-
-const throwIfAborted = (signal: AbortSignal | undefined): void => {
-  if (signal?.aborted) throw new Error(CLIP_ABORTED);
 };
 
 const executeThroughAuthority = (

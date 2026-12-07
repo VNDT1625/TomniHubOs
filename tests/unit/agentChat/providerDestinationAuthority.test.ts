@@ -74,6 +74,44 @@ describe('ProviderDestinationAuthority', () => {
     await expect(authority.admit('provider-1')).rejects.toBeInstanceOf(ProviderDestinationAuthorityError);
   });
 
+  it('admits media only against the saved provider, exact model route and live account', async () => {
+    let binding = {
+      providerId: 'provider-1',
+      endpoint: 'https://api.openai.com/v1',
+      isFullUrl: false,
+      platform: 'openai',
+      version: 1,
+    };
+    const authority = createProviderDestinationAuthority({
+      actorId: () => 'account-1',
+      providerStore: { getDestinationBinding: vi.fn(async () => binding) },
+    });
+    const route = { kind: 'tts' as const, modelId: 'tts-1' };
+    const admission = await authority.admit('provider-1', 'media', route);
+
+    expect(admission).toMatchObject({
+      purpose: 'media',
+      destination: 'https://api.openai.com/v1/audio/speech',
+      mediaRoute: route,
+    });
+    expect(authority.allowsProviderExecution({
+      accountId: 'account-1',
+      providerId: 'provider-1',
+      hostname: 'api.openai.com',
+    })).toBe(true);
+    await expect(authority.assertCurrent(admission)).resolves.toBeUndefined();
+    await expect(authority.admit('provider-1', 'media')).rejects.toBeInstanceOf(ProviderDestinationAuthorityError);
+
+    binding = { ...binding, endpoint: 'https://api.openai.com/v2', version: 2 };
+    await expect(authority.assertCurrent(admission)).rejects.toBeInstanceOf(ProviderDestinationAuthorityError);
+    authority.revoke(admission);
+    expect(authority.allowsProviderExecution({
+      accountId: 'account-1',
+      providerId: 'provider-1',
+      hostname: 'api.openai.com',
+    })).toBe(false);
+  });
+
   it('denies legacy or missing saved destination evidence', async () => {
     const authority = createProviderDestinationAuthority({
       actorId: () => 'account-1',

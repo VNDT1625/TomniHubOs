@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { configService } from '@/common/config/configService';
+import { supportsMediaModel } from '@/common/config/providerMediaCapabilities';
 import { useProvidersQuery } from '@/renderer/hooks/agent/useModelProviderList';
 import {
   MEDIA_MODALITIES,
@@ -19,7 +20,7 @@ const LABELS = {
   stt: 'Speech to text (STT)',
 };
 
-/** Stores preferences only. Catalog membership is not proof of transport capability. */
+/** Only expose model/provider combinations with a brokered media transport. */
 export default function MediaModelDefaults(): React.JSX.Element {
   const { t } = useTranslation();
   const { data, error: catalogError, mutate } = useProvidersQuery();
@@ -28,13 +29,19 @@ export default function MediaModelDefaults(): React.JSX.Element {
   const busy = useRef(false);
   const mounted = useRef(false);
   const [attempt, setAttempt] = useState(0);
-  const options = useMemo(
-    () =>
-      (data ?? [])
+  const optionsByModality = useMemo(() => {
+    const result = {} as Record<MediaModality, Array<{ reference: NonNullable<MediaDefaults[MediaModality]>; value: string; label: string }>>;
+    for (const modality of MEDIA_MODALITIES) {
+      result[modality] = (data ?? [])
         .filter((provider) => provider.enabled !== false)
         .flatMap((provider) =>
           [...new Set(provider.models)]
             .filter((modelId) => provider.model_enabled?.[modelId] !== false)
+            .filter((modelId) => {
+              if (modality === 'image') return true;
+              if (modality === 'tts' && provider.platform?.toLowerCase() === 'elevenlabs') return false;
+              return supportsMediaModel(provider.platform, modality, modelId);
+            })
             .flatMap((modelId) => {
               try {
                 const reference = parseMediaDefaults({ image: { providerId: provider.id, modelId } }).image;
@@ -45,9 +52,11 @@ export default function MediaModelDefaults(): React.JSX.Element {
                 return [];
               }
             })
-        ),
-    [data]
-  );
+        );
+    }
+    return result;
+  }, [data]);
+  const hasAnyOptions = MEDIA_MODALITIES.some((modality) => optionsByModality[modality].length > 0);
 
   useEffect(() => {
     mounted.current = true;
@@ -74,7 +83,7 @@ export default function MediaModelDefaults(): React.JSX.Element {
 
   const save = async (modality: MediaModality, value: string): Promise<void> => {
     if (busy.current) return;
-    const option = options.find((item) => item.value === value);
+    const option = optionsByModality[modality].find((item) => item.value === value);
     if (value && !option) return;
     const previous = defaults;
     const next = { ...previous };
@@ -111,7 +120,7 @@ export default function MediaModelDefaults(): React.JSX.Element {
       <p>
         {t('settings.mediaDefaults.transportNotice', {
           defaultValue:
-            'Image generation supports compatible OpenAI-style chat providers returning PNG, with explicit permission. Video, audio, TTS and STT remain preferences only. Catalog membership does not verify media support.',
+            'Image uses the exact configured provider. Video uses xAI Grok Imagine Video; audio generation uses ElevenLabs Music; TTS uses OpenAI speech models; STT uses OpenAI, Deepgram or ElevenLabs transcription. Every external media request requires fresh permission. STT uploads the selected audio file only after confirmation.',
         })}
       </p>
       {(state === 'loading' || (!data && !catalogError)) && (
@@ -135,10 +144,10 @@ export default function MediaModelDefaults(): React.JSX.Element {
           </button>
         </div>
       )}
-      {data && options.length === 0 && (
+      {data && !hasAnyOptions && (
         <p>
           {t('settings.mediaDefaults.empty', {
-            defaultValue: 'No enabled configured models. Add models in provider settings.',
+            defaultValue: 'No enabled models with a supported media transport. Configure a supported provider and model first.',
           })}
         </p>
       )}
@@ -146,6 +155,7 @@ export default function MediaModelDefaults(): React.JSX.Element {
         {MEDIA_MODALITIES.map((modality) => {
           const reference = defaults[modality];
           const value = reference ? mediaReferenceKey(reference) : '';
+          const options = optionsByModality[modality];
           const missing = Boolean(value) && !options.some((option) => option.value === value);
           return (
             <p key={modality}>

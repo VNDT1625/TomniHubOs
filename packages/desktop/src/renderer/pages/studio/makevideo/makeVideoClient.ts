@@ -165,8 +165,5 @@ export type {
   GenerateVoiceData,
   GenerateVoiceRequest,
   VoiceConfig,
-  VoiceConfigElevenLabs,
-  VoiceConfigOpenAI,
-  VideoClipConfig,
-  VideoClipConfigFal,
+    VideoClipConfig,
 } from '@process/makevideo/makeVideoTypes';

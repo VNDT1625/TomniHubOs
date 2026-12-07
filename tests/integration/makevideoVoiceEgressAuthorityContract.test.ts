@@ -1,42 +1,27 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  createVoiceEgressAuthority,
-  type VoiceEgressAdmissionAuthority,
-  type VoiceEgressTransport,
-} from '@/process/makevideo/voiceEgressAuthority';
+import { createVoiceEgressAuthority } from '@/process/makevideo/voiceEgressAuthority';
 import { generateVoice } from '@/process/makevideo/voiceGen';
-import type { VoiceConfigOpenAI } from '@/process/makevideo/makeVideoTypes';
-
-const RAW_CONFIG: VoiceConfigOpenAI = {
-  type: 'openai',
-  base_url: 'https://api.openai.com/v1',
-  api_key: 'sk-integration-secret',
-  model: 'tts-1',
-  voice: 'nova',
-  response_format: 'mp3',
-};
+import type { ProviderMediaExecutionRequest } from '@/process/services/security/providerExecution/providerExecutionBroker';
 
 describe('MakeVideo governed TTS authority contract', () => {
-  it('persists binary output only after the secret-free Main authority admission and transport', async () => {
+  it('persists binary output only after the saved-model Main broker returns audio bytes', async () => {
     const writes: Array<{ path: string; bytes: number }> = [];
-    const admissionAuthority = {
-      admit: vi.fn(async () => ({
-        decision: 'allow' as const,
-        lease: {
-          id: 'opaque-lease',
-          providerId: 'saved-openai',
-          destinationKind: 'openai-audio-speech' as const,
-          expiresAt: Date.now() + 60_000,
-        },
-      })),
-    } satisfies VoiceEgressAdmissionAuthority;
-    const transport = {
-      synthesize: vi.fn(async () => new Uint8Array([1, 2, 3, 4])),
-    } satisfies VoiceEgressTransport;
-    const authority = createVoiceEgressAuthority({ admissionAuthority, transport });
+    const executeMedia = vi.fn(async (_request: ProviderMediaExecutionRequest) => ({
+      providerId: 'saved-openai',
+      model: 'tomny-provider:saved-openai/tts-1',
+      kind: 'tts' as const,
+      platform: 'openai',
+      evidenceRef: 'provider-egress:test',
+      mediaBytes: new Uint8Array([1, 2, 3, 4]),
+      contentType: 'audio/mpeg',
+    }));
+    const authority = createVoiceEgressAuthority({
+      resolveModel: async () => ({ providerId: 'saved-openai', modelId: 'tts-1' }),
+      executeMedia,
+    });
 
-    const output = await generateVoice('Narrate this safely.', RAW_CONFIG, 'project-1', 'scene-1', {
+    const output = await generateVoice('Narrate this safely.', { voiceId: 'nova' }, 'project-1', 'scene-1', {
       audioDir: '/audio',
       egressAuthority: authority,
       fs: {
@@ -47,14 +32,18 @@ describe('MakeVideo governed TTS authority contract', () => {
       },
     });
 
-    expect(output).toMatch(/voice-project-1-scene-1\.mp3$/);
+    expect(output).toMatch(/voice-project-1-scene-1\.mp3$/u);
     expect(writes).toEqual([{ path: output, bytes: 4 }]);
-    expect(admissionAuthority.admit).toHaveBeenCalledOnce();
-    expect(transport.synthesize).toHaveBeenCalledOnce();
-    const outboundAdapters = JSON.stringify([admissionAuthority.admit.mock.calls, transport.synthesize.mock.calls]);
-    expect(outboundAdapters).not.toContain(RAW_CONFIG.api_key);
-    expect(outboundAdapters).not.toContain(RAW_CONFIG.base_url);
-    expect(outboundAdapters).not.toContain('api_key');
-    expect(outboundAdapters).not.toContain('base_url');
+    expect(executeMedia).toHaveBeenCalledOnce();
+    expect(executeMedia).toHaveBeenCalledWith(expect.objectContaining({
+      model: 'tomny-provider:saved-openai/tts-1',
+      kind: 'tts',
+      text: 'Narrate this safely.',
+      voiceId: 'nova',
+    }));
+    const outbound = JSON.stringify(executeMedia.mock.calls);
+    expect(outbound).not.toContain('api_key');
+    expect(outbound).not.toContain('base_url');
+    expect(outbound).not.toContain('https://api.openai.com');
   });
 });

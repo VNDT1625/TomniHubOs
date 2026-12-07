@@ -4,48 +4,22 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/**
- * `useMakeVideoConfig` — persists and exposes the voice + video-clip provider
- * configs for the Make Video Studio. Configs are stored in localStorage so they
- * survive page reloads without requiring a backend round-trip.
- *
- * Renderer-only.
- */
-
+/** Persists only non-secret MakeVideo preferences. Provider credentials live in the Main provider store. */
 import { useCallback, useState } from 'react';
-import type {
-  VideoClipConfig,
-  VideoClipConfigFal,
-  VoiceConfig,
-  VoiceConfigElevenLabs,
-  VoiceConfigOpenAI,
-} from './makeVideoClient';
+import type { VideoClipConfig, VoiceConfig } from './makeVideoClient';
 
 const VOICE_CONFIG_KEY = 'studio.makeVideo.voiceConfig';
 const VIDEO_CLIP_CONFIG_KEY = 'studio.makeVideo.videoClipConfig';
 
-const DEFAULT_VOICE_CONFIG: VoiceConfigOpenAI = {
-  type: 'openai',
-  base_url: 'https://api.openai.com',
-  api_key: '',
-  model: 'tts-1',
-  voice: 'alloy',
-  response_format: 'mp3',
-};
-
-const DEFAULT_VIDEO_CLIP_CONFIG: VideoClipConfigFal = {
-  type: 'fal',
-  api_key: '',
-  model_id: 'fal-ai/kling-video/v2.1/standard/image-to-video',
-  duration: 5,
-};
+const DEFAULT_VOICE_CONFIG: VoiceConfig = { voiceId: 'alloy' };
+const DEFAULT_VIDEO_CLIP_CONFIG: VideoClipConfig = { duration: 5 };
 
 const loadJson = <T>(key: string, fallback: T): T => {
   try {
     const raw = localStorage.getItem(key);
     if (raw) return JSON.parse(raw) as T;
   } catch {
-    /* ignore */
+    /* ignore malformed local preferences */
   }
   return fallback;
 };
@@ -54,8 +28,24 @@ const saveJson = (key: string, value: unknown): void => {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    /* ignore */
+    /* ignore storage quota and private browsing failures */
   }
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const safeVoiceId = (value: unknown): string =>
+  typeof value === 'string' && /^[a-z0-9_-]{1,128}$/iu.test(value) ? value : 'alloy';
+
+const sanitizeVoiceConfig = (value: unknown): VoiceConfig => {
+  const record = isRecord(value) ? value : {};
+  return { voiceId: safeVoiceId(record.voiceId ?? record.voice ?? record.voice_id) };
+};
+
+const sanitizeVideoClipConfig = (value: unknown): VideoClipConfig => {
+  const record = isRecord(value) ? value : {};
+  return { duration: record.duration === 10 ? 10 : 5 };
 };
 
 export type UseMakeVideoConfig = {
@@ -63,34 +53,38 @@ export type UseMakeVideoConfig = {
   videoClipConfig: VideoClipConfig;
   setVoiceConfig: (config: VoiceConfig) => void;
   setVideoClipConfig: (config: VideoClipConfig) => void;
-  /** Whether voice gen is configured (has api_key). */
+  /** Whether a non-secret voice preference is available; Main still checks the configured TTS model. */
   voiceReady: boolean;
-  /** Whether video clip gen is configured (has api_key). */
+        /** Duration preference is ready; Main still requires a saved video model before egress. */
   videoClipReady: boolean;
 };
 
 export const useMakeVideoConfig = (): UseMakeVideoConfig => {
-  const [voiceConfig, setVoiceConfigState] = useState<VoiceConfig>(() =>
-    loadJson<VoiceConfig>(VOICE_CONFIG_KEY, DEFAULT_VOICE_CONFIG)
-  );
-  const [videoClipConfig, setVideoClipConfigState] = useState<VideoClipConfig>(() =>
-    loadJson<VideoClipConfig>(VIDEO_CLIP_CONFIG_KEY, DEFAULT_VIDEO_CLIP_CONFIG)
-  );
+  const [voiceConfig, setVoiceConfigState] = useState<VoiceConfig>(() => {
+    const safe = sanitizeVoiceConfig(loadJson<unknown>(VOICE_CONFIG_KEY, DEFAULT_VOICE_CONFIG));
+    saveJson(VOICE_CONFIG_KEY, safe);
+    return safe;
+  });
+  const [videoClipConfig, setVideoClipConfigState] = useState<VideoClipConfig>(() => {
+    const safe = sanitizeVideoClipConfig(loadJson<unknown>(VIDEO_CLIP_CONFIG_KEY, DEFAULT_VIDEO_CLIP_CONFIG));
+    saveJson(VIDEO_CLIP_CONFIG_KEY, safe);
+    return safe;
+  });
 
   const setVoiceConfig = useCallback((config: VoiceConfig) => {
-    setVoiceConfigState(config);
-    saveJson(VOICE_CONFIG_KEY, config);
+    const safe = sanitizeVoiceConfig(config);
+    setVoiceConfigState(safe);
+    saveJson(VOICE_CONFIG_KEY, safe);
   }, []);
 
   const setVideoClipConfig = useCallback((config: VideoClipConfig) => {
-    setVideoClipConfigState(config);
-    saveJson(VIDEO_CLIP_CONFIG_KEY, config);
+    const safe = sanitizeVideoClipConfig(config);
+    setVideoClipConfigState(safe);
+    saveJson(VIDEO_CLIP_CONFIG_KEY, safe);
   }, []);
 
-  const voiceReady = Boolean(
-    voiceConfig.type === 'openai' ? voiceConfig.api_key : (voiceConfig as VoiceConfigElevenLabs).api_key
-  );
-  const videoClipReady = Boolean((videoClipConfig as VideoClipConfigFal).api_key);
+  const voiceReady = Boolean(voiceConfig.voiceId);
+        const videoClipReady = true;
 
   return { voiceConfig, videoClipConfig, setVoiceConfig, setVideoClipConfig, voiceReady, videoClipReady };
 };

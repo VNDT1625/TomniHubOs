@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { dialog } from 'electron';
 import { initApplicationBridge } from './applicationBridge';
 import { initDialogBridge } from './dialogBridge';
 import { initUpdateBridge } from './updateBridge';
@@ -54,6 +55,7 @@ import { createEgressPolicyReader } from '@process/services/security/egressPolic
 import type { LocalInferenceBroker } from '@process/experimentalCore/adapters/sidecar/localInferenceBroker';
 import { createLocalSemanticEgressModel } from '@process/services/security/localSemanticEgressModel';
 import { configureProviderChatBroker } from '@process/services/agentChat';
+import { registerMakeVideoBridge } from '@process/makevideo/makeVideoBridge';
 import {
   createInternalCoreModelLeases,
   configureInternalCoreModelLeaseIssuer,
@@ -118,6 +120,7 @@ import { registerAutomationChatBridge } from '@process/automation/automationChat
 import { registerCredentialBridge } from '@process/automation/credentialBridge';
 import { startTelegramRemoteTunnel, stopTelegramRemoteTunnel } from '@process/startup/telegramRemoteStartup';
 import { ProcessConfig } from '@process/utils/initStorage';
+import { parseMediaDefaults } from '@/common/config/mediaDefaultsContract';
 import { registerGitManagerBridge } from '@process/git/gitManagerBridge';
 import { registerExperienceBridge } from '@process/experience/experienceBridge';
 import { getGitManagerServices } from '@process/git/gitManagerWiring';
@@ -519,7 +522,6 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
 
   try {
     registerAssistantResourceBridge();
-    registerSpeechTranscriptionBridge();
     console.log('[Bridge] Assistant resource bridge registered.');
   } catch (error) {
     console.error('[Bridge] Failed to register assistant resource bridge:', error);
@@ -803,6 +805,30 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
       semanticEgressGuard,
       semanticModelVersion: 'unavailable',
       semanticEgressAuditSink,
+      requestMediaConsent: async (request) => {
+        const details = [
+          `Provider: ${request.providerName}`,
+          `Model: ${request.model}`,
+          `Destination: ${request.destination}`,
+          request.textCharacters === undefined ? undefined : `Text to send: ${request.textCharacters} characters`,
+          request.promptCharacters === undefined ? undefined : `Prompt: ${request.promptCharacters} characters`,
+          request.audioBytes === undefined ? undefined : `Audio upload: ${request.audioBytes} bytes`,
+          request.imageBytes === undefined ? undefined : `Image upload: ${request.imageBytes} bytes`,
+          request.durationSeconds === undefined ? undefined : `Requested duration: ${request.durationSeconds} seconds`,
+          'This sends data outside this device and may incur charges on the provider account.',
+        ].filter(Boolean).join('\n');
+        const result = await dialog.showMessageBox({
+          type: 'warning',
+          title: 'Allow media to be sent to an external provider?',
+          message: `Tomny wants to run ${request.kind} using ${request.providerName}.`,
+          detail: details,
+          buttons: ['Send once', 'Cancel'],
+          defaultId: 1,
+          cancelId: 1,
+          noLink: true,
+        });
+        return result.response === 0;
+      },
       discoveryReceipt: createProviderDiscoveryReceiptSink(
         path.join(app.getPath('userData'), 'tomny-security', 'provider-discovery-receipts.jsonl')
       ),
@@ -816,6 +842,11 @@ export function initAllBridges(deps: BridgeDependencies = {}): void {
           : undefined,
     });
     configureProviderChatBroker(providerExecutionBroker);
+    registerSpeechTranscriptionBridge({
+      executeMedia: (request) => providerExecutionBroker.executeMedia(request),
+      resolveModel: async () => parseMediaDefaults(await ProcessConfig.get('ai.mediaModelDefaults')).stt,
+    });
+    registerMakeVideoBridge();
     registerProviderDiscoveryBridge({
       ipcMain,
       accountSession,

@@ -38,12 +38,7 @@ const CONTAINED_PROVIDER_BOUNDARIES: readonly ContainedProviderBoundary[] = [
   {
     id: 'make-video-image-provider-handoff',
     source: 'packages/desktop/src/process/makevideo/makeVideoBridge.ts',
-    requiredMarkers: ['MAKEVIDEO_IMAGE_REMOTE_TRANSPORT_DISABLED'],
-  },
-  {
-    id: 'make-video-voice',
-    source: 'packages/desktop/src/process/makevideo/voiceGen.ts',
-    requiredMarkers: ['VOICE_EGRESS_AUTHORITY_REQUIRED'],
+        requiredMarkers: ['MAKEVIDEO_IMAGE_REMOTE_TRANSPORT_DISABLED'],
   },
   {
     id: 'make-video-clip',
@@ -53,12 +48,7 @@ const CONTAINED_PROVIDER_BOUNDARIES: readonly ContainedProviderBoundary[] = [
   {
     id: 'realtime-knowledge-embedding',
     source: 'packages/desktop/src/process/knowledge/rtkEmbedder.ts',
-    requiredMarkers: ['Remote embedding remains unavailable', 'null;'],
-  },
-  {
-    id: 'speech-transcription',
-    source: 'packages/desktop/src/process/services/contentExtract/speechTranscription.ts',
-    requiredMarkers: ['STT_REMOTE_TRANSPORT_DISABLED'],
+        requiredMarkers: ['Remote embedding remains unavailable', 'null;'],
   },
   {
     id: 'provider-model-discovery',
@@ -95,11 +85,9 @@ describe('C0/C3 direct provider boundary inventory', () => {
 
   it('keeps contained former credential routes explicit until a governed replacement is release-proven', () => {
     expect(CONTAINED_PROVIDER_BOUNDARIES.map((boundary) => boundary.id)).toEqual([
-      'make-video-image-provider-handoff',
-      'make-video-voice',
+            'make-video-image-provider-handoff',
       'make-video-clip',
       'realtime-knowledge-embedding',
-      'speech-transcription',
       'provider-model-discovery',
       'builtin-company-mcp-child',
       'builtin-image-generation-mcp-child',

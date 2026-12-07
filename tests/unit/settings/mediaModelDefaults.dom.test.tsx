@@ -28,8 +28,11 @@ describe('media model defaults', () => {
     mocks.write.mockResolvedValue(undefined);
     mocks.catalog.mockReturnValue({
       data: [
-        { id: 'a', name: 'A', models: ['shared'] },
-        { id: 'b', name: 'B', models: ['shared'] },
+        { id: 'a', name: 'A', platform: 'openai', models: ['shared', 'tts-1', 'whisper-1'] },
+        { id: 'b', name: 'B', platform: 'openai', models: ['shared', 'tts-1', 'whisper-1'] },
+        { id: 'x', name: 'xAI', platform: 'xai', models: ['grok-imagine-video-1.5', 'grok-2'] },
+        { id: 'e', name: 'ElevenLabs', platform: 'elevenlabs', models: ['music_v2_5', 'eleven_multilingual_v2', 'scribe_v2'] },
+        { id: 'd', name: 'Deepgram', platform: 'deepgram', models: ['nova-3'] },
       ],
       mutate: vi.fn().mockResolvedValue(undefined),
     });
@@ -48,11 +51,11 @@ describe('media model defaults', () => {
     await waitFor(() => expect(image).not.toBeDisabled());
     fireEvent.change(image, { target: { value: '["a","shared"]' } });
     await screen.findByText('Model defaults saved.');
-    fireEvent.change(screen.getByLabelText('Text to speech (TTS)'), { target: { value: '["b","shared"]' } });
+    fireEvent.change(screen.getByLabelText('Text to speech (TTS)'), { target: { value: '["b","tts-1"]' } });
     await waitFor(() =>
       expect(saved).toEqual({
         image: { providerId: 'a', modelId: 'shared' },
-        tts: { providerId: 'b', modelId: 'shared' },
+        tts: { providerId: 'b', modelId: 'tts-1' },
       })
     );
     view.unmount();
@@ -61,18 +64,38 @@ describe('media model defaults', () => {
     await waitFor(() => expect(screen.getByLabelText('Image')).toHaveValue('["a","shared"]'));
     expect(screen.getAllByRole('combobox')).toHaveLength(5);
     fireEvent.change(screen.getByLabelText('Image'), { target: { value: '' } });
-    await waitFor(() => expect(saved).toEqual({ tts: { providerId: 'b', modelId: 'shared' } }));
+    await waitFor(() => expect(saved).toEqual({ tts: { providerId: 'b', modelId: 'tts-1' } }));
+  });
+
+  it('filters each modality to provider/model pairs with a real broker transport', async () => {
+    render(<MediaModelDefaults />);
+    await waitFor(() => expect(screen.getByLabelText('Video')).not.toBeDisabled());
+    const labels = (label: string) =>
+      Array.from((screen.getByLabelText(label) as HTMLSelectElement).options)
+        .map((option) => option.textContent)
+        .filter((value): value is string => Boolean(value))
+        .slice(1);
+
+    expect(labels('Video')).toEqual(['xAI / grok-imagine-video-1.5']);
+    expect(labels('Audio generation')).toEqual(['ElevenLabs / music_v2_5']);
+    expect(labels('Text to speech (TTS)')).toEqual(['A / tts-1', 'B / tts-1']);
+    expect(labels('Speech to text (STT)')).toEqual([
+      'A / whisper-1',
+      'B / whisper-1',
+      'ElevenLabs / scribe_v2',
+      'Deepgram / nova-3',
+    ]);
   });
 
   it('retains acknowledged UI and cache after both native and fallback persistence fail', async () => {
-    const previous = { stt: { providerId: 'a', modelId: 'shared' } };
+    const previous = { stt: { providerId: 'a', modelId: 'whisper-1' } };
     mocks.read.mockResolvedValue({ 'ai.mediaModelDefaults': previous });
     mocks.write.mockRejectedValue(new Error('save failed'));
     render(<MediaModelDefaults />);
     await waitFor(() => expect(screen.getByLabelText('Speech to text (STT)')).not.toBeDisabled());
-    fireEvent.change(screen.getByLabelText('Speech to text (STT)'), { target: { value: '["b","shared"]' } });
+    fireEvent.change(screen.getByLabelText('Speech to text (STT)'), { target: { value: '["b","whisper-1"]' } });
     await screen.findByRole('alert');
-    expect(screen.getByLabelText('Speech to text (STT)')).toHaveValue('["a","shared"]');
+    expect(screen.getByLabelText('Speech to text (STT)')).toHaveValue('["a","whisper-1"]');
     expect(configService.get('ai.mediaModelDefaults')).toEqual(previous);
   });
 
@@ -86,7 +109,7 @@ describe('media model defaults', () => {
     expect(screen.queryByText('Model defaults saved.')).toBeNull();
     expect(screen.getByLabelText('Image')).toHaveValue('["a","shared"]');
     expect(configService.get('ai.mediaModelDefaults')).toEqual(previous);
-    expect(screen.getByText(/with explicit permission/)).toBeTruthy();
+    expect(screen.getByText(/fresh permission/)).toBeTruthy();
   });
 
   it('keeps missing saved references visible without inventing catalog options', async () => {

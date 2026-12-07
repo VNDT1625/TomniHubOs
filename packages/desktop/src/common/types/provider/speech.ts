@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export type SpeechToTextProvider = 'openai' | 'deepgram';
+export type SpeechToTextProvider = 'openai' | 'deepgram' | 'elevenlabs';
 
 export type OpenAISpeechToTextConfig = {
   api_key: string;

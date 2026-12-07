@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { providerHttpFailure, type PublicProviderFailure } from '@/common/models/providerExecutionError';
 import { isClaudeLinkedCandidate } from '@/common/models/providerAlternativeRoutes';
 import { consumeProviderTextStream } from './providerTextStream';
 import { extractProviderPng } from './providerImageResponse';
+import { buildProviderMediaWireRequest, type ProviderMediaInput, type ProviderMediaWireRequest } from './providerMediaPayload';
+import { supportsProviderMediaModel, type ProviderMediaKind, type ProviderMediaRoute } from './providerMediaProtocol';
 import {
   executeCopilotChat,
   listCopilotModels,
@@ -29,6 +31,7 @@ import {
   ProviderDestinationAuthorityError,
   resolveProviderModelListDestination,
   resolveChatDestination,
+  type ProviderDestinationAdmission,
   type ProviderDestinationAuthority,
 } from '@process/services/security/providerExecution/providerDestinationAuthority';
 import {
@@ -47,6 +50,7 @@ const PROVIDER_EXECUTION_ORIGIN = 'tomny://provider-execution';
 const PROVIDER_EXECUTION_TIMEOUT_MS = 90_000;
 const MAX_PROVIDER_REQUEST_BYTES = 1_048_576;
 const MAX_PROVIDER_RESPONSE_BYTES = 1_048_576;
+const MAX_PROVIDER_VIDEO_BYTES = 100 * 1024 * 1024;
 
 export type ProviderExecutionBrokerErrorCode =
   | 'PROVIDER_EXECUTION_ABORTED'
@@ -102,6 +106,38 @@ export type ProviderExecutionResult = Readonly<{
   usage?: ProviderExecutionUsage;
 }>;
 
+/** Main-only media egress. The model is always a provider-qualified exact model ID. */
+export type ProviderMediaExecutionRequest = Readonly<
+  Omit<ProviderMediaInput, 'modelId'> & {
+    model: string;
+    signal?: AbortSignal;
+  }
+>;
+
+export type ProviderMediaConsentRequest = Readonly<{
+  kind: ProviderMediaKind;
+  providerName: string;
+  model: string;
+  destination: string;
+  textCharacters?: number;
+  promptCharacters?: number;
+  audioBytes?: number;
+  imageBytes?: number;
+  durationSeconds?: number;
+}>;
+
+export type ProviderMediaExecutionResult = Readonly<{
+  providerId: string;
+  model: string;
+  kind: ProviderMediaKind;
+  platform: string;
+  evidenceRef: string;
+  mediaBytes?: Buffer;
+  contentType?: string;
+  text?: string;
+  url?: string;
+}>;
+
 export type ProviderExecutionBrokerOptions = Readonly<{
   trustRuntime: FoundationTrustRuntime;
   providerStore: Pick<IProviderStore, 'list' | 'get'>;
@@ -120,6 +156,8 @@ export type ProviderExecutionBrokerOptions = Readonly<{
   semanticModelVersion?: string;
   /** Missing or unwritable durable classification evidence denies egress before final Trust. */
   semanticEgressAuditSink?: SemanticEgressAuditSink;
+  /** Main-only per-request confirmation; absence or rejection denies media egress. */
+  requestMediaConsent?: (request: ProviderMediaConsentRequest) => Promise<boolean>;
   /** Main-only credential resolver; OAuth providers never expose tokens through IProvider.api_key. */
   resolveProviderCredential?: (provider: IProvider) => Promise<string | undefined>;
   /** Only the deployment-bound Claude billing route may receive the Main session credential. */
@@ -127,11 +165,18 @@ export type ProviderExecutionBrokerOptions = Readonly<{
   timeoutMs?: number;
   discoveryReceipt?: (receipt: ProviderDiscoveryReceipt) => Promise<void>;
   copilot?: Readonly<{ execute: typeof executeCopilotChat; listModels: typeof listCopilotModels }>;
-  resolveCopilotSdkBinding?: (provider: IProvider) => Promise<CopilotSdkBinding | undefined>;
+        resolveCopilotSdkBinding?: (provider: IProvider) => Promise<CopilotSdkBinding | undefined>;
+  /** Main-only seam for bounded xAI video artifact download; production uses the pinned HTTPS transport. */
+  downloadXaiVideo?: (
+    url: string,
+    signal: AbortSignal,
+            timeoutMs: number,
+    maxOutputBytes: number
+  ) => Promise<Readonly<{ mediaBytes: Buffer; contentType: string }>>;
 }>;
 
 type SelectedProvider = Readonly<{ providerId: string; model: string }>;
-type ProviderHttpResponse = Readonly<{ status: number; body: string; headers?: Record<string, string> }>;
+type ProviderHttpResponse = Readonly<{ status: number; body: string; bodyBytes?: Buffer; headers?: Record<string, string> }>;
 const isCopilotOAuth = (p: IProvider): boolean =>
   matchesOAuthProviderBinding(p) && oauthPresetForAccount(p.id)?.id === 'github';
 
@@ -440,14 +485,15 @@ const assertNotAborted = (signal: AbortSignal | undefined): void => {
 const postPinnedProviderRequest = async (
   urlValue: string,
   headers: Record<string, string>,
-  body: string,
+  body: string | Buffer | undefined,
   signal: AbortSignal,
   timeoutMs: number,
   resolveDns: ProviderDnsLookup | undefined,
   onTextDelta?: (text: string) => Promise<void>,
     preserveRawResponse = false,
     onThinkingDelta?: (text: string) => Promise<void>,
-  maxResponseBytes=MAX_PROVIDER_RESPONSE_BYTES
+  maxResponseBytes=MAX_PROVIDER_RESPONSE_BYTES,
+  method: 'POST' | 'GET' = 'POST'
 ): Promise<ProviderHttpResponse> => {
   const destination = await assertProviderDiscoveryDestination(urlValue, resolveDns);
   assertNotAborted(signal);
@@ -468,7 +514,7 @@ const postPinnedProviderRequest = async (
         hostname: destination.url.hostname.replace(/^\[|\]$/gu, ''),
         port: destination.url.port || undefined,
         path: `${destination.url.pathname}${destination.url.search}`,
-        method: 'POST',
+        method,
         headers,
         // Node may request an array of addresses for automatic family selection.
         // Return only the validated address; never resolve the hostname again.
@@ -561,7 +607,7 @@ const postPinnedProviderRequest = async (
             resolve({
               status: response.statusCode ?? 502,
               body: Buffer.concat(chunks).toString('utf8'),
-              ...(preserveRawResponse ? { headers: rawHeaders } : {}),
+              ...(preserveRawResponse ? { bodyBytes: Buffer.concat(chunks), headers: rawHeaders } : {}),
             })
           );
         });
@@ -589,12 +635,121 @@ const postPinnedProviderRequest = async (
       return;
     }
     signal.addEventListener('abort', abort, { once: true });
-    request.end(body);
+    if (body === undefined) request.end();
+    else request.end(body);
   });
+};
+
+/** Downloads only the exact xAI video host after URL validation; redirects and compressed responses are rejected. */
+export const downloadValidatedXaiVideo = async (
+  value: string,
+  signal: AbortSignal,
+  timeoutMs: number,
+  dnsLookup?: ProviderDnsLookup,
+        postRequest: typeof postPinnedProviderRequest = postPinnedProviderRequest,
+  maxOutputBytes = MAX_PROVIDER_VIDEO_BYTES
+): Promise<Readonly<{ mediaBytes: Buffer; contentType: string }>> => {
+  const url = validateXaiVideoUrl(value);
+        const response = await postRequest(
+    url,
+    { accept: 'video/mp4', 'accept-encoding': 'identity' },
+    undefined,
+    signal,
+    timeoutMs,
+    dnsLookup,
+    undefined,
+    true,
+    undefined,
+                Math.min(Math.max(maxOutputBytes, 1), MAX_PROVIDER_VIDEO_BYTES),
+    'GET'
+  );
+  if (response.status !== 200) {
+    throw new ProviderExecutionBrokerError(
+      providerHttpFailure(response.status) as ProviderExecutionBrokerErrorCode,
+      response.status
+    );
+  }
+  const contentType = (response.headers?.['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+  if (contentType !== 'video/mp4' || !response.bodyBytes || response.bodyBytes.byteLength < 1) {
+    throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+  }
+  return { mediaBytes: response.bodyBytes, contentType };
+};
+
+const buildProviderMediaHeaders = (
+  provider: IProvider,
+  apiKey: string,
+  payload: ReturnType<typeof buildProviderMediaWireRequest>,
+): Record<string, string> => {
+  const headers: Record<string, string> = {
+    ...payload.headers,
+    'content-length': String(payload.body.byteLength),
+    'accept-encoding': 'identity',
+  };
+  const platform = provider.platform.toLowerCase();
+  if (platform === 'elevenlabs') headers['xi-api-key'] = apiKey;
+  else if (platform === 'deepgram') headers.authorization = 'Token ' + apiKey;
+  else headers.authorization = 'Bearer ' + apiKey;
+  return headers;
+};
+
+const parseProviderMediaJson = (body: string): Record<string, unknown> => {
+  try {
+    const value = JSON.parse(body) as unknown;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid response');
+    return value as Record<string, unknown>;
+  } catch {
+    throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+  }
+};
+
+const parseProviderTranscript = (provider: IProvider, parsed: Record<string, unknown>): string => {
+  const platform = provider.platform.toLowerCase();
+  let transcript: unknown;
+  if (platform === 'deepgram') {
+    const results = parsed.results as Record<string, unknown> | undefined;
+    const channels = results?.channels;
+    const channel = Array.isArray(channels) ? channels[0] as Record<string, unknown> | undefined : undefined;
+    const alternatives = channel?.alternatives;
+    const alternative = Array.isArray(alternatives)
+      ? alternatives[0] as Record<string, unknown> | undefined
+      : undefined;
+    transcript = alternative?.transcript;
+  } else {
+    transcript = parsed.text ?? parsed.transcript;
+  }
+  if (typeof transcript !== 'string' || !transcript.trim() || transcript.length > 100_000) {
+    throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+  }
+  return transcript.trim();
+};
+
+const validateXaiVideoUrl = (value: unknown): string => {
+  if (typeof value !== 'string' || value.length > 4096) {
+    throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+  }
+  if (
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    url.hostname !== 'vidgen.x.ai'
+  ) {
+    throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+  }
+  return url.href;
 };
 
 /**
  * The only direct provider egress seam for this chat target. It resolves the
+ * provider twice by Main-owned stored ID, receives an opaque trust secret lease,
+ * inspects the exact serialized request, and only then opens a pinned socket. It resolves the
  * provider twice by Main-owned stored ID, receives an opaque trust secret lease,
  * inspects the exact serialized request, and only then opens a pinned socket.
  */
@@ -1317,6 +1472,372 @@ export const createProviderExecutionBroker = (options: ProviderExecutionBrokerOp
       }
       } finally {
         if(request.imageGeneration)await options.trustRuntime.trustBroker.revoke(trustGrant.grantId,'provider-image-execution-finished');
+      }
+    },
+    async executeMedia(request: ProviderMediaExecutionRequest): Promise<ProviderMediaExecutionResult> {
+      const authority = options.destinationAuthority;
+      if (!authority || !isQualifiedGatewayModelId(request.model)) {
+        throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+      }
+      const actorId = options.actorId().trim();
+      if (!actorId) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+      assertNotAborted(request.signal);
+
+      const providers = await options.providerStore.list();
+      const selected = selectProvider(providers, request.model, true);
+      if (!selected) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+      const provider = await options.providerStore.get(selected.providerId);
+      if (
+        !provider ||
+        !isUsableProvider(provider) ||
+        provider.auth_type === 'oauth' ||
+        !provider.models.includes(selected.model) ||
+        !isProviderModelEnabled(provider, selected.model) ||
+        !supportsProviderMediaModel(provider, request.kind, selected.model)
+      ) {
+        throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+      }
+
+      const providerSnapshot = provider;
+      const mediaRoute: ProviderMediaRoute = {
+        kind: request.kind,
+        modelId: selected.model,
+        ...(request.voiceId ? { voiceId: request.voiceId } : {}),
+        ...(request.languageHint ? { languageHint: request.languageHint } : {}),
+      };
+      let destinationAdmission: ProviderDestinationAdmission;
+      try {
+        destinationAdmission = await authority.admit(selected.providerId, 'media', mediaRoute);
+      } catch {
+        throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_INVALID_DESTINATION');
+      }
+      const destination = new URL(destinationAdmission.destination);
+
+      let wireRequest: ProviderMediaWireRequest;
+      try {
+        wireRequest = buildProviderMediaWireRequest(providerSnapshot, { ...request, modelId: selected.model });
+      } catch (error) {
+        if (error instanceof Error && error.message === 'MEDIA_INPUT_TOO_LARGE') {
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_REQUEST_TOO_LARGE');
+        }
+        if (error instanceof Error && error.message === 'MEDIA_MIME_UNSUPPORTED') {
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+        }
+        throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+      }
+      if (
+        wireRequest.destination !== destination.href ||
+        wireRequest.semanticPayload.length > MAX_PROVIDER_REQUEST_BYTES ||
+        wireRequest.bodySha256 !== createHash('sha256').update(wireRequest.body).digest('hex') ||
+        wireRequest.body.byteLength > wireRequest.maxRequestBytes
+      ) {
+        throw new ProviderExecutionBrokerError(
+          wireRequest.destination !== destination.href
+            ? 'PROVIDER_EXECUTION_INVALID_DESTINATION'
+            : 'PROVIDER_EXECUTION_REQUEST_TOO_LARGE'
+        );
+      }
+
+      let approved = false;
+      try {
+        approved = await options.requestMediaConsent?.({
+          kind: request.kind,
+          providerName: provider.name,
+          model: selected.model,
+          destination: destination.hostname,
+          ...(request.text ? { textCharacters: request.text.length } : {}),
+          ...(request.prompt ? { promptCharacters: request.prompt.length } : {}),
+          ...(request.audioBytes ? { audioBytes: request.audioBytes.byteLength } : {}),
+          ...(request.imageBytes ? { imageBytes: request.imageBytes.byteLength } : {}),
+          ...(request.durationSeconds ? { durationSeconds: request.durationSeconds } : {}),
+        }) === true;
+      } catch {
+        approved = false;
+      }
+      if (!approved) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+
+      const runId = 'provider-media-' + newId();
+      const taskId = 'provider-media-task-' + newId();
+      const idempotencyKey = runId + ':' + taskId;
+      const trustRequest = {
+        runId,
+        taskId,
+        actorId,
+        operation: 'provider' as const,
+        targetId: 'provider:' + selected.providerId,
+        requestedCapabilities: ['provider.execute', 'secret.use'],
+        workspaceScope: 'provider://main-only',
+        policyVersion: options.trustRuntime.policyVersion,
+        idempotencyKey,
+        reason: 'User-confirmed provider media execution (' + request.kind + ')',
+        networkHost: destination.hostname,
+      };
+      const trustGrant = await options.trustRuntime.trustBroker.requestCapability(
+        trustRequest,
+        PROVIDER_EXECUTION_ORIGIN
+      );
+      if (trustGrant.decision !== 'allow' || !trustGrant.grantId) {
+        throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+      }
+
+      try {
+        const semantic = await semanticEgressGuard.inspect({
+          serializedPayload: wireRequest.semanticPayload,
+          origin: PROVIDER_EXECUTION_ORIGIN,
+          destination: destination.hostname,
+          policyVersion: options.trustRuntime.policyVersion,
+          modelVersion: semanticModelVersion,
+          cacheScope: (() => {
+            const scoped = options.semanticCacheScope?.({ accountId: actorId, destination: destination.hostname });
+            return scoped
+              ? {
+                  accountId: actorId,
+                  workspaceId: scoped.workspaceId,
+                  vaultRevision: scoped.vaultRevision,
+                  destination: destination.hostname,
+                }
+              : undefined;
+          })(),
+          semanticPolicy: {
+            route: 'external',
+            destinationAuthorized: true,
+            capabilityGranted: true,
+            scopeAuthorized: true,
+            confirmation: 'confirmed',
+            allowedRiskTypes: ['none'],
+          },
+          signal: request.signal,
+        });
+        if (!options.semanticEgressAuditSink) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+        await options.semanticEgressAuditSink.append({
+          ...semantic.audit,
+          origin: PROVIDER_EXECUTION_ORIGIN,
+          recordedAt: new Date().toISOString(),
+        });
+        if (semantic.decision === 'block' || semantic.serializedPayload !== wireRequest.semanticPayload) {
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+        }
+        const egress = await options.trustRuntime.trustBroker.inspectFinalEgress({
+          ...trustRequest,
+          origin: PROVIDER_EXECUTION_ORIGIN,
+          grantId: trustGrant.grantId,
+          serializedPayload: semantic.serializedPayload,
+        });
+        if (egress.decision !== 'allow') throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+
+        assertNotAborted(request.signal);
+        await authority.assertCurrent(destinationAdmission);
+        await options.trustRuntime.trustBroker.resolveSecret({
+          runId,
+          taskId,
+          actorId,
+          targetId: trustRequest.targetId,
+          origin: PROVIDER_EXECUTION_ORIGIN,
+          secretHandle: 'provider-secret:' + selected.providerId,
+          purpose: 'provider-media-execution',
+          policyVersion: trustRequest.policyVersion,
+          idempotencyKey,
+          grantId: trustGrant.grantId,
+          destinationHost: destination.hostname,
+        });
+
+        const controller = new AbortController();
+        const abort = (): void => controller.abort();
+        if (request.signal?.aborted) controller.abort();
+        else request.signal?.addEventListener('abort', abort, { once: true });
+        try {
+          assertNotAborted(controller.signal);
+          if (options.actorId() !== actorId) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+          await authority.assertCurrent(destinationAdmission);
+          const currentProvider = await options.providerStore.get(selected.providerId);
+          if (
+            !currentProvider ||
+            !isUsableProvider(currentProvider) ||
+            currentProvider.auth_type === 'oauth' ||
+            currentProvider.base_url !== providerSnapshot.base_url ||
+            currentProvider.is_full_url !== providerSnapshot.is_full_url ||
+            currentProvider.platform !== providerSnapshot.platform ||
+            !currentProvider.models.includes(selected.model) ||
+            !isProviderModelEnabled(currentProvider, selected.model) ||
+            !supportsProviderMediaModel(currentProvider, request.kind, selected.model)
+          ) {
+            throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+          }
+          const apiKey = firstProviderApiKey(currentProvider.api_key);
+          if (!apiKey) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_UNAVAILABLE');
+          const headers = buildProviderMediaHeaders(currentProvider, apiKey, wireRequest);
+          const response = await postPinnedProviderRequest(
+            destination.href,
+            headers,
+            wireRequest.body,
+            controller.signal,
+            timeoutMs,
+            options.dnsLookup,
+            undefined,
+            true,
+            undefined,
+            wireRequest.maxResponseBytes,
+            'POST'
+          );
+          if (response.status < 200 || response.status >= 300) {
+            throw new ProviderExecutionBrokerError(
+              providerHttpFailure(response.status) as ProviderExecutionBrokerErrorCode,
+              response.status
+            );
+          }
+          assertNotAborted(controller.signal);
+          if (options.actorId() !== actorId) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+          await authority.assertCurrent(destinationAdmission);
+
+          if (wireRequest.responseKind === 'audio') {
+            const contentType = (response.headers?.['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+            const mediaBytes = response.bodyBytes;
+            if (!contentType.startsWith('audio/') || !mediaBytes || mediaBytes.byteLength < 1) {
+              throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+            }
+            return {
+              providerId: selected.providerId,
+              model: selected.model,
+              kind: request.kind,
+              platform: currentProvider.platform,
+              evidenceRef: 'provider-egress:' + newId(),
+              mediaBytes,
+              contentType,
+            };
+          }
+
+          const parsed = parseProviderMediaJson(response.body);
+          if (request.kind === 'stt') {
+            return {
+              providerId: selected.providerId,
+              model: selected.model,
+              kind: request.kind,
+              platform: currentProvider.platform,
+              evidenceRef: 'provider-egress:' + newId(),
+              text: parseProviderTranscript(currentProvider, parsed),
+            };
+          }
+
+                              if (request.kind === 'video') {
+            const requestedTimeout = Math.min(Math.max(request.timeoutMs ?? 600_000, 1_000), 600_000);
+            const downloadVideo = async (
+              candidateUrl: unknown,
+              remainingMs: number
+            ): Promise<ProviderMediaExecutionResult> => {
+                            assertNotAborted(controller.signal);
+              if (options.actorId() !== actorId) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+              await authority.assertCurrent(destinationAdmission);
+              const videoUrl = validateXaiVideoUrl(candidateUrl);
+                                          const maxOutputBytes = Math.min(Math.max(request.maxOutputBytes ?? MAX_PROVIDER_VIDEO_BYTES, 1), MAX_PROVIDER_VIDEO_BYTES);
+              const downloader = options.downloadXaiVideo ??
+                ((url: string, signal: AbortSignal, budget: number, maxBytes: number) =>
+                  downloadValidatedXaiVideo(url, signal, budget, options.dnsLookup, postPinnedProviderRequest, maxBytes));
+              const downloaded = await downloader(videoUrl, controller.signal, Math.max(1_000, remainingMs), maxOutputBytes);
+              assertNotAborted(controller.signal);
+              if (
+                options.actorId() !== actorId ||
+                !Buffer.isBuffer(downloaded.mediaBytes) ||
+                downloaded.mediaBytes.byteLength < 1 ||
+                                                downloaded.mediaBytes.byteLength > maxOutputBytes ||
+                downloaded.contentType.trim().toLowerCase() !== 'video/mp4'
+              ) {
+                throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+              }
+              await authority.assertCurrent(destinationAdmission);
+              return {
+                providerId: selected.providerId,
+                model: selected.model,
+                kind: request.kind,
+                platform: currentProvider.platform,
+                evidenceRef: 'provider-egress:' + newId(),
+                mediaBytes: downloaded.mediaBytes,
+                contentType: 'video/mp4',
+              };
+            };
+            const immediateVideo = parsed.video && typeof parsed.video === 'object'
+              ? (parsed.video as Record<string, unknown>).url
+              : undefined;
+            if (immediateVideo !== undefined) {
+              return await downloadVideo(immediateVideo, requestedTimeout);
+            }
+            const requestId = parsed.request_id;
+            if (typeof requestId !== 'string' || !/^[a-z0-9_-]{1,128}$/iu.test(requestId)) {
+              throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+            }
+            const pollUrl = new URL(destination.href);
+            if (!pollUrl.pathname.endsWith('/videos/generations')) {
+              throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_INVALID_DESTINATION');
+            }
+            pollUrl.pathname = pollUrl.pathname.replace(/\/videos\/generations$/u, '/videos/' + encodeURIComponent(requestId));
+            const pollHeaders: Record<string, string> = {
+              authorization: headers.authorization,
+              accept: 'application/json',
+              'accept-encoding': 'identity',
+            };
+                                                const pollInterval = Math.min(Math.max(request.pollIntervalMs ?? 5_000, 1), 30_000);
+            const deadline = Date.now() + requestedTimeout;
+            while (Date.now() < deadline) {
+              await new Promise<void>((resolve, reject) => {
+                const timer = setTimeout(() => {
+                  request.signal?.removeEventListener('abort', abortWait);
+                  resolve();
+                }, pollInterval);
+                const abortWait = (): void => {
+                  clearTimeout(timer);
+                  request.signal?.removeEventListener('abort', abortWait);
+                  reject(new ProviderExecutionBrokerError('PROVIDER_EXECUTION_ABORTED'));
+                };
+                request.signal?.addEventListener('abort', abortWait, { once: true });
+                if (request.signal?.aborted) abortWait();
+              });
+              assertNotAborted(controller.signal);
+              if (options.actorId() !== actorId) throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_DENIED');
+              await authority.assertCurrent(destinationAdmission);
+              const poll = await postPinnedProviderRequest(
+                pollUrl.href,
+                pollHeaders,
+                undefined,
+                controller.signal,
+                timeoutMs,
+                options.dnsLookup,
+                undefined,
+                true,
+                undefined,
+                MAX_PROVIDER_RESPONSE_BYTES,
+                'GET'
+              );
+              if (poll.status < 200 || poll.status >= 300) {
+                throw new ProviderExecutionBrokerError(
+                  providerHttpFailure(poll.status) as ProviderExecutionBrokerErrorCode,
+                  poll.status
+                );
+              }
+              const pollData = parseProviderMediaJson(poll.body);
+              const pollStatus = typeof pollData.status === 'string' ? pollData.status.toLowerCase() : '';
+              const pollVideo = pollData.video && typeof pollData.video === 'object'
+                ? (pollData.video as Record<string, unknown>).url
+                : undefined;
+              if (pollStatus === 'failed' || pollStatus === 'expired' || pollStatus === 'error') {
+                throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+              }
+                                                        if (pollStatus === 'done') {
+                return await downloadVideo(pollVideo, deadline - Date.now());
+              }
+            }
+            throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_TIMEOUT');
+          }
+
+          throw new ProviderExecutionBrokerError('PROVIDER_EXECUTION_RESPONSE_INVALID');
+        } catch (error) {
+          if (error instanceof ProviderExecutionBrokerError) throw error;
+          throw new ProviderExecutionBrokerError(
+            controller.signal.aborted ? 'PROVIDER_EXECUTION_ABORTED' : 'PROVIDER_EXECUTION_NETWORK_FAILED'
+          );
+        } finally {
+          request.signal?.removeEventListener('abort', abort);
+        }
+      } finally {
+        await options.trustRuntime.trustBroker.revoke(trustGrant.grantId, 'provider-media-execution-finished');
       }
     },
   };

@@ -41,7 +41,10 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { bridge } from '@office-ai/platform';
 
-import { createProviderChat, runAgentChatMessages } from '@process/services/agentChat';
+import { createProviderChat, executeExactProviderMedia, runAgentChatMessages } from '@process/services/agentChat';
+import { parseMediaDefaults } from '@/common/config/mediaDefaultsContract';
+import { ProcessConfig } from '@process/utils/initStorage';
+
 import { createMakeVideoStore, type IMakeVideoStore } from './makeVideoStore';
 import { parseScenes } from './scriptParse';
 import { isTransientError, withRetry } from './retry';
@@ -58,6 +61,8 @@ import type {
   VideoProject,
 } from './makeVideoTypes';
 import { generateVoice } from './voiceGen';
+import { createVoiceEgressAuthority } from './voiceEgressAuthority';
+import { createVideoClipEgressAuthority } from './videoClipEgressAuthority';
 import { generateVideoClip } from './videoClipGen';
 import { exportFinalVideo } from './finalExport';
 import { getResourceCoordinator } from '@process/resource/resourceCoordinator';
@@ -162,6 +167,18 @@ export { parseScenes } from './scriptParse';
 
 /** Provider egress, credentials, actor binding, and destination policy stay in Main's shared broker. */
 const brokeredProviderChat = createProviderChat();
+
+/** MakeVideo uses the selected Main-owned media model and shared broker authority. */
+const brokeredVoiceEgressAuthority = createVoiceEgressAuthority({
+  resolveModel: async () => parseMediaDefaults(await ProcessConfig.get('ai.mediaModelDefaults')).tts,
+  executeMedia: executeExactProviderMedia,
+});
+
+/** Video submit, polling, and bounded MP4 download remain inside the shared Main broker. */
+const brokeredVideoClipEgressAuthority = createVideoClipEgressAuthority({
+  resolveModel: async () => parseMediaDefaults(await ProcessConfig.get('ai.mediaModelDefaults')).video,
+  executeMedia: executeExactProviderMedia,
+});
 
 /**
  * Issue one non-streaming completion through the shared provider broker.
@@ -320,9 +337,12 @@ export function registerMakeVideoBridge(): void {
   makeVideoChannels.generateVoice.provider(async (req): Promise<MakeVideoResult<GenerateVoiceData>> => {
     try {
       const audioDir = path.join(app.getPath('userData'), 'make-video', 'audio');
-      const audioPath = await withRetry(
-        () => generateVoice(req.text, req.voiceConfig, req.projectId, req.sceneId, { audioDir }),
-        { isRetriable: isTransientError }
+                  const audioPath = await generateVoice(
+        req.text,
+        req.voiceConfig,
+        req.projectId,
+        req.sceneId,
+        { audioDir, egressAuthority: brokeredVoiceEgressAuthority }
       );
       // Persist audioPath on the scene.
       await getStore().updateScene(req.projectId, req.sceneId, { audioPath, audioError: null });
@@ -348,7 +368,7 @@ export function registerMakeVideoBridge(): void {
         req.videoClipConfig,
         req.projectId,
         req.sceneId,
-        { clipsDir }
+                { clipsDir, egressAuthority: brokeredVideoClipEgressAuthority }
       );
       await getStore().updateScene(req.projectId, req.sceneId, { videoClipPath, videoClipError: null });
       return ok({ videoClipPath });
