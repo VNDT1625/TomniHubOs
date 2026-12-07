@@ -455,6 +455,13 @@ describe('configured provider OAuth bootstrap', () => {
     await expect(runtime.saveClientConfig({ providerId: 'cline', clientId: 'nope' })).rejects.toThrow(
       'PROVIDER_OAUTH_CLIENT_CONFIG_UNSUPPORTED'
     );
+    const { providerOAuthClientFields } = await import('@/common/models/providerOAuthCatalog');
+    expect(providerOAuthClientFields('grok-cli')).toEqual({});
+    // GLM uses the approved project-token registration, not a generic OAuth client ID.
+    expect(providerOAuthClientFields('glm')).toBeUndefined();
+    await expect(runtime.saveClientConfig({ providerId: 'glm', clientId: 'not-a-glm-client' })).rejects.toThrow(
+      'PROVIDER_OAUTH_CLIENT_CONFIG_UNSUPPORTED'
+    );
     await expect(
       runtime.saveClientConfig({ providerId: 'gemini-api', clientId: 'id', clientSecret: 'sec', quotaProject: 'Bad!' })
     ).rejects.toThrow('PROVIDER_OAUTH_PROJECT_INVALID');

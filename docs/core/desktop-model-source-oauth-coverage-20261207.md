@@ -111,19 +111,19 @@ Legend:
 | # | Provider | Wave/status | Evidence / outstanding requirement |
 |---:|---|---|---|
 | 1 | Claude | Separate linked billing; not Claude Code OAuth | Claude Platform linked-billing server/Desktop route is separate; approved deployment/live verification remains. Keep Anthropic API key as direct route |
-| 2 | Codex | Wave 1 — adapter + provider mock | PKCE preset and first-wave token endpoint mock; approved public client ID/optional secret still required |
-| 3 | xAI | Wave 1 — adapter + provider mock | PKCE preset and first-wave token mock; approved xAI client ID required |
-| 4 | Grok CLI | Wave 1 — adapter + provider mock | Separate device flow and first-wave mock; distinct approved Grok CLI client ID required; never reuse xAI API OAuth client |
+| 2 | Codex | Wave 1 — adapter + provider mock | PKCE adapter accepts a user-owned client ID/optional secret; no default ID. Do not reuse the Codex CLI client ID. OpenAI's documented open-source app path is Sign in with ChatGPT dynamic registration, already kept separate under ChatGPT; a static Codex client must be issued/approved for this app before live use |
+| 3 | xAI | Wave 1 — adapter + provider mock | PKCE preset and first-wave token mock; user-owned client ID is accepted. No public xAI third-party OAuth app-registration guide was found; do not use an API key or another app's client ID as the OAuth client ID |
+| 4 | Grok CLI | Wave 1 — adapter + provider mock | Separate device flow and first-wave mock; user-owned client ID is now accepted from the protected vault. Environment-provided client ID still requires explicit deployment approval; no callback is used by device flow; never reuse xAI API OAuth client |
 | 5 | Muse | Wave 2 — adapter + suite coverage | Device preset verified; provider-specific preset test added in `providerWave2DevicePresetCoverage.test.ts` (3 assertions across the file); approved Meta/Muse client and eligibility required; no live validation |
 | 6 | Gemini CLI | Native / restricted | Use official Gemini CLI agent or Gemini API; no third-party Code Assist OAuth relay |
 | 7 | Antigravity | Native / restricted | Official harness only; do not export OAuth entitlement to raw model API |
 | 8 | iFlow | Wave 2 — adapter + provider test (3/3 PASS) | `iflowOAuthClient.test.ts`; approved client ID + secret/approval required; suite currently lives in shared snapshot `31e2d3e94` rather than a separate per-provider commit |
 | 9 | Qoder | Native ACP | Official Qoder ACP sign-in, not generic model OAuth |
 | 10 | Qoder CN | Native ACP | Separate official CN ACP sign-in, not generic model OAuth |
-| 11 | GitHub Copilot | Wave 1 — adapter + provider mock | Device flow, first-wave mock, GitHub identity validation; GitHub OAuth App client ID and Device Flow enablement required |
+| 11 | GitHub Copilot | Wave 1 — adapter + provider mock | Device flow, first-wave mock, GitHub identity validation; user creates a GitHub OAuth App and enables Device Flow. Client ID is saved in the local protected vault; device flow has no redirect callback |
 | 12 | Kiro | Native / restricted | Supported Kiro native/ACP interface only; no subscription-token relay |
 | 13 | Cursor | Native ACP | Official Cursor CLI/ACP sign-in; not raw model OAuth |
-| 14 | Kimi | Wave 1 — adapter + provider mock | Device preset and first-wave token mock; provider-approved third-party client needed; otherwise API key |
+| 14 | Kimi | Wave 1 — adapter + provider mock | Device preset and first-wave token mock; adapter accepts a user-supplied client ID. Official Kimi Code docs describe managed device login but no third-party OAuth app-registration portal; no default/internal Kimi Code ID is reused |
 | 15 | KiloCode | Wave 2 — adapter + provider test (2/2 PASS) | `kiloDeviceOAuthClient.test.ts`; provider approval required for external device flow; suite currently lives in shared snapshot `31e2d3e94` rather than a separate per-provider commit |
 | 16 | Cline | Wave 2 — adapter + provider test (5/5 PASS) | Official SDK device flow and `clineOAuthClient.test.ts`; live account entitlement/inference deferred; suite currently lives in shared snapshot `31e2d3e94` rather than a separate per-provider commit |
 | 17 | ClinePass | Wave 2 — conditional adapter | Catalog preset exists; provider reference reports inference HTTP 401 for this extension OAuth lane. Keep disabled pending provider fix/approval |
@@ -134,12 +134,12 @@ Legend:
 | 22 | Trae | Native ACP | Official TraeCode CN ACP preset; no approved third-party model contract |
 | 23 | Windsurf | Native ACP | Devin CLI successor ACP preset; no legacy Windsurf subscription/model OAuth parity |
 | 24 | Zed | API key / Gateway client | Can use a scoped Tomny Gateway key; not Zed-hosted model OAuth |
-| 25 | Z.ai GLM Coding | Wave 1 — conditional adapter + provider test | Project-token adapter and `glmProjectOAuthClient.test.ts`; provider approval + existing dedicated project key required; do not mint/copy key |
+| 25 | Z.ai GLM Coding | Wave 1 — conditional adapter + provider test | This is a provider-specific project-token flow, not a generic OAuth client-ID flow. It requires approved `clientType`/`keyName` plus the dedicated project key; the current adapter deliberately rejects ZCode identity values. Do not display a generic Client ID field or mint/copy a project key |
 | 26 | MiniMax Code CN | Wave 2 — adapter + suite + preset test | CN device preset test confirms `.cn` endpoint; shared device suite covers PKCE/device-code polling; client registration and live validation required |
 | 27 | MiniMax Code Global | Wave 2 — adapter + suite + preset test | Global device preset test confirms `.io` endpoint differs from CN; separate client registration; do not mix regional credentials |
 | 28 | Nous Portal | Wave 2 — adapter + suite + preset test | Nous-specific catalog preset test added; shared device flow covers polling and inference-key minting; registered Nous client and live validation required |
 | 29 | ChatGPT | Wave 1 — existing adapter + prior acceptance | PKCE adapter; prior acceptance recorded 31/31 across four suites (7/7, 11/11, 9/9, 4/4); no live re-consent in this round |
-| 30 | Gemini API | Wave 1 — adapter + provider mock | PKCE preset and first-wave token mock; Google Cloud OAuth client ID, client secret and quota project required |
+| 30 | Gemini API | Wave 1 — adapter + provider mock | PKCE preset and first-wave token mock; user creates a Google Cloud OAuth client with application type Desktop app. Client ID required, client secret optional for public desktop clients, quota project required by current Tomny config |
 
 ### Out-of-matrix decision — Microsoft / Azure
 
@@ -168,7 +168,7 @@ Legend:
 
 No app was created, registered, approved, or consented in the user's accounts by this round.
 
-- **Google Cloud (Gemini API)**: Thuận creates/approves an installed/desktop OAuth client in the intended Google Cloud project; configure client ID, client secret, quota project and approved scopes. Loopback callback already configured as `http://127.0.0.1:1457/auth/callback`.
+- **Google Cloud (Gemini API)**: Google Cloud Console → APIs & Services → Credentials → Create Credentials → OAuth client ID → Desktop app. Save the client ID; client secret is optional for a public desktop client. Set the Google Cloud quota project in Tomny. PKCE is required. Tomny callback: `http://127.0.0.1:1457/auth/callback` (loopback IP; use the Desktop app client type).
 - **GitHub Copilot**: Thuận creates/approves a GitHub OAuth App and enables Device Flow; provide its client ID. Tomny's device flow and identity validation are already mocked.
 - **Codex**: supply the provider-approved public client ID (and optional secret if that registration requires it); loopback callback `http://127.0.0.1:1455/auth/callback`.
 - **xAI**: supply approved xAI OAuth client ID; loopback callback `http://127.0.0.1:1458/auth/callback`.
@@ -319,4 +319,22 @@ At 20:48, Windows reported approximately 2,707 MB free physical memory out of 16
 - A second typecheck invocation with a 4 GB heap returned tool-level `The tool failed internally.` without an exit code or compiler output. A fresh MCP session was bootstrapped successfully afterward; this is not evidence that the compiler passed or failed. At 21:13 Windows reported 2,034 MB free physical memory / 16,147 MB total, so no further full-project retry was made.
 - No HTTP 401 was observed from the fresh ChatGPT MCP sessions in this continuation. The tool-level failure above was isolated to that single command invocation; bootstrap and subsequent lightweight MCP reads/commands succeeded.
 
+## Desktop-1 Model OAuth handoff — 2026-12-08 02:53–03:03 +07
 
+### Public IPC contract (Renderer ↔ Main)
+
+- Renderer save input is `ProviderOAuthClientConfigInput`: `{ providerId, clientId, clientSecret?, quotaProject?, scope? }`. Clear input is `{ providerId }`. Both use the stable provider catalog ID; the legacy `kind` request field is rejected as `PROVIDER_OAUTH_REQUEST_INVALID`.
+- `ProviderOAuthConfiguration` returns `providerId` (and legacy read-only `id` alias), `configured`, `source: 'missing' | 'saved' | 'default'`, and masked display metadata (`maskedClientId` / `clientIdHint`). `clientSource`, `hasClientSecret`, `quotaProject`, and `scope` are metadata only. It never returns the raw client ID, client secret, access token or refresh token.
+- Main validates `providerId` against `isOAuthProviderKind`, converts it to the internal `OAuthProviderKind`, and persists the vault record under internal `kind`. The vault remains account-scoped and OS-protected. A personal registration overrides a deployment default as one complete registration; credentials/secret/scope/project values are never mixed between registrations.
+- Save/clear handlers and the current `ProviderAccountsModal` both use `providerId`. The reusable `ProviderOAuthClientConfigCard` accepts `providerId`, `source`, `maskedClientId`, `clientSecret`, `quotaProject`, and `scope`; its `onSave` must forward the DTO unchanged and `onClear` must wrap the selected ID as `{ providerId }`. Keep the override input available when source is `default`; only show Clear for `saved`.
+
+### Grok CLI and GLM distinction
+
+- **Grok CLI**: `providerOAuthClientFields('grok-cli')` returns an empty field set (Client ID only). A user-owned Grok CLI client ID is saved in the protected vault and is used by its separate device flow. Never reuse the xAI API OAuth client. Environment registration still requires explicit deployment approval.
+- **Z.ai GLM Coding**: intentionally not a generic OAuth Client ID provider. `providerOAuthClientFields('glm')` is undefined and generic `saveClientConfig({ providerId: 'glm', ... })` fails closed with `PROVIDER_OAUTH_CLIENT_CONFIG_UNSUPPORTED`. The existing integration is a conditional, provider-approved project-token flow using approved `clientType` / `clientVersion` / `keyName` and an existing dedicated project key. It does not claim ZCode's app identity, create a key, copy a key, or expose a generic Client ID field. Keep this exception visible in the modal.
+
+### Focused verification and handoff
+
+- The six-file focused OAuth verification set is `providerOAuthVault`, `providerOAuthBootstrap`, `providerOAuthBridge`, `providerOAuthCatalog`, `ProviderAccountsModal.dom`, and `ProviderOAuthClientConfigCard.dom`. The initial run found one stale UI assertion expecting `kind`; the actual Renderer already sends `providerId`. The assertion was aligned to the frozen IPC contract. Bootstrap coverage explicitly pins Grok CLI support and the GLM project-token exception. Final rerun at 03:02:52–03:03:04 +07: **6 files, 52/52 PASS**.
+- Desktop-3 handoff: integrate the reusable Client ID card into the provider detail modal without changing the Main contract above. Do not pass internal vault `kind` through IPC. Preserve masked-only status, default override, and the GLM no-generic-client-ID note.
+- These are unit/DOM mocks only. Real provider app registration, consent, token exchange, model discovery/inference and quota/billing are separate **TEST THẬT** gates; none is claimed complete by this checkpoint.

@@ -364,7 +364,7 @@ describe('9Router reference coverage', () => {
     mocks.saveClientConfig.mockResolvedValueOnce({
       ok: true,
       data: [
-        { id: 'codex', providerId: 'codex', configured: true, source: 'saved', maskedClientId: 'app_…5678' },
+        { providerId: 'codex', id: 'codex', configured: true, source: 'saved', maskedClientId: 'app_…5678' },
         { id: 'chatgpt', configured: true },
         { id: 'xai', configured: false },
       ],
