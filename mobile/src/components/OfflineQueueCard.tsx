@@ -12,6 +12,8 @@ export function OfflineQueueCard({pending,busy,offline,onUpdate,onCancel,onRetry
   return <View style={{gap:8,padding:12,borderWidth:1,borderColor:'#888',borderRadius:10}}>
     <ThemedText type="subtitle">Offline queue · {pending.action.kind}</ThemedText>
     <ThemedText type="caption">{editable?'Not sent — may edit or cancel.':'Delivery uncertain — retry the original request only. Review Cloud history to cancel a task that may already exist.'}</ThemedText>
+        {pending.retry?.review&&<ThemedText accessibilityRole="alert">Cloud rejected this request. Review Cloud history before resolving it; repeated sending is blocked.</ThemedText>}
+    {!!pending.retry&&!pending.retry.review&&<ThemedText type="caption">Temporary failure. Retry after {new Date(pending.retry.notBefore).toLocaleTimeString()} using the original request.</ThemedText>}
     {value.kind==='text'||value.kind==='reminder'||value.kind==='headless'?field('Prompt',value.prompt,v=>setDraft({...value,prompt:v})):null}
     {value.kind==='text'&&<ThemedText type="caption">{value.context.length} linked records (unchanged)</ThemedText>}
     {value.kind==='reminder'&&field('Due time (ISO 8601)',value.dueAt,v=>setDraft({...value,dueAt:v}),40)}
@@ -21,6 +23,6 @@ export function OfflineQueueCard({pending,busy,offline,onUpdate,onCancel,onRetry
     {editable&&!editing&&<Button title="Edit queued action" disabled={busy} onPress={()=>{setDraft(pending.action);setEditing(true);}}/>}
     {editable&&editing&&<><Button title="Save changes" disabled={busy} onPress={()=>{onUpdate(draft);setEditing(false);}}/><Button title="Discard changes" disabled={busy} onPress={()=>setEditing(false)}/></>}
     {editable&&<Button title="Cancel unsent action" disabled={busy} onPress={()=>Alert.alert('Cancel unsent action?','Remove this local action. Nothing has been sent.',[{text:'Keep',style:'cancel'},{text:'Cancel action',style:'destructive',onPress:onCancel}])}/>}
-    <Button title={editable?'Send queued action':'Retry original action'} disabled={busy||offline||editing} onPress={()=>Alert.alert('Send saved action?','Send the exact saved payload using its original request ID.',[{text:'Cancel',style:'cancel'},{text:'Send',onPress:onRetry}])}/>
+    <Button title={editable?'Send queued action':'Retry original action'} disabled={busy||offline||editing||pending.retry?.review===true} onPress={()=>Alert.alert('Send saved action?','Send the exact saved payload using its original request ID.',[{text:'Cancel',style:'cancel'},{text:'Send',onPress:onRetry}])}/>
   </View>;
 }

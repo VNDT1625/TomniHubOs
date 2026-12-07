@@ -1,5 +1,5 @@
 import {hubEnablePush,hubPushStatus} from './hubCloud';
-import {notificationHubSection,type HubSection} from './hubDeepLink';
+import {notificationHubSection,hubNoticeRoute,type HubSection} from './hubDeepLink';
 
 type PushPort = Pick<typeof import('expo-notifications'),'requestPermissionsAsync'|'getExpoPushTokenAsync'|'IosAuthorizationStatus'>;
 
@@ -36,6 +36,22 @@ export function createHubTapQueue(){
     acknowledge(id:string){if(pending[0]===id){pending.shift();sections.delete(id);}return pending[0]??null;}
   };
 }
+// The real router and the device rehearsal share this readiness/acknowledgement boundary.
+export function routeQueuedHubTap(queue:ReturnType<typeof createHubTapQueue>,pending:string|null,ready:boolean,navigate:(route:ReturnType<typeof hubNoticeRoute>)=>void){
+  if(!ready||!pending||queue.peek()!==pending)return {routed:false,next:queue.peek()};
+  navigate(hubNoticeRoute(pending,queue.section(pending)));
+  return {routed:true,next:queue.acknowledge(pending)};
+}
+export async function clearRoutedHubResponse(id:string,port:{
+  DEFAULT_ACTION_IDENTIFIER:string;
+  getLastNotificationResponseAsync:()=>Promise<TapResponse|null>;
+  clearLastNotificationResponseAsync:()=>Promise<void>;
+}){
+  const latest=await port.getLastNotificationResponseAsync();
+  if(hubPushTap(latest,port.DEFAULT_ACTION_IDENTIFIER)!==id)return false;
+  await port.clearLastNotificationResponseAsync();
+  return true;
+}
 export async function registerIosPush(session:string,deviceId:string,projectId:unknown,port?:PushPort,renew=false){
   if(typeof projectId!=='string'||!projectId.trim())throw Error('EAS project not configured');
   const status=await hubPushStatus(session,deviceId);
@@ -49,6 +65,6 @@ export async function registerIosPush(session:string,deviceId:string,projectId:u
     if(!isExpoPushToken(result.data))throw Error('Invalid push token');
   await hubEnablePush(session,deviceId,result.data);
   const confirmed=await hubPushStatus(session,deviceId);
-  if(!confirmed.enabled)throw Error('Push registration not confirmed');
+  if(!confirmed.available||!confirmed.enabled)throw Error('Push registration not confirmed');
   return confirmed;
 }

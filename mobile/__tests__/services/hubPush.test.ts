@@ -1,6 +1,6 @@
 import axios from 'axios';
-import {registerIosPush,createHubTapQueue,isHubNotice,hubPushTap} from '../../src/services/hubPush';
-import {hubNoticeRoute} from '../../src/services/hubDeepLink';
+import {registerIosPush,createHubTapQueue,isHubNotice,hubPushTap,routeQueuedHubTap,clearRoutedHubResponse} from '../../src/services/hubPush';
+import {hubNoticeRoute,canOpenHubNotice} from '../../src/services/hubDeepLink';
 import {hubDisablePush} from '../../src/services/hubCloud';
 
 describe('iOS push registration',()=>{
@@ -48,6 +48,68 @@ describe('iOS push registration',()=>{
     await expect(registerIosPush('test-access','device','project',port)).rejects.toThrow('Cloud push unavailable');
     expect(permission).not.toHaveBeenCalled();expect(token).not.toHaveBeenCalled();
     expect(request.mock.calls.map(c=>c[0]?.method)).toEqual(['GET']);
+  });
+    it('holds multiple incoming taps until navigation is ready and never dispatches a stale queue head',()=>{
+    const queue=createHubTapQueue(),navigate=jest.fn();
+    queue.receive(mockNotice('cold','ignored'),'default');
+    queue.receive(mockNotice('next',{section:'reminders'}),'default');
+    expect(routeQueuedHubTap(queue,'cold',false,navigate)).toEqual({routed:false,next:'cold'});
+    expect(navigate).not.toHaveBeenCalled();
+    expect(routeQueuedHubTap(queue,'cold',true,navigate)).toEqual({routed:true,next:'next'});
+    expect(routeQueuedHubTap(queue,'cold',true,navigate)).toEqual({routed:false,next:'next'});
+    expect(routeQueuedHubTap(queue,'next',true,navigate)).toEqual({routed:true,next:null});
+    expect(navigate.mock.calls).toEqual([[{pathname:'/hub-cloud',params:{inbox:'cold',section:'inbox'}}],[{pathname:'/hub-cloud',params:{inbox:'next',section:'reminders'}}]]);
+  });
+  it('preserves pending response when navigation throws and can route it on the next attempt',()=>{
+    const queue=createHubTapQueue(),navigate=jest.fn().mockImplementationOnce(()=>{throw Error('navigator not ready');});
+    queue.receive(mockNotice('pending'),'default');
+    expect(()=>routeQueuedHubTap(queue,'pending',true,navigate)).toThrow('navigator not ready');
+    expect(queue.peek()).toBe('pending');
+    expect(routeQueuedHubTap(queue,'pending',true,navigate)).toEqual({routed:true,next:null});
+  });
+  it('clears the OS last response only if it still matches the routed notice',async()=>{
+    const native={DEFAULT_ACTION_IDENTIFIER:'default',getLastNotificationResponseAsync:jest.fn().mockResolvedValueOnce(mockNotice('newer')).mockResolvedValueOnce(mockNotice('old')).mockResolvedValueOnce(null),clearLastNotificationResponseAsync:jest.fn().mockResolvedValue(undefined)};
+    expect(await clearRoutedHubResponse('old',native)).toBe(false);
+    expect(native.clearLastNotificationResponseAsync).not.toHaveBeenCalled();
+    expect(await clearRoutedHubResponse('old',native)).toBe(true);
+    expect(native.clearLastNotificationResponseAsync).toHaveBeenCalledTimes(1);
+    expect(await clearRoutedHubResponse('old',native)).toBe(false);
+    expect(native.clearLastNotificationResponseAsync).toHaveBeenCalledTimes(1);
+  });
+    it('rotates to a genuinely different token and verifies the new registration',async()=>{
+    request.mockResolvedValueOnce(enabled).mockResolvedValueOnce({data:{}}).mockResolvedValueOnce(enabled);
+    token.mockResolvedValueOnce({data:'ExpoPushToken[synthetic_rotated_token]'});
+    await expect(registerIosPush('test-access','device','project',port,true)).resolves.toEqual(enabled.data);
+    expect(request.mock.calls[1][0]?.data).toEqual({token:'ExpoPushToken[synthetic_rotated_token]',confirm:true});
+  });
+  it('does not report registration success if service is revoked between POST and confirmation',async()=>{
+    request.mockResolvedValueOnce(available).mockResolvedValueOnce({data:{}}).mockResolvedValueOnce({data:{available:false,enabled:true}});
+    await expect(registerIosPush('test-access','device','project',port)).rejects.toThrow('not confirmed');
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+  it('fails closed on malformed push status, even if enabled is truthy',async()=>{
+    request.mockResolvedValueOnce({data:{available:true,enabled:'true'}});
+    await expect(registerIosPush('test-access','device','project',port)).rejects.toThrow('Invalid push status');
+    expect(permission).not.toHaveBeenCalled();expect(token).not.toHaveBeenCalled();
+  });
+  it('rejects missing notification title, body or identifier without poisoning the queue',()=>{
+    const q=createHubTapQueue();
+    const valid=mockNotice('later-valid');
+    for(const content of [{title:'Tomny Cloud'},{body:'You have a new Cloud notification.'},null]){
+      const malformed={...valid,notification:{request:{identifier:'later-valid',content}}};
+      expect(q.receive(malformed as never,'default')).toBe(false);
+    }
+    expect(q.receive({...valid,notification:{request:{...valid.notification.request,identifier:''}}},'default')).toBe(false);
+    expect(q.peek()).toBeNull();expect(q.receive(valid,'default')).toBe(true);
+  });
+  it('defers notification destination reads until a live authenticated owner is available',()=>{
+    expect(canOpenHubNotice('','',false,false,true)).toBe(false);
+    expect(canOpenHubNotice('','cached-owner',false,false,true)).toBe(false);
+    expect(canOpenHubNotice('synthetic','',false,false,true)).toBe(false);
+    expect(canOpenHubNotice('synthetic','owner',true,false,true)).toBe(false);
+    expect(canOpenHubNotice('synthetic','owner',false,true,true)).toBe(false);
+    expect(canOpenHubNotice('synthetic','owner',false,false,false)).toBe(false);
+    expect(canOpenHubNotice('synthetic','owner',false,false,true)).toBe(true);
   });
   it('requests permission, registers then checks server confirmation',async()=>{
     request.mockResolvedValueOnce(available).mockResolvedValueOnce({data:{}}).mockResolvedValueOnce(enabled);

@@ -10,7 +10,30 @@ export type OfflineAction =
   | {kind:'workflow';title:string;prompts:[string,string,string]}
     | {kind:'assignment';deviceId:string;title:string}
   | {kind:'schedule';message:string;intervalMinutes:number;nextAt:string};
-export type PendingAction={requestId:string;action:OfflineAction;attempted?:boolean};
+export type RetryState={failures:number;notBefore:number;review:boolean};
+export type PendingAction={requestId:string;action:OfflineAction;attempted?:boolean;retry?:RetryState};
+export class QueueRetryBlocked extends Error {
+  constructor(message:string){super(message);this.name='QueueRetryBlocked';}
+}
+function validRetry(value:unknown):value is RetryState{
+  if(!value||typeof value!=='object')return false;
+  const v=value as RetryState;
+  return Number.isSafeInteger(v.failures)&&v.failures>=1&&v.failures<=6&&Number.isSafeInteger(v.notBefore)&&v.notBefore>=0&&typeof v.review==='boolean';
+}
+// Explicit retries only; definitive conflicts require reconciliation.
+export function nextQueueRetry(p:PendingAction,error:unknown,now=Date.now()):RetryState|undefined{
+  if(!axios.isAxiosError(error))return undefined;
+  const status=error.response?.status;
+  if(status===401)return undefined;
+  const failures=Math.min(6,(p.retry?.failures??0)+1);
+  if(status===undefined||status===408||status===429||status>=500){
+    const raw=error.response?.headers?.['retry-after'];
+    const seconds=typeof raw==='string'&&/^\d+$/.test(raw)?Math.min(300,Number(raw)):0;
+    return {failures,notBefore:now+Math.max(Math.min(60000,2000*2**(failures-1)),seconds*1000),review:false};
+  }
+  if(status>=400&&status<500)return {failures,notBefore:0,review:true};
+  return undefined;
+}
 // Older records did not mark all POST attempts; treat missing marker as uncertain.
 export function canEditPending(p:PendingAction){return p.attempted===false;}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -41,7 +64,7 @@ async function read(key:string):Promise<PendingAction|null>{
   const raw=await readSecureRecord(key);
   if(raw===null)return null;
   const p=JSON.parse(raw);
-  if(!p||typeof p.requestId!=='string'||!uuid.test(p.requestId)||!valid(p.action)||(p.attempted!==undefined&&typeof p.attempted!=='boolean'))throw Error('Stored Cloud action is invalid');
+  if(!p||typeof p.requestId!=='string'||!uuid.test(p.requestId)||!valid(p.action)||(p.attempted!==undefined&&typeof p.attempted!=='boolean')||(p.retry!==undefined&&(!validRetry(p.retry)||p.attempted!==true)))throw Error('Stored Cloud action is invalid');
   return p;
 }
 function outbox(scope:string){if(!scope)throw Error('Sign in first');return scope+'_action_v1';}
@@ -142,11 +165,19 @@ export function submitPreparedAction(scope:string,access:string,requestId:string
   const promise=serial(key,async()=>{
     const p=await findItem(key,requestId);
     if(!p)throw Error('Saved action does not match');
+        if(p.retry?.review)throw new QueueRetryBlocked('Cloud rejected this request; review Cloud history before resolving it.');
+    if(p.retry&&p.retry.notBefore>Date.now())throw new QueueRetryBlocked('Retry in '+Math.ceil((p.retry.notBefore-Date.now())/1000)+' seconds. Original request is saved.');
     const {path,data}=actionPayload(p);
     const headers={Authorization:'Bearer '+access,'Idempotency-Key':p.requestId};
     // Cloud operations.mjs enforces owner + requestId + fingerprint for schedules.
     if(canEditPending(p))await writeSecureRecord(flightKey,JSON.stringify({...p,attempted:true}));
-    const result=await axios.post(origin()+path,data,{headers,timeout:15000});
+        let result;
+    try{result=await axios.post(origin()+path,data,{headers,timeout:15000});}
+    catch(error){
+      const retry=nextQueueRetry(p,error);
+      if(retry)await writeSecureRecord(flightKey,JSON.stringify({...p,attempted:true,retry}));
+      throw error;
+    }
     if(typeof result.data?.id!=='string'||!uuid.test(result.data.id)||(p.action.kind==='headless'&&result.data.kind!=='headless'))throw Error('Invalid Cloud receipt');
     await removeItem(key,requestId);
   });

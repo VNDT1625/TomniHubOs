@@ -1,7 +1,7 @@
 import axios from 'axios';
 import * as SecureStore from 'expo-secure-store';
 import {prepareAction,readPendingActions,updatePendingAction,cancelPendingAction,submitPreparedAction,canEditPending} from '../../src/services/hubOutbox';
-import {hubLogin,hubOfflineScope,hubOfflineOwner,hubSignOut,hubRestoreSession,enrollLocalHubDevice,readLocalHubDevice,clearLocalHubDevice,AndroidEnrollmentUnavailable} from '../../src/services/hubCloud';
+import {hubLogin,hubOfflineScope,hubOfflineOwner,hubSignOut,hubRestoreSession,hubWithSession,enrollLocalHubDevice,readLocalHubDevice,clearLocalHubDevice,AndroidEnrollmentUnavailable} from '../../src/services/hubCloud';
 import {saveOfflineSection,readOfflineSection,readOfflineSnapshot} from '../../src/services/hubOfflineCache';
 import {protectUploadStaging} from '../../src/services/hubBackupPolicy';
 import * as fs from 'node:fs';
@@ -25,7 +25,142 @@ afterAll(()=>{for(const m of [write,read,del,post,get])m.mockRestore();envKeys.f
 const textAction=(prompt:string)=>({kind:'text' as const,prompt,context:[]});
 const authResponse={data:{access_token:'synthetic-access',refresh_token:'synthetic-refresh',expires_in:3600}};
 describe('multi-item durable queue',()=>{
- it('persists multiple actions independently and preserves ordering',async()=>{
+ function restartQueue():typeof import('../../src/services/hubOutbox'){
+  let fresh!:typeof import('../../src/services/hubOutbox');
+  jest.isolateModules(()=>{
+   jest.doMock('axios',()=>axios);
+   jest.doMock('expo-secure-store',()=>SecureStore);
+   fresh=require('../../src/services/hubOutbox');
+  });
+  jest.dontMock('axios');jest.dontMock('expo-secure-store');
+  return fresh;
+ }
+ it('recovers multiple items after a committed schedule loses its reply and the process restarts',async()=>{
+  const schedule={kind:'schedule' as const,message:'daily synthetic reminder',intervalMinutes:1440,nextAt:'2026-12-08T00:00:00Z'};
+  await prepareAction(scope,schedule,a);
+  await prepareAction(scope,textAction('independent draft'),b);
+  const ledger=new Map<string,unknown>();
+  let creations=0;
+  post.mockImplementation(async(_url,payload,config)=>{
+   const key=(payload as {requestId:string}).requestId;
+   expect(config?.headers?.['Idempotency-Key']).toBe(key);
+   if(ledger.has(key)){expect(payload).toEqual(ledger.get(key));return {data:{id:c}};}
+   creations++;ledger.set(key,payload);
+   throw Error('committed; reply lost');
+  });
+  await expect(submitPreparedAction(scope,'synthetic',a)).rejects.toThrow('reply lost');
+  const fresh=restartQueue();
+  expect(fresh.submitPreparedAction).not.toBe(submitPreparedAction);
+  const restored=await fresh.readPendingActions(scope);
+  expect(restored.map(p=>[p.requestId,p.attempted])).toEqual([[a,true],[b,false]]);
+  await expect(fresh.cancelPendingAction(scope,a)).rejects.toThrow('unsent');
+  await fresh.updatePendingAction(scope,b,textAction('edited after restart'));
+  await fresh.submitPreparedAction(scope,'synthetic',a);
+  expect(creations).toBe(1);expect(post).toHaveBeenCalledTimes(2);
+  expect(post.mock.calls[0][1]).toEqual(post.mock.calls[1][1]);
+  expect(await fresh.readPendingActions(scope)).toEqual([{requestId:b,action:textAction('edited after restart'),attempted:false}]);
+  expect(await fresh.readPendingActions(other)).toEqual([]);
+ });
+ it('keeps committed queue entries if publishing a new index is interrupted',async()=>{
+  await prepareAction(scope,textAction('first'),a);
+  const marker=scope+'_action_v1_index_v2_record_v2';
+  const existing=store.get(marker);
+  write.mockImplementation(async(k,v)=>{if(k===marker)throw Error('index write interrupted');store.set(k,v);});
+  await expect(prepareAction(scope,textAction('not committed'),b)).rejects.toThrow('index write interrupted');
+  expect(store.get(marker)).toBe(existing);
+  const fresh=restartQueue();
+  expect((await fresh.readPendingActions(scope)).map(p=>p.requestId)).toEqual([a]);
+  expect(post).not.toHaveBeenCalled();
+  write.mockImplementation(async(k,v)=>{store.set(k,v);});
+  await fresh.prepareAction(scope,textAction('retry'),b);
+  expect((await fresh.readPendingActions(scope)).map(p=>p.requestId)).toEqual([a,b]);
+ });
+ it('does not send if persisting the attempted marker fails; other items survive restart',async()=>{
+  await prepareAction(scope,textAction('first'),a);
+  await prepareAction(scope,textAction('second'),b);
+  const marker=scope+'_action_v1_item_'+a+'_record_v2';
+  write.mockImplementation(async(k,v)=>{if(k===marker)throw Error('attempt marker interrupted');store.set(k,v);});
+  await expect(submitPreparedAction(scope,'synthetic',a)).rejects.toThrow('attempt marker interrupted');
+  expect(post).not.toHaveBeenCalled();
+  const fresh=restartQueue();
+  expect((await fresh.readPendingActions(scope)).map(p=>[p.requestId,p.attempted])).toEqual([[a,false],[b,false]]);
+  write.mockImplementation(async(k,v)=>{store.set(k,v);});
+  await fresh.cancelPendingAction(scope,a);
+  expect((await fresh.readPendingActions(scope)).map(p=>p.requestId)).toEqual([b]);
+ });
+   it('persists capped backoff through repeated transport failures, rate limiting and restart',async()=>{
+   const time=jest.spyOn(Date,'now').mockReturnValue(100000);
+   try{
+    await prepareAction(scope,textAction('flaky connection'),a);
+    post.mockRejectedValueOnce({isAxiosError:true}).mockRejectedValueOnce({isAxiosError:true,response:{status:429,headers:{'retry-after':'10'}}}).mockResolvedValueOnce({data:{id:c}});
+    await expect(submitPreparedAction(scope,'synthetic',a)).rejects.toMatchObject({isAxiosError:true});
+    const fresh=restartQueue();
+    expect((await fresh.readPendingActions(scope))[0].retry).toEqual({failures:1,notBefore:102000,review:false});
+    await expect(fresh.submitPreparedAction(scope,'synthetic',a)).rejects.toThrow('Retry in 2 seconds');
+    expect(post).toHaveBeenCalledTimes(1);
+    time.mockReturnValue(102000);
+    await expect(fresh.submitPreparedAction(scope,'synthetic',a)).rejects.toMatchObject({response:{status:429}});
+    expect((await fresh.readPendingActions(scope))[0].retry).toEqual({failures:2,notBefore:112000,review:false});
+    time.mockReturnValue(111999);
+    await expect(fresh.submitPreparedAction(scope,'synthetic',a)).rejects.toThrow('Retry in');
+    expect(post).toHaveBeenCalledTimes(2);
+    time.mockReturnValue(112000);
+    await fresh.submitPreparedAction(scope,'synthetic',a);
+    expect(post.mock.calls.map(c=>c[1])).toEqual(Array(3).fill(post.mock.calls[0][1]));
+    expect(await fresh.readPendingActions(scope)).toEqual([]);
+   }finally{time.mockRestore();}
+  });
+  it('holds a definitively rejected item for review without blocking other queued work',async()=>{
+   await prepareAction(scope,textAction('conflict'),a);await prepareAction(scope,textAction('independent'),b);
+   post.mockRejectedValueOnce({isAxiosError:true,response:{status:409}}).mockResolvedValueOnce({data:{id:c}});
+   await expect(submitPreparedAction(scope,'synthetic',a)).rejects.toMatchObject({response:{status:409}});
+   const fresh=restartQueue();
+   expect((await fresh.readPendingActions(scope))[0]).toMatchObject({requestId:a,attempted:true,retry:{review:true}});
+   await expect(fresh.submitPreparedAction(scope,'synthetic',a)).rejects.toThrow('review Cloud history');
+   await fresh.submitPreparedAction(scope,'synthetic',b);
+   expect(post).toHaveBeenCalledTimes(2);
+   expect((await fresh.readPendingActions(scope)).map(p=>p.requestId)).toEqual([a]);
+  });
+  it('corrupt queue index fails closed without deleting data or sending requests',async()=>{
+   await prepareAction(scope,textAction('preserve'),a);
+   await prepareAction(other,textAction('other owner'),b);
+   const marker=scope+'_action_v1_index_v2_record_v2';
+   store.set(marker,'{"slot":"x","count":1}');
+   const before=new Map(store);
+   const fresh=restartQueue();
+   await expect(fresh.readPendingActions(scope)).rejects.toThrow('Invalid secure record manifest');
+   await expect(fresh.prepareAction(scope,textAction('new'),c)).rejects.toThrow();
+   await expect(fresh.submitPreparedAction(scope,'synthetic',a)).rejects.toThrow();
+   expect(post).not.toHaveBeenCalled();expect(store).toEqual(before);
+   expect((await fresh.readPendingActions(other)).map(p=>p.requestId)).toEqual([b]);
+  });
+  it('a corrupted item cannot send, but a different intact indexed item can finish',async()=>{
+   await prepareAction(scope,textAction('damaged'),a);await prepareAction(scope,textAction('intact'),b);
+   const marker=scope+'_action_v1_item_'+a+'_record_v2';
+   const slot=JSON.parse(store.get(marker)!).slot;
+   store.delete(scope+'_action_v1_item_'+a+'_record_'+slot+'_0');
+   await expect(readPendingActions(scope)).rejects.toThrow('Incomplete secure record');
+   await expect(submitPreparedAction(scope,'synthetic',a)).rejects.toThrow('Incomplete secure record');
+   post.mockResolvedValueOnce({data:{id:c}});
+   await submitPreparedAction(scope,'synthetic',b);
+   expect(post).toHaveBeenCalledTimes(1);expect(post.mock.calls[0][1]).toMatchObject({requestId:b});
+   expect(store.has(marker)).toBe(true); // preserve corrupt record for reconciliation
+  });
+  it('expired token during retry refreshes once without automatic replay, then uses the same ID with the renewed token',async()=>{
+   await prepareAction(scope,textAction('retry auth'),a);
+   post.mockRejectedValueOnce({isAxiosError:true,response:{status:401}}).mockResolvedValueOnce({data:{id:c}});
+   const current={accessToken:'synthetic-old',expiresAt:Date.now()+3600000};
+   const renewed={accessToken:'synthetic-new',expiresAt:Date.now()+3600000};
+   const refresh=jest.fn().mockResolvedValue(renewed),update=jest.fn();
+   await expect(hubWithSession(current,refresh,update,token=>submitPreparedAction(scope,token,a))).rejects.toThrow('retry the action explicitly');
+   expect(refresh).toHaveBeenCalledTimes(1);expect(update).toHaveBeenCalledWith(renewed);
+   expect(post).toHaveBeenCalledTimes(1);expect((await readPendingActions(scope))[0]).toMatchObject({requestId:a,attempted:true});
+   await hubWithSession(renewed,refresh,update,token=>submitPreparedAction(scope,token,a));
+   expect(post.mock.calls[0][1]).toEqual(post.mock.calls[1][1]);
+   expect(post.mock.calls[1][2]?.headers).toMatchObject({Authorization:'Bearer synthetic-new','Idempotency-Key':a});
+   expect(await readPendingActions(scope)).toEqual([]);
+  });
+  it('persists multiple actions independently and preserves ordering',async()=>{
   await Promise.all([prepareAction(scope,textAction('one'),a),prepareAction(scope,textAction('two'),b),prepareAction(scope,textAction('three'),c)]);
   expect((await readPendingActions(scope)).map(p=>p.requestId)).toEqual([a,b,c]);
   await updatePendingAction(scope,b,textAction('edited'));

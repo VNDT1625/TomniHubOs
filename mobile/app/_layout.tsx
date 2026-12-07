@@ -2,8 +2,8 @@ import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native
 import { Stack, usePathname, useRootNavigationState, useRouter } from 'expo-router';
 import {useEffect,useRef,useState} from 'react';
 import {Platform,AppState} from 'react-native';
-import {hubPushTap,createHubTapQueue,isHubNotice} from '../src/services/hubPush';
-import {ensureHubNotificationChannel,hubNoticeRoute} from '../src/services/hubDeepLink';
+import {hubPushTap,createHubTapQueue,isHubNotice,routeQueuedHubTap,clearRoutedHubResponse} from '../src/services/hubPush';
+import {ensureHubNotificationChannel} from '../src/services/hubDeepLink';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useColorScheme } from 'react-native';
@@ -50,14 +50,12 @@ function HubNotificationRouter(){
     return()=>{disposed=true;subscription?.remove();appState?.remove();};
   },[]);
   useEffect(()=>{
-    if(!pending||!nav?.key||path==='/')return;
-    router.navigate(hubNoticeRoute(pending,queue.current.section(pending)));
-    setPending(queue.current.acknowledge(pending));
-    // Clear only after routing, and never clear a newer native response.
-    void import('expo-notifications').then(async n=>{
-      const current=await n.getLastNotificationResponseAsync();
-      if(hubPushTap(current,n.DEFAULT_ACTION_IDENTIFIER)===pending)await n.clearLastNotificationResponseAsync();
-    }).catch(()=>{});
+        if(!pending)return;
+    const result=routeQueuedHubTap(queue.current,pending,!!nav?.key&&path!=='/',route=>router.navigate(route));
+    if(!result.routed)return;
+    setPending(result.next);
+    // Only clear the currently matching native response after navigation.
+    void import('expo-notifications').then(n=>clearRoutedHubResponse(pending,n)).catch(()=>{});
   },[pending,nav?.key,path,router]);
   return null;
 }

@@ -14,12 +14,12 @@ import {hubOfflineScope,hubOfflineOwner,AndroidEnrollmentUnavailable,type Mobile
 import {readOfflineSnapshot,readOfflineSection,saveOfflineSection,type OfflineSection} from '../src/services/hubOfflineCache';
 import {hubPrefetchTasks,prefetchOffline} from '../src/services/hubPrefetch';
 import {applyJobEvent,connectHubJobStream,startJobLiveUpdates,type LiveMode} from '../src/services/hubJobStream';
-import {prepareAction,readPendingActions,submitPreparedAction,saveHeadlessDraft,readHeadlessDraft,clearHeadlessDraft,ScheduleReviewRequired,acknowledgeScheduleReview,updatePendingAction,cancelPendingAction,type PendingAction,type OfflineAction} from '../src/services/hubOutbox';
+import {prepareAction,readPendingActions,submitPreparedAction,saveHeadlessDraft,readHeadlessDraft,clearHeadlessDraft,ScheduleReviewRequired,QueueRetryBlocked,acknowledgeScheduleReview,updatePendingAction,cancelPendingAction,type PendingAction,type OfflineAction} from '../src/services/hubOutbox';
 import {randomUUID} from 'expo-crypto';
 import {hubWithSession,hubIsConnectionError,HubSessionExpired} from '../src/services/hubCloud';
 import NetInfo from '@react-native-community/netinfo';
 import {useLocalSearchParams} from 'expo-router';
-import {parseHubSection,type HubSection} from '../src/services/hubDeepLink';
+import {parseHubSection,canOpenHubNotice,type HubSection} from '../src/services/hubDeepLink';
 export default function HubCloud() {
   const [email,setEmail]=useState('');
   const [password,setPassword]=useState('');
@@ -247,7 +247,7 @@ export default function HubCloud() {
     }catch(e){
       if(hubIsConnectionError(e)){setOffline(true);setError('Connection interrupted. Saved Cloud requests can be retried with the same ID.');}
       else if(e instanceof HubSessionExpired)setError('Session expired. Please sign in again.');
-      else if(e instanceof ScheduleReviewRequired||e instanceof AndroidEnrollmentUnavailable)setError(e.message);
+      else if(e instanceof ScheduleReviewRequired||e instanceof QueueRetryBlocked||e instanceof AndroidEnrollmentUnavailable)setError(e.message);
       else if(e instanceof Error&&e.message==='Session restored; retry the action explicitly.')setError(e.message);
       else setError('Hub Cloud request failed. Check configuration, connection, secure storage and account session.');
     }finally{actionLock.current=false;setBusy(false);}
@@ -290,15 +290,15 @@ export default function HubCloud() {
     setJobs(j);setNotices(n);
   }
     function scrollToDestination(){
-    if(!localScope||(!inbox&&!section)||scrolledInbox.current===linkKey)return;
+    if(!canOpenHubNotice(session,localScope,offline,false,!!(inbox||section))||scrolledInbox.current===linkKey)return;
     const y=anchors.current[destination];
     if(y===undefined)return;
     scrolledInbox.current=linkKey;scroll.current?.scrollTo({y,animated:true});
   }
   function rememberSection(name:HubSection,y:number){anchors.current[name]=y;if(name===destination)scrollToDestination();}
-  useEffect(()=>{scrollToDestination();},[localScope,linkKey]);
+  useEffect(()=>{scrollToDestination();},[session,localScope,offline,linkKey]);
   useEffect(()=>{
-    if(!session||busy||(!inbox&&!section)||openedInbox.current===linkKey||offline)return;
+    if(!canOpenHubNotice(session,localScope,offline,busy,!!(inbox||section))||openedInbox.current===linkKey)return;
     openedInbox.current=linkKey;
     void action(async()=>{
       switch(destination){
@@ -310,7 +310,7 @@ export default function HubCloud() {
         default:await refreshInbox();
       }
     },true,true);
-  },[session,busy,linkKey,offline]);
+  },[session,localScope,busy,linkKey,offline]);
   useEffect(()=>{
     if(Platform.OS!=='ios'||!session||!local||!pushStatus?.enabled)return;
     let disposed=false,sub:{remove():void}|undefined;

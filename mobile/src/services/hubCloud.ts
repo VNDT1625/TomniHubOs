@@ -161,7 +161,9 @@ export async function hubGithubDisconnect(session:string){
   await privateCloud(session,'/v1/connectors/github','DELETE');
 }
 export async function hubPushStatus(session:string,deviceId:string):Promise<{available:boolean;enabled:boolean}>{
-  return privateCloud(session,'/v1/push/devices/'+encodeURIComponent(deviceId));
+    const status=await privateCloud(session,'/v1/push/devices/'+encodeURIComponent(deviceId));
+  if(!status||typeof status.available!=='boolean'||typeof status.enabled!=='boolean')throw Error('Invalid push status');
+  return {available:status.available,enabled:status.enabled};
 }
 export async function hubEnablePush(session:string,deviceId:string,token:string){
   await privateCloud(session,'/v1/push/devices/'+encodeURIComponent(deviceId),'POST',{token,confirm:true});

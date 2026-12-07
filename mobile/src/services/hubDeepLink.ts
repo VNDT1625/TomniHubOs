@@ -11,6 +11,10 @@ export function notificationHubSection(data:unknown):HubSection{
 export function hubNoticeRoute(id:string,section:unknown){
   return {pathname:'/hub-cloud' as const,params:{inbox:id,section:parseHubSection(section)}};
 }
+// Cached local data does not authorize a notification-triggered Cloud read.
+export function canOpenHubNotice(session:string,localScope:string,offline:boolean,busy:boolean,hasDestination:boolean){
+  return !!session&&!!localScope&&!offline&&!busy&&hasDestination;
+}
 export const HUB_ANDROID_CHANNEL='tomny-cloud';
 type ChannelPort={AndroidImportance:{DEFAULT:number};setNotificationChannelAsync:(id:string,channel:{name:string;importance:number;showBadge:boolean})=>Promise<unknown>};
 export async function ensureHubNotificationChannel(platform:string,port:ChannelPort){
