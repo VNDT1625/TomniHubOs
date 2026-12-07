@@ -172,6 +172,85 @@ test('Canva reads design and folder metadata only; no temporary URLs',async()=>{
  await assert.rejects(run(p,'create_design',{},async()=>assert.fail()),{status:400});
 });
 
+test('Microsoft enterprise uses a work-school OAuth authority and read-only Graph scopes',()=>{
+  const p=get('microsoft-enterprise');
+  assert.equal(p.mode,'microsoft-enterprise-rest');
+  assert.equal(p.authorize,'https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize');
+  assert.equal(p.token,'https://login.microsoftonline.com/organizations/oauth2/v2.0/token');
+  assert.equal(p.resource,'https://graph.microsoft.com/v1.0/');
+  assert.deepEqual(p.scopes,['Sites.Read.All','Team.ReadBasic.All','Channel.ReadBasic.All','offline_access']);
+  assert.deepEqual(p.tools,['search_sites','get_site','list_joined_teams','list_channels']);
+  const u=new URL(authorization(p,'fixture-state','fixture-verifier'));
+  assert.equal(u.searchParams.get('scope'),p.scopes.join(' '));
+  assert.equal(u.searchParams.get('code_challenge_method'),'S256');
+  assert.equal(u.searchParams.has('resource'),false);
+  const example=JSON.parse(readFileSync(new URL('../connectors/local-dpapi-providers.example.json',import.meta.url),'utf8'));
+  const v=example.find(x=>x.id==='microsoft-enterprise');
+  assert.equal(v.credentialRef,'microsoft-enterprise');
+  assert.deepEqual(v.scopes,p.scopes);
+  assert.deepEqual(v.tools,p.tools);
+  assert.equal(v.clientSecret,undefined);
+  assert.throws(()=>config([{...row('microsoft-enterprise'),scopes:[...p.scopes,'Files.ReadWrite.All']}]));
+  assert.throws(()=>config([{...row('microsoft-enterprise'),tools:[...p.tools,'send_message']}]));
+});
+test('Microsoft enterprise OAuth requires every delegated read scope and offline refresh',async()=>{
+  const p=get('microsoft-enterprise'),form={grant_type:'authorization_code',code:'fixture-code',redirect_uri:p.redirect,code_verifier:'fixture-verifier'};
+  const grant={access_token:'fixture-access',refresh_token:'fixture-refresh',token_type:'Bearer',expires_in:3600,scope:p.scopes.join(' ')};
+  const result=await exchange(p,form,async(url,opt)=>{
+    assert.equal(url,p.token);
+    assert.equal(opt.body.get('client_id'),p.clientId);
+    assert.equal(opt.body.get('client_secret'),p.clientSecret);
+    assert.equal(opt.body.get('code_verifier'),'fixture-verifier');
+    return Response.json(grant);
+  });
+  assert.equal(result.access,'fixture-access');
+  assert.equal(result.refresh,'fixture-refresh');
+  await assert.rejects(exchange(p,form,async()=>Response.json({...grant,scope:'Sites.Read.All Team.ReadBasic.All offline_access'})),{status:503});
+  await assert.rejects(exchange(p,form,async()=>Response.json({...grant,refresh_token:undefined})),{status:503});
+});
+test('Microsoft enterprise reads bounded SharePoint and Teams metadata only',async()=>{
+  const p=get('microsoft-enterprise');
+  const siteId='contoso.sharepoint.com,123e4567-e89b-12d3-a456-426614174000,123e4567-e89b-12d3-a456-426614174001';
+  const teamId='123e4567-e89b-12d3-a456-426614174000';
+  const site={id:siteId,displayName:'Finance',createdDateTime:'2026-12-01T00:00:00Z',lastModifiedDateTime:'2026-12-06T00:00:00Z',webUrl:'https://contoso.sharepoint.com/sites/Finance'};
+  const sites=await run(p,'search_sites',{query:'Finance'},async(u,o)=>{
+    assert.equal(u,p.resource+'sites?search=Finance');assert.equal(o.method,'GET');assert.equal(o.headers.authorization,'Bearer fixture-access');assert.equal(o.redirect,'error');
+    return Response.json({value:Array.from({length:40},()=>site),'@odata.nextLink':'https://graph.microsoft.com/next'});
+  });
+  assert.equal(sites.sites.length,25);assert.equal(sites.has_more,true);assert.ok(!JSON.stringify(sites).includes('webUrl'));
+  const one=await run(p,'get_site',{site_id:siteId},async(u,o)=>{
+    assert.equal(u,p.resource+'sites/'+siteId+'?$select=id,displayName,createdDateTime,lastModifiedDateTime');assert.equal(o.method,'GET');
+    return Response.json(site);
+  });
+  assert.deepEqual(one,{site_id:siteId,display_name:'Finance',created_at:'2026-12-01T00:00:00Z',modified_at:'2026-12-06T00:00:00Z'});
+  const teams=await run(p,'list_joined_teams',{},async(u,o)=>{
+    assert.equal(u,p.resource+'me/joinedTeams');assert.equal(o.method,'GET');
+    return Response.json({value:Array.from({length:30},(_,i)=>({id:teamId,displayName:'Team '+i,isArchived:false})),'@odata.nextLink':'https://graph.microsoft.com/next'});
+  });
+  assert.equal(teams.teams.length,25);assert.equal(teams.has_more,true);
+  const channels=await run(p,'list_channels',{team_id:teamId},async(u,o)=>{
+    assert.equal(u,p.resource+'teams/'+teamId+'/channels');assert.equal(o.method,'GET');
+    return Response.json({value:[{id:'channel-1',displayName:'General',membershipType:'standard'}]});
+  });
+  assert.deepEqual(channels.channels,[{channel_id:'channel-1',display_name:'General',membership_type:'standard'}]);
+  for(const args of [{query:''},{query:'x'.repeat(201)},{query:'Finance',extra:true}])await assert.rejects(run(p,'search_sites',args,async()=>assert.fail()),{status:400});
+  for(const args of [{site_id:'../../sites'},{site_id:'bad'},{site_id:siteId,extra:true}])await assert.rejects(run(p,'get_site',args,async()=>assert.fail()),{status:400});
+  for(const args of [{team_id:'../../teams'},{team_id:'bad'},{team_id:teamId,extra:true}])await assert.rejects(run(p,'list_channels',args,async()=>assert.fail()),{status:400});
+  await assert.rejects(run(p,'create_team',{},async()=>assert.fail()),{status:400});
+});
+test('Microsoft enterprise vault and broker route are isolated from consumer Microsoft clients',async()=>{
+  const {clientId,clientSecret,mode,...provider}=row('microsoft-enterprise'),ref={...provider,credentialRef:'microsoft-enterprise'};
+  const rows=resolveProviderCredentials([ref],localEnv,()=>({'microsoft-enterprise':{clientId,clientSecret}}));
+  assert.equal(rows[0].clientId,clientId);
+  assert.throws(()=>resolveProviderCredentials([{...ref,credentialRef:'outlook'}],localEnv,()=>assert.fail()));
+  assert.equal(brokerMcpProvider('/v1/oauth-mcp/microsoft-enterprise/mcp'),'microsoft-enterprise');
+  assert.notEqual(get('microsoft-enterprise').authorize,get('outlook').authorize);
+  let output;
+  await brokerMcpFacade({path:'/v1/oauth-mcp/microsoft-enterprise/mcp',method:'POST',owner:'fixture-owner',cfg:{providers:new Map()},send:(_r,status,value)=>output={status,value}});
+  assert.equal(output.status,503);
+  const tools=await restSession(get('microsoft-enterprise'),'fixture-access','list',{},async()=>assert.fail());
+  assert.deepEqual(tools.tools.map(t=>t.name),['search_sites','get_site','list_joined_teams','list_channels']);
+});
 test('Google Cloud uses a separate least-privilege offline OAuth client',()=>{
   const p=get('google-cloud');
   assert.equal(p.mode,'google-cloud-rest');

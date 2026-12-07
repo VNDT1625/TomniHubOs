@@ -117,7 +117,12 @@ export async function exchange(p,form,request=fetch){
  if(p.mode==='asana-mcp'){
   if(v.scope!==undefined&&(typeof v.scope!=='string'||v.scope.length>2048||!/^[ -~]*$/.test(v.scope)))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
  }else if(v.scope!==undefined&&(typeof v.scope!=='string'||v.scope.length>2048||!/^[ -~]*$/.test(v.scope)||v.scope.split(/\s+/).filter(Boolean).some(s=>!p.scopes.includes(s))))throw oauthFailure('TOKEN_SCOPE_REJECTED',503,r.status);
-           if(p.mode==='google-cloud-rest'&&form.grant_type==='authorization_code'){
+           if(p.mode==='microsoft-enterprise-rest'&&form.grant_type==='authorization_code'){
+   const granted=typeof v.scope==='string'?v.scope.split(/\s+/).filter(Boolean):[];
+   const required=p.scopes.filter(s=>s!=='offline_access');
+   if(required.some(s=>!granted.includes(s))||typeof v.refresh_token!=='string'||!v.refresh_token||v.refresh_token.length>8192||/\s/.test(v.refresh_token))throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,undefined,grantShapeOf(v));
+  }
+  if(p.mode==='google-cloud-rest'&&form.grant_type==='authorization_code'){
    const granted=typeof v.scope==='string'?v.scope.split(/\s+/).filter(Boolean):[];
    if(granted.length!==p.scopes.length||p.scopes.some(s=>!granted.includes(s))||typeof v.refresh_token!=='string'||!v.refresh_token||v.refresh_token.length>8192||/\s/.test(v.refresh_token))throw oauthFailure('TOKEN_GRANT_REJECTED',503,r.status,undefined,grantShapeOf(v));
   }

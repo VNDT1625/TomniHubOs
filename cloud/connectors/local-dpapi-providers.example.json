@@ -173,6 +173,15 @@
     "token": "https://oauth2.googleapis.com/token",
     "resource": "https://cloudresourcemanager.googleapis.com/v3/",
     "scopes": ["https://www.googleapis.com/auth/cloud-platform.read-only"],
-    "tools": ["search_projects", "get_project"]
+        "tools": ["search_projects", "get_project"]
+  },
+  {
+    "id": "microsoft-enterprise",
+    "credentialRef": "microsoft-enterprise",
+    "authorize": "https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize",
+    "token": "https://login.microsoftonline.com/organizations/oauth2/v2.0/token",
+    "resource": "https://graph.microsoft.com/v1.0/",
+    "scopes": ["Sites.Read.All", "Team.ReadBasic.All", "Channel.ReadBasic.All", "offline_access"],
+    "tools": ["search_sites", "get_site", "list_joined_teams", "list_channels"]
   }
 ]

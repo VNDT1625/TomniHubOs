@@ -18,12 +18,12 @@ Coordination with Muse. Baseline: connector-capability-parity.md. The 33-item sc
 | 12 | P1.2 | HubSpot | registered OAuth | Open — Third: hosted OAuth exchange/refresh; pilot <=25 installs per Muse; review/limit enforcement before wider distribution. |
 | 13 | P1.4 / P2 | Outlook | API adapter | Open — Personal Entra accounts first; work/school requires tenant policy/consent verification. |
 | 14 | P1.4 / P2 | OneDrive | API adapter | Open — Personal Entra accounts first; enterprise tenant policy/consent and resource scope. |
-| 15 | P2 | SharePoint | API adapter | Open — Work/school admin approval and per-site grant where required. |
+| 15 | P2 | SharePoint | API adapter | PARTIAL — A: Graph read-only `search_sites`/`get_site` metadata adapter + unit tests; B: separate multi-tenant Web OAuth client and public callback; C: tenant consent for `Sites.Read.All` and site visibility. Live read remains unverified. |
 | 16 | P1.4 | Dropbox | API adapter | Open — Pilot <=50 users and reported two-week production clock; verify exact policy before enablement. |
 | 17 | P1.3 | Trello | API adapter | Open — Self-service API key/token per Muse; secure credential store and scoped REST adapter. |
 | 18 | P1.3 | Discord | API adapter | Open — Bot only; below 100 servers per Muse; no self-bot/user-account automation; permissions/intents. |
 | 19 | P1.3 | Telegram | API adapter | Open — Bot model only for first pilot; secure token, chat permission, no personal inbox claim. |
-| 20 | P2 | Teams | API adapter | Open — Admin consent or team-owner RSC according to actual scope. |
+| 20 | P2 | Teams | API adapter | PARTIAL — A: Graph read-only `list_joined_teams`/`list_channels` metadata adapter + unit tests; B: same enterprise Web OAuth client; C: tenant consent/policy for `Team.ReadBasic.All` and `Channel.ReadBasic.All`; user must belong to the team for joined-team reads. Live read remains unverified. |
 | 21 | P3 | Shopify | API adapter | Open — Blocked pending hosted exchange, app/data review, compliant web surface and operator cost approval. |
 | 22 | P3 | Figma | special setup | Open — Blocked for external users pending public OAuth review; hosted exchange and official client eligibility. |
 | 23 | P3 | n8n | special setup | Open — A: supported client/instance/pairing route and live tools; B: account/instance/local app; C: approved client or instance settings where applicable |
