@@ -127,7 +127,7 @@
     "removeVariableAria": "Xóa biến"
   },
   "title": "Cài đặt",
-    "systemSettingsLoadFailed": "Không đọc được các tùy chọn hệ thống.",
+      "systemSettingsLoadFailed": "Không đọc được các tùy chọn hệ thống.",
   "systemSettingUpdateFailed": "Không lưu được tùy chọn. Giá trị trước đó đã được khôi phục.",
   "systemSettingsRetry": "Thử lại",
   "assistantPromptsTitle": "Gợi ý mẫu",

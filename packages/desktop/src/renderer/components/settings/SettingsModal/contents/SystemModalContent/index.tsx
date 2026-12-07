@@ -112,12 +112,12 @@ const SystemModalContent: React.FC = () => {
     void loadSystemSettings();
   }, [loadSystemSettings]);
 
-    useEffect(()=>{
+      useEffect(()=>{
     if(!isDesktop)return;
     return ipcBridge.systemSettings.closeToTrayChanged.on(setCloseToTray);
   },[isDesktop]);
 
-    const handleCloseToTrayChange = useCallback(async (checked: boolean) => {
+      const handleCloseToTrayChange = useCallback(async (checked: boolean) => {
     const previous = closeToTray;
     setCloseToTray(checked);
     try {
@@ -235,7 +235,7 @@ const SystemModalContent: React.FC = () => {
     })();
   }, [agentIdleTimeout, t]);
 
-    const handleSaveUploadToWorkspaceChange = useCallback(async (checked: boolean) => {
+      const handleSaveUploadToWorkspaceChange = useCallback(async (checked: boolean) => {
     const previous = saveUploadToWorkspace;
     setSaveUploadToWorkspace(checked);
     try {
@@ -248,7 +248,7 @@ const SystemModalContent: React.FC = () => {
     }
   }, [saveUploadToWorkspace, t]);
 
-    const handleAutoPreviewOfficeFilesChange = useCallback(async (checked: boolean) => {
+      const handleAutoPreviewOfficeFilesChange = useCallback(async (checked: boolean) => {
     const previous = autoPreviewOfficeFiles;
     setAutoPreviewOfficeFiles(checked);
     try {
@@ -297,7 +297,7 @@ const SystemModalContent: React.FC = () => {
     {
       key: 'closeToTray',
       label: t('settings.closeToTray'),
-            component: <span data-tomny-guide='settings.close_to_tray'><Switch checked={closeToTray} onChange={handleCloseToTrayChange} /></span>,
+                  component: <span data-tomny-guide='settings.close_to_tray'><Switch checked={closeToTray} onChange={handleCloseToTrayChange} /></span>,
     },
     ...(isDesktop && gpuStatus
       ? [
