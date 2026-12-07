@@ -56,6 +56,9 @@ const SystemModalContent: React.FC = () => {
   const [agentIdleTimeout, setAgentIdleTimeout] = useState<number>(5);
   const [saveUploadToWorkspace, setSaveUploadToWorkspace] = useState(false);
   const [autoPreviewOfficeFiles, setAutoPreviewOfficeFiles] = useState(true);
+  const [settingsLoadFailed, setSettingsLoadFailed] = useState(false);
+  const promptTimeoutRef = useRef(300);
+  const agentIdleTimeoutRef = useRef(5);
 
   useEffect(() => {
     if (!isDesktop) {
@@ -81,36 +84,54 @@ const SystemModalContent: React.FC = () => {
       .catch(() => {});
   }, [isDesktop]);
 
+  const loadSystemSettings = useCallback(async () => {
+    if (!isDesktop) return;
+    try {
+      const [nextCloseToTray, nextSaveUpload, nextAutoPreview, nextPrompt, nextIdle] = await Promise.all([
+        ipcBridge.systemSettings.getCloseToTray.invoke(),
+        ipcBridge.systemSettings.getSaveUploadToWorkspace.invoke(),
+        ipcBridge.systemSettings.getAutoPreviewOfficeFiles.invoke(),
+        ipcBridge.systemSettings.getPromptTimeout.invoke(),
+        ipcBridge.systemSettings.getAgentIdleTimeout.invoke(),
+      ]);
+      promptTimeoutRef.current = nextPrompt;
+      agentIdleTimeoutRef.current = nextIdle;
+      setCloseToTray(nextCloseToTray);
+      setSaveUploadToWorkspace(nextSaveUpload);
+      setAutoPreviewOfficeFiles(nextAutoPreview);
+      setPromptTimeout(nextPrompt);
+      setAgentIdleTimeout(nextIdle);
+      setSettingsLoadFailed(false);
+    } catch {
+      setSettingsLoadFailed(true);
+      Message.error(t('settings.systemSettingsLoadFailed'));
+    }
+  }, [isDesktop, t]);
+
+  useEffect(() => {
+    void loadSystemSettings();
+  }, [loadSystemSettings]);
+
   useEffect(() => {
     if (!isDesktop) return;
-    Promise.all([
-      ipcBridge.systemSettings.getCloseToTray.invoke(),
-      ipcBridge.systemSettings.getSaveUploadToWorkspace.invoke(),
-      ipcBridge.systemSettings.getAutoPreviewOfficeFiles.invoke(),
-      ipcBridge.systemSettings.getPromptTimeout.invoke(),
-      ipcBridge.systemSettings.getAgentIdleTimeout.invoke(),
-    ])
-      .then(([nextCloseToTray, nextSaveUpload, nextAutoPreview, nextPrompt, nextIdle]) => {
-        setCloseToTray(nextCloseToTray);
-        setSaveUploadToWorkspace(nextSaveUpload);
-        setAutoPreviewOfficeFiles(nextAutoPreview);
-        setPromptTimeout(nextPrompt);
-        setAgentIdleTimeout(nextIdle);
-      })
-      .catch(() => {});
+    return ipcBridge.systemSettings.closeToTrayChanged.on(setCloseToTray);
   }, [isDesktop]);
 
-  useEffect(()=>{
-    if(!isDesktop)return;
-    return ipcBridge.systemSettings.closeToTrayChanged.on(setCloseToTray);
-  },[isDesktop]);
-
-  const handleCloseToTrayChange = useCallback((checked: boolean) => {
-    setCloseToTray(checked);
-    ipcBridge.systemSettings.setCloseToTray.invoke({ enabled: checked }).catch(() => {
-      setCloseToTray(!checked);
-    });
-  }, []);
+  const handleCloseToTrayChange = useCallback(
+    async (checked: boolean) => {
+      const previous = closeToTray;
+      setCloseToTray(checked);
+      try {
+        await ipcBridge.systemSettings.setCloseToTray.invoke({ enabled: checked });
+        const persisted = await ipcBridge.systemSettings.getCloseToTray.invoke();
+        if (persisted !== checked) throw new Error('CLOSE_TO_TRAY_READBACK_MISMATCH');
+      } catch {
+        setCloseToTray(previous);
+        Message.error(t('settings.systemSettingUpdateFailed'));
+      }
+    },
+    [closeToTray, t]
+  );
 
   const handleHardwareAccelerationChange = useCallback(
     (checked: boolean) => {
@@ -180,34 +201,74 @@ const SystemModalContent: React.FC = () => {
   }, []);
 
   const handlePromptTimeoutBlur = useCallback(() => {
+    const previous = promptTimeoutRef.current;
     const clamped = Math.max(30, Math.min(3600, promptTimeout || 300));
     setPromptTimeout(clamped);
-    ipcBridge.systemSettings.setPromptTimeout.invoke({ seconds: clamped }).catch(() => {});
-  }, [promptTimeout]);
+    void (async () => {
+      try {
+        await ipcBridge.systemSettings.setPromptTimeout.invoke({ seconds: clamped });
+        const persisted = await ipcBridge.systemSettings.getPromptTimeout.invoke();
+        if (persisted !== clamped) throw new Error('PROMPT_TIMEOUT_READBACK_MISMATCH');
+        promptTimeoutRef.current = clamped;
+      } catch {
+        setPromptTimeout(previous);
+        Message.error(t('settings.systemSettingUpdateFailed'));
+      }
+    })();
+  }, [promptTimeout, t]);
 
   const handleAgentIdleTimeoutChange = useCallback((val: number | undefined) => {
     setAgentIdleTimeout(val as number);
   }, []);
 
   const handleAgentIdleTimeoutBlur = useCallback(() => {
+    const previous = agentIdleTimeoutRef.current;
     const clamped = Math.max(1, Math.min(60, agentIdleTimeout || 5));
     setAgentIdleTimeout(clamped);
-    ipcBridge.systemSettings.setAgentIdleTimeout.invoke({ minutes: clamped }).catch(() => {});
-  }, [agentIdleTimeout]);
+    void (async () => {
+      try {
+        await ipcBridge.systemSettings.setAgentIdleTimeout.invoke({ minutes: clamped });
+        const persisted = await ipcBridge.systemSettings.getAgentIdleTimeout.invoke();
+        if (persisted !== clamped) throw new Error('AGENT_IDLE_TIMEOUT_READBACK_MISMATCH');
+        agentIdleTimeoutRef.current = clamped;
+      } catch {
+        setAgentIdleTimeout(previous);
+        Message.error(t('settings.systemSettingUpdateFailed'));
+      }
+    })();
+  }, [agentIdleTimeout, t]);
 
-  const handleSaveUploadToWorkspaceChange = useCallback((checked: boolean) => {
-    setSaveUploadToWorkspace(checked);
-    ipcBridge.systemSettings.setSaveUploadToWorkspace.invoke({ enabled: checked }).catch(() => {
-      setSaveUploadToWorkspace(!checked);
-    });
-  }, []);
+  const handleSaveUploadToWorkspaceChange = useCallback(
+    async (checked: boolean) => {
+      const previous = saveUploadToWorkspace;
+      setSaveUploadToWorkspace(checked);
+      try {
+        await ipcBridge.systemSettings.setSaveUploadToWorkspace.invoke({ enabled: checked });
+        const persisted = await ipcBridge.systemSettings.getSaveUploadToWorkspace.invoke();
+        if (persisted !== checked) throw new Error('SAVE_UPLOAD_READBACK_MISMATCH');
+      } catch {
+        setSaveUploadToWorkspace(previous);
+        Message.error(t('settings.systemSettingUpdateFailed'));
+      }
+    },
+    [saveUploadToWorkspace, t]
+  );
 
-  const handleAutoPreviewOfficeFilesChange = useCallback((checked: boolean) => {
-    setAutoPreviewOfficeFiles(checked);
-    ipcBridge.systemSettings.setAutoPreviewOfficeFiles.invoke({ enabled: checked }).catch(() => {
-      setAutoPreviewOfficeFiles(!checked);
-    });
-  }, []);
+  const handleAutoPreviewOfficeFilesChange = useCallback(
+    async (checked: boolean) => {
+      const previous = autoPreviewOfficeFiles;
+      setAutoPreviewOfficeFiles(checked);
+      try {
+        await ipcBridge.systemSettings.setAutoPreviewOfficeFiles.invoke({ enabled: checked });
+        const persisted = await ipcBridge.systemSettings.getAutoPreviewOfficeFiles.invoke();
+        if (persisted !== checked) throw new Error('AUTO_PREVIEW_READBACK_MISMATCH');
+      } catch {
+        setAutoPreviewOfficeFiles(previous);
+        Message.error(t('settings.systemSettingUpdateFailed'));
+      }
+    },
+    [autoPreviewOfficeFiles, t]
+  );
 
   // Get system directory info
   const { data: systemInfo } = useSWR('system.dir.info', () => ipcBridge.application.systemInfo.invoke());
@@ -245,7 +306,11 @@ const SystemModalContent: React.FC = () => {
     {
       key: 'closeToTray',
       label: t('settings.closeToTray'),
-      component: <span data-tomny-guide='settings.close_to_tray'><Switch checked={closeToTray} onChange={handleCloseToTrayChange} /></span>,
+      component: (
+        <span data-tomny-guide='settings.close_to_tray'>
+          <Switch checked={closeToTray} onChange={handleCloseToTrayChange} />
+        </span>
+      ),
     },
     ...(isDesktop && gpuStatus
       ? [
@@ -355,6 +420,19 @@ const SystemModalContent: React.FC = () => {
 
       <TomnyScrollArea className='flex-1 min-h-0 pb-16px' disableOverflow={isPageMode}>
         <div className='space-y-16px'>
+          {settingsLoadFailed && (
+            <Alert
+              type='error'
+              content={
+                <span>
+                  {t('settings.systemSettingsLoadFailed')}{' '}
+                  <Button type='text' onClick={() => void loadSystemSettings()}>
+                    {t('settings.systemSettingsRetry')}
+                  </Button>
+                </span>
+              }
+            />
+          )}
           <div className='settings-panel space-y-12px'>
             <div className='w-full flex flex-col divide-y divide-border-2'>
               {preferenceItems.map((item) => (

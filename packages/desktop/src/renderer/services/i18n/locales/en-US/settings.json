@@ -126,6 +126,9 @@
     "removeVariableAria": "Remove variable"
   },
   "title": "Settings",
+  "systemSettingUpdateFailed": "Failed to update system settings.",
+  "systemSettingsLoadFailed": "Failed to load system settings.",
+  "systemSettingsRetry": "Retry",
   "assistantPromptsTitle": "Example prompts",
   "assistantPromptPlaceholder": "Example prompt",
   "assistantPromptAdd": "Add prompt",
