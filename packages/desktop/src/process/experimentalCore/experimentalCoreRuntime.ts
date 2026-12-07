@@ -2408,7 +2408,8 @@ export class ExperimentalCoreRuntime {
         : '';
       // Context hooks queued for this session (SessionStart, tool hooks of the last turn): untrusted data.
       const hookContext = this.hookStates.has(requestId) ? await drainHookContext(sessionId) : undefined;
-      const surfacePrelude = [capabilityContract, surfaceHarness, savedMemoryContext, conversationContext, hookContext, workflowMailboxPrelude]
+            const localOptionalContext = adapter.protocol === 'loopback-openai' && !isCompany && !contextIdentity.nativeCliCommand ? conversationContext : '';
+      const surfacePrelude = [capabilityContract, surfaceHarness, savedMemoryContext, localOptionalContext ? '' : conversationContext, hookContext, workflowMailboxPrelude]
         .filter(Boolean)
         .join('\n\n');
             // ACP slash commands are a protocol invocation, not a natural language request.
@@ -2551,7 +2552,8 @@ export class ExperimentalCoreRuntime {
                 persistentSession: (adapter.protocol === 'acp' || adapter.protocol === 'codex-app-server') &&
                   Boolean(contextIdentity.conversationId),
                 conversationId: contextIdentity.conversationId || undefined,
-                prompt: turnPrompt,
+                                 prompt: turnPrompt,
+                ...(localOptionalContext ? { localOptionalContext } : {}),
                 workspace: normalizedWorkspace,
                 modelKey,
                 permissionMode,

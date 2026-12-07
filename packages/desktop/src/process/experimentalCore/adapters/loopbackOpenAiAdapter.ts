@@ -6,6 +6,7 @@
  */
 
 import type { ExperimentalCoreModel } from '../experimentalCoreProtocol';
+import { countLocalChatTokens, fitLocalChatContext } from './localContextBudget';
 import { assertLocalInputBudget, DEFAULT_LOCAL_INFERENCE, localInferenceRequestFields, parseLocalInference, resolveLocalModel } from '@/common/config/localInference';
 import {
   requireWorkspace,
@@ -235,18 +236,30 @@ export class LoopbackOpenAiAdapter implements CoreAdapter {
       {role:'system',content:'You are a local Tomny Hub assistant. Do not claim access to tools, files, or network resources unless their result is present in the prompt.'},
       {role:'user',content:input.prompt},
     ];
+        // Retain the original byte safety check before sending any data to the engine.
     assertLocalInputBudget(messages,settings);
     const models = input.modelKey && !settings.fallbackModel ? [] : await this.listModels(input.target);
     const model = input.modelKey && !settings.fallbackModel ? input.modelKey : resolveLocalModel(input.modelKey,models.map(m=>m.key),settings.fallbackModel);
     throwIfAborted(input.signal);
     if(input.modelKey && model!==input.modelKey) input.emit({type:'status',text:'Requested model unavailable; using configured local fallback.'});
+            let optional = input.localOptionalContext;
+    if (optional && settings.maxContextTokens !== null) {
+      // Do not send oversized optional context to even the tokenizer endpoint.
+      try { assertLocalInputBudget([messages[0],{...messages[1],content:optional+'\n\n'+messages[1].content}],settings); }
+      catch { optional = undefined; }
+    }
+    const fitted = await fitLocalChatContext(messages,optional,settings.maxContextTokens,
+      candidate=>countLocalChatTokens(this.endpoint,model,candidate,this.fetchImpl,input.signal));
+    assertLocalInputBudget(fitted.messages,settings);
+    throwIfAborted(input.signal);
+        if(fitted.omitted || (input.localOptionalContext && !optional)) input.emit({type:'status',text:'Optional conversation context omitted to fit the local input budget.'});
     input.emit({ type: 'status', text: 'Running on the local loopback engine.' });
     const response = await this.fetchImpl(endpointPath(this.endpoint, 'chat/completions'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       redirect: 'error',
       signal: input.signal,
-      body: JSON.stringify({ model, stream:true, messages, ...localInferenceRequestFields(settings) }),
+      body: JSON.stringify({ model, stream:true, messages:fitted.messages, ...localInferenceRequestFields(settings) }),
     });
     if (!response.ok) throw new Error(`Local engine rejected the completion request (${response.status}).`);
     await consumeCompletionStream(response, input);

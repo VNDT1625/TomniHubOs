@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {configService} from '@/common/config/configService';
 import {DEFAULT_LOCAL_INFERENCE,LOCAL_INFERENCE_KEY,parseLocalInference,type LocalInference} from '@/common/config/localInference';
-const toDraft=(v:LocalInference)=>({temperature:v.temperature?.toString()??'',topP:v.topP?.toString()??'',maxInputBytes:v.maxInputBytes?.toString()??'',fallbackModel:v.fallbackModel??''});
+const toDraft=(v:LocalInference)=>({temperature:v.temperature?.toString()??'',topP:v.topP?.toString()??'',maxInputBytes:v.maxInputBytes?.toString()??'',maxContextTokens:v.maxContextTokens?.toString()??'',fallbackModel:v.fallbackModel??''});
 const toNumber=(s:string)=>s.trim()===''?null:Number(s);
 export default function LocalInferenceSettings(){
  const {i18n}=useTranslation();
@@ -29,7 +29,7 @@ export default function LocalInferenceSettings(){
   finally{lock.current=false;if(mounted.current)setBusy(false);}
  };
  useEffect(()=>{mounted.current=true;void load();return()=>{mounted.current=false;};},[]);
- const next=parseLocalInference({temperature:toNumber(draft.temperature),topP:toNumber(draft.topP),maxInputBytes:toNumber(draft.maxInputBytes),fallbackModel:draft.fallbackModel.trim()||null});
+ const next=parseLocalInference({temperature:toNumber(draft.temperature),topP:toNumber(draft.topP),maxInputBytes:toNumber(draft.maxInputBytes),maxContextTokens:toNumber(draft.maxContextTokens),fallbackModel:draft.fallbackModel.trim()||null});
  const save=async()=>{
   if(lock.current||!next||!confirmed)return;
   lock.current=true;setBusy(true);setError(false);
@@ -45,7 +45,8 @@ export default function LocalInferenceSettings(){
   {key:'temperature' as const,label:'Temperature',min:0,max:2,step:.05,description:tr('Randomness; blank uses engine default.','Độ ngẫu nhiên; để trống dùng mặc định engine.')},
   {key:'topP' as const,label:'Top-P',min:0,max:1,step:.05,description:tr('Sampling threshold; blank uses engine default.','Ngưỡng lấy mẫu; để trống dùng mặc định engine.')},
   {key:'maxInputBytes' as const,label:tr('Input size limit (bytes)','Giới hạn đầu vào (byte)'),min:1024,max:512000,step:1024,description:tr('Rejects oversized input before sending; does not alter the model token context.','Từ chối đầu vào quá lớn trước khi gửi; không thay đổi context token của model.')},
-  {key:'fallbackModel' as const,label:tr('Fallback local model ID','ID model dự phòng cục bộ'),description:tr('Only if the requested model is absent from the same local engine. No network or cloud fallback.','Chỉ dùng nếu model yêu cầu không có trong cùng engine cục bộ. Không chuyển cloud hoặc khi mất kết nối engine.')},
+     {key:'maxContextTokens' as const,label:tr('Context input limit (tokens)','Giới hạn context đầu vào (token)'),min:128,max:262144,step:128,description:tr('Requires a compatible local engine tokenizer. Omits optional conversation context first; never truncates the current request.','Cần bộ đếm token của engine cục bộ tương thích. Bỏ ngữ cảnh tùy chọn trước, không cắt yêu cầu hiện tại.')},
+   {key:'fallbackModel' as const,label:tr('Fallback local model ID','ID model dự phòng cục bộ'),description:tr('Only if the requested model is absent from the same local engine. No network or cloud fallback.','Chỉ dùng nếu model yêu cầu không có trong cùng engine cục bộ. Không chuyển cloud hoặc khi mất kết nối engine.')},
  ];
  return <div className='flex flex-col gap-12px' data-testid='local-inference-settings'>
   <p className='text-12px text-t-secondary'>{tr('Direct local OpenAI-compatible engine only. CLI and remote agents use their own settings.','Chỉ áp dụng engine cục bộ tương thích OpenAI chạy trực tiếp. Agent CLI và từ xa dùng cấu hình riêng.')}</p>

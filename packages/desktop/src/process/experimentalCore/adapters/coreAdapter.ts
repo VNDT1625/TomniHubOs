@@ -179,7 +179,9 @@ export type CoreRunInput = {
   persistentSession?: boolean;
   /** Main-owned conversation binding for the placeholder gate (AP-17). Absent: a secret placeholder is refused. */
   conversationId?: string;
-  prompt: string;
+    prompt: string;
+  /** Main-selected optional conversation context; only the direct local adapter may omit it. */
+  localOptionalContext?: string;
   workspace: string;
   modelKey?: string;
   permissionMode: ExperimentalPermissionMode;
