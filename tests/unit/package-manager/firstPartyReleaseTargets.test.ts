@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { FIRST_PARTY_RELEASE_TARGETS, assertFirstPartyReleaseCatalog, firstPartyReleaseArtifactName } from '../../../scripts/package-apps/firstPartyReleaseTargets';
+import {
+  FIRST_PARTY_RELEASE_TARGETS,
+  assertFirstPartyReleaseCatalog,
+  assertLocalOnlyCatalogSigningAllowed,
+  firstPartyReleaseArtifactName,
+} from '../../../scripts/package-apps/firstPartyReleaseTargets';
 
 const complete = () => [...FIRST_PARTY_RELEASE_TARGETS, ['com.tomni.calculator', '1.0.0']].map(([id, version]) => ({
   manifest: { id, version }, publicationReview: { disposition: 'human-approved' },
@@ -17,6 +22,10 @@ describe('next reviewed first-party release', () => {
     for (const replacement of [{ id: 'com.tomni.studio', version: '1.0.1' }, { id: 'com.tomni.connector.blender', version: '1.0.1' }]) {
       expect(() => assertFirstPartyReleaseCatalog(entries.map(e => e.manifest.id.endsWith('.blender') ? { ...e, manifest: replacement } : e))).toThrow();
     }
+  });
+    it('allows local-only catalog signing only when every package is auto-approved', () => {
+    expect(() => assertLocalOnlyCatalogSigningAllowed(true)).not.toThrow();
+    expect(() => assertLocalOnlyCatalogSigningAllowed(false)).toThrow(/every release artifact to be auto-approved/i);
   });
   it('requires a publication review and rejects duplicate identities', () => {
     const entries = complete();

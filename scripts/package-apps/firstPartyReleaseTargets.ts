@@ -14,6 +14,13 @@ export const FIRST_PARTY_RELEASE_TARGETS = [
 
 export const firstPartyReleaseArtifactName = (id: string, version: string): string => `${id}-${version}.tomny`;
 
+/** Local-only signing never substitutes for authenticated human review on a public draft. */
+export const assertLocalOnlyCatalogSigningAllowed = (publicationApproved: boolean): void => {
+  if (!publicationApproved) {
+    throw new Error('Local-only catalog signing requires every release artifact to be auto-approved.');
+  }
+};
+
 type CatalogIdentity = { manifest: { id: string; version: string }; publicationReview?: { disposition: string } };
 
 /** No missing, duplicate, retired or unexpected package can pass the release preflight. */

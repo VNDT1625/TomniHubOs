@@ -1,6 +1,6 @@
 /**
  * Prepare and audit a signed first-party Store draft. No publication or reviewer approval occurs here.
- * Usage: TOMNI_PACKAGE_SIGNING_PRIVATE_KEY_PATH=... bun scripts/package-apps/prepareFirstPartyRelease.ts
+ * Usage: TOMNI_PACKAGE_SIGNING_PRIVATE_KEY_PATH=... bun scripts/package-apps/prepareFirstPartyRelease.ts [--local-only]
  */
 import { createHash, createPublicKey } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -31,10 +31,15 @@ import {
   verifyGithubDraftReleaseAssets,
 } from './releaseApproval';
 import { PRODUCTION_SIGNING_KEY_ID } from './signing';
-import { FIRST_PARTY_RELEASE_TARGETS, firstPartyReleaseArtifactName, assertFirstPartyReleaseCatalog } from './firstPartyReleaseTargets';
+import {
+  FIRST_PARTY_RELEASE_TARGETS,
+  firstPartyReleaseArtifactName,
+  assertFirstPartyReleaseCatalog,
+  assertLocalOnlyCatalogSigningAllowed,
+} from './firstPartyReleaseTargets';
 
 const ROOT = path.resolve('.');
-const OUTPUT = path.join(ROOT, '.tmp', 'store-release-20261030');
+const OUTPUT = path.join(ROOT, '.tmp', 'store-release-20261208');
 const ASSETS = path.join(ROOT, 'store-artifacts');
 
 const RELEASE = 'https://github.com/VNDT1625/Tomny-Store/releases/download/tomni-store-v1';
@@ -137,13 +142,18 @@ const main = async (): Promise<void> => {
     }));
     return;
   }
-    const issueNumber = Number(process.env.TOMNI_STORE_REVIEW_ISSUE_NUMBER);
-    const commentId = Number(process.env.TOMNI_STORE_REVIEW_COMMENT_ID ?? '0');
+  const localOnly = process.argv.includes('--local-only');
+  if (localOnly) assertLocalOnlyCatalogSigningAllowed(report.publicationApproved);
+  const issueNumber = Number(process.env.TOMNI_STORE_REVIEW_ISSUE_NUMBER);
+  const commentId = Number(process.env.TOMNI_STORE_REVIEW_COMMENT_ID ?? '0');
   const evidence = report.publicationApproved
     ? undefined
-    : await verifyAuthenticatedReleaseApproval(report, issueNumber, commentId);
-    // A missing approval and any mismatched remote ZIP both fail before private key access.
-  await verifyGithubDraftReleaseAssets(report.packages);
+    : localOnly
+      ? undefined
+      : await verifyAuthenticatedReleaseApproval(report, issueNumber, commentId);
+  // Public preparation still requires a verified GitHub Draft and reviewer approval.
+  // Local-only preparation is allowed only for an entirely auto-approved artifact set.
+  if (!localOnly) await verifyGithubDraftReleaseAssets(report.packages);
   const signingPath = process.env.TOMNI_PACKAGE_SIGNING_PRIVATE_KEY_PATH?.trim();
   if (!signingPath) throw new Error('Production signer path must be configured.');
   const privateKey = await readFile(path.resolve(signingPath), 'utf8');
@@ -191,6 +201,7 @@ const main = async (): Promise<void> => {
     auditReportPath: path.join(OUTPUT, 'review-report.json'),
     signedPackages: verified.length,
     catalogPackages: parsed.packages.length,
+    localOnly,
     autoApproved: verified.filter(({ review }) => review.disposition === 'auto-approved').length,
     humanReviewRequired: verified.filter(({ review }) => review.disposition === 'human-review-required').length,
   }));

@@ -12,7 +12,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
-const KEY_ID = 'tomni-store-2026-10';
+const KEY_ID = 'tomni-store-2026-12';
 const SOURCE_REPO = 'VNDT1625/tomni-hub-agent-os';
 const KEY_ROOT = path.join(process.env.LOCALAPPDATA || homedir(), 'Tomni', 'StoreSigning', 'production');
 const KEY_FILE = path.join(KEY_ROOT, `${KEY_ID}.private.pem`);

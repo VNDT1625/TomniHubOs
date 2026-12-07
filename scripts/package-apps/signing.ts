@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import { FIRST_PARTY_PACKAGE_TRUSTED_KEYS } from '../../packages/desktop/src/common/packages/catalog';
 
-export const PRODUCTION_SIGNING_KEY_ID = 'tomni-store-2026-10';
+export const PRODUCTION_SIGNING_KEY_ID = 'tomni-store-2026-12';
 export const DEVELOPMENT_SIGNING_KEY_ID = 'tomni-store-dev-local';
 
 export type PackageSigningKey = {

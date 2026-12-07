@@ -14,13 +14,13 @@ import { assertDraftReleaseAssetsMatch } from './releaseApproval';
 import { assertFirstPartyReleaseCatalog, firstPartyReleaseArtifactName } from './firstPartyReleaseTargets';
 
 const ROOT = path.resolve('.');
-const CATALOG_PATH = path.join(ROOT, '.tmp', 'store-release-20261030', 'catalog.json');
+const CATALOG_PATH = path.join(ROOT, '.tmp', 'store-release-20261208', 'catalog.json');
 const ARTIFACT_ROOT = path.join(ROOT, 'store-artifacts');
 const BASE = 'https://github.com/VNDT1625/Tomny-Store/releases/download/tomni-store-v1/';
 const main = async (): Promise<void> => {
   const raw = JSON.parse(await readFile(CATALOG_PATH, 'utf8')) as unknown;
   const document = parseRemotePackageCatalog(raw, FIRST_PARTY_PACKAGE_TRUSTED_KEYS, FIRST_PARTY_PACKAGE_SIGNING_POLICIES);
-  if (document.signature.keyId !== 'tomni-store-2026-10' || document.revision !== 1) {
+  if (document.signature.keyId !== 'tomni-store-2026-12' || document.revision !== 1) {
     throw new Error('Prepared Store catalog identity or revision is incorrect.');
   }
     assertFirstPartyReleaseCatalog(document.packages);

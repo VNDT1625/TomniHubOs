@@ -9,7 +9,7 @@ import {
 
 const issued = new Date('2026-10-30T12:00:00Z');
 const digest = releaseApprovalDigest({
-  catalogKeyId: 'tomni-store-2026-10',
+  catalogKeyId: 'tomni-store-2026-12',
   packages: [{ packageId: 'com.tomni.browser', fingerprint: 'sha256-checked' }],
 });
 const reviewedIssue = {
@@ -42,7 +42,7 @@ describe('authenticated Store release review evidence', () => {
   it('changes digest if the artifact or any inspection result changes', () => {
     expect(digest).not.toBe(
       releaseApprovalDigest({
-        catalogKeyId: 'tomni-store-2026-10',
+        catalogKeyId: 'tomni-store-2026-12',
         packages: [{ packageId: 'com.tomni.browser', fingerprint: 'sha256-changed' }],
       })
     );

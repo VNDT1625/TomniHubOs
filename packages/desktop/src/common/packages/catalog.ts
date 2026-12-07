@@ -19,6 +19,8 @@ export const FIRST_PARTY_PACKAGE_TRUSTED_KEYS: Readonly<Record<string, string>> 
     '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAi/hVs+0e8IpjBByOHNww44vumyggLsOLn4p7stxqRTI=\n-----END PUBLIC KEY-----\n',
   'tomni-store-2026-10':
     '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEASb1kUuXgQwwGdipgEpOGdmJgsC92PdhzzRVGMauHYx4=\n-----END PUBLIC KEY-----\n',
+  'tomni-store-2026-12':
+    '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAeAeZROV0nAQsXY7ak/3oQyfVKcaj/UDOz9kE9In3Ib8=\n-----END PUBLIC KEY-----\n',
 };
 
 export const FIRST_PARTY_PACKAGE_SIGNING_POLICIES: Readonly<Record<string, PackageSigningKeyPolicy>> = {
@@ -34,6 +36,11 @@ export const FIRST_PARTY_PACKAGE_SIGNING_POLICIES: Readonly<Record<string, Packa
   },
   'tomni-store-2026-10': {
     publicKey: FIRST_PARTY_PACKAGE_TRUSTED_KEYS['tomni-store-2026-10']!,
+    publisherId: 'com.tomni',
+    trust: 'signed-first-party',
+  },
+  'tomni-store-2026-12': {
+    publicKey: FIRST_PARTY_PACKAGE_TRUSTED_KEYS['tomni-store-2026-12']!,
     publisherId: 'com.tomni',
     trust: 'signed-first-party',
   },

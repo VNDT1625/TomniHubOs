@@ -38,7 +38,7 @@ describe('new first-party Store release artifacts', () => {
       const fallback = FIRST_PARTY_PACKAGE_CATALOG.find(entry=>entry.manifest.id===id)!;
       expect(packageArtifactManifestsMatch(fallback.manifest,manifest)).toBe(true);
       expect(fallback.artifactUrl?.endsWith(id+'-1.0.1.tomny')).toBe(true);
-      expect(manifest.artifact?.signature.keyId).toBe('tomni-store-2026-10');
+      expect(manifest.artifact?.signature.keyId).toBe('tomni-store-2026-12');
       expect(() => verifyArtifactSignature(manifest, FIRST_PARTY_PACKAGE_TRUSTED_KEYS)).not.toThrow();
       const payload = Object.values(archive.files)
         .filter((file) => !file.dir && file.name !== 'tomny-package.json')
