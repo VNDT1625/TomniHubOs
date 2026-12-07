@@ -110,16 +110,17 @@ const HarnessCenter: React.FC<{ defaultPipeline: ChatPipelineDefinition | null }
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const busyRef = useRef(false);
-  const load = useCallback(async () => {
+      const load = useCallback(async () => {
+    setLoading(true);
     try {
       const next = await ipcBridge.conversation.listHarnessProfiles.invoke();
-            setProfiles(next);
+      setProfiles(next);
       setFailed(false);
       try {
         setCatalog((await ipcBridge.conversation.listHarnessCatalog?.invoke()) ?? { toolsets: [], executions: [] });
         setCatalogFailed(false);
       } catch {
-                setCatalogFailed(true);
+        setCatalogFailed(true);
       }
       return next;
     } catch {
@@ -163,8 +164,8 @@ const HarnessCenter: React.FC<{ defaultPipeline: ChatPipelineDefinition | null }
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
-    try {
-            const next = await work();
+            try {
+      const next = await work();
       const persisted = await load();
       if (!persisted) throw new Error('HARNESS_READBACK_FAILED');
       if (next) {
@@ -282,7 +283,7 @@ const HarnessCenter: React.FC<{ defaultPipeline: ChatPipelineDefinition | null }
       {(failed || catalogFailed) && (
         <div role='alert' className='flex items-center gap-8px'>
           <span>{h('loadFailed')}</span>
-          <Button size='mini' onClick={() => void load()}>
+                              <Button size='mini' loading={loading} disabled={loading} onClick={() => void load()}>
             {h('retry')}
           </Button>
         </div>
@@ -305,7 +306,7 @@ const HarnessCenter: React.FC<{ defaultPipeline: ChatPipelineDefinition | null }
           ))}
         </div>
       </Spin>
-      {!draft && <p className='text-12px text-t-tertiary'>{h('empty')}</p>}
+                  {!draft && !loading && !failed && <p className='text-12px text-t-tertiary'>{h('empty')}</p>}
       {draft && (
         <div className='tomny-harness-workspace'>
           <div className='tomny-harness-metadata settings-inset-panel'>
@@ -369,7 +370,8 @@ const HarnessCenter: React.FC<{ defaultPipeline: ChatPipelineDefinition | null }
             <Tabs.TabPane key='execution' title={h('execution')}>
               <div className='tomny-harness-module'>
                 <label>{h('execution')}</label>
-                <Select
+                                <Select
+                  aria-label={h('execution')}
                   value={draft.executionId}
                   disabled={busy || catalogFailed}
                   onChange={(executionId) => patch({ executionId })}
@@ -503,7 +505,7 @@ const HarnessCenter: React.FC<{ defaultPipeline: ChatPipelineDefinition | null }
               >
                 {h('discard')}
               </Button>
-                            <Button
+                                                        <Button
                 data-tomny-guide='settings.pipeline.saveHarness'
                 type='primary'
                 loading={busy}

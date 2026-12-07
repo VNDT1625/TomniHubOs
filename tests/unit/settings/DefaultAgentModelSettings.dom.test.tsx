@@ -58,6 +58,28 @@ describe('Default model Settings', () => {
     expect(select()).toHaveValue(key(first));
     expect(mocks.refresh).toHaveBeenCalledTimes(2);
   });
+    it('reloads the persisted default model after the Settings surface remounts', async () => {
+    const firstRender = render(<DefaultAgentModelSettings />);
+    await waitFor(() => expect(select()).toHaveValue(key(first)));
+    mocks.refresh.mockResolvedValue(second);
+    fireEvent.change(select(), { target: { value: key(second) } });
+    await waitFor(() => expect(select()).toHaveValue(key(second)));
+
+    firstRender.unmount();
+    render(<DefaultAgentModelSettings />);
+    await waitFor(() => expect(select()).toHaveValue(key(second)));
+  });
+
+  it('restores the previous model when the save request fails', async () => {
+    mocks.set.mockRejectedValueOnce(new Error('write denied'));
+    render(<DefaultAgentModelSettings />);
+    await waitFor(() => expect(select()).toHaveValue(key(first)));
+    fireEvent.change(select(), { target: { value: key(second) } });
+    await screen.findByRole('alert');
+    expect(select()).toHaveValue(key(first));
+    expect(mocks.set).toHaveBeenCalledWith('tomnyagentic.defaultModel', second);
+  });
+
   it('disables writes on failed initial read and supports a retry', async () => {
     mocks.refresh.mockRejectedValueOnce(new Error('offline'));
     render(<DefaultAgentModelSettings />);
