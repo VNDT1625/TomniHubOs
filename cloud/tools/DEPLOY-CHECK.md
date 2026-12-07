@@ -1,0 +1,242 @@
+# Offline deploy readiness gate
+
+Run from the repository root with Node 22+ and the Cloud dependencies installed.
+
+```sh
+node cloud/tools/verify-deploy-manifests.mjs --self-test
+# Load approved configuration privately into the process environment first.
+node cloud/tools/verify-deploy-manifests.mjs
+# Alternatively compare three locally rendered JSON manifests against the approved environment.
+node cloud/tools/verify-deploy-manifests.mjs runtime.json worker.json api.json
+```
+
+The legacy deploy-day-dry-run entry point runs only synthetic self-tests. The default
+gate uses real environment inputs, never a production identifier embedded in source.
+It does not print any input value, manifest, raw exception, or credential.
+
+Supply these variables from an operator-controlled environment outside the repo:
+
+- PROJECT_ID; TOMNY_TASKS_PROJECT (must match); TOMNY_TASKS_REGION (asia-southeast1);
+  TOMNY_TASKS_QUEUE; TOMNY_RUNTIME_IMAGE (Singapore Artifact Registry image by SHA-256 digest).
+- TOMNY_RUNTIME_IDENTITY, TOMNY_EVENT_WORKER_IDENTITY, TOMNY_API_IDENTITY,
+  TOMNY_TASKS_INVOKER (four distinct project service accounts).
+- TOMNY_RUNTIME_AUTH_SECRET, TOMNY_RUNTIME_MODEL_SECRET, TOMNY_API_DB_SECRET,
+  TOMNY_WORKER_DB_SECRET and each corresponding _VERSION variable (four different
+  references, numeric versions, never actual secret contents).
+- TOMNY_SUPABASE_URL and TOMNY_DEPLOY_APPROVED_SUPABASE_URL (independently verified
+  Singapore target from Dashboard; must match exactly); TOMNY_SUPABASE_ANON_KEY
+  (publishable key, not a service-role key).
+- TOMNY_HEADLESS_PILOT_ACCOUNT and TOMNY_TEXT_PILOT_ACCOUNTS (same single approved
+  account); TOMNY_TEXT_DAILY_CALLS (1–20); TOMNY_COMPUTE_ENTITLEMENTS_ENABLED
+  (true); TOMNY_COMPUTE_TRIAL_PLAN (approved plan).
+- TOMNY_TEXT_API_ORIGIN, TOMNY_TEXT_MODEL, TOMNY_HEADLESS_SERVICE_ORIGIN,
+  TOMNY_EVENT_WORKER_ORIGIN (actual approved service URLs when available).
+  Optional service names, cloud origin and provider-usage flag follow the renderer.
+
+Keep environment files and rendered manifests outside version control. Do not pass
+credentials as command-line arguments. Do not copy production values into fixtures,
+logs, screenshots, commits or chat.
+
+## IAM/WIF, resources and cost scenario
+
+```sh
+node cloud/tools/verify-deploy-policy.mjs --self-test
+node cloud/tools/test-iam-draft.mjs
+node cloud/tools/verify-deploy-policy.mjs --fixture-template
+# With independently reviewed plan/rate JSON files outside Git, and approved environment:
+node cloud/tools/verify-deploy-policy.mjs /private/plan.json /private/rates.json
+```
+
+The template uses randomized synthetic values only. Do not deploy it. The policy
+checker compares a normalized planned resource/binding inventory with the exact
+required scopes and denies extra or missing bindings. It is not a parser of
+gcloud IAM output and cannot certify effective inherited permissions. Record
+those from actual read-only checks on deployment day. The publisher may be a
+trusted operator (no WIF), or a separately reviewed WIF workflow. The legacy
+IAM shell draft now requires these same explicit resource references; it only
+renders commands. Never source or execute its output automatically. Review
+actual output privately; only the synthetic test may be reported.
+
+Additional environment names: PROJECT_NUMBER, TOMNY_DEPLOY_REGISTRY_REPOSITORY,
+TOMNY_DEPLOY_PUBLISH_MODE (operator or wif), TOMNY_DEPLOY_MONTHLY_BUDGET_VND,
+TOMNY_RUNTIME_SERVICE_NAME, TOMNY_EVENT_WORKER_NAME, TOMNY_API_SERVICE_NAME.
+WIF additionally requires TOMNY_DEPLOY_CI_IDENTITY, TOMNY_DEPLOY_WIF_POOL,
+TOMNY_DEPLOY_WIF_PROVIDER, GITHUB_REPO, GITHUB_REPOSITORY_ID, GITHUB_OWNER_ID,
+PUBLISH_REF and PUBLISH_WORKFLOW. None are stored in source. Use explicit
+approved values from the operator, not fixture values.
+
+The rate file is a separately reviewed scenario with an expiry and integer VND
+allowances: compute, model and queue/API per completed/attempted job, monthly
+ancillary costs and unexpected request allowance. Include retries, the expiry
+event, cold starts, metered CPU/RAM, tokens, registry, secrets, logs, egress and
+external provider charges. The script assumes a 31-day month at the full daily
+model-call limit, and rejects scenarios above the approved budget (at most
+500,000 VND). This is not a provider rate card, an invoice, or a guaranteed
+spending ceiling. No real rate data are invented or committed.
+
+See RUNTIME-ACCEPTANCE.md for the independent Desktop-off preflight, actual
+Runtime/Worker/API acceptance and cost-evidence runbook.
+
+## Deployment-day boundary
+
+Offline PASS verifies intended configuration only: Singapore registry/queue,
+digest-pinned unified image, separate identities and secret references, bounded
+single-account pilot, one container per service, no VPC connector, min-0/max-1,
+request-based CPU, disabled polling worker, registry keep-two policy. Supabase URL
+does not itself prove physical region; verify Dashboard separately.
+
+Before using a real resource, obtain explicit billing/project approval. Confirm the
+dedicated Runtime project and enabled Cloud Run, Artifact Registry, Secret Manager,
+Cloud Tasks, IAM, IAM Credentials and STS APIs. Verify effective inherited IAM:
+API may enqueue on the exact queue and act as dispatch; dispatch may invoke only
+the worker; worker may invoke only the Runtime; Runtime has no DB access. Grant
+secret access only on the required references. Verify WIF and publisher scope if
+using CI publishing. No public Runtime/worker invoker, no long-lived SA keys.
+Approve API access boundary separately.
+
+After approval, verify the green CI image archive and checksum, publish only that
+image to the approved registry, resolve registry digest, deploy Runtime then
+Worker then API with the appropriate actual URL at each step. No periodic probes
+or polling worker. Verify effective IAM, deployed region, resource inventory, queue
+limits, service health, actual Desktop-off acceptance, usage and eventual invoice.
+Budget alerts are not a hard spending cap. Stop on any failed gate. This script
+does not make Google API calls, enable billing, provision or deploy anything.
+
+
+
+
+## Container build definitions (static inspection only)
+
+Docker is a build prerequisite, not part of this offline gate. The two Dockerfiles
+were inspected as text; no image build, registry push, or container runtime was
+performed by this checklist.
+
+| Image | Base image | Build inputs and steps | User | Port | Entrypoint |
+|---|---|---|---|---:|---|
+| Cloud API | `node:22-alpine` | `npm ci --omit=dev --ignore-scripts`; copy `src/`, the runtime worker/token clients, `migrations/`, and `web/` | `node` | 8080 | `node src/server.mjs` |
+| Isolated Runtime | `node:22-bookworm-slim` | Install CA/OpenSSL/SQLite/GCC/C++ runtime libraries; copy runner/service/stream modules and prepared `release/`; chmod Core/CLI; execute both `--version` checks | `node` | 8090 | `node service.mjs` |
+
+The Runtime build context must be the prepared Linux release directory containing
+`core/`, `cli/`, and `release.json`, not the Desktop source tree. Dockerfile base
+images currently use version tags rather than immutable digests; the published
+service image must still be pinned by its resolved SHA-256 digest in the approved
+manifest. These are static observations only; build success and final image digest
+remain unverified until Docker is available.
+
+## Database migrations 020–022 and rollback gate
+
+Apply only in this order, using the dedicated migration owner and reviewed schema:
+
+| Order | File | Changes | Re-run / rollback status |
+|---:|---|---|---|
+| 1 | `020_reminder_cancel.sql` | Schedule request ID/fingerprint/deletion tombstone; durable job-cancel intent table; RLS and public revoke | Additive columns/table/index use `IF NOT EXISTS`; no dedicated down migration |
+| 2 | `021_job_stream.sql` | Durable sequence, stream sequence columns, trigger/function, existing-job backfill and lookup index | Sequence/columns/index are guarded; function replacement and trigger drop/create are repeatable by definition; backfill selects NULL sequence rows; no dedicated down migration |
+| 3 | `022_stream_push.sql` | Partial result, partial-stream trigger/function, device platform constraint, push provider column | Column addition is guarded; platform constraint is dropped/re-added; provider column has a default/check; no dedicated down migration |
+
+**Rollback is NOT READY.** No dedicated rollback scripts for 020, 021 or 022 were
+found. Do not infer that dropping the new columns/tables is safe: data written
+after migration may depend on them. Before production, write and peer-review a
+forward-recovery or restore plan, test it against a disposable PostgreSQL instance
+with representative pre/post-migration data, verify locks and data preservation,
+and record the exact recovery decision. Do not run rollback against production
+without explicit approval and a verified backup/restore point. Migration execution
+and rollback testing are not performed by this offline checklist.
+
+## Environment variable inventory (names only)
+
+Values belong in the protected deployment environment or secret store. This
+inventory intentionally contains names only; do not put values, project IDs,
+account IDs, URLs identifying a real project, or secret material in this file.
+
+| Group | Names |
+|---|---|
+| Deploy / project | `PROJECT_ID`, `PROJECT_NUMBER`, `TOMNY_TASKS_PROJECT`, `TOMNY_TASKS_REGION`, `TOMNY_TASKS_QUEUE`, `TOMNY_DEPLOY_APPROVED_SUPABASE_URL`, `TOMNY_DEPLOY_REGISTRY_REPOSITORY`, `TOMNY_DEPLOY_PUBLISH_MODE`, `TOMNY_DEPLOY_MONTHLY_BUDGET_VND` |
+| Deploy / Runtime, Worker, API | `TOMNY_RUNTIME_IMAGE`, `TOMNY_RUNTIME_UNIFIED_IMAGE`, `TOMNY_RUNTIME_IDENTITY`, `TOMNY_RUNTIME_SERVICE_ENABLED`, `TOMNY_RUNTIME_SERVICE_NAME`, `TOMNY_EVENT_WORKER_IDENTITY`, `TOMNY_EVENT_WORKER_NAME`, `TOMNY_API_IDENTITY`, `TOMNY_API_SERVICE_NAME`, `TOMNY_TASKS_INVOKER`, `TOMNY_EVENT_WORKER_ORIGIN`, `TOMNY_HEADLESS_SERVICE_ORIGIN` |
+| Deploy / secret references | `TOMNY_RUNTIME_AUTH_SECRET`, `TOMNY_RUNTIME_AUTH_SECRET_VERSION`, `TOMNY_RUNTIME_MODEL_SECRET`, `TOMNY_RUNTIME_MODEL_SECRET_VERSION`, `TOMNY_API_DB_SECRET`, `TOMNY_API_DB_SECRET_VERSION`, `TOMNY_WORKER_DB_SECRET`, `TOMNY_WORKER_DB_SECRET_VERSION` |
+| Deploy / WIF | `TOMNY_DEPLOY_CI_IDENTITY`, `TOMNY_DEPLOY_WIF_POOL`, `TOMNY_DEPLOY_WIF_PROVIDER`, `GITHUB_REPO`, `GITHUB_REPOSITORY_ID`, `GITHUB_OWNER_ID`, `PUBLISH_REF`, `PUBLISH_WORKFLOW` |
+| Deploy / app configuration | `TOMNY_SUPABASE_URL`, `TOMNY_SUPABASE_ANON_KEY`, `TOMNY_HEADLESS_PILOT_ACCOUNT`, `TOMNY_TEXT_PILOT_ACCOUNTS`, `TOMNY_TEXT_DAILY_CALLS`, `TOMNY_COMPUTE_ENTITLEMENTS_ENABLED`, `TOMNY_COMPUTE_TRIAL_PLAN`, `TOMNY_TEXT_API_ORIGIN`, `TOMNY_TEXT_MODEL` |
+| Push | `TOMNY_PUSH_ENABLED`, `TOMNY_EVENT_PUSH_ENABLED`, `TOMNY_EXPO_PUSH_ENABLED`, `TOMNY_EXPO_PUSH_ACCESS_TOKEN`, `TOMNY_FCM_ENABLED`, `TOMNY_FCM_PROJECT`, `TOMNY_APNS_ENABLED`, `TOMNY_APNS_ENVIRONMENT`, `TOMNY_APNS_KEY_ID`, `TOMNY_APNS_PRIVATE_KEY`, `TOMNY_APNS_TEAM_ID`, `TOMNY_APNS_TOPIC` |
+| Local development | `TOMNY_DEV_BROKER_PUBLIC_CALLBACK_READY`, `TOMNY_HEADLESS_BINARY_DIR`, `TOMNY_LOCAL_AGENT_CHANNEL_ENABLED`, `TOMNY_LOCAL_BROKER_DEV`, `TOMNY_OAUTH_DPAPI_LOCAL_ENABLED` |
+
+The existing `cloud/.env.example` is a template, not a deployment manifest. Keep
+secret values empty there and load all real values from the protected environment.
+The WIF and deploy-renderer inputs above are operator inputs and are not evidence
+that WIF or cloud resources are enabled.
+
+## Health endpoint contract
+
+| Service | Method and path | Expected response | Authentication / dependency |
+|---|---|---|---|
+| Cloud API | `GET /health` | HTTP 200, JSON `{"ok":true}` | Performs database `SELECT 1`; failure is not a healthy response |
+| Cloud API worker probe | `GET /health/worker` | HTTP 200 or 503, JSON `{"configured":boolean,"online":boolean}` | Reports worker configuration and database-backed worker health |
+| Event Worker | `GET /health` | HTTP 200, plain text `ok` | Lightweight process liveness response |
+| Isolated Runtime | `GET /health` | With valid service Bearer: HTTP 200, JSON `{"configured":true,"busy":boolean}`; otherwise HTTP 401, JSON `{"error":"Unauthorized"}` | Private service credential required |
+
+These contracts are grounded in `cloud/src/server.mjs`,
+`cloud/src/event-worker.mjs`, `cloud/runtime/service.mjs` and their tests.
+They do not prove deployed health, network reachability, TLS, IAM, or database
+connectivity in a live service. Runtime health checks must use an approved
+authenticated path and must not expose the service credential in shell history.
+
+## Docker-gated PostgreSQL and runtime acceptance
+
+Current gate: Docker Engine was unavailable in the previous recorded check.
+Re-check locally before attempting integration tests. Do not start Docker or pull
+an image automatically. If the Engine is available but the image is not cached,
+stop and request approval to obtain the image. Image build, real migration
+execution, and live API/Worker/Runtime health remain **NOT RUN** until Docker and
+the required approvals are available.
+
+Run the following PowerShell from the repository root. It uses a disposable local
+database with test-only trust authentication bound to host loopback only; it never
+connects to production and never downloads an image:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+Set-Location (Join-Path (Get-Location) 'cloud')
+
+docker info
+if ($LASTEXITCODE -ne 0) { throw 'Docker Engine unavailable' }
+
+docker image inspect postgres:16-alpine *> $null
+if ($LASTEXITCODE -ne 0) { throw 'postgres:16-alpine is not cached; do not pull automatically' }
+
+$container = 'tomny-cloud-pg-test'
+$existing = docker ps -a --filter "name=^/$container$" --format "{{.ID}}"
+if ($existing) { throw 'Test container already exists; inspect it before proceeding' }
+
+$started = $false
+try {
+  docker run -d --pull=never --name $container `
+    --publish 127.0.0.1:55432:5432 `
+    --env POSTGRES_USER=tomny_test `
+    --env POSTGRES_HOST_AUTH_METHOD=trust `
+    --env POSTGRES_DB=tomny_test postgres:16-alpine
+  if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL container startup failed' }
+  $started = $true
+
+  $ready = $false
+  for ($i = 0; $i -lt 30; $i++) {
+    docker exec $container pg_isready -U tomny_test -d tomny_test *> $null
+    if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+    Start-Sleep -Seconds 2
+  }
+  if (-not $ready) { docker logs $container; throw 'PostgreSQL did not become ready' }
+
+  $env:TOMNY_CLOUD_TEST_DATABASE_URL = 'postgresql://tomny_test@127.0.0.1:55432/tomny_test'
+  node --test --test-reporter=spec test/database.test.mjs
+  if ($LASTEXITCODE -ne 0) { throw 'database.test.mjs failed' }
+  node --test --test-reporter=spec test/fishing.test.mjs
+  if ($LASTEXITCODE -ne 0) { throw 'fishing.test.mjs failed' }
+}
+finally {
+  Remove-Item Env:TOMNY_CLOUD_TEST_DATABASE_URL -ErrorAction SilentlyContinue
+  if ($started) { docker rm -f $container }
+}
+```
+
+The tests create uniquely named schemas and drop only those schemas in their
+cleanup blocks. Inspect the test container and logs if startup fails; do not
+delete any other container or volume. A successful local PostgreSQL run still
+does not substitute for a separately approved production migration rehearsal.
+
