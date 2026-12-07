@@ -69,7 +69,58 @@ describe('Tomny model gateway route', () => {
     const unsafe=await harness({authorize:async()=>({consumerId:'consumer-1'}),chatCompletions:async()=>{throw new Error('private-key-and-upstream-body');}});
     const response=await post(unsafe,validBody);const content=await response.text();expect(content).toContain('MODEL_EXECUTION_FAILED');expect(content).not.toContain('private-key-and-upstream-body');
   });
-    it('streams provider-visible reasoning separately, without inventing reasoning for other models', async () => {
+
+  it('preserves safe TOM balance and estimated price in buffered and streaming chat errors', async () => {
+    const insufficient = () => Object.assign(new Error('TOM_INSUFFICIENT_BALANCE'), {
+      code: 'TOM_INSUFFICIENT_BALANCE',
+      details: { balanceTOM: 0.001, estimatedPriceTOM: 0.002, privateDiagnostic: 'must-not-leak' },
+    });
+    const server = await harness({
+      authorize: async () => ({ consumerId: 'consumer-1' }),
+      supportsTextStreaming: true,
+      chatCompletions: async ({ onTextDelta }) => {
+        await onTextDelta?.('partial');
+        throw insufficient();
+      },
+    });
+
+    const buffered = await post(server, validBody);
+    expect(buffered.status).toBe(502);
+    const bufferedError = (await buffered.json()).error;
+    expect(bufferedError).toMatchObject({
+      code: 'TOM_INSUFFICIENT_BALANCE',
+      type: 'tomni_gateway_error',
+      details: { balanceTOM: 0.001, estimatedPriceTOM: 0.002 },
+    });
+    expect(bufferedError.message).toContain('Current balance: 0.001000 TOM');
+    expect(bufferedError.message).toContain('Estimated price: 0.002000 TOM');
+    expect(JSON.stringify(bufferedError)).not.toContain('must-not-leak');
+
+    const streamed = await post(server, { ...validBody, stream: true });
+    const streamBody = await streamed.text();
+    expect(streamBody).toContain('Current balance: 0.001000 TOM');
+    expect(streamBody).toContain('Estimated price: 0.002000 TOM');
+    expect(streamBody).toContain('"balanceTOM":0.001');
+    expect(streamBody).not.toContain('must-not-leak');
+  });
+
+  it('drops malformed TOM balance details instead of reflecting them to chat clients', async () => {
+    const server = await harness({
+      authorize: async () => ({ consumerId: 'consumer-1' }),
+      chatCompletions: async () => {
+        throw Object.assign(new Error('TOM_INSUFFICIENT_BALANCE'), {
+          details: { balanceTOM: -1, estimatedPriceTOM: '0.002', privateDiagnostic: 'must-not-leak' },
+        });
+      },
+    });
+    const response = await post(server, validBody);
+    const error = (await response.json()).error;
+    expect(error).toMatchObject({ code: 'TOM_INSUFFICIENT_BALANCE', message: 'Insufficient TOM balance. Add TOM and retry.' });
+    expect(error.details).toBeUndefined();
+    expect(JSON.stringify(error)).not.toContain('must-not-leak');
+  });
+
+  it('streams provider-visible reasoning separately, without inventing reasoning for other models', async () => {
     const server = await harness({
       authorize: async () => ({ consumerId: 'consumer-1' }),
       supportsTextStreaming: true,

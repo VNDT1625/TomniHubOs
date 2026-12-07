@@ -14,6 +14,7 @@ export const PROVIDER_FAILURES={
  PROVIDER_EXECUTION_ACCESS_DENIED:'Upstream HTTP 403: provider denied access. Check account and model permissions.',
  PROVIDER_EXECUTION_NOT_FOUND:'Upstream HTTP 404: API endpoint or model not found. Check the base URL and model ID.',
  PROVIDER_EXECUTION_PAYMENT_REQUIRED:'Upstream HTTP 402: provider requires credits or payment.',
+  TOM_INSUFFICIENT_BALANCE:'Insufficient TOM balance. Add TOM and retry.',
  PROVIDER_EXECUTION_RATE_LIMITED:'Upstream HTTP 429: quota or rate limit exceeded. Check provider limits.',
  PROVIDER_EXECUTION_UPSTREAM_TIMEOUT:'Upstream HTTP 408 or 504: router or upstream provider timed out.',
  PROVIDER_EXECUTION_UPSTREAM_FAILED:'Upstream server returned an HTTP 5xx error. Check the router or provider status.',
@@ -45,7 +46,36 @@ export function publicProviderFailure(error:unknown):PublicProviderFailure{
  const message=error instanceof Error?error.message:'';
  return Object.hasOwn(PROVIDER_FAILURES,message)?message as PublicProviderFailure:'MODEL_EXECUTION_FAILED';
 }
-export function describeProviderFailure(error:unknown){
- const code=publicProviderFailure(error);
- return {code,message:PROVIDER_FAILURES[code],type:'tomni_gateway_error' as const};
+const safeTomAmount = (value: unknown): number | undefined => {
+ if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined;
+ const microUnits = Math.round(value * 1_000_000);
+ if (!Number.isSafeInteger(microUnits) || Math.abs(value - microUnits / 1_000_000) > 1e-10) return undefined;
+ return microUnits / 1_000_000;
+};
+
+export function describeProviderFailure(error: unknown) {
+ const code = publicProviderFailure(error);
+ if (code !== 'TOM_INSUFFICIENT_BALANCE') {
+  return { code, message: PROVIDER_FAILURES[code], type: 'tomni_gateway_error' as const };
+ }
+ const candidate = error !== null && typeof error === 'object' ? error as Record<string, unknown> : {};
+ const rawDetails = candidate.details !== null && typeof candidate.details === 'object' && !Array.isArray(candidate.details)
+  ? candidate.details as Record<string, unknown>
+  : {};
+ const balanceTOM = safeTomAmount(rawDetails.balanceTOM);
+ const estimatedPriceTOM = safeTomAmount(rawDetails.estimatedPriceTOM);
+ const details = {
+  ...(balanceTOM === undefined ? {} : { balanceTOM }),
+  ...(estimatedPriceTOM === undefined ? {} : { estimatedPriceTOM }),
+ };
+ if (Object.keys(details).length === 0) {
+  return { code, message: PROVIDER_FAILURES[code], type: 'tomni_gateway_error' as const };
+ }
+ const message = [
+  'Insufficient TOM balance.',
+  ...(balanceTOM === undefined ? [] : [`Current balance: ${balanceTOM.toFixed(6)} TOM.`]),
+  ...(estimatedPriceTOM === undefined ? [] : [`Estimated price: ${estimatedPriceTOM.toFixed(6)} TOM.`]),
+  'Top up and retry.',
+ ].join(' ');
+ return { code, message, type: 'tomni_gateway_error' as const, details };
 }
