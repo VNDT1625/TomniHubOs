@@ -81,16 +81,29 @@ describe('assistant catalog store migration', () => {
     expect(row?.enabled_hooks).toEqual([HOOK, 'not-a-hook-id-but-kept-as-string']);
   });
 
-  it('persists new plugin and hook selections with duplicates removed', async () => {
+  it('persists model, tool, skill, plugin and hook assignments across reload', async () => {
     const store = createAssistantCatalogStore(file);
     const created = await store.create({
       name: 'Researcher',
+      models: ['hydrogen'],
+      default_tools: ['search::web', 'search::web'],
+      enabled_skills: ['web-search'],
       enabled_plugins: ['mcp-a', 'mcp-a', 'mcp-b'],
       enabled_hooks: [HOOK, HOOK],
     });
+    expect(created.models).toEqual(['hydrogen']);
+    expect(created.default_tools).toEqual(['search::web']);
+    expect(created.enabled_skills).toEqual(['web-search']);
     expect(created.enabled_plugins).toEqual(['mcp-a', 'mcp-b']);
     expect(created.enabled_hooks).toEqual([HOOK]);
-    const onDisk = JSON.parse(await readFile(file, 'utf8')) as Array<{ enabled_plugins: string[] }>;
-    expect(onDisk[0]?.enabled_plugins).toEqual(['mcp-a', 'mcp-b']);
+    const reloaded = await createAssistantCatalogStore(file).list();
+    expect(reloaded[0]).toMatchObject({
+      id: created.id,
+      models: ['hydrogen'],
+      default_tools: ['search::web'],
+      enabled_skills: ['web-search'],
+      enabled_plugins: ['mcp-a', 'mcp-b'],
+      enabled_hooks: [HOOK],
+    });
   });
 });

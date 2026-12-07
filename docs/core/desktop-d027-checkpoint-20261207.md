@@ -44,6 +44,15 @@ Typecheck: NOT RUN to completion for this changed tree. At 18:39 approximately 1
 
 Do not execute during build rounds. Use the initialized Main broker and saved provider config, not direct raw HTTP or credentials. Explicitly authorize any cost-bearing operation first, using synthetic inputs and a separate test project. Record model/provider IDs, stable error code, elapsed time, output type/size/hash and sanitized audit receipt. Never record API keys, OAuth tokens, signed URLs, raw audio, private transcript or private account screenshots.
 
+Build-round verification (07/12, code + fixtures only): runner `docs/core/tomny-check/d027-media-acceptance.ts` is covered by `tests/unit/agentChat/d027MediaAcceptance.test.ts`; final run 10/10 PASS, including authorization gate, exact saved model routing for all four modalities, no fallback, malformed MP4, pre-aborted run, missing provider/model and STT transcript mismatch. The runner is still deferred and must only be invoked from the initialized Main broker; unit fixtures do not establish provider availability or consent acceptance.
+
+## Model & Agent — code/unit evidence (07/12)
+
+- ChatGPT OAuth suites: `chatgptOAuthClient` 7/7, `providerOAuthBootstrap` 12/12, `providerOAuthBridge` 10/10, `tomnyAppProviderCatalog` 4/4 (33/33 total). Code requires OIDC signature/nonce/audience validation, `openid profile email offline_access resource.invoke chatgpt.tokens.use.direct`, checks both `resource.invoke` and `chatgpt.tokens.use.direct` before inference, rotates refresh tokens, isolates account actors and keeps credentials out of renderer/status. No live sign-in, refresh, disconnect, quota or inference was run.
+- Assistant/Agent configuration suites: `assistantCatalogStore` 3/3 (model `hydrogen`, tool, skill, plugin and hook persistence across reload); `assistantDefaultTools` 10/10 (only enabled + approved tools attach; denied/missing/over-limit selections become notices); `testAgentIpc` 1/1 (agent catalog IPC). Combined with D-027 runner: 24/24.
+- Antigravity is present as an ACP CLI adapter in `experimentalCoreRegistry`; its OAuth provider-catalog row is deliberately marked `restricted`, so do not bypass that policy by inventing an OAuth client. Registry promotion test first timed out under the default 10 s suite limit; the same test passed isolated 1/1 with a 30 s limit (5.96 s). Full suite rerun remains pending.
+- No literal `hydrogen` provider alias is hard-coded in the Desktop TypeScript catalog; model IDs are selected from the saved provider/model catalog and carried as data. The fixture verifies assistant persistence only, not availability of a real `hydrogen` endpoint or Pro entitlement.
+
 | ID | Prerequisite / steps | Expected |
 |---|---|---|
 | D027-V | xAI key stored securely, supported saved video model enabled; choose as default, MakeVideo test frame, generate 5s clip, approve one-time consent | exact provider submit/poll; pinned artifact GET without key, local playable MP4 (size/hash), no external URL fallback |
