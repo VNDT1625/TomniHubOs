@@ -19,6 +19,18 @@ describe('Store API HTTP bootstrap', () => {
       const catalog = await fetch('http://127.0.0.1:18081/v1/catalog');
       expect(catalog.status).toBe(401);
       await expect(catalog.json()).resolves.toEqual({ code: 'AUTH_REQUIRED' });
+      for (const [method, action] of [
+        ['GET', 'status'],
+        ['GET', 'models'],
+        ['POST', 'begin'],
+        ['POST', 'complete'],
+        ['POST', 'chat'],
+        ['POST', 'disconnect'],
+      ]) {
+        const response = await fetch('http://127.0.0.1:18081/v1/claude-billing/' + action, { method });
+        expect(response.status).toBe(401);
+        await expect(response.json()).resolves.toEqual({ code: 'AUTH_REQUIRED' });
+      }
     } finally {
       await new Promise<void>((resolve, reject) => api.server.close((error) => (error ? reject(error) : resolve())));
       await api.close();

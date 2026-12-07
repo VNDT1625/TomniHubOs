@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readStoreApiConfig } from './config.js';
+import { createClaudeBillingRuntime, type ClaudeBillingRuntime } from './claudeBillingRuntime.js';
+import { createClaudeBillingRoutes } from './claudeBillingRoutes.js';
 import { createStoreDatabase } from './db.js';
 import { createPostgresStoreRepository, newNamespace } from './repositories.js';
 import { verifyPaddleWebhook } from './paddle.js';
@@ -144,6 +146,7 @@ export type StoreApiServerOptions = Readonly<{
   outboxHandlers?: Readonly<Record<string, import('./outboxWorker.js').OutboxHandler>>;
   recoveryHandlers?: Readonly<Record<string, RecoveryHandler>>;
   signer?: Ed25519Signer;
+  claudeBillingRuntime?: ClaudeBillingRuntime;
 }>;
 const unconfiguredOutboxHandler = async (): Promise<void> => {
   throw new Error('OUTBOX_HANDLER_NOT_CONFIGURED');
@@ -171,6 +174,8 @@ export const createStoreApiServer = (
   const repo = createPostgresStoreRepository(database.pool);
   const commerce = createCommerceRepository(database.pool);
   const resolveJwks = createJwksResolver(config);
+  const claudeBilling = options.claudeBillingRuntime ?? createClaudeBillingRuntime(env);
+  const claudeRoutes = createClaudeBillingRoutes(claudeBilling, readBody);
 
   const outboxWorker =
     env.STORE_WORKER_ENABLED === 'true'
@@ -232,6 +237,29 @@ export const createStoreApiServer = (
     });
     try {
       const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
+      // The public landing page never consumes or reflects an OAuth callback.
+      // Only the authenticated Desktop completion route can exchange its code.
+      if (
+        req.method === 'GET' &&
+        url.pathname === '/v1/claude-billing/callback' &&
+        claudeBilling &&
+        env.TOMNY_CLAUDE_BILLING_REDIRECT_URI &&
+        new URL(env.TOMNY_CLAUDE_BILLING_REDIRECT_URI).pathname === url.pathname
+      ) {
+        res.statusCode = 200;
+        res.setHeader('content-type', 'text/html; charset=utf-8');
+        res.setHeader('cache-control', 'no-store');
+        res.setHeader('referrer-policy', 'no-referrer');
+        res.setHeader(
+          'content-security-policy',
+          "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        );
+        res.setHeader('x-content-type-options', 'nosniff');
+        res.end(
+          '<!doctype html><html lang="en"><meta charset="utf-8"><title>Tomny Claude link</title><h1>Return to Tomny</h1><p>Copy the URL from this browser address bar and paste it into the Claude Linked Billing window in the Tomny app that opened this page. Do not share the URL. You may then close this tab.</p></html>'
+        );
+        return;
+      }
       if (req.method === 'GET' && (url.pathname === '/health' || url.pathname === '/health/live'))
         return json(res, 200, { ok: true, service: 'tomni-store-api' });
       if (req.method === 'GET' && url.pathname === '/health/ready') {
@@ -299,6 +327,7 @@ export const createStoreApiServer = (
       const accountId = await repo.resolveAccount(config.supabaseIssuer, subject);
       actorSubject = subject;
       actorAccountId = accountId;
+      if (await claudeRoutes(req, res, url.pathname, accountId)) return;
       if (req.method === 'POST' && url.pathname === '/v1/publishers/enroll') {
         const publisher = await database.transaction((client) =>
           repo.enrollPublisher(accountId, newNamespace(accountId), client)
@@ -361,7 +390,7 @@ export const createStoreApiServer = (
             {
               submissionId: review[1]!,
               reviewerAccountId: accountId,
-              decision: review[2] as 'approved' | 'rejected',
+              decision: review[2] === 'approve' ? 'approved' : 'rejected',
               artifactDigest: String(input.artifactDigest ?? ''),
               reason: typeof input.reason === 'string' ? input.reason : undefined,
             },
@@ -542,7 +571,7 @@ export const createStoreApiServer = (
       console.log(
         JSON.stringify({
           request_id: requestId,
-          route: req.url,
+          route: (req.url ?? '/').split('?')[0],
           method: req.method,
           duration_ms: Date.now() - startedAt,
           result: 'error',
@@ -558,7 +587,7 @@ export const createStoreApiServer = (
     close: async () => {
       outboxWorker?.stop();
       if (recoveryTimer) clearInterval(recoveryTimer);
-      await database.close();
+      await Promise.all([database.close(), claudeBilling?.close()]);
     },
     config,
   };
