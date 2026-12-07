@@ -45,11 +45,14 @@ describe('unified model source catalog', () => {
       id: 'hosted-1',
       name: 'Tomny Model',
       capabilities: { thinking: true, vision: true, tools: true },
-      pricing: { unit: '1K tokens', priceTOM: 0.5 },
+      pricing: { unit: 'TOM/1K_TOTAL_TOKENS', priceTOM: 0.012345 },
     }]);
     const local = await createLocalModelSourceAdapter().listModels();
     const merged = mergeUnifiedModelSources(saved, hosted, local);
     expect(merged.map((item) => item.sourceKind)).toEqual(['api-key', 'tomny-hosted']);
-    expect(merged[1]).toMatchObject({ modelId: 'hosted-1', pricing: { priceTOM: 0.5 } });
+    expect(merged[1]).toMatchObject({
+      modelId: 'hosted-1',
+      pricing: { unit: 'TOM/1K_TOTAL_TOKENS', priceTOM: 0.012345 },
+    });
   });
 });
